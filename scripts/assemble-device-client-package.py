@@ -16,10 +16,17 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from voice_terminal.distribution import digest, files, manifest, verify
+from voice_terminal.dsh.distribution import target_spec
 from voice_terminal.local_layout import default_portable
 from voice_terminal.paths import atomic_json
+from scripts.dsh_cua import verify_cua
+from scripts.dsh_app_cast import verify as verify_cast
+from scripts.dsh_animator import verify as verify_animator
 
-DEVICE_HELPER = "app/config/dsh/profile/bundles/voice-terminal/native/win32/device-helper.ps1"
+# 覆盖已有工作区时，已安装的后端会在启动前读取宿主版本锁，校验产品设置。
+DSH_RUNTIME_LOCK = "app/config/dsh/runtime.lock.json"
+CLIENT_DSH_FILES = frozenset({DSH_RUNTIME_LOCK})
+CLIENT_REVISION = 3  # 客户端裁剪规则变更时，和同一来源的旧包区分。
 PROGRAM_ROOT_FILES = ("VoiceTerminal.exe", "Verify-Package.ps1", "使用与环境说明.md")
 MODEL_WEIGHT_SUFFIXES = {
     ".bin", ".ckpt", ".ggml", ".gguf", ".h5", ".model", ".npy", ".npz",
@@ -94,11 +101,11 @@ def source_records(archive: zipfile.ZipFile) -> tuple[dict, dict[str, dict]]:
 
 
 def keep_member(name: str) -> bool:
-    """Keep client code and the single managed desktop helper（保留客户端代码与单个受管桌面辅助脚本）."""
+    """保留客户端代码、桌面辅助脚本、兼容维护必需的版本锁及许可证。"""
     if any(name.startswith(prefix) for prefix in CLIENT_APP_EXCLUDES):
         return False
     if name.startswith("app/config/dsh/"):
-        return (name.startswith("app/config/dsh/licenses/") or name == DEVICE_HELPER)
+        return name.startswith("app/config/dsh/licenses/") or name in CLIENT_DSH_FILES
     if name.lower().endswith(".whl"):
         return False
     return True
@@ -140,6 +147,9 @@ def describe(root: Path, paths: list[str]) -> list[dict]:
 
 def verify_client_tree(stage: Path, expected_build: str) -> dict:
     app = stage / "app"
+    verify_cua(app / "tools/dsh-cua/win-x64")
+    verify_animator(app / "tools/dsh-cua-animator/win-x64")
+    verify_cast(app / "tools/dsh-app-cast/win-x64")
     release_path = app / "release.json"
     release = json.loads(release_path.read_text(encoding="utf-8-sig"))
     release.update(
@@ -198,11 +208,11 @@ def verify_client_tree(stage: Path, expected_build: str) -> dict:
            or name.lower().endswith((".whl", *MODEL_WEIGHT_SUFFIXES)) for name in names):
         raise ValueError("轻量客户端包仍包含模型权重或 Python 依赖包。")
     dsh_files = {name for name in names if name.startswith("app/config/dsh/")}
-    if DEVICE_HELPER not in dsh_files or any(
-        not name.startswith("app/config/dsh/licenses/") and name != DEVICE_HELPER
-        for name in dsh_files
-    ):
-        raise ValueError("客户端仅可携带设备桌面辅助脚本及其许可证，不能携带 DSH 宿主或插件。")
+    if not CLIENT_DSH_FILES.issubset(dsh_files):
+        raise ValueError("轻量客户端缺少兼容维护所需的代理宿主版本锁。")
+    if any(not name.startswith("app/config/dsh/licenses/") for name in dsh_files - CLIENT_DSH_FILES):
+        raise ValueError("轻量客户端仅可保留代理宿主版本锁及许可证。")
+    target_spec(app)
     catalog = json.loads((app / "config/resources/catalog.json").read_text(encoding="utf-8-sig"))
     if catalog["resources"] or release["components"] or release["optional_components"]:
         raise ValueError("轻量客户端包仍登记了本机模型或代理宿主组件。")
@@ -226,7 +236,7 @@ def write_archive(stage: Path, archive_path: Path) -> None:
     candidate.replace(archive_path)
 
 
-def assemble(source: Path, output_dir: Path, *, revision: int = 1, verify_entry: bool = True) -> Path:
+def assemble(source: Path, output_dir: Path, *, revision: int = CLIENT_REVISION, verify_entry: bool = True) -> Path:
     source = source.resolve(strict=True)
     output_dir = output_dir.resolve()
     build_root = (ROOT / ".local/build/device-validation").resolve()
@@ -298,7 +308,7 @@ def main() -> int:
                         help="source（已校验的统一正式程序包）")
     parser.add_argument("--output-dir", type=Path, default=ROOT / ".local/build/device-validation/cleanup/fixtures",
                         help="output-dir（受管客户端验收产物目录）")
-    parser.add_argument("--revision", type=int, default=1,
+    parser.add_argument("--revision", type=int, default=CLIENT_REVISION,
                         help="revision（客户端包筛选与清单修订号，生成新构建编号）")
     parser.add_argument("--skip-entry-verification", action="store_true",
                         help="skip-entry-verification（仅在无可执行本机 bootstrap 时跳过正式包验收）")

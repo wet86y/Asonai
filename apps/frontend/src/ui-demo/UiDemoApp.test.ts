@@ -2,6 +2,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DOMWrapper, flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import UiDemoApp from './UiDemoApp.vue'
+import { demoInferenceBackend } from './inference-demo'
+import Workbench from '../interface/Workbench.vue'
 import { voiceShadowReplayDemo } from './voice-shadow-replay'
 
 let mounted: VueWrapper[] = []
@@ -24,7 +26,7 @@ async function openTools(wrapper: VueWrapper) {
 }
 
 async function expandComponent(wrapper: VueWrapper, id: string, category: string) {
-  const categoryToggle = wrapper.get(`[data-category="${category}"] .local-category-toggle`)
+  const categoryToggle = wrapper.get(`[data-category="${category}"] .local-category-disclosure`)
   if (categoryToggle.attributes('aria-expanded') !== 'true') await categoryToggle.trigger('click')
   const card = wrapper.get(`[data-component="${id}"]`)
   const detailToggle = card.find('.local-component-action')
@@ -39,20 +41,26 @@ async function selectTool(wrapper: VueWrapper, labelText: string, value: string 
   await flushPromises()
 }
 
-beforeEach(() => history.replaceState({}, '', '/'))
+beforeEach(() => { demoInferenceBackend.value = 'deepseek'; history.replaceState({}, '', '/') })
 afterEach(() => {
   mounted.splice(0).forEach(wrapper => wrapper.unmount())
+  demoInferenceBackend.value = 'deepseek'
   vi.useRealTimers()
   history.replaceState({}, '', '/')
 })
 
 describe('桌面样例回放交互', () => {
-  it('重置和清除左右并列，操作时开始按钮显示圆盘、提示并锁定所有会话按钮', async () => {
+  it('会话管理展开压缩与清除，操作时收起菜单并显示处理状态', async () => {
     vi.useFakeTimers()
     const wrapper = renderDemo()
+    const menu = wrapper.get<HTMLDetailsElement>('.session-management')
+    expect(menu.element.open).toBe(false)
+    await menu.get('summary').trigger('click')
+    expect(menu.element.open).toBe(true)
     const options = wrapper.findAll('.voice-session-options button')
     expect(options.map(button => button.text())).toEqual(['压缩会话', '清除会话'])
     await options[0]!.trigger('click')
+    expect(menu.element.open).toBe(false)
     expect(wrapper.get('.voice-session-action').text()).toBe('会话压缩中')
     expect(wrapper.get('.voice-session-action').attributes('aria-busy')).toBe('true')
     expect(wrapper.find('.voice-session-spinner').exists()).toBe(true)
@@ -61,6 +69,7 @@ describe('桌面样例回放交互', () => {
     await vi.advanceTimersByTimeAsync(1800)
     expect(wrapper.get('.voice-session-action').text()).toBe('开始语音会话')
     expect(wrapper.find('.voice-session-spinner').exists()).toBe(false)
+    await menu.get('summary').trigger('click')
     await options[1]!.trigger('click')
     expect(wrapper.get('.voice-session-action').text()).toBe('会话清除中')
     expect(wrapper.get('.voice-session-action').attributes('disabled')).toBeDefined()
@@ -235,19 +244,29 @@ describe('桌面样例回放交互', () => {
     request.mockRestore()
   })
 
-  it('启动后保留会话布局并演示四种状态，停止后恢复所选模式并释放计时器', async () => {
+  it.each(['deepseek', 'minimax'] as const)('%s 启动后保留会话布局和模式，停止后释放计时器', async backend => {
     vi.useFakeTimers()
+    demoInferenceBackend.value = backend
     const request = vi.spyOn(globalThis, 'fetch')
     const wrapper = renderDemo()
-    expect(wrapper.findAll('.mode-options button').map(button => button.text())).toEqual(['快速', '深度'])
-    expect(wrapper.get('.mode-options button.selected').text()).toBe('快速')
-    await wrapper.get('.mode-options button:last-child').trigger('click')
+    expect(wrapper.getComponent(Workbench).props('model').voiceModel).toBe(backend === 'minimax' ? 'DeepSeek Flash（MiniMax 提供）' : 'DeepSeek Flash（官方）')
+    expect(wrapper.findAll('.conversation-switches button').map(button => button.text())).toEqual(['根代理同步', '深度思考'])
+    expect(wrapper.get('.reasoning-switch').attributes('aria-checked')).toBe('false')
+    await wrapper.get('.reasoning-switch').trigger('click')
     expect(wrapper.get('.voice-runtime-state').text()).toBe('等待中')
     await wrapper.get('.voice-session-action').trigger('click')
     expect(wrapper.get('.system-column').classes()).toContain('session-active')
     expect(wrapper.get('.voice-session-action').text()).toBe('停止当前会话')
     expect(wrapper.find('.mode-picker').exists()).toBe(false)
-    expect(wrapper.find('.voice-session-options').exists()).toBe(false)
+    expect(wrapper.get('.reasoning-switch').attributes('aria-checked')).toBe('true')
+    await wrapper.get('.exchange-switch').trigger('click')
+    expect(wrapper.get('.exchange-switch').attributes('aria-checked')).toBe('false')
+    expect(wrapper.find('.voice-session-options').exists()).toBe(true)
+    expect(wrapper.get('.session-management').attributes('open')).toBeUndefined()
+    await wrapper.get('.dialogue-modes button:last-child').trigger('click')
+    expect(wrapper.get('.voice-runtime-state').text()).toBe('等待唤醒')
+    await wrapper.get('.workbench-orb').trigger('click')
+    expect(wrapper.get('.workbench-orb').attributes('aria-pressed')).toBe('false')
     expect(wrapper.get('.metric-card').text()).toContain('首音延迟')
 
     await vi.advanceTimersByTimeAsync(500)
@@ -264,6 +283,10 @@ describe('桌面样例回放交互', () => {
     await vi.advanceTimersByTimeAsync(600)
     expect(wrapper.get('.voice-runtime-state').text()).toBe('说话中')
     expect(wrapper.get('.orb-stage').classes()).toContain('orb-speaking')
+    await wrapper.get('.workbench-orb').trigger('click')
+    expect(wrapper.get('.voice-runtime-state').text()).toBe('静默中，正在播完当前回复')
+    expect(wrapper.get('.orb-stage').classes()).toContain('orb-speaking')
+    await wrapper.get('.workbench-orb').trigger('click')
     expect(wrapper.get('.metric-card').text()).toContain('850 毫秒')
 
     await vi.advanceTimersByTimeAsync(3500)
@@ -272,7 +295,7 @@ describe('桌面样例回放交互', () => {
     await wrapper.get('.voice-session-action').trigger('click')
     expect(wrapper.get('.system-column').classes()).not.toContain('session-active')
     expect(wrapper.get('.voice-session-action').text()).toBe('开始语音会话')
-    expect(wrapper.get('.mode-options button.selected').text()).toBe('深度')
+    expect(wrapper.get('.reasoning-switch').attributes('aria-checked')).toBe('true')
     expect(wrapper.get('.voice-session-options button:first-child').text()).toBe('压缩会话')
     expect(wrapper.get('.voice-session-options button:last-child').text()).toBe('清除会话')
     // 消息逐字显示可能仍有待完成帧；结算后确认会话定时器已释放。

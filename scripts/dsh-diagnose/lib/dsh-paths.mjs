@@ -35,7 +35,7 @@ export const PROJ_CACHE_DIR = join(DSH_HOME, 'storages', 'session_projcache', 's
 export const WORKSPACE_STORE = join(DSH_HOME, 'storages', 'workspace.json')
 
 /** Voice↔DSH session binding store. */
-export const SESSION_MAPPINGS = join(DSH_HOME, 'session-mappings.json')
+export const SESSION_MAPPINGS = join(DSH_HOME, 'session-mappings-v3.json')
 
 /** Project DSH build audit file. */
 export const BUILD_STATE = join(install, 'app/release.json')
@@ -57,7 +57,7 @@ let cachedDecoder
 export async function loadDecoder() {
   if (cachedDecoder !== undefined) return cachedDecoder
   // 私有帧扫描器只随上游构建缓存提供；生产组件只公开打包后的业务入口。
-  const lib = join(install, 'build/dsh/source/packages/session/session-persistence-jsonl/lib/types/zstd.js')
+  const lib = join(install, 'build/dsh/rc3/source/packages/session/session-persistence-jsonl/lib/types/zstd.js')
   cachedDecoder = await import(pathToFileURL(lib).href)
   return cachedDecoder
 }

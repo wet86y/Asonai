@@ -1,5 +1,5 @@
 /** ModelCatalog（模型目录）：直接复用 DSH 正式类型与能力数据，不维护第二份等级定义。 */
-import type { ModelCatalog } from '@deepseek-ai/dsh-api-session-controller/types'
+import type { ModelCatalog } from '@deepseek-ai/dsh-api-settings-controller/types'
 export type { ModelCatalog }
 
 /** isCatalogEffortCurrent（保存前校验）：只接受当前 DSH 全局模型仍提供的选项及模型默认值。 */

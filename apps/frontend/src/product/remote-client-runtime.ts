@@ -1,7 +1,7 @@
 import { shallowReadonly, shallowRef, watch } from 'vue'
 import { matchesRemoteManagementEnvelope, nativeDeviceApi, type DeviceConfigStatus, type RemoteManagementResponse } from './native-device-api'
 import { deviceState } from './device-state'
-import { ensureLanVersion } from './lan-version-sync'
+import { ensureLanVersion, lanVersionSync } from './lan-version-sync'
 
 export type RemoteClientRuntimeState =
   | { state: 'ready'; core_state: 'ready'; task: Awaited<ReturnType<typeof nativeDeviceApi.remoteTaskChannel>>; media: Awaited<ReturnType<typeof nativeDeviceApi.remoteMediaChannel>> }
@@ -11,6 +11,21 @@ export type RemoteClientRuntimeState =
 let startupInFlight: Promise<RemoteClientRuntimeState> | null = null
 let supervisorStop: (() => void) | null = null
 type TaskState = Awaited<ReturnType<typeof nativeDeviceApi.remoteTaskChannel>>
+
+/** RemoteConnectionCancelled（旧监督采样已撤销）：预期取消，不得投影成新目标或本机模式。 */
+export class RemoteConnectionCancelled extends Error {
+  constructor() { super('连接监督已切换，已丢弃旧连接采样。') }
+}
+function checkGeneration(generation: number): void {
+  if (generation !== statusGeneration) throw new RemoteConnectionCancelled()
+}
+/** remoteTaskReady（完整任务身份已确认）：语音回环存活不能代替业务身份确认。 */
+export function remoteTaskReady(task: TaskState | null, deviceId: string | null | undefined): boolean {
+  return task?.state === 'running' && !!deviceId && task.device_id === deviceId
+    && typeof task.core_session_id === 'string' && task.core_session_id.length > 0
+    && Number.isSafeInteger(task.connection_generation) && (task.connection_generation ?? 0) > 0
+    && Number.isSafeInteger(task.executor_generation) && (task.executor_generation ?? 0) > 0
+}
 type MediaState = Awaited<ReturnType<typeof nativeDeviceApi.remoteMediaChannel>>
 export interface RemoteConnectionSnapshot {
   local: DeviceConfigStatus
@@ -36,6 +51,25 @@ let statusRevision = 0
 let forwarderHostId: string | null = null
 let forwarderUrl = ''
 
+/** invalidateRemoteConnection（切换登记目标）：在重新读取配置前撤销旧目标所有在途采样。 */
+export function invalidateRemoteConnection(): void {
+  statusGeneration += 1
+  startupInFlight = null
+  statusInFlight = null
+  connectionSnapshot.value = null
+  deviceState.value = null
+  if (typeof window !== 'undefined' && window.__VOICE_APPLICATION__) {
+    window.__VOICE_APPLICATION__.business_ready = false
+    window.__VOICE_APPLICATION__.host_id = null
+  }
+  standby = null
+  versionBlockedHost = null
+  if (!lanVersionSync.busy) {
+    lanVersionSync.check = null
+    lanVersionSync.open = false
+  }
+}
+
 export async function stopRemoteVoiceForwarder(): Promise<void> {
   if (!forwarderHostId) return
   forwarderHostId = null
@@ -43,16 +77,20 @@ export async function stopRemoteVoiceForwarder(): Promise<void> {
   try { await nativeDeviceApi.remoteVoiceForwarder('stop') } catch { /* 原生生命周期继续回收原连接。 */ }
 }
 
-async function ensureVoiceForwarder(hostId: string): Promise<string> {
+async function ensureVoiceForwarder(hostId: string, generation: number): Promise<string> {
+  checkGeneration(generation)
   if (forwarderHostId !== hostId) {
     await stopRemoteVoiceForwarder()
+    checkGeneration(generation)
   } else {
     try {
       const status = await nativeDeviceApi.remoteVoiceForwarder('status')
+      checkGeneration(generation)
       if (status.state === 'running') { forwarderUrl = status.url; return status.url }
-    } catch { /* 沿正式入口确认或恢复原转发。 */ }
+    } catch { checkGeneration(generation) /* 沿正式入口确认或恢复原转发。 */ }
   }
   const started = await nativeDeviceApi.remoteVoiceForwarder('start')
+  checkGeneration(generation)
   if (started.state !== 'running') throw new Error('远程语音本机转发未能启动。')
   forwarderHostId = hostId
   forwarderUrl = started.url
@@ -60,7 +98,8 @@ async function ensureVoiceForwarder(hostId: string): Promise<string> {
 }
 
 function publishConnection(value: RemoteConnectionSnapshot, generation: number): RemoteConnectionSnapshot {
-  if (generation === statusGeneration) connectionSnapshot.value = value
+  checkGeneration(generation)
+  connectionSnapshot.value = value
   return value
 }
 
@@ -71,11 +110,12 @@ function emptyConnectionSnapshot(local: DeviceConfigStatus): RemoteConnectionSna
   }
 }
 
-function publishWaitingConnection(local: DeviceConfigStatus): void {
+function publishWaitingConnection(local: DeviceConfigStatus, sshConnected = false, error: string | null = null): void {
   // 模式、配对或暂停的权威配置已经变化；撤销旧查询的发布权，不额外探测远端。
   statusGeneration += 1
   statusInFlight = null
-  connectionSnapshot.value = emptyConnectionSnapshot(local)
+  connectionSnapshot.value = { ...emptyConnectionSnapshot(local), sshConnected,
+    sshState: sshConnected ? 'connected' : 'disconnected', error }
   void stopRemoteVoiceForwarder()
 }
 
@@ -85,6 +125,7 @@ export function refreshRemoteConnection(prepared?: { local: DeviceConfigStatus; 
   const generation = statusGeneration
   const pending = (async () => {
     const local = prepared?.local ?? await nativeDeviceApi.deviceConfigStatus()
+    checkGeneration(generation)
     const value = emptyConnectionSnapshot(local)
     const config = local.device_config
     if (local.runtime.mode !== 'remote') {
@@ -99,51 +140,56 @@ export function refreshRemoteConnection(prepared?: { local: DeviceConfigStatus; 
         value.sshConnected = ssh.connected
         value.sshState = ssh.state
       }
+      checkGeneration(generation)
       if (value.sshConnected) {
         const manager = await nativeDeviceApi.remoteManagementRequest('management.status', {})
+        checkGeneration(generation)
         if (!matchesRemoteManagementEnvelope(manager, hostId, 'management.status')) throw new Error('服务端管理回执的目标主机或连接代次无效，已丢弃该状态。')
         value.management = manager
         if (manager.status !== 200) value.error = typeof manager.body.detail === 'string'
           ? manager.body.detail : `服务端管理状态暂不可用（HTTP ${manager.status}）。`
       }
-    } catch (failure) { value.error = failure instanceof Error ? failure.message : '远程连接状态暂不可读。' }
-    if (generation !== statusGeneration) return value
+    } catch (failure) { checkGeneration(generation); value.error = failure instanceof Error ? failure.message : '远程连接状态暂不可读。' }
+    checkGeneration(generation)
     if (value.sshConnected && hostId && !config?.reconnect_suspended_reason) {
       let taskReadFailed = false
       try {
         value.task = await nativeDeviceApi.remoteTaskChannel('status')
-        if (generation !== statusGeneration) return value
-        if (value.task.state === 'running' && value.task.device_id === local.runtime.device_id) {
+        checkGeneration(generation)
+        if (remoteTaskReady(value.task, local.runtime.device_id)) {
           value.taskGeneration = value.task.connection_generation
-          value.voiceWsUrl = await ensureVoiceForwarder(hostId)
+          value.voiceWsUrl = await ensureVoiceForwarder(hostId, generation)
         }
       } catch (failure) {
+        checkGeneration(generation)
         value.voiceError = failure instanceof Error ? failure.message : '远程语音本机转发不可用。'
         taskReadFailed = value.taskGeneration === undefined
       }
-      if (value.management?.status === 200 && value.task
-          && (value.task.state === 'running' || value.management.body.core_state === 'ready')) {
+      if (value.management?.status === 200 && value.task && value.management.body.core_state === 'ready') {
         try { value.media = await nativeDeviceApi.remoteMediaChannel('status') }
-        catch (failure) { value.mediaError = failure instanceof Error ? failure.message : '远程语音通道状态暂不可读。' }
+        catch (failure) { checkGeneration(generation); value.mediaError = failure instanceof Error ? failure.message : '远程语音通道状态暂不可读。' }
       }
+      checkGeneration(generation)
       // 原状态读取失败不等于任务已停止；只在原转发仍真实存活时复用同身份端点。
       const previous = connectionSnapshot.value
       if (taskReadFailed && previous?.local.device_config?.paired_host?.host_id === hostId
           && previous.taskGeneration !== undefined && forwarderHostId === hostId && previous.voiceWsUrl === forwarderUrl) {
         try {
           const forwarder = await nativeDeviceApi.remoteVoiceForwarder('status')
+          checkGeneration(generation)
           if (forwarder.state === 'running' && forwarder.url === previous.voiceWsUrl) {
             value.taskGeneration = previous.taskGeneration
             value.voiceWsUrl = forwarder.url
           }
-        } catch { /* 不用读取失败推断原转发已结束。 */ }
+        } catch { checkGeneration(generation) /* 不用读取失败推断原转发已结束。 */ }
       }
     } else {
       await stopRemoteVoiceForwarder()
     }
     return publishConnection(value, generation)
   })()
-  const tracked = pending.finally(() => { if (statusInFlight === tracked) statusInFlight = null })
+  const tracked = pending.catch(failure => { checkGeneration(generation); throw failure })
+    .finally(() => { if (statusInFlight === tracked) statusInFlight = null })
   statusInFlight = tracked
   return tracked
 }
@@ -175,15 +221,25 @@ export function ensureRemoteClientRuntime(): Promise<RemoteClientRuntimeState> {
       return { state: 'waiting', reason: 'reconnect_suspended' } as const
     }
 
-    const host = await nativeDeviceApi.sshHostStatus()
-    current()
-    if (!host.connected) await nativeDeviceApi.connectSshHost()
-    current()
-
-    if (!await ensureLanVersion()) {
+    let sshConnected = false
+    let versionReady: boolean
+    try {
+      const host = await nativeDeviceApi.sshHostStatus()
+      current()
+      if (!host.connected) await nativeDeviceApi.connectSshHost()
+      current()
+      sshConnected = true
+      versionReady = await ensureLanVersion(() => generation === statusGeneration)
+    } catch (failure) {
+      current()
+      publishWaitingConnection(status, sshConnected, failure instanceof Error ? failure.message : '服务端暂不可用。')
+      throw failure
+    }
+    if (!versionReady) {
       current()
       if (versionBlockedHost !== config.paired_host.host_id) {
         await nativeDeviceApi.remoteMediaChannel('stop')
+        current()
         await nativeDeviceApi.remoteTaskChannel('stop')
         standby = null
         versionBlockedHost = config.paired_host.host_id
@@ -204,6 +260,9 @@ export function ensureRemoteClientRuntime(): Promise<RemoteClientRuntimeState> {
       throw new Error(typeof manager.body?.detail === 'string' ? manager.body.detail : '服务端原生管理服务尚未就绪。')
     }
     const core = manager.body.core_state
+    if (core !== 'ready') {
+      return { state: 'management_only', core_state: core === 'starting' ? 'starting' : 'unavailable' } as const
+    }
     let task = sample.task
     if (!task) throw new Error(sample.voiceError || '远程服务端任务通道尚未就绪。')
     if (task.state !== 'running') {
@@ -213,7 +272,7 @@ export function ensureRemoteClientRuntime(): Promise<RemoteClientRuntimeState> {
       task = await nativeDeviceApi.remoteTaskChannel('start')
       current()
     }
-    if (task.state !== 'running' || task.device_id !== config.device_id) {
+    if (!remoteTaskReady(task, config.device_id)) {
       throw new Error(task.error || '远程服务端任务通道尚未就绪。')
     }
 
@@ -240,8 +299,8 @@ export function ensureRemoteClientRuntime(): Promise<RemoteClientRuntimeState> {
     if (connectionSnapshot.value === sample) {
       const updated = { ...sample, task, media, taskGeneration: task.connection_generation, revision: ++statusRevision }
       if (!updated.voiceWsUrl) {
-        try { updated.voiceWsUrl = await ensureVoiceForwarder(config.paired_host.host_id) }
-        catch (failure) { updated.voiceError = failure instanceof Error ? failure.message : '远程语音本机转发不可用。' }
+        try { updated.voiceWsUrl = await ensureVoiceForwarder(config.paired_host.host_id, generation) }
+        catch (failure) { current(); updated.voiceError = failure instanceof Error ? failure.message : '远程语音本机转发不可用。' }
       }
       if (connectionSnapshot.value === sample) connectionSnapshot.value = updated
     }

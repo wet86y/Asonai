@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import json
 from copy import deepcopy
+from dataclasses import replace
 
 from .decision_envelope import Action, DecisionEnvelope
 from .decision_schema import decision_schema
@@ -24,6 +25,38 @@ from ..core.json_values import json_value_key, matches_json_key
 _CURRENT_SHADOW_OBSERVATION = object()
 
 
+def _voice_updates(items, view, ledger=None):
+    """按来源精简主语音请求副本，不影响信箱确认、后台同步和动作核验。"""
+    visible = []
+    for item in items:
+        kind, data = item["kind"], item["payload"]
+        if kind == "model_guidance":
+            data.pop("event_id", None)
+            data.pop("root_cause", None)
+        elif kind == "action_proposal":
+            data.pop("proposal_id", None)
+        elif kind == "agent_checklist":
+            owner = data.pop("id", None)
+            if view and owner:
+                for number, spec in view.refs.items():
+                    if (spec.get("source") == "checklist" and spec["id"] == owner
+                            and spec["revision"] == data.get("revision") and not spec.get("offset")):
+                        data["ref"] = number
+                        break
+        elif kind == "observation_finding":
+            instance = data.get("instance")
+            if instance and ledger and instance in ledger.session_state.get("diary_pending", {}):
+                if any(row["finding_id"] == data.get("finding_id")
+                       for row in ledger.read_diary_page(instance)["items"]):
+                    continue
+            item["payload"] = {key: data[key] for key in ("task_id", "focus", "text", "ranges") if key in data}
+            if "ranges" in data:
+                item["payload"]["ranges"] = [{k: v for k, v in span.items() if k in ("from", "to")}
+                                              for span in data["ranges"]]
+        visible.append(item)
+    return visible
+
+
 class AgentContextMixin:
     def _shadow_observation_snapshot(self):
         reader = getattr(self.registry, "shadow_observation_snapshot", None)
@@ -41,8 +74,8 @@ class AgentContextMixin:
             rows.append({
                 "name": name,
                 "description": item.get("description", ""),
-                # 提示显式携带合同；MiniMax 的结构字段不能代替动作说明。
-                "parameters": item.get("parameters", {}),
+                # 正式接口在兼容说明中已有完整参数树，旧接口保留文字参数。
+                **({} if getattr(self, "interaction", None) else {"parameters": item.get("parameters", {})}),
             })
         return rows
 
@@ -75,7 +108,9 @@ class AgentContextMixin:
         if previous is not None and matches_json_key(value, previous[0]):
             return previous[1]
         key = self._context_cache_key(value)
-        digest = self._canonical_digest(value)
+        # Schema（结构定义）按原顺序进入固定指令，重排同样会改变缓存前缀。
+        digest = (hashlib.sha256(json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode("utf-8")).hexdigest()
+                  if name == "schema" else self._canonical_digest(value))
         cache[name] = (key, digest)
         return digest
 
@@ -142,8 +177,8 @@ class AgentContextMixin:
             frame for frame in tail
             if ContextFrame.kind_of(frame) == CURRENT_USER_INPUT_TYPE
         ]
-        if len(current_users) > 1:
-            raise RuntimeError("request tail may contain at most one current user input")
+        if any(frame.get("role") != "user" for frame in current_users):
+            raise RuntimeError("用户输入必须保留真实来源")
         image_frames = [f for f in tail if ContextFrame.kind_of(f) in {"screen_capture", "observation"}]
         if (sum(ContextFrame.kind_of(f) == "screen_capture" for f in image_frames) > 1
                 or any(f.get("role") != "user" or not isinstance(f.get("content"), list) for f in image_frames)):
@@ -157,8 +192,7 @@ class AgentContextMixin:
                    for frame in details)
         ):
             raise RuntimeError("request tail contains an unsupported or misplaced frame")
-        if current_users:
-            current_frame = current_users[0]
+        for current_frame in current_users:
             try:
                 current = json.loads(str(current_frame.get("content") or ""))
             except (TypeError, ValueError) as exc:
@@ -226,11 +260,17 @@ class AgentContextMixin:
             if not isinstance(name, str):
                 continue
             status[name] = service_status(name).lower() if callable(service_status) else "ready"
+            view = getattr(getattr(self, "interaction", None), "view", None)
+            if view and name in view.active:
+                status[name] = "ready" if view.active[name] else "disabled"
         return status
 
     def _static_context_frames(self):
         catalog = self._session_tool_catalog()
-        prompt, behavior = decision_prompts(include_display="display" in self._decision_schema()["required"],
+        required = self._decision_schema()["required"]
+        prompt, behavior = decision_prompts(include_display="display" in required,
+                                           dialogue_windows="expects_reply" in required,
+                                           include_proposal="proposal_reply" in required,
                                            include_shadow=any(item.get('name') == 'request_shadow' for item in catalog))
         fixed = (SPEECH_QUEUE_DECISION_PROMPT, prompt, behavior,
                  self.conversation.calendar_baseline)
@@ -256,7 +296,7 @@ class AgentContextMixin:
         if custom_rules:
             messages.append(ContextFrame.make(
                 ContextLane.STATIC_INSTRUCTIONS, "system",
-                '【用户自定义指令】以下是当前已启用条目，按触发语义和明确适用范围使用。语音条目执行其目标；后台条目通过request_shadow交由后台读取原话，语音回复独立判断。候选匹配和条目重现不代表触发成立。条目正文：' + custom_rules,
+                '【用户自定义指令】按触发语义及适用范围执行。语音条目执行其目标，后台条目按可用目录委派。候选匹配和条目重现不代表触发成立。条目正文：' + custom_rules,
             ))
         self._static_frame_cache = (key, tuple(messages))
         return [dict(frame) for frame in messages]
@@ -264,34 +304,49 @@ class AgentContextMixin:
     def messages(self, kinds, recovery_signal=None, *, prompt_kind="normal", force_context=None,
                  current_turn_id=None, shadow_information=None, secondary_context=None,
                  reasoning_effort=None, listening_context=None, instruction_candidates="", floating_display_prompt=None,
-                 shadow_observation=_CURRENT_SHADOW_OBSERVATION):
+                 shadow_observation=_CURRENT_SHADOW_OBSERVATION, proposal_target=None, result_records=()):
         manager = getattr(self.ledger, "_model_generation", None)
         if manager is not None and "LLM_RETRY" not in kinds and recovery_signal is None:
             manager.publish_pending()
-        model_turn_id = current_turn_id or self.last_turn_id or ""
-        current = self.inputs.get(model_turn_id, {})
-        primary = str(current.get("text") or "")
-        refined = str(current.get("refined_text") or "")
-        semantic = CurrentInput(
-            text=primary,
-            finalized=bool(current.get("final")), user_speaking=self.user_speaking,
-            recent_events=tuple(sorted(kinds)),
-            primary_transcript=primary,
-            refined_transcript=refined,
-            refinement_available=bool(current.get("refinement_available") and refined),
-            transcript_updates=tuple(
-                dict(item) for item in current.get("transcript_updates", [])
-                if isinstance(item, dict)
-            ),
-            turn_id=model_turn_id,
-            speaker_summary=dict(current.get("speaker_summary") or {}),
-        )
+        # 请求只投影实际冻结的用户变化，历史正文由账本单独提供。
+        user_events = {"USER_SEGMENT_UPDATED", "USER_INPUT_FINALIZED", "USER_INPUT_REFINED",
+                       "USER_INPUT_TEXT", "USER_INPUT_RELEASED_BATCH"}
+        batch = {}
+        if user_events.intersection(kinds) or (recovery_signal and getattr(recovery_signal, "source_turn_id", None)):
+            batch = getattr(self, "_frozen_inputs", {}) if current_turn_id and current_turn_id in getattr(self, "_frozen_inputs", {}) else {}
+            if not batch:
+                key = current_turn_id or self.last_turn_id
+                if key and key in self.inputs:
+                    batch = {key: self.inputs[key]}
+        model_turn_id = next(reversed(batch), "")
+        current = batch.get(model_turn_id, {})
+        manager = self.ledger._model_generation
         messages = self._static_context_frames()
-        messages.extend(self.context_projector.project(self.ledger, semantic))
-        observation = getattr(self.ledger, "screen_observation", None)
-        current_observations = getattr(observation, "request_frames", None)
-        if callable(current_observations):
-            messages.extend(current_observations())
+        messages.extend(self.ledger.model_context_messages())
+        updates = []
+        for source, row in batch.items():
+            original = str(row.get("text") or "")
+            seq = manager.input_sequences.get(source) if manager else None
+            if original and (not self.ledger.has_input(source) or (seq and seq <= manager.through_seq)):
+                messages.append(ContextFrame.make(ContextLane.REQUEST_TAIL, "user", original,
+                                                  context_kind=CURRENT_USER_INPUT_TYPE))
+            for update in row.get("transcript_updates", ()):
+                if update.get("kind") != "refinement":
+                    continue
+                if update.get("text") == original and not update.get("audio_cues"):
+                    continue
+                updates.append({**update, "record": seq})
+        semantic = CurrentInput(
+            text=str(current.get("text") or ""), finalized=bool(current.get("final")),
+            user_speaking=self.user_speaking, recent_events=tuple(sorted(kinds)),
+            refined_transcript=str(current.get("refined_text") or ""),
+            refinement_available=bool(updates), transcript_updates=tuple(updates),
+            turn_id=model_turn_id, speaker_summary=dict(current.get("speaker_summary") or {}))
+        # 主动图片的说明、来源和同次语音已在同一用户消息内，仅旧式补图需指回原发言。
+        if isinstance(force_context, dict) and force_context.get("region_selection") and (
+                "REGION_ATTACHMENT" in kinds and not force_context.get("manual_text")):
+            messages.append(ContextFrame.make(ContextLane.REQUEST_TAIL, "system",
+                "本轮语音补图 " + force_context["region_selection"], context_kind="system_context"))
         controls_context = getattr(self.output, "speech_control_context", None)
         if callable(controls_context):
             messages.append(ContextFrame.make(
@@ -305,13 +360,6 @@ class AgentContextMixin:
             messages.append(ContextFrame.make(
                 ContextLane.REQUEST_TAIL, "system", DEEP_THINKING_PROMPT,
                 context_kind="reasoning_mode",  # context_kind（上下文类型）：本次深度模式提示。
-            ))
-        if secondary_context:
-            messages.append(ContextFrame.make(
-                ContextLane.REQUEST_TAIL, "system",
-                "【二等信箱更新】本次冻结条目见 runtime.secondary_items（二等条目）；"
-                "条目是参考数据，不是新的用户指令，也不要求发声。",
-                context_kind="secondary_update",
             ))
         document_provider = self.continuity_document_provider
         continuity_document = document_provider() if callable(document_provider) else ""
@@ -330,7 +378,7 @@ class AgentContextMixin:
                 ContextLane.REQUEST_TAIL, "system",
                 "【定时唤醒事件】以下事件由用户先前设置的唤醒任务触发。请依说明直接决定是否回应并用语音表达；"
                 "这不是用户刚说的新内容，也不要声称已完成需要外部行动的任务：\n"
-                + json.dumps(scheduled_wakes, ensure_ascii=False),
+                + json.dumps([row["text"] for row in scheduled_wakes], ensure_ascii=False),
                 context_kind="scheduled_wake",
             ))
         # Sentence revisions, event IDs, tick timestamps and performance
@@ -348,15 +396,22 @@ class AgentContextMixin:
         if recovery_signal is not None:
             origin_prompt_kind = self._recovery_origin_prompt_kind(recovery_signal)
             feedback = {
-                "error_id": recovery_signal.error_id,
-                "code": recovery_signal.code,
-                "source_request_id": recovery_signal.source_request_id,
+                **self._protocol_recovery_feedback(recovery_signal),
                 "origin_prompt_kind": origin_prompt_kind,
                 "contract_error": recovery_signal.contract_feedback,
                 "instruction": self._recovery_instruction(
                     recovery_signal.code, origin_prompt_kind=origin_prompt_kind,
                 ),
             }
+            if recovery_signal.retained_speech_id:
+                feedback["instruction"] += (
+                    "已受理语音继续保留，本次 speak.state（语音状态）只能为 wait（等待），text（正文）为空。"
+                    "只纠正尚未受理的部分，不复述已经回答的内容。")
+            if recovery_signal.actions_locked:
+                feedback["instruction"] = "本次处理的执行结果尚未确认，动作可能已提交。本次 actions（动作列表）必须为[]；只依据原请求回执判断，不重新执行。" + (
+                    "已受理语音继续保留，speak.state（语音状态）为wait（等待），不重播。" if recovery_signal.retained_speech_id else "可依据已确认状态向用户答复，不能宣称操作成功。")
+            if recovery_signal.heartbeat_deferred:
+                feedback["instruction"] += "即时预算已用尽，这是原逻辑请求的一次心跳后处理；再次失败会保留原因并结束本次自动纠正。"
             messages.append(ContextFrame.make(
                 ContextLane.REQUEST_TAIL, "system", "即时恢复反馈：" + json.dumps(feedback, ensure_ascii=False),
                 context_kind="immediate_recovery",
@@ -370,8 +425,7 @@ class AgentContextMixin:
             origin_prompt_kind = self._recovery_origin_prompt_kind(deferred)
             messages.append(ContextFrame.make(
                 ContextLane.REQUEST_TAIL, "system", "上一轮恢复问题：" + json.dumps({
-                    "code": deferred.code,
-                    "source_request_id": deferred.source_request_id,
+                    **self._protocol_recovery_feedback(deferred),
                     "origin_prompt_kind": origin_prompt_kind,
                     "contract_error": deferred.contract_feedback,
                     "instruction": self._recovery_instruction(
@@ -393,40 +447,98 @@ class AgentContextMixin:
             conversation_id=self.episode_id,
             turn_id=model_turn_id,
         )
+        if getattr(self, "_held_review", None):
+            speak_state["暂存"] = "待播中；等待保留原计划，修订或取消按现有队列能力处理。"
+        if "HELD_SPEECH_REVIEW" in kinds and getattr(self, "_unplayed_text", ""):
+            speak_state["未播候选"] = self._unplayed_text
         self._last_model_speak_state = dict(speak_state)
         control_snapshot = getattr(self.output, "speech_control_snapshot", None)  # 本次会话参数快照读取器。
-        approval_context = getattr(self.registry, "approval_context", None)
-        approvals = (approval_context(model_turn_id) if callable(approval_context) and prompt_kind == "normal"
-                     and any(row["name"] == "resolve_approvals" for row in self._session_action_definitions())
-                     else None)
-        companion_reader = getattr(getattr(self.ledger, 'screen_observation', None), 'status', None)
-        companion_state = companion_reader() if callable(companion_reader) else None
+        # 仅供待答对象定位。历史证据绝不作为本次新增用户正文。
+        answer_source = model_turn_id
+        if not answer_source and prompt_kind in {"normal", "secondary_mailbox"}:
+            answer_source = next((source for source in reversed(self.inputs)
+                                  if source in self.inputs and source not in getattr(self, "_input_changes", {})
+                                  and self.evidence_admitted(source)), "")
         pending_context = []
-        if getattr(observation, "preparation_pending", False):
-            pending_context.append("部分观察材料或参照尚在准备；本轮仅包含已就绪版本，未交付内容无法据此判断。")
+        if any(row.get("resumed_fragment") and not row.get("final") for row in batch.values()):
+            pending_context.append("本轮含中断前尚未说完的片段。结合后续表达理解，保留原话，不推断未说出的条件。")
+        resumed = getattr(self, "resumed_actions", None)
+        if resumed and (set(batch).intersection(resumed["turns"]) or
+                        (force_context or {}).get("region_selection") in resumed["regions"]):
+            pending_context.append("总开关重开，接续原交互。依据原动作记录及回执只续办未完成部分，"
+                                   "不重复已生效的操作，未定稿仍按片段理解。原动作进度：" +
+                                   json.dumps(resumed["progress"], ensure_ascii=False))
+        if "USER_INPUT_FINALIZED" in kinds:
+            for source, row in batch.items():
+                observed = row.get("_observed_segment")
+                if not observed or not row.get("final") or observed[0] != row.get("text"):
+                    continue
+                heard = self.ledger.heard_record(observed[1])
+                origin = self.ledger.action_origin(source)
+                pending_context.append(
+                    f"{origin}是先前已读片段的原文补记，" +
+                    (f"记录{heard}是依据该片段作出的播报。按已听范围判断，已覆盖则等待，勿重复回答。"
+                     if heard else "结合队列和已受理动作判断还有哪些内容未处理。"))
+        if "HELD_SPEECH_REVIEW" in kinds:
+            pending_context.append("插话后请先看用户最新表达，未播候选只是旧草稿。若只改变口头回答，"
+                                   "按新要求回答即可，勿复述旧承诺或重交已受理的动作。")
+            actions = self.ledger.session_state.get("voice_actions", {})
+            activation = self.ledger.shadow_activation_id
+            if activation and self.ledger.shadow_active:
+                linked = [str(row["动作号"]) for key, row in actions.get("open", {}).items()
+                          if actions.get("runs", {}).get(key) == activation and row.get("动作") == "请求根代理"]
+                if linked:
+                    pending_context.append("当前后台运行已关联根信箱动作号 " + "、".join(linked) + "，交付状态见原回执。")
+        if result_records:
+            refs = "、".join(f"记录{number}" for number in result_records)
+            pending_context.append(f"本次新增事件为{refs}。")
         shadow_state = self.ledger.shadow_runtime_tail(information=shadow_information)
         if shadow_observation is _CURRENT_SHADOW_OBSERVATION:
             shadow_observation = self._shadow_observation_snapshot()
-        if (shadow_state is not None and self.ledger.shadow_active and shadow_observation
+        interaction = getattr(self, "interaction", None)
+        materials = None
+        if interaction:
+            materials = interaction.freeze(self, answer_source, kinds, shadow_state, shadow_observation)
+            interaction.view.sources = {source: (row.get("text", ""), row.get("refined_text", ""))
+                                        for source, row in batch.items()}
+            interaction.view.changes = tuple(self.ledger.secondary_mailbox.project({
+                key: row for key, row in (secondary_context or {}).items()
+                if row.get("kind") not in {"model_guidance", "action_proposal", "observation_finding"}
+                and row.get("source") not in {"main_llm", "root"}
+            }))
+            original = getattr(recovery_signal, "interaction_view", None)
+            if original is not None:
+                materials = original.materials
+                interaction.view = original
+                if shadow_state is not None:
+                    shadow_state["user_input_required"] = original.user_input_required
+            proposal_target = None
+        elif (shadow_state is not None and self.ledger.shadow_active and shadow_observation
                 and shadow_observation["activation_id"] == self.ledger.shadow_activation_id):
             shadow_state["activity_observation"] = shadow_observation["text"]
+        visible_updates = _voice_updates(self.ledger.secondary_mailbox.project(secondary_context or {}),
+                                         interaction.view if interaction else None, self.ledger)
+        if any(item["kind"] not in {"listening_check", "observation_finding", "action_proposal"}
+               for item in visible_updates):
+            messages.append(ContextFrame.make(
+                ContextLane.REQUEST_TAIL, "system",
+                "【二等信箱更新】见 runtime.secondary_items（本步信箱条目）。",
+                context_kind="secondary_update",
+            ))
         messages.append(ContextFrame.make(
             ContextLane.REQUEST_TAIL, "system", self.context_projector.runtime_tail(
                 current=semantic, speak_state=speak_state,
-                user_reference={'exchange_sequence': self.ledger._model_generation.input_sequences[model_turn_id]}
-                    if self.ledger._model_generation is not None and model_turn_id in self.ledger._model_generation.input_sequences else None,
                 calendar_epoch=self.conversation.calendar_epoch_if_changed(),
                 shadow=shadow_state,
-                approvals=approvals,
+                proposal_question=proposal_target["question"] if proposal_target else None,
                 tool_availability=self._tool_availability(),
                 voice_emotion=getattr(self, "perception", {}).get("voice_emotion"),
-                secondary_items=self.ledger.secondary_mailbox.project(secondary_context or {}),
+                secondary_items=visible_updates,
                 listening_request=(self.listening.snapshot() if listening_context is None else listening_context),
                 speech_controls=control_snapshot() if callable(control_snapshot) else None,
                 pending_context=pending_context,
-                reference_materials=(self.registry.reference_materials.snapshot()
+                reference_materials=materials or (self.registry.reference_materials.snapshot()
                                      if hasattr(self.registry, "reference_materials") else None),
-                screen_companion=companion_state,
             ),
             context_kind="runtime_state",
         ))
@@ -438,13 +550,12 @@ class AgentContextMixin:
             ))
         if prompt_kind in {"secondary_mailbox", "final_silence"}:
             context = force_context if isinstance(force_context, dict) else {}
-            details = {
-                "最近有效用户事件时间": None,
-                "当前静默时长毫秒": int(context.get("silence_elapsed_ms") or 0),
-            }
-            if context.get('anchor_wall_time') is not None:
+            details = {}
+            if context.get("silence_elapsed_ms") is not None:
+                details["当前静默时长毫秒"] = int(context["silence_elapsed_ms"])
+            if context.get("user_event_wall_time") is not None:
                 from ..session.event_time import event_time
-                details['最近有效用户事件时间'] = event_time(context['anchor_wall_time'])
+                details["最近有效用户事件时间"] = event_time(context["user_event_wall_time"])
             messages.append(ContextFrame.make(
                 ContextLane.REQUEST_TAIL, "system",
                 (SECONDARY_MAILBOX_PROMPT if prompt_kind == "secondary_mailbox" else FINAL_SILENCE_PROMPT)
@@ -454,7 +565,9 @@ class AgentContextMixin:
             ))
         elif prompt_kind == "kws_wake":
             messages.append(ContextFrame.make(
-                ContextLane.REQUEST_TAIL, "system", KWS_WAKE_PROMPT,
+                ContextLane.REQUEST_TAIL, "system",
+                ("本次为原唤醒确认的纠正，确认语音已受理。只输出 wait（等待），正文为空，actions（动作列表）为[]。"
+                 if recovery_signal is not None and recovery_signal.retained_speech_id else KWS_WAKE_PROMPT),
                 context_kind=prompt_kind,
             ))
         error = getattr(self, "_screen_error", "")
@@ -497,7 +610,16 @@ class AgentContextMixin:
         if self._frozen_decision_schema is not None:
             return self._frozen_decision_schema
         definitions = self._session_action_definitions()
-        return decision_schema(definitions, include_display=getattr(self, "floating_display", None) is not None)
+        if getattr(self, "interaction", None):
+            schema = decision_schema(definitions)
+        else:
+            schema = decision_schema(definitions, include_display=getattr(self, "floating_display", None) is not None,
+                                     include_proposal=self.root_proposals is not None)
+        if getattr(self, "dialogue_windows", False):
+            schema["properties"]["expects_reply"] = {"type": "boolean", "description":
+                "本轮是否需要用户继续补充或回答。澄清、确认、仅应答唤醒时为真，完整交互结束为假。"}
+            schema["required"].append("expects_reply")
+        return schema
 
     def _normalize_schema_envelope(self, envelope: DecisionEnvelope) -> DecisionEnvelope:
         """Remove strict-schema filler fields without weakening local validation."""
@@ -512,16 +634,15 @@ class AgentContextMixin:
             parameters = definition.get("parameters")
             variants = parameters.get("anyOf", [parameters]) if isinstance(parameters, dict) else []
             allowed[definition["name"]] = {key for variant in variants for key in variant.get("properties", {})}
-        merged_keys = set().union(*allowed.values()) if allowed else set()
+        merged_keys = {"request"}.union(*allowed.values())  # 兼容旧供应方填充字段。
         normalized: list[Action] = []
         for action in envelope.actions:
             keys = allowed.get(action.name)
-            if keys is None:
+            if keys is None or action.name == "request_shadow" and ("defer" in action.arguments or action.arguments.get("request", True) is not True):
                 normalized.append(action)
                 continue
             normalized.append(Action(action.name, {
                 key: value for key, value in action.arguments.items()
                 if key in keys or key not in merged_keys  # 只删除已知合并填充；未知参数留给本地严格校验。
             }))
-        return DecisionEnvelope(envelope.speak, tuple(normalized),
-                                observation_note=envelope.observation_note, display=envelope.display)
+        return replace(envelope, actions=tuple(normalized))

@@ -1,84 +1,128 @@
+/** MiniMax（受管供应商）：复用原生 PiAi；旧 M3 会话退役，不迁移选择历史。 */
 import { credentialRef } from '@deepseek-ai/dsh-credentials'
+import { LlmError, type GenerateOptions } from '@deepseek-ai/dsh-llm'
+import type { ModelSelection } from '@deepseek-ai/dsh-agent'
+import { isDeepStrictEqual } from 'node:util'
 import type { Context } from '../shared/services.js'
 
-type RecordValue = Record<string, unknown> // RecordValue（内部配置对象）：不得返回接口或写日志。
+type RecordValue = Record<string, unknown>
 const object = (value: unknown): RecordValue => value && typeof value === 'object' && !Array.isArray(value) ? value as RecordValue : {}
-const namespace = 'llm-pi-ai' // namespace（官方模型适配器设置命名空间）。
-const routeId = 'minimax-cn' // routeId（用户指定的供应方编号）。
-const modelId = 'MiniMax-M3.1-Flash' // modelId（官方模型标识）。
-export const MINIMAX_BOOTSTRAP_VERSION = 1 // MINIMAX_BOOTSTRAP_VERSION（首次配置版本）。
+const namespace = 'llm-pi-ai'
+export const MINIMAX_ROUTE = 'minimax-cn'
+export const MINIMAX_MODEL = 'DeepSeek-Flash'
+const retiredModel = 'MiniMax-M3.1-Flash'
+export const MINIMAX_BOOTSTRAP_VERSION = 2
+const endpoint = 'https://api.minimax.cn/anthropic'
+const bounded = (value: unknown, fallback: number, limit: number) => typeof value === 'number' && Number.isSafeInteger(value) && value > 0 ? Math.min(value, limit) : fallback
+// 配置模式会物化缺省空字典；只核对本次写入及保留字段，不拒绝模式新增默认值。
+function contains(actual: unknown, expected: unknown): boolean {
+  if (Array.isArray(expected)) return Array.isArray(actual) && actual.length === expected.length && expected.every((value,index)=>contains(actual[index],value))
+  if (expected && typeof expected === 'object') return Object.entries(expected).every(([key,value])=>contains(object(actual)[key],value))
+  return isDeepStrictEqual(actual,expected)
+}
 
-/** normalizeManagedModelName（清理旧预设名称）：仅移除本程序曾添加的翻译，保留用户参数及自定名称。 */
-async function normalizeManagedModelName(ctx: Context): Promise<void> {
-  for (let attempt = 0; attempt < 3; attempt++) {
-    const descriptor = ctx.settings.describe({ redactSecrets: false }).find(item => item.ns === namespace)
-    if (!descriptor) return
-    const route = object(object(object(descriptor.value).providers)[routeId])
-    if (!Array.isArray(route.models)) return
-    const oldName = 'MiniMax M3.1 Flash（闪速版）' // oldName（上版自动生成的名称，仅用于迁移匹配）。
-    if (!route.models.some(item => object(item).id === modelId && object(item).name === oldName)) return
-    const models = route.models.map(item => {
-      const model = structuredClone(object(item))
-      return model.id === modelId && model.name === oldName ? { ...model, name: 'MiniMax M3.1 Flash' } : model
-    })
-    try {
-      await ctx.settings.mutate(namespace, [{ op: 'set', path: ['providers', routeId, 'models'], value: models }], descriptor.revision)
-      return
-    } catch (error) {
-      if (object(error).code === 'SETTINGS_CONFLICT' && attempt < 2) continue
-      throw error
+/** 在周期展开后按完整请求检查供应商限制，实际图像字节继续由原生 PiAi 预算限制。 */
+export function validateMiniMaxImages(options: GenerateOptions): void {
+  if (options.provider !== MINIMAX_ROUTE || options.model !== MINIMAX_MODEL) return
+  let count = 0
+  for (const message of options.messages) for (const part of message.content) {
+    if (part.type !== 'image') continue
+    count++
+    const {width,height} = part.attachment
+    if (part.offloaded === true || count > 200 || Math.min(width,height) <= 0 || Math.max(width,height) > 200 * Math.min(width,height)) {
+      throw new LlmError('MiniMax 图片超过数量或宽高比限制；已保留全部材料。', 'UNSUPPORTED_CONTENT')
     }
   }
 }
+const isRetired = (selection: Readonly<ModelSelection> | undefined) => selection?.provider === MINIMAX_ROUTE && selection.model === retiredModel
 
-/** syncMiniMax（共享凭据及首次配置）：只操作目标路由，不触碰全局或会话模型选择。 */
-export async function syncMiniMax(ctx: Context, key: string, initialize: boolean): Promise<void> {
-  await ctx.credentials.set(credentialRef('MINIMAX_API_KEY'), key)
-  if (!initialize) { await normalizeManagedModelName(ctx); return }
+export class RetiredMiniMaxSessionError extends Error {
+  constructor() {
+    super('旧 MiniMax M3 会话已退役，请新建会话使用 DeepSeek Flash（MiniMax 提供）；原历史保留。')
+  }
+}
+
+/** 旧会话只允许读取归档，不兼容恢复或改写历史选择。 */
+export function assertMiniMaxSessionActive(selection: Readonly<ModelSelection> | undefined): void {
+  if (isRetired(selection)) throw new RetiredMiniMaxSessionError()
+}
+
+/** 项目宿主统一拒绝旧模型代理恢复；历史查询使用只读会话接口，不创建代理。 */
+export function rejectRetiredMiniMaxSessions(ctx: Context): void {
+  ctx.on('agent/created', ({agent}) => { assertMiniMaxSessionActive(agent.model.current()) })
+}
+
+async function registerMiniMax(ctx: Context): Promise<void> {
   const describe = () => {
-    // 内部克隆保留原自定义参数；完整配置不经过网络返回或日志。
-    const descriptor = ctx.settings.describe({ redactSecrets: false }).find(item => item.ns === namespace)
-    if (!descriptor) throw new Error('MiniMax 模型适配器尚未就绪')
+    const descriptor = ctx.settings.describe({redactSecrets:false}).find(item=>item.ns===namespace)
+    if(!descriptor) throw new Error('MiniMax 模型适配器尚未就绪')
     return descriptor
   }
   for (let attempt = 0; attempt < 3; attempt++) {
     const descriptor = describe()
     const routes = object(object(descriptor.value).providers)
-    const previous = structuredClone(object(routes[routeId]))
-    const connection = { ...previous, api: 'anthropic-messages', baseURL: 'https://api.minimaxi.com/anthropic', apiKeyEnv: 'MINIMAX_API_KEY' }
+    const previous = structuredClone(object(routes[MINIMAX_ROUTE]))
+    const address = typeof previous.baseURL === 'string' && previous.baseURL && !['https://api.minimaxi.com/anthropic', endpoint].includes(previous.baseURL) ? previous.baseURL : endpoint
+    const connection = {...previous, api:'anthropic-messages', baseURL:address, apiKeyEnv:'MINIMAX_API_KEY',
+      maxRequestImages:bounded(previous.maxRequestImages,50,200),
+      requestImageMaxBytes:bounded(previous.requestImageMaxBytes,1024 ** 2,10_000_000)}
     try {
-      if (!routes[routeId]) {
-        // 先挂载连接，保留内置目录，待目录可读再提交显式合并。
-        await ctx.settings.mutate(namespace, [{ op: 'set', path: ['providers', routeId], value: connection }], descriptor.revision)
+      if (!routes[MINIMAX_ROUTE]) {
+        await ctx.settings.mutate(namespace,[{op:'set',path:['providers',MINIMAX_ROUTE],value:connection}],descriptor.revision)
         continue
       }
-      let models: RecordValue[]
-      if (Array.isArray(previous.models) && previous.models.length > 0) {
-        models = previous.models.map(item => structuredClone(object(item)))
-      } else {
-        const catalog = await ctx.llm.listModels(routeId)
-        if (!catalog.length) throw new Error('MiniMax 原模型目录尚不可读，请稍后重试')
-        const overrides = object(previous.modelOverrides)
-        models = catalog.map(item => ({ id: item.id, ...structuredClone(object(overrides[item.id])) }))
-      }
-      const model = { id: modelId, name: 'MiniMax M3.1 Flash', contextWindow: 1_000_000,
-        maxTokens: 393_216, input: ['text', 'image'],
-        reasoningEfforts: { low: 'low', medium: 'medium', high: 'high', xhigh: 'xhigh', max: 'max' },
-        compat: { forceAdaptiveThinking: true } }
-      const next: RecordValue = { ...connection, models: [...models.filter(item => item.id !== modelId), model] }
-      delete next.modelOverrides // modelOverrides（目录覆盖参数）已展开到模型条目，不能与 models（显式列表）并存。
-      await ctx.settings.mutate(namespace, [{ op: 'set', path: ['providers', routeId], value: next }], descriptor.revision)
-      const readback = object(object(object(describe().value).providers)[routeId])
-      const saved = Array.isArray(readback.models) ? readback.models.map(object) : []
-      if (readback.api !== next.api || readback.baseURL !== next.baseURL || readback.apiKeyEnv !== next.apiKeyEnv
-        || !saved.some(item => item.id === modelId && item.contextWindow === 1_000_000 && item.maxTokens === 393_216)
-        || models.some(item => !saved.some(row => row.id === item.id))) throw new Error('MiniMax 配置读回校验失败')
-      if (!(await ctx.llm.listModels(routeId)).some(item => item.id === modelId)) throw new Error('MiniMax 已保存但模型目录尚未就绪')
+      const explicit = Array.isArray(previous.models) && previous.models.length > 0
+      const catalog = explicit ? previous.models : await ctx.llm.listModels(MINIMAX_ROUTE)
+      if (!Array.isArray(catalog) || !catalog.length) throw new Error('MiniMax 原模型目录尚不可读')
+      const overrides = object(previous.modelOverrides)
+      const models = catalog.map(value => {const item=object(value); return explicit ? structuredClone(item) : {id:item.id,...structuredClone(object(overrides[String(item.id)]))}})
+      const existing = models.find(item=>item.id===MINIMAX_MODEL) ?? {}
+      const inherited = existing
+      const budget = (value:unknown, maximum:number) => typeof value==='number' && Number.isSafeInteger(value) && value>0 && value<=maximum ? value : maximum
+      const model = {...inherited, id:MINIMAX_MODEL,
+        name:typeof inherited.name==='string' && inherited.name !== MINIMAX_MODEL ? inherited.name : 'DeepSeek Flash（MiniMax 提供）',
+        contextWindow:budget(inherited.contextWindow,1_000_000), maxTokens:budget(inherited.maxTokens,393_216),
+        input:['text','image'], reasoningEfforts:{off:null,low:'low',medium:'medium',high:'high',xhigh:'xhigh',max:'max'},
+        compat:{...object(existing.compat),forceAdaptiveThinking:true}}
+      const next:RecordValue = {...connection,models:[...models.filter(item=>item.id!==MINIMAX_MODEL && item.id!==retiredModel),model]}
+      delete next.modelOverrides
+      if (!contains(previous,next)) await ctx.settings.mutate(namespace,[{op:'set',path:['providers',MINIMAX_ROUTE],value:next}],descriptor.revision)
+      const readback = object(object(object(describe().value).providers)[MINIMAX_ROUTE])
+      if (!contains(readback,next)) throw new Error('MiniMax 配置读回校验失败')
+      if (!(await ctx.llm.listModels(MINIMAX_ROUTE)).some(item=>item.id===MINIMAX_MODEL)) throw new Error('MiniMax 模型目录尚未就绪')
       return
-    } catch (error) {
-      if (object(error).code === 'SETTINGS_CONFLICT' && attempt < 2) continue
+    } catch(error) {
+      if (object(error).code==='SETTINGS_CONFLICT' && attempt<2) continue
       throw error
     }
   }
-  throw new Error('MiniMax 配置尚未完成，请重试')
+  throw new Error('MiniMax 配置尚未完成')
+}
+
+
+/** 仅替换失效的旧默认；用户已选其他模型时保持原值。 */
+async function replaceRetiredDefault(ctx: Context): Promise<void> {
+  for(let attempt=0;attempt<3;attempt++) {
+    const descriptor=ctx.settings.describe({redactSecrets:false}).find(item=>item.ns==='agent-default-model')
+    const current=ctx.agentDefaultModel.currentSelection()
+    if(!isRetired(current)) return
+    if(!descriptor) throw new Error('默认模型设置尚不可写')
+    try {
+      await ctx.settings.mutate('agent-default-model',[{op:'set',path:['model'],value:MINIMAX_MODEL},
+        ...(current.reasoningEffort===undefined ? [{op:'set' as const,path:['reasoningEffort'],value:'low'}] : [])],descriptor.revision)
+      if(isRetired(ctx.agentDefaultModel.currentSelection())) throw new Error('默认模型读回失败')
+      return
+    } catch(error) {
+      if(object(error).code==='SETTINGS_CONFLICT' && attempt<2) continue
+      throw error
+    }
+  }
+}
+
+/** 注册确认后才允许记录初始化版本；后续同步仅更新共享凭据。 */
+export async function syncMiniMax(ctx: Context, key: string, initialize: boolean): Promise<void> {
+  await ctx.credentials.set(credentialRef('MINIMAX_API_KEY'),key)
+  if(!initialize) return
+  await registerMiniMax(ctx)
+  await replaceRetiredDefault(ctx)
 }

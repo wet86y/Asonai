@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { devices } from './devices'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { nativeDeviceApi } from './native-device-api'
 
@@ -80,10 +81,10 @@ describe('nativeDeviceApi.remoteTtsAssetImport（远程 TTS 资产导入）', ()
     const invoke = vi.fn().mockResolvedValue(response)
     window.__TAURI_INTERNALS__ = { invoke }
 
-    await expect(nativeDeviceApi.remoteTtsAssetImport('aniflive', purpose)).resolves.toEqual(response)
+    await expect(nativeDeviceApi.remoteTtsAssetImport('aniflive', purpose, devices.bind())).resolves.toEqual(response)
     expect(invoke).toHaveBeenCalledOnce()
     expect(invoke).toHaveBeenCalledWith('device_ssh_tts_asset_import', {
-      model_id: 'aniflive', purpose,
+      model_id: 'aniflive', purpose, expected_host_id:'', expected_core_session_id:null, expected_connection_generation:null, expected_executor_generation:null,
     })
   })
 
@@ -95,10 +96,10 @@ describe('nativeDeviceApi.remoteTtsAssetImport（远程 TTS 资产导入）', ()
     const invoke = vi.fn().mockResolvedValue(response)
     window.__TAURI_INTERNALS__ = { invoke }
 
-    await expect(nativeDeviceApi.remoteTtsAssetImport('aniflive', 'source_and_asset')).resolves.toEqual(response)
+    await expect(nativeDeviceApi.remoteTtsAssetImport('aniflive', 'source_and_asset', devices.bind())).resolves.toEqual(response)
     expect(invoke).toHaveBeenCalledOnce()
     expect(invoke).toHaveBeenCalledWith('device_ssh_tts_asset_import', {
-      model_id: 'aniflive', purpose: 'source_and_asset',
+      model_id: 'aniflive', purpose: 'source_and_asset', expected_host_id:'', expected_core_session_id:null, expected_connection_generation:null, expected_executor_generation:null,
     })
   })
 
@@ -107,12 +108,12 @@ describe('nativeDeviceApi.remoteTtsAssetImport（远程 TTS 资产导入）', ()
     const invoke = vi.fn().mockResolvedValue(response)
     window.__TAURI_INTERNALS__ = { invoke }
 
-    await expect(nativeDeviceApi.remoteTtsAssetImport('aniflive', 'asset')).resolves.toEqual(response)
+    await expect(nativeDeviceApi.remoteTtsAssetImport('aniflive', 'asset', devices.bind())).resolves.toEqual(response)
     expect(invoke).toHaveBeenCalledOnce()
   })
 
   it('缺少桌面原生调用器时不回退为浏览器 HTTP 上传', async () => {
-    await expect(nativeDeviceApi.remoteTtsAssetImport('aniflive', 'asset'))
+    await expect(nativeDeviceApi.remoteTtsAssetImport('aniflive', 'asset', devices.bind()))
       .rejects.toThrow('此操作需要桌面窗口。')
   })
 })

@@ -1,4 +1,4 @@
-import type { FloatingDisplayDelivery, FloatingDisplayMode, FloatingDisplayReceipt } from '../interface/floating/floating-display'
+import type { FloatingDisplayDelivery, FloatingDisplayReceipt } from '../interface/floating/floating-display'
 import { configureImageChannel, clearImageChannel, acceptImageChunk, suspendImageChannel, resumeImageChannel } from '../interface/image-channel'
 import { computed, reactive, ref, shallowRef, watch } from 'vue'
 import type {
@@ -110,10 +110,14 @@ export function useVoiceTerminal(options: UseVoiceTerminalOptions = {}) {
     serverSessionOperation.value = pendingSessionOperation.value = null
     sessionOperationRequestId = null
   }
+  const assistantEnabled = ref<boolean>() // 持久总开关，旧端缺省时回退到采集状态
+  const dialogueMode = ref<'continuous' | 'wake'>('continuous')
+  const silenced = ref(false)
   const wakeAlwaysOn = ref(false)
   const inputOwner = ref<'none' | 'kws' | 'asr'>('none')
   const quietHours = reactive({ passive_quiet: false, user_interaction: false, within_quiet_hours: false })
   const inference = ref<import('../product/types').InferenceSnapshot | null>(null) // inference（服务端实际模型状态）。
+  const rootExchangeWake = ref(true) // 普通交流唤醒空闲根代理
   const reasoningMode = ref<ReasoningMode>('fast') // reasoningMode（运行模式）：默认快速，仍可切换深度。
   const currentTurnId = ref<string | null>(null)
   const current = reactive<CurrentTurnSnapshot>(createEmptyCurrentTurn())
@@ -579,12 +583,18 @@ export function useVoiceTerminal(options: UseVoiceTerminalOptions = {}) {
     currentLatencyComplete.value = false
   }
 
-  function resetConnectionData() {
+  function resetConnectionData(clearDevices = true) {
+    if (pendingText.size) {
+      pendingText.clear()
+      selectionFailure.value = { message: '连接已切换，文字送达状态未确认，请核对会话记录。' }
+    }
     speakerProfileNotice.value = null
     responseLatency.value = null
-    devices.value = null
-    deviceIntentError.value = ''
-    clearDeviceIntent()
+    if (clearDevices) {
+      devices.value = null
+      deviceIntentError.value = ''
+      clearDeviceIntent()
+    }
     clearAudioLevels()
     clearShadowActivityQueue()
     currentTurnId.value = null
@@ -604,6 +614,14 @@ export function useVoiceTerminal(options: UseVoiceTerminalOptions = {}) {
   }
 
   function applyShadowProductSnapshot(value: ShadowProductSnapshot) {
+    const current = shadowProduct.value
+    const before = current.permissions, incoming = value.permissions
+    if (before && incoming && before.voice_session_id === incoming.voice_session_id && before.dsh_session_id === incoming.dsh_session_id
+      && before.epoch === incoming.epoch && before.revision >= incoming.revision) {
+      value = { ...value, permissions: before }
+    }
+    if (value.snapshot_origin && value.snapshot_origin === current.snapshot_origin
+      && (value.snapshot_seq ?? 0) < (current.snapshot_seq ?? 0)) return
     // Flush deltas that arrived before this authoritative message so an
     // animation-frame batch cannot overwrite the snapshot out of order.
     flushShadowActivities()
@@ -621,6 +639,8 @@ export function useVoiceTerminal(options: UseVoiceTerminalOptions = {}) {
   function mergeShadowActivity(value: unknown) {
     const incoming = readShadowActivity(value)
     if (!incoming) return
+    // 审批按钮只跟随完整快照，防止迟到的开始事件复活已结算申请。
+    if (incoming.stream === 'approval' && shadowProduct.value.snapshot_origin) return
     const existingActivities = shadowProduct.value.activities || []
     const latestRun = existingActivities.reduce<number | null>(
       (currentRun, item) => currentRun === null ? item.run_seq : Math.max(currentRun, item.run_seq),
@@ -910,19 +930,29 @@ export function useVoiceTerminal(options: UseVoiceTerminalOptions = {}) {
     if (isTerminalState(payload.state)) state.value = payload.state
     if (typeof payload.listening === 'boolean') listening.value = payload.listening
     if (typeof payload.can_start === 'boolean') canStart.value = payload.can_start
+    if (typeof payload.assistant_enabled === 'boolean') assistantEnabled.value = payload.assistant_enabled
+    if (payload.dialogue_mode === 'continuous' || payload.dialogue_mode === 'wake') dialogueMode.value = payload.dialogue_mode
+    if (typeof payload.silenced === 'boolean') silenced.value = payload.silenced
     if (typeof payload.wake_always_on === 'boolean') wakeAlwaysOn.value = payload.wake_always_on
     if (payload.input_owner === 'none' || payload.input_owner === 'kws' || payload.input_owner === 'asr') {
       inputOwner.value = payload.input_owner
     }
     responseLatency.value = listening.value && inputOwner.value === 'asr' ? payload.response_latency ?? null : null
     if (isRecord(payload.inference) && ['deepseek', 'minimax'].includes(String(payload.inference.backend))) inference.value = payload.inference as unknown as import('../product/types').InferenceSnapshot
+    if (typeof payload.root_exchange_wake === 'boolean') rootExchangeWake.value = payload.root_exchange_wake
     if (payload.reasoning_mode === 'fast' || payload.reasoning_mode === 'deep') reasoningMode.value = payload.reasoning_mode
     applyServices(payload.services)
     const hasCurrentTurnId = isRecord(payload.current)
       && Object.prototype.hasOwnProperty.call(payload.current, 'turn_id')
     const snapshotTurnId = isRecord(payload.current) ? readString(payload.current, 'turn_id') : null
     if (turnId || snapshotTurnId) adoptTurn(turnId || snapshotTurnId)
-    else if (hasCurrentTurnId && currentTurnId.value !== null) resetConnectionData()
+    else if (hasCurrentTurnId && currentTurnId.value !== null) {
+      // 空输入快照只结束输入展示，播报及根代理由各自的会话和事务维护。
+      currentTurnId.value = null
+      current.partial_text = ''
+      current.final_text = ''
+      resetPerceptualLatency()
+    }
     applyCurrentSnapshot(payload.current)
     if (payload.agent) applyAgent(payload.agent, true)
     if (payload.latency) applyLatencySnapshot(payload.latency)
@@ -1020,7 +1050,40 @@ export function useVoiceTerminal(options: UseVoiceTerminalOptions = {}) {
   }
 
   const floatingDisplayDelivery = shallowRef<FloatingDisplayDelivery | null>(null)
-  function setFloatingDisplayMode(mode: FloatingDisplayMode) {
+  const selectionConversation = shallowRef<string | null>(null) // selectionConversation（实时连接当前会话，用于隔离迟到图片）。
+  const selectionFailure = shallowRef<{ message: string } | null>(null)
+  // 已交给连接的正文，在服务端确认前不能标为成功。
+  const pendingText = new Set<string>()
+  function sendTextSelection(payload: Record<string, unknown>) {
+    if (payload.stage === 'picture' && typeof payload.id === 'string') {
+      if (!sendCommand('display.text', payload)) return false
+      pendingText.add(payload.id)
+      return true
+    }
+    if ((payload.stage !== 'text' && payload.stage !== 'dib' && payload.stage !== 'png') || typeof payload.text !== 'string') return sendCommand('display.text', payload)
+    // 每个编码单元最多转义成六个字节，为实时信封预留空间。
+    const value = payload.text
+    if (!value || typeof payload.id !== 'string') return false
+    for (let start = 0, index = 0; start < value.length; index++) {
+      let end = Math.min(start + 40000, value.length)
+      if (end < value.length && /[\uD800-\uDBFF]/.test(value[end - 1])) end--
+      const final = end === value.length
+      const fields = final ? payload : { id: payload.id, stage: payload.stage,
+        generation: payload.generation, conversation_id: payload.conversation_id }
+      if (!sendCommand('display.text', { ...fields, index, final, text: value.slice(start, end) })) {
+        const { id, generation, conversation_id } = payload
+        sendCommand('display.text', { stage: 'abort', id, generation, conversation_id })
+        return false
+      }
+      start = end
+    }
+    pendingText.add(payload.id)
+    return true
+  }
+  function sendRegionSelection(payload: Record<string, unknown>) {
+    return sendCommand('display.selection', payload)
+  }
+  function setFloatingDisplayMode(mode: {generation:number; selection_generation:number}) {
     return sendCommand('display.mode', { ...mode })
   }
   function reportFloatingDisplay(result: FloatingDisplayReceipt) {
@@ -1036,11 +1099,17 @@ export function useVoiceTerminal(options: UseVoiceTerminalOptions = {}) {
 
     if (lastSequence.value !== null && message.seq <= lastSequence.value) return
     lastSequence.value = message.seq
+    selectionConversation.value = message.conversation_id
     const payload = isRecord(message.payload) ? message.payload : {}
     if ((message.type === 'metrics.snapshot' || message.type === 'speech.started') && 'response_latency' in payload
       && listening.value && inputOwner.value === 'asr') {
       const summary = payload.response_latency
       responseLatency.value = isRecord(summary) && isRecord(summary.stages) ? summary as unknown as ResponseLatencySnapshot : null
+    }
+    if (message.type === 'display.text.receipt') {
+      if (typeof payload.id === 'string') pendingText.delete(payload.id)
+      if (payload.result === 'failed') selectionFailure.value = { message: String(payload.message || '文字未提交') }
+      return
     }
     if (message.type === 'display.command') {
       if (!isNonNegativeInteger(payload.generation) || !isNonNegativeInteger(payload.delivery)) return
@@ -1048,7 +1117,9 @@ export function useVoiceTerminal(options: UseVoiceTerminalOptions = {}) {
       if (content === null && duration_seconds === null) {
         floatingDisplayDelivery.value = { generation, delivery, content, duration_seconds }
       } else if (typeof content === 'string' && typeof duration_seconds === 'number' && Number.isInteger(duration_seconds)) {
-        floatingDisplayDelivery.value = { generation, delivery, content, duration_seconds }
+        const remaining = payload.remaining_ms
+        floatingDisplayDelivery.value = { generation, delivery, content, duration_seconds,
+          ...(isNonNegativeInteger(remaining) ? { remaining_ms: remaining } : {}) }
       }
       return
     }
@@ -1185,7 +1256,7 @@ export function useVoiceTerminal(options: UseVoiceTerminalOptions = {}) {
         || version <= (existing.text_revision ?? 0)) return
       playbackQueue.value = playbackQueue.value.map(candidate =>
         candidate === existing ? { ...existing, text, text_revision: version } : candidate)
-      if (acceptsCurrentTurn(message.turn_id ?? item.turn_id)) {
+      if (playbackQueue.value[0]?.speech_id === item.speech_id) {
         // 同一轮可能已播放过前一个事务，只替换当前事务对应的展示片段。
         const prefix = current.assistant_text.endsWith(existing.text)
           ? current.assistant_text.slice(0, current.assistant_text.length - existing.text.length) : ''
@@ -1200,19 +1271,32 @@ export function useVoiceTerminal(options: UseVoiceTerminalOptions = {}) {
         && (!agentEpisode.value?.conversation_id || item.conversation_id === agentEpisode.value.conversation_id)) {
         const key = speechKey(item.conversation_id, item.speech_id)
         const existing = playbackQueue.value.find(candidate => speechKey(candidate.conversation_id, candidate.speech_id) === key)
+        if (terminalPlaybackKeys.has(key) || (existing && (
+          (item.output_generation ?? 0) < (existing.output_generation ?? 0)
+          || (item.text_revision ?? 0) < (existing.text_revision ?? 0)))) return
         upsertPlaybackItem({
           ...item,
           text: `${existing?.text ?? ''}${textDelta}`,
           state: existing?.state ?? 'waiting',
         })
-      }
-      if (textDelta !== null && acceptsCurrentTurn(message.turn_id ?? readString(payload, 'turn_id'))) {
+        const head = playbackQueue.value[0]
+        if (head && head.speech_id === item.speech_id) current.assistant_text = head.text
+      } else if (textDelta !== null && !payload.speech_id && !payload.conversation_id
+        && acceptsCurrentTurn(message.turn_id ?? readString(payload, 'turn_id'))) {
         current.assistant_text += textDelta
       }
       return
     }
     if (message.type === 'speech.progress') {
       const currentAgent = agentEpisode.value
+      if (typeof payload.speech_id === 'string' && typeof payload.conversation_id === 'string') {
+        const key = speechKey(payload.conversation_id, payload.speech_id)
+        const queued = playbackQueue.value.find(item => speechKey(item.conversation_id, item.speech_id) === key)
+        if (retiredEpisodes.has(payload.conversation_id)
+          || (currentAgent?.conversation_id && currentAgent.conversation_id !== payload.conversation_id)
+          || (queued && queued.output_generation !== undefined && payload.output_generation !== undefined
+            && queued.output_generation !== payload.output_generation)) return
+      }
       if (typeof payload.speech_id === 'string' && typeof payload.conversation_id === 'string'
         && payload.conversation_id === currentAgent?.conversation_id
         && !speechOutputs.value.some(item => item.speech_id === payload.speech_id)) speechProgress.value = payload
@@ -1275,7 +1359,12 @@ export function useVoiceTerminal(options: UseVoiceTerminalOptions = {}) {
         applyLlmContext(payload, message.turn_id ?? null)
         break
       case 'speech.progress':
-        if (acceptsCurrentTurn(message.turn_id ?? null)) {
+        // 新协议按播报事务更新进度。仅无事务标识的旧事件回退到输入栏。
+        if (typeof payload.speech_id === 'string' && typeof payload.conversation_id === 'string'
+          ? (agentEpisode.value?.conversation_id === payload.conversation_id
+            && !terminalPlaybackKeys.has(speechKey(payload.conversation_id, payload.speech_id))) || playbackQueue.value.some(item =>
+            item.conversation_id === payload.conversation_id && item.speech_id === payload.speech_id)
+          : acceptsCurrentTurn(message.turn_id ?? null)) {
           const progressEvent = readString(payload, 'event')
           const waitingText = readString(payload, 'waiting_text')
           const status = readString(payload, 'status')
@@ -1336,6 +1425,7 @@ export function useVoiceTerminal(options: UseVoiceTerminalOptions = {}) {
           sessionOperationRequestId = null
         }
         const messageText = readString(payload, 'message')
+        if (payload.code === 'REGION_SELECTION_FAILED' && messageText) selectionFailure.value = { message: messageText }
         connectionError.value = messageText ?? '后端报告了未知错误。'
         break
       }
@@ -1379,12 +1469,15 @@ export function useVoiceTerminal(options: UseVoiceTerminalOptions = {}) {
     }
 
     clearSessionOperation()
+    selectionConversation.value = null
     resetConnectionData()
     connection.value = 'connecting'
     connectionError.value = ''
     state.value = 'STARTING'
     listening.value = false
     canStart.value = false
+    assistantEnabled.value = undefined
+    silenced.value = false
     wakeAlwaysOn.value = false
     inputOwner.value = 'none'
     lastSequence.value = null
@@ -1446,17 +1539,17 @@ export function useVoiceTerminal(options: UseVoiceTerminalOptions = {}) {
     }
   }
 
-  /** setListening（设置麦克风输入目标）：停止输入保留播报，开始复用原有识别链路。 */
+  /** setListening（设置麦克风输入目标）：手动关闭中断运行，重新开启续办。 */
   function setListening(enabled: boolean) {
-    if (connection.value !== 'connected' || sessionOperation.value) return false
-    if ((inputPaused.value ? listeningRequested.value : listening.value) === enabled) return false
+    if (connection.value !== 'connected' || enabled && sessionOperation.value) return false
+    if ((assistantEnabled.value ?? (inputPaused.value ? listeningRequested.value : listening.value)) === enabled) return false
     if (!enabled) return sendCommand('session.stop')
     if (!canStart.value && !inputPaused.value) return false
     return sendCommand('session.start')
   }
 
   function setDeviceListening(enable: boolean) {
-    if (!ownDevice.value?.media_ready || deviceIntent.value?.enable === false || sessionOperation.value) return false
+    if (!ownDevice.value?.media_ready || deviceIntent.value?.enable === false || enable && sessionOperation.value) return false
     if (enable && (deviceIntent.value || !devices.value?.can_start)) return false
     const requestId = `req_${String(requestSequence + 1).padStart(6, '0')}`
     if (!sendCommand(enable ? 'session.start' : 'session.stop')) return false
@@ -1475,7 +1568,7 @@ export function useVoiceTerminal(options: UseVoiceTerminalOptions = {}) {
   }
 
   function performSessionOperation(operation: SessionOperation) {
-    if (connection.value !== 'connected' || listening.value || sessionOperation.value) return false
+    if (connection.value !== 'connected' || sessionOperation.value || operation === 'compact' && assistantEnabled.value === false) return false
     pendingSessionOperation.value = operation
     sessionOperationRequestId = `req_${String(requestSequence + 1).padStart(6, '0')}`
     connectionError.value = ''
@@ -1524,6 +1617,7 @@ export function useVoiceTerminal(options: UseVoiceTerminalOptions = {}) {
     connection,
     floatingDisplayDelivery,
     setFloatingDisplayMode,
+    selectionConversation, selectionFailure, sendRegionSelection, sendTextSelection,
     reportFloatingDisplay,
     audioLevels,
     connectionError,
@@ -1534,6 +1628,7 @@ export function useVoiceTerminal(options: UseVoiceTerminalOptions = {}) {
     listeningRequested,
     runtimeOperations,
     settingsSync,
+    resetServerProjection: () => { resetConnectionData(); conversationLog.clear(); syncConversation(); recentTurns.value = [] },
     speakerProfileNotice,
     canStart,
     devices,
@@ -1542,10 +1637,14 @@ export function useVoiceTerminal(options: UseVoiceTerminalOptions = {}) {
     deviceIntentError,
     setDeviceListening,
     sessionOperation,
+    assistantEnabled, dialogueMode, silenced,
+    setDialogue: (value: { mode?: 'continuous' | 'wake'; silenced?: boolean }) => sendCommand('session.dialogue', value),
     wakeAlwaysOn,
     inputOwner,
     quietHours,
     inference,
+    rootExchangeWake,
+    setRootExchangeWake: (enabled: boolean) => sendCommand('session.root_exchange_wake', { enabled }),
     reasoningMode,
     currentTurnId,
     current,

@@ -106,11 +106,11 @@ class ProductApiTests(unittest.TestCase):
                 assert response.status_code == 422
             response = await self._request("PUT", "/api/v1/settings/inference", json={"backend": "minimax"})
             assert response.status_code == 200
-            assert response.json()["model"] == "MiniMax-M3.1-Flash"
+            assert response.json()["model"] == "DeepSeek-Flash"
             snapshot = (await self._request("GET", "/api/v1/product/snapshot")).json()
             assert snapshot["settings"]["inference"]["backend"] == "minimax"
             assert snapshot["runtime"]["inference"]["backend"] == "minimax"
-            assert snapshot["runtime"]["inference"]["reasoning_mode_selectable"] is False
+            assert snapshot["runtime"]["inference"]["reasoning_mode_selectable"] is True
             await self.runtime.llm.close()
         asyncio.run(scenario())
 
@@ -134,6 +134,11 @@ class ProductApiTests(unittest.TestCase):
         return f"ssh-ed25519 {base64.b64encode(public_blob).decode('ascii')} {comment}"
 
     async def _signed_gateway_request(self, private_key, device_id: str, path: str, payload: dict):
+        if path == "/v1/management":
+            connection = self.runtime.devices.connection(device_id)
+            payload = {**payload, "core_session_id": self.runtime.core_session_id,
+                       "executor_generation": connection.executor_generation if connection else 1,
+                       "fields": {**payload.get("fields", {}), "core_session_id":"原核心运行编号", "executor_generation":"原设备执行器代次"}}
         challenge_response = await self._gateway_request(
             "POST", "/v1/challenge",
             json={"protocol_version": 1, "device_id": device_id, "method": "POST", "path": path},
@@ -170,7 +175,11 @@ class ProductApiTests(unittest.TestCase):
             assert response.json()["ready"] is True
             assert response.json()["protocol_version"] == 1
             assert response.json()["core_session_id"] == self.runtime.core_session_id
-            assert set(response.json()) == {"protocol_version", "ready", "core_session_id", "fields"}
+            assert response.json()["desktop_cua_version"] == 8
+            assert response.json()["desktop_identity_version"] == 1
+            assert set(response.json()) == {"protocol_version", "ready", "core_session_id", "desktop_cua_version",
+                                            "desktop_identity_version", "window_preview_v2", "fields"}
+            assert response.json()["window_preview_v2"] is True
             replay = await self._gateway_request(
                 "POST", "/v1/status", json={"protocol_version": 1}, headers=signed_headers,
             )
@@ -195,8 +204,10 @@ class ProductApiTests(unittest.TestCase):
             assert payload["protocol_version"] == 1 and payload["ready"] is True
             assert len(payload["devices"]) == 1
             device = payload["devices"][0]
-            assert device["device_id"] == "local"
-            assert device["connected"] is True and device["interaction_active"] is True
+            assert device["device_id"] == "server"
+            assert device["connected"] is True and device["interaction_active"] is False
+            assert payload["interaction_device_id"] is None
+            assert payload["server_device_id"] == payload["voice_device_id"] == self.runtime.devices.server_id
             assert device["connection_generation"] == device["executor_generation"] == 1
             assert set(device) == {
                 "device_id", "name", "connected", "connection_generation", "executor_generation",
@@ -204,7 +215,7 @@ class ProductApiTests(unittest.TestCase):
             }
             assert not any("key" in key.lower() or "credential" in key.lower() for key in payload)
             assert response.headers["cache-control"] == "no-store"
-            assert (await self._gateway_request("POST", "/v1/devices", json={"protocol_version": 1, "device_id": "local"})).status_code == 422
+            assert (await self._gateway_request("POST", "/v1/devices", json={"protocol_version": 1, "device_id": "server"})).status_code == 422
             assert (await self._gateway_request("POST", "/v1/devices", json={"protocol_version": 2})).status_code == 422
         asyncio.run(scenario())
 
@@ -220,7 +231,7 @@ class ProductApiTests(unittest.TestCase):
             assert opened.status_code == 200, opened.text
             lease = opened.json()
             parent_request_id = "dsh-file-gateway-parent"
-            connection = self.runtime.device_registry.connection(device_id)
+            connection = self.runtime.devices.connection(device_id)
             assert connection is not None
             transfer_id = device_file_transfer_id(connection, parent_request_id)
             content = b"signed fixed FILE payload" * 3000
@@ -411,7 +422,7 @@ class ProductApiTests(unittest.TestCase):
                 await command("session.start", "standby")
                 assert (await receive("device.intent", "standby"))["result"] == "rejected"
 
-                registry = self.runtime.device_registry
+                registry = self.runtime.devices
                 lease = registry.prepare_switch(device_id, registry.generation)
                 assert registry.commit_switch(lease)
                 controller = Mock(start_listening=AsyncMock(), stop_listening=AsyncMock())
@@ -419,7 +430,7 @@ class ProductApiTests(unittest.TestCase):
                      patch.object(self.runtime, "controller", controller):
                     self.runtime.device_state_changed()
                     selected = await receive("devices.snapshot")
-                    assert selected["active_device_id"] == device_id
+                    assert selected["voice_device_id"] == device_id
                     assert selected["revision"] > initial["revision"]
                     revision = self.runtime._listen_stop_revision
                     async with self.runtime._session_lock:
@@ -723,7 +734,7 @@ class ProductApiTests(unittest.TestCase):
         assert _remote_management_request_spec("tts.operation.play", play_args) == (
             "POST", "/api/v1/tts/operations/play", play_args["value"],
         )
-        approval_args = {"approval_id": "approval-1", "decision": "rejected", "run_seq": 3}
+        approval_args = {"kind": "root_proposal", "approval_id": "approval-1", "decision": "rejected", "run_seq": 3}
         assert _remote_management_request_spec("dsh.approval.decide", approval_args) == (
             "POST", "/internal/application/dsh-approval", approval_args,
         )
@@ -734,7 +745,8 @@ class ProductApiTests(unittest.TestCase):
             {**approval_args, "decision": {"allowed": True}},
             {**approval_args, "approval_id": " "},
         ):
-            with self.subTest(invalid_approval=invalid_approval), self.assertRaisesRegex(ValueError, "DSH 权限答复"):
+            expected = "仅接受当前根代理的动作询问答复" if "path" in invalid_approval else "DSH 权限答复"
+            with self.subTest(invalid_approval=invalid_approval), self.assertRaisesRegex(ValueError, expected):
                 _remote_management_request_spec("dsh.approval.decide", invalid_approval)
         with self.assertRaisesRegex(ValueError, "TTS 单文件导入操作字段"):
             _remote_management_request_spec("tts.assets.import.commit", {**commit_args,"path":"C:/bad"})
@@ -797,13 +809,20 @@ class ProductApiTests(unittest.TestCase):
             class FakeDshShadowSession:
                 def __init__(self):
                     self.decisions = []
+                    self.permission_writes = []
 
-                async def decide_approval(self, approval_id, decision, run_seq):
+                async def set_permissions(self, payload):
+                    self.permission_writes.append(payload)
+                    return {"result": "accepted", "permissions": {key: value for key, value in payload.items()
+                        if key not in {"request_id", "expected_revision"}} | {"revision": 5}}
+
+                async def reply(self, approval_id, run_seq, decision):
                     self.decisions.append((approval_id, decision, run_seq))
                     return {"result": "accepted", "fields": {"result": "权威服务端已接受的决定"}}
 
             session = FakeDshShadowSession()
             self.runtime.shadow_session = session
+            self.runtime.root_proposals = session
 
             async def management(operation, arguments, *, target=host_id, session_generation=generation):
                 from uuid import uuid4
@@ -823,45 +842,65 @@ class ProductApiTests(unittest.TestCase):
 
             with patch("voice_terminal.server.http_api.DshShadowAgentSession", FakeDshShadowSession):
                 with patch.dict(os.environ, {"VOICE_APP_INTERNAL_TOKEN": "isolated-host-token"}):
+                    legacy = await management("approval.decide", {
+                        "approval_id": "approval-9", "decision": "allowed-until-silence", "run_seq": 12,
+                    })
+                    assert legacy.status_code == 422 and not session.decisions
                     accepted = await management("approval.decide", {
                         "approval_id": "approval-9",
-                        "decision": "allowed-until-silence",
+                        "kind": "root_proposal", "decision": "allowed-once",
                         "run_seq": 12,
                     })
                     assert accepted.status_code == 200, accepted.text
                     assert accepted.json()["status"] == 200
                     assert accepted.json()["body"]["result"] == "accepted"
-                    assert session.decisions == [("approval-9", "allowed-until-silence", 12)]
+                    assert session.decisions == [("approval-9", "同意", 12)]
                     assert "isolated-host-token" not in accepted.text
+                    permission_write = {"voice_session_id": "voice", "dsh_session_id": "root", "epoch": 1,
+                        "preset": "danger-full-access", "expected_revision": 2, "request_id": "change-root-permission"}
+                    with patch.object(self.runtime, "publish_shadow_product", new=AsyncMock()):
+                        permission_response = await management("dsh.permissions.set", permission_write)
+                    assert permission_response.status_code == 200, permission_response.text
+                    assert permission_response.json()["body"]["permissions"]["preset"] == "danger-full-access"
+                    assert session.permission_writes == [permission_write]
+                    for invalid in ({**permission_write, "preset": "auto"}, {**permission_write, "expected_revision": True},
+                                    {**permission_write, "url": "/arbitrary"}):
+                        invalid_response = await management("dsh.permissions.set", invalid)
+                        assert invalid_response.status_code == 422, invalid_response.text
+                    assert len(session.permission_writes) == 1
+                    with patch.dict(os.environ, {"VOICE_APP_INTERNAL_TOKEN": "isolated-host-token"}):
+                        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=self.app), base_url="http://test") as client:
+                            unauthenticated = await client.post("/internal/application/dsh-permissions", json=permission_write)
+                    assert unauthenticated.status_code == 403
 
                     for arguments in (
-                        {"approval_id": "approval-9", "decision": "allowed-once", "run_seq": True},
-                        {"approval_id": "approval-9", "decision": "unknown", "run_seq": 12},
-                        {"approval_id": "approval-9", "decision": "rejected", "run_seq": 12,
+                        {"kind": "root_proposal", "approval_id": "approval-9", "decision": "allowed-once", "run_seq": True},
+                        {"kind": "root_proposal", "approval_id": "approval-9", "decision": "unknown", "run_seq": 12},
+                        {"kind": "root_proposal", "approval_id": "approval-9", "decision": "rejected", "run_seq": 12,
                          "url": "http://127.0.0.1/api/v1/settings/inference"},
                     ):
                         rejected = await management("dsh.approval.decide", arguments)
                         assert rejected.status_code == 422, rejected.text
                     arbitrary = await management("dsh.approval.decide?path=/internal/application/control", {
-                        "approval_id": "approval-9", "decision": "rejected", "run_seq": 12,
+                        "kind": "root_proposal", "approval_id": "approval-9", "decision": "rejected", "run_seq": 12,
                     })
                     assert arbitrary.status_code == 422
                     wrong_host = await management("dsh.approval.decide", {
-                        "approval_id": "approval-9", "decision": "rejected", "run_seq": 12,
+                        "kind": "root_proposal", "approval_id": "approval-9", "decision": "rejected", "run_seq": 12,
                     }, target="another-host")
                     assert wrong_host.status_code == 409
                     stale_session = await management("dsh.approval.decide", {
-                        "approval_id": "approval-9", "decision": "rejected", "run_seq": 12,
+                        "kind": "root_proposal", "approval_id": "approval-9", "decision": "rejected", "run_seq": 12,
                     }, session_generation=generation + 1)
                     assert stale_session.status_code == 409
-                    assert session.decisions == [("approval-9", "allowed-until-silence", 12)]
+                    assert session.decisions == [("approval-9", "同意", 12)]
 
                 with patch.dict(os.environ, {"VOICE_APP_INTERNAL_TOKEN": ""}):
                     unavailable = await management("dsh.approval.decide", {
-                        "approval_id": "approval-9", "decision": "rejected", "run_seq": 12,
+                        "kind": "root_proposal", "approval_id": "approval-9", "decision": "rejected", "run_seq": 12,
                     })
                 assert unavailable.status_code == 503
-                assert session.decisions == [("approval-9", "allowed-until-silence", 12)]
+                assert session.decisions == [("approval-9", "同意", 12)]
 
         asyncio.run(scenario())
 
@@ -894,7 +933,7 @@ class ProductApiTests(unittest.TestCase):
                 {"protocol_version":1,"capabilities":["file_transfer"]})
             assert opened.status_code == 200, opened.text
             lease = opened.json()
-            connection = self.runtime.device_registry.connection(device_id)
+            connection = self.runtime.devices.connection(device_id)
             assert connection is not None
             model_id = self.runtime.config.tts.local_model
 
@@ -1032,10 +1071,13 @@ class ProductApiTests(unittest.TestCase):
                 {"protocol_version": 1, "capabilities": ["audio_stream"]})
             assert opened.status_code == 200, opened.text
             connection = opened.json()
-            registry = self.runtime.device_registry
+            registry = self.runtime.devices
             lease = registry.prepare_switch(device_id, registry.generation)
             assert registry.commit_switch(lease)
             assert "file_transfer" not in registry.connection(device_id).capabilities
+            self.runtime.state.listening = True  # 本用例验证正在客户端交互时的默认试听分块。
+            self.runtime._remote_playback_outboxes[device_id] = SimpleNamespace(closed=False,
+                connection_generation=connection["connection_generation"], executor_generation=connection["executor_generation"])
 
             model_id = self.runtime.config.tts.local_model
             library = self.runtime.voice_library.for_model(model_id)
@@ -1131,12 +1173,12 @@ class ProductApiTests(unittest.TestCase):
             device_id = "client-remote"
             self.runtime.device_trust_store.approve(device_id, self._ssh_public_key(private_key), trusted_at_ms=1_000)
             opened, _headers = await self._signed_gateway_request(private_key, device_id, "/v1/session/open",
-                {"protocol_version": 1, "capabilities": ["desktop_control", "file_transfer", "terminal_control"]})
+                {"protocol_version": 1, "capabilities": ["desktop_control", "desktop_cua_v8", "file_transfer"]})
             assert opened.status_code == 200, opened.text
             lease = opened.json()
             assert lease["device_id"] == device_id
             assert lease["core_session_id"] == self.runtime.core_session_id
-            assert lease["capabilities"] == ["desktop_control", "file_transfer", "terminal_control"]
+            assert lease["capabilities"] == ["desktop_control", "desktop_cua_v8", "file_transfer"]
             heartbeat_body = {"protocol_version": 1,
                 "connection_generation": lease["connection_generation"],
                 "executor_generation": lease["executor_generation"]}
@@ -1184,16 +1226,19 @@ class ProductApiTests(unittest.TestCase):
                 "voice_session_id": "current", "dsh_session_id": "dsh", "epoch": 2,
                 "context_revision": 1, "activation_id": "active", "device_id": device_id,
                 "connection_generation": lease["connection_generation"],
-                "executor_generation": lease["executor_generation"], "operation": "click",
-                "arguments": {"request": {"windowId": 17, "x": 10, "y": 20, "hardware": False},
-                              "focusFallback": False}, "timeout_ms": 30000}
+                "executor_generation": lease["executor_generation"], "operation": "desktop.execute",
+                "arguments": {"owner":"dsh:active:00000000-0000-4000-8000-000000000001","method":"batch","params":{"feedback":False,
+                    "steps":[{"method":"pressKey","params":{"appHandle":"fixture","windowId":"17","key":"ENTER"}}]}}, "timeout_ms": 30000}
+            # 此用例验证签名任务路由；投屏状态机由独立真组件用例覆盖。
+            self.runtime.window_preview._exchange = AsyncMock(return_value={"result":"accepted","commands":[]})
             action_call = asyncio.create_task(self._request("POST", "/api/internal/dsh-bridge/device.action",
                 json=action_body, headers=headers))
             polled, _headers = await self._signed_gateway_request(private_key, device_id, "/v1/session/poll", poll_body)
             assert polled.status_code == 200, polled.text
             action_task = polled.json()["task"]
-            assert action_task["task_id"] == "remote-action-1" and action_task["operation"] == "click"
-            action_result = {"ok": True, "result": {"completed": True}}
+            assert action_task["task_id"] == "remote-action-1" and action_task["operation"] == "desktop.execute"
+            action_result = {"generation":"g1","value":{"status":"succeeded","total_steps":1,
+                "completed_steps":[{"index":0,"status":"succeeded","dispatched":True,"result":{"dispatched":True}}]}}
             complete_action = {**complete_body, "task_id": action_task["task_id"],
                 "sequence": action_task["sequence"], "core_session_id": action_task["core_session_id"],
                 "result": action_result}
@@ -1217,7 +1262,7 @@ class ProductApiTests(unittest.TestCase):
                 "context_revision": 1, "activation_id": "active", "device_id": device_id,
                 "action": "create", "terminal_id": "terminal-session-1"}
             terminal_response = await self._request("POST", "/api/internal/dsh-bridge/device.terminal", json=terminal_body, headers=headers)
-            assert terminal_response.status_code == 410
+            assert terminal_response.status_code == 404
             empty, _headers = await self._signed_gateway_request(private_key, device_id, "/v1/session/poll", {**poll_body,"wait_ms":0})
             assert empty.json()["task"] is None, "退役的新终端操作不能进入客户端队列"
 
@@ -1246,7 +1291,7 @@ class ProductApiTests(unittest.TestCase):
             invalid_terminal = {**terminal_body, "request_id": "remote-terminal-invalid-1", "script": "whoami"}
             invalid_response = await self._request("POST", "/api/internal/dsh-bridge/device.terminal",
                 json=invalid_terminal, headers=headers)
-            assert invalid_response.status_code == 410
+            assert invalid_response.status_code == 404
             invalid_file = {**file_body, "request_id": "remote-file-invalid-1", "action": []}
             invalid_file_response = await self._request("POST", "/api/internal/dsh-bridge/device.file",
                 json=invalid_file, headers=headers)
@@ -1257,13 +1302,13 @@ class ProductApiTests(unittest.TestCase):
             closed, _headers = await self._signed_gateway_request(private_key, device_id,
                 "/v1/session/close", closed_body)
             assert closed.status_code == 200 and closed.json()["result"] == "closed"
-            assert self.runtime.device_registry.connection(device_id).connected is False
+            assert self.runtime.devices.connection(device_id).connected is False
             offline = await self._request("POST", "/api/internal/dsh-bridge/device.task.query",
                 json=query_body, headers=headers)
             assert offline.status_code == 200 and offline.json()["task"] == action_response.json()["task"]
 
             reopened, _headers = await self._signed_gateway_request(private_key, device_id, "/v1/session/open",
-                {"protocol_version": 1, "capabilities": ["file_transfer", "terminal_control"]})
+                {"protocol_version": 1, "capabilities": ["file_transfer"]})
             assert reopened.status_code == 200 and "desktop_control" not in reopened.json()["capabilities"]
             for response in (action_response, file_response):
                 original_task = response.json()["task"]
@@ -1271,7 +1316,7 @@ class ProductApiTests(unittest.TestCase):
                     json={**query_body, "task_id": original_task["request_id"]}, headers=headers)
                 assert queried.status_code == 200 and queried.json()["task"]["status"] == "succeeded"
             wrong_device = await self._request("POST", "/api/internal/dsh-bridge/device.task.query",
-                json={**query_body, "device_id": "local"}, headers=headers)
+                json={**query_body, "device_id": "server"}, headers=headers)
             assert wrong_device.status_code == 200 and wrong_device.json()["task"] is None
             stale = await self._request("POST", "/api/internal/dsh-bridge/device.task.query",
                 json={**query_body, "activation_id": "stale"}, headers=headers)
@@ -1515,7 +1560,7 @@ class ProductApiTests(unittest.TestCase):
             token = "inbound-control-test-token"
             path = "/internal/application/device-inbound"
             with patch.dict(os.environ, {"VOICE_APP_INTERNAL_TOKEN": token}), \
-                    patch.object(self.runtime.device_registry, "connection", return_value=connection), \
+                    patch.object(self.runtime.devices, "connection", return_value=connection), \
                     patch.object(self.runtime, "close_remote_device_session", new_callable=AsyncMock, return_value=True) as close:
                 status_args = {"action": "status", "device_id": "client-a"}
                 denied = await self._request("POST", path, json=status_args)
@@ -1641,7 +1686,7 @@ class ProductApiTests(unittest.TestCase):
                 )
                 assert revoked.status_code == 200
                 assert revoked.json()["trust"]["devices"][0]["state"] == "revoked"
-                connection = self.runtime.device_registry.connection("client-a")
+                connection = self.runtime.devices.connection("client-a")
                 assert connection is not None and connection.connected is False
                 from voice_terminal.devices.router import DeviceOutcomeUnknown
                 with self.assertRaises(DeviceOutcomeUnknown):
@@ -1718,17 +1763,17 @@ class ProductApiTests(unittest.TestCase):
 
             connection = await self.runtime.open_remote_device_session(device_id, ["audio_stream"])
             lease = await self.runtime.prepare_interaction_switch(
-                device_id, self.runtime.device_registry.generation,
+                device_id, self.runtime.devices.generation,
             )
             stream = PcmInputStream(
                 stream_id="stream-audio-only", core_session_id=self.runtime.core_session_id,
-                lease=lease, registry=self.runtime.device_registry,
+                lease=lease, registry=self.runtime.devices,
                 map_device_time=lambda value: (10.0 + value / 1_000_000, 0.001),
             )
             capture = RemoteAudioCapture(stream)
             await self.runtime.select_remote_capture(capture, lease)
             await self.runtime.complete_remote_interaction_switch(capture, lease)
-            assert self.runtime.device_registry.active == lease
+            assert self.runtime.devices.active == lease
 
             token = "audio-only-revoke-token"
             with patch.dict(os.environ, {"VOICE_APP_INTERNAL_TOKEN": token}):
@@ -1740,17 +1785,17 @@ class ProductApiTests(unittest.TestCase):
 
             assert revoked.status_code == 200
             assert revoked.json()["trust"]["devices"][0]["state"] == "revoked"
-            disconnected = self.runtime.device_registry.connection(device_id)
+            disconnected = self.runtime.devices.connection(device_id)
             assert disconnected is not None and disconnected.connected is False
-            assert not self.runtime.device_registry.accepts(lease)
-            active = self.runtime.device_registry.active
-            assert active is not None and active.device_id == "local"
-            assert capture_route.active_device_id == "local"
+            assert not self.runtime.devices.accepts(lease)
+            active = self.runtime.devices.active
+            assert active is not None and active.device_id == "server"
+            assert capture_route.active_device_id == self.runtime.devices.server_id
             assert capture.running is False
 
             late_stream = PcmInputStream(
                 stream_id="stream-late-audio-only", core_session_id=self.runtime.core_session_id,
-                lease=lease, registry=self.runtime.device_registry,
+                lease=lease, registry=self.runtime.devices,
                 map_device_time=lambda value: (20.0 + value / 1_000_000, 0.001),
             )
             late_frame = MediaFrame(
@@ -1783,7 +1828,7 @@ class ProductApiTests(unittest.TestCase):
                 row = next(item for item in initial.json()["devices"] if item["device_id"] == "client-presence")
                 assert row["connected"] is True
                 hub._sessions["client-presence"].last_seen -= REMOTE_SESSION_IDLE_SECONDS + 1
-                assert self.runtime.device_registry.connection("client-presence").connected is True
+                assert self.runtime.devices.connection("client-presence").connected is True
                 expired = await self._request("GET", "/api/v1/devices")
                 row = next(item for item in expired.json()["devices"] if item["device_id"] == "client-presence")
                 assert row["connected"] is False
@@ -1815,9 +1860,11 @@ class ProductApiTests(unittest.TestCase):
             assert public.status_code == 200 and public.headers["cache-control"] == "no-store"
             assert public.json()["devices"] == devices
             assert len(devices) == 1
-            assert devices[0]["device_id"] == "local" and devices[0]["connected"] and devices[0]["interaction_active"]
+            assert devices[0]["device_id"] == "server" and devices[0]["connected"] and not devices[0]["interaction_active"]
+            assert response.json()["interaction_device_id"] is None
             assert devices[0]["connection_generation"] == devices[0]["executor_generation"] == 1
-            assert {"desktop_control", "file_transfer", "terminal_control"} <= set(devices[0]["capabilities"])
+            assert {"desktop_control", "file_transfer"} <= set(devices[0]["capabilities"])
+            assert "terminal_control" not in devices[0]["capabilities"]
             hub.unregister(session)
             assert (await self._request("POST", path, json=body, headers=headers)).status_code == 404
         asyncio.run(scenario())
@@ -1833,10 +1880,10 @@ class ProductApiTests(unittest.TestCase):
             request_id = "windows-1"
             body = {"protocol_version": "2.0", "request_id": request_id, "voice_session_id": "current",
                     "dsh_session_id": "dsh", "epoch": 2, "context_revision": 1,
-                    "activation_id": "active", "device_id": "local"}
+                    "activation_id": "active", "device_id": "server"}
             headers = {"authorization": f"Bearer {hub._token}"}
             with patch.object(self.runtime, "execute_device_task", new_callable=AsyncMock) as execute:
-                execute.return_value = SimpleNamespace(request_id=request_id, device_id="local", operation="windows",
+                execute.return_value = SimpleNamespace(request_id=request_id, device_id="server", operation="windows",
                     status="succeeded", result=[{"windowId": 11, "processId": 22}])
                 path = "/api/internal/dsh-bridge/device.windows"
                 remote = await self._request("POST", path, json={**body, "device_id": "unpaired-device"}, headers=headers)
@@ -1845,12 +1892,13 @@ class ProductApiTests(unittest.TestCase):
 
                 response = await self._request("POST", path, json=body, headers=headers)
                 self.assertEqual(response.status_code, 200, response.text)
-                self.assertEqual(response.json()["device_id"], "local")
+                self.assertEqual(response.json()["device_id"], "server")
                 self.assertEqual(response.json()["windows"][0]["windowId"], 11)
-                execute.assert_awaited_once_with(request_id=request_id, device_id="local",
-                    operation="windows", arguments={}, timeout_seconds=15.0)
+                execute.assert_awaited_once_with(request_id=request_id, device_id="server",
+                    operation="windows", arguments={}, timeout_seconds=15.0,
+                    expected_connection=self.runtime.devices.connection("server"))
 
-                self.runtime.device_registry.connect("paired-device", capabilities=("desktop_control",))
+                self.runtime.devices.connect("paired-device", capabilities=("desktop_control",))
 
                 class RemoteTransport:
                     async def execute(self, _request):
@@ -1865,7 +1913,8 @@ class ProductApiTests(unittest.TestCase):
                 self.assertEqual(accepted.json()["device_id"], "paired-device")
                 self.assertEqual(accepted.json()["windows"][0]["windowId"], 33)
                 execute.assert_awaited_with(request_id="windows-remote", device_id="paired-device",
-                    operation="windows", arguments={}, timeout_seconds=15.0)
+                    operation="windows", arguments={}, timeout_seconds=15.0,
+                    expected_connection=self.runtime.devices.connection("paired-device"))
             hub.unregister(session)
         asyncio.run(scenario())
 
@@ -1878,7 +1927,7 @@ class ProductApiTests(unittest.TestCase):
             hub = self.runtime.dsh.bridge_hub
             hub.register(session)
             headers = {"authorization": f"Bearer {hub._token}"}
-            connection = self.runtime.device_registry.connection("local")
+            connection = self.runtime.devices.connection("server")
             self.runtime.history.screen_capture = SimpleNamespace(
                 config=SimpleNamespace(enabled=True), available_for=lambda _device: True)
             snapshot = {"windowId": 10, "processId": 20, "executablePath": "C:\\app.exe", "title": "App",
@@ -1886,12 +1935,12 @@ class ProductApiTests(unittest.TestCase):
                         "foreground": True, "treeHash": "tree", "shotHash": "pixels", "elementCount": 0}
             observe = {"protocol_version": "2.0", "request_id": "observe-1", "voice_session_id": "current",
                        "dsh_session_id": "dsh", "epoch": 2, "context_revision": 1, "activation_id": "active",
-                       "device_id": "local", "window_id": 10, "max_elements": 20, "max_depth": 5,
+                       "device_id": "server", "window_id": 10, "max_elements": 20, "max_depth": 5,
                        "include_pixels": False}
             observation_result = {"snapshot": snapshot, "elements": [], "pixels": []}
             with patch.object(self.runtime, "execute_device_task", new_callable=AsyncMock) as execute, \
                     patch.object(self.runtime, "query_device_task", new_callable=AsyncMock) as query:
-                execute.return_value = SimpleNamespace(request_id="observe-1", device_id="local", operation="tree",
+                execute.return_value = SimpleNamespace(request_id="observe-1", device_id="server", operation="tree",
                     status="succeeded", result=observation_result)
                 stale = await self._request("POST", "/api/internal/dsh-bridge/device.observe",
                     json={**observe, "connection_generation": connection.connection_generation + 1,
@@ -1903,40 +1952,50 @@ class ProductApiTests(unittest.TestCase):
                     json={**observe, "connection_generation": connection.connection_generation,
                           "executor_generation": connection.executor_generation}, headers=headers)
                 self.assertEqual(accepted.status_code, 200, accepted.text)
-                self.assertEqual(accepted.json()["device_id"], "local")
-                execute.assert_awaited_once_with(request_id="observe-1", device_id="local", operation="tree",
+                self.assertEqual(accepted.json()["device_id"], "server")
+                execute.assert_awaited_once_with(request_id="observe-1", device_id="server", operation="tree",
                     arguments={"target": {"windowId": 10}, "maxElements": 20, "maxDepth": 5, "includePixels": False},
                     timeout_seconds=20.0, expected_connection=connection)
 
                 action = {"protocol_version": "2.0", "request_id": "action-1", "voice_session_id": "current",
                           "dsh_session_id": "dsh", "epoch": 2, "context_revision": 1, "activation_id": "active",
-                          "device_id": "local", "connection_generation": connection.connection_generation,
+                          "device_id": "server", "connection_generation": connection.connection_generation,
                           "executor_generation": connection.executor_generation + 1, "operation": "click",
                           "arguments": {"x": 5, "y": 6, "hardware": False}, "timeout_ms": 30_000}
+                from voice_terminal.devices.desktop_transport import LocalDesktopHelperTransport
+                from unittest.mock import ANY
+                rejected = await self._request("POST", "/api/internal/dsh-bridge/device.action", json=action, headers=headers)
+                self.assertEqual(rejected.status_code, 422)
+                action.update(operation="desktop.execute", arguments={"owner":"dsh:active:00000000-0000-4000-8000-000000000001",
+                    "method":"click","params":{"appHandle":"fixture","windowId":"17","snapshotId":"fixture","elementId":"1"}})
+                async def probe(identifier, operation, *_):
+                    self.assertEqual(operation, "cua.health")
+                    return dict(protocol_version=1,request_id=identifier,ok=True,result=dict(version=1,generation="g1"))
+                self.runtime._local_desktop_transport = LocalDesktopHelperTransport(probe)
                 stale_action = await self._request("POST", "/api/internal/dsh-bridge/device.action",
                                                    json=action, headers=headers)
                 self.assertEqual(stale_action.status_code, 409)
                 self.assertEqual(execute.await_count, 1)
 
-                execute.return_value = SimpleNamespace(request_id="action-1", device_id="local", operation="click",
-                                                       status="succeeded", result={"ok": True})
+                execute.return_value = SimpleNamespace(request_id="action-1", device_id="server", operation="desktop.execute",
+                                                       status="succeeded", result={"generation":"g1","value":{"ok": True}})
                 action["executor_generation"] = connection.executor_generation
                 completed = await self._request("POST", "/api/internal/dsh-bridge/device.action",
                                                 json=action, headers=headers)
                 self.assertEqual(completed.status_code, 200, completed.text)
-                execute.assert_awaited_with(request_id="action-1", device_id="local", operation="click",
-                    arguments={"x": 5, "y": 6, "hardware": False}, timeout_seconds=38.0,
-                    expected_connection=connection)
+                execute.assert_awaited_with(request_id="action-1", device_id="server", operation="desktop.execute",
+                    arguments=action["arguments"], timeout_seconds=38.0,
+                    expected_connection=connection, batch_stop=ANY)
 
                 query.return_value = None
                 query_body = {"protocol_version": "2.0", "request_id": "query-1", "voice_session_id": "current",
                               "dsh_session_id": "dsh", "epoch": 2, "context_revision": 1,
-                              "activation_id": "active", "device_id": "local", "task_id": "action-1"}
+                              "activation_id": "active", "device_id": "server", "task_id": "action-1"}
                 queried = await self._request("POST", "/api/internal/dsh-bridge/device.task.query",
                                               json=query_body, headers=headers)
                 self.assertEqual(queried.status_code, 200, queried.text)
                 self.assertIsNone(queried.json()["task"])
-                query.assert_awaited_once_with("action-1", "local")
+                query.assert_awaited_once_with("action-1", "server")
                 self.assertEqual(execute.await_count, 2)
                 execute.side_effect = DeviceOutcomeUnknown("隔离测试没有收到设备回执")
                 terminal = {**query_body, "request_id": "terminal-receipt-lost", "action": "create",
@@ -1944,7 +2003,7 @@ class ProductApiTests(unittest.TestCase):
                 del terminal["task_id"]
                 unknown = await self._request("POST", "/api/internal/dsh-bridge/device.terminal",
                                               json=terminal, headers=headers)
-                self.assertEqual(unknown.status_code, 410)
+                self.assertEqual(unknown.status_code, 404)
                 self.assertEqual(execute.await_count, 2, "退役工具不能派发新任务或重放未知结果")
             hub.unregister(session)
         asyncio.run(scenario())
@@ -1958,10 +2017,10 @@ class ProductApiTests(unittest.TestCase):
             hub = self.runtime.dsh.bridge_hub
             hub.register(session)
             headers = {"authorization": f"Bearer {hub._token}"}
-            connection = self.runtime.device_registry.connection("local")
+            connection = self.runtime.devices.connection("server")
             body = {"protocol_version": "2.0", "request_id": "auxiliary-1", "voice_session_id": "current",
                     "dsh_session_id": "dsh", "epoch": 2, "context_revision": 1, "activation_id": "active",
-                    "device_id": "local", "connection_generation": connection.connection_generation,
+                    "device_id": "server", "connection_generation": connection.connection_generation,
                     "executor_generation": connection.executor_generation, "operation": "clipboard",
                     "arguments": {"action": "set", "text": "正文"}}
             path = "/api/internal/dsh-bridge/device.auxiliary"
@@ -1979,13 +2038,13 @@ class ProductApiTests(unittest.TestCase):
                 assert (await self._request("POST", path, json={**body,
                     "device_id": "missing"}, headers=headers)).status_code == 503
                 execute.assert_not_awaited()
-                execute.return_value = SimpleNamespace(request_id="auxiliary-1", device_id="local",
+                execute.return_value = SimpleNamespace(request_id="auxiliary-1", device_id="server",
                     operation="clipboard", status="succeeded", result={"action": "set", "text": "正文"})
                 response = await self._request("POST", path, json=body, headers=headers)
                 assert response.status_code == 200, response.text
                 assert response.headers["cache-control"] == "no-store"
                 assert response.json()["task"]["result"]["text"] == "正文"
-                execute.assert_awaited_once_with(request_id="auxiliary-1", device_id="local", operation="clipboard",
+                execute.assert_awaited_once_with(request_id="auxiliary-1", device_id="server", operation="clipboard",
                     arguments=body["arguments"], timeout_seconds=38.0, expected_connection=connection)
                 execute.side_effect = DeviceOutcomeUnknown("隔离测试回执丢失")
                 unknown = await self._request("POST", path, json={**body, "request_id": "auxiliary-unknown"}, headers=headers)
@@ -2012,7 +2071,7 @@ class ProductApiTests(unittest.TestCase):
             local = SimpleNamespace(config=SimpleNamespace(enabled=True), available=True, generation=1,
                                     lease_generation=Mock(return_value=0), reset_route=Mock(), invalidate=Mock(), consume=Mock(),
                                     grab=AsyncMock(return_value=captured))
-            registry = self.runtime.device_registry
+            registry = self.runtime.devices
             registry.connect("remote")
             lease = registry.prepare_switch("remote", registry.generation)
             assert registry.commit_switch(lease)
@@ -2021,14 +2080,19 @@ class ProductApiTests(unittest.TestCase):
                     "epoch": 2, "activation_id": "active"}
             headers = {"authorization": f"Bearer {hub._token}"}
             path = "/api/internal/dsh-bridge/screen.capture"
-            assert (await self._request("POST", path, json=body, headers=headers)).status_code == 503
+            assert (await self._request("POST", path, json=body, headers=headers)).status_code == 422
             assert (await self._request("POST", path, json={**body, "device_id": " "}, headers=headers)).status_code == 422
-            response = await self._request("POST", path, json={**body, "device_id": "local"}, headers=headers)
+            bound = registry.bind("server")
+            selected = {**body, "device_id": bound.device_id, "connection_generation":bound.connection_generation,
+                        "executor_generation":bound.executor_generation}
+            assert (await self._request("POST", path, json={**selected, "connection_generation":999}, headers=headers)).status_code == 409
+            local.grab.assert_not_called()
+            response = await self._request("POST", path, json=selected, headers=headers)
             assert response.status_code == 200 and response.headers["content-type"] == "application/octet-stream"
             size = int.from_bytes(response.content[:4], "big")
             manifest = json.loads(response.content[4:4 + size])
             assert manifest["capture_id"] == captured["capture_id"]
-            assert manifest["execution_device_id"] == "local"
+            assert manifest["execution_device_id"] == "server"
             assert manifest["attachments"] == [{k: v for k, v in item.items() if k != "data"}
                                                for item in captured["attachments"]]
             assert response.content[4 + size:] == b"".join(image["data"] for image in captured["attachments"])
@@ -2256,7 +2320,11 @@ class ProductApiTests(unittest.TestCase):
         self.assertEqual(
             set(body), {"schema_version", "runtime", "conversation", "shadow", "dsh", "settings", "models", "warnings", "screen_capture_available", "screen_observation"},
         )
-        self.assertEqual(body["screen_observation"], {"state": "idle", "enabled": True, "requested": False, "error": None})
+        self.assertEqual(body["screen_observation"], {
+            "state": "idle", "enabled": True, "requested": False, "error": None,
+            "task_id": "1", "capture_images": True, "capture_audio": False, "capture_structure": False,
+            "capture_revision": 0, "transcript_through": 0,
+        })
         self.assertFalse({"data", "base64", "token", "path"} & set(body["screen_observation"]))
         self.assertIn("current", body["conversation"])
         self.assertIn("services", body["runtime"])
@@ -2316,14 +2384,11 @@ class ProductApiTests(unittest.TestCase):
         ))
         self.assertEqual(invalid_persona.status_code, 422)
 
-        keywords_file = self.runtime.config.kws_keywords_file
-        keywords_file.parent.mkdir(parents=True, exist_ok=True)
-        keywords_file.write_text("phones @HEI_CLAW\n", encoding="utf-8")
-        with patch.object(self.runtime, "_build_kws_worker"):
-            valid_wake = asyncio.run(self._request(
-                "PUT", "/api/v1/product/settings/wake",
-                json={"enabled": True, "keyword": "hei claw", "sensitivity": 75},
-            ))
+        valid_wake = asyncio.run(self._request(
+            "PUT", "/api/v1/product/settings/wake",
+            json={"enabled": True, "keyword": "hei claw", "sensitivity": 75},
+        ))
+        self.assertFalse(self.runtime.config.kws_keywords_file.exists())
         self.assertEqual(valid_wake.status_code, 200)
         self.assertEqual(valid_wake.json()["effective_from"], "immediate")
         self.assertFalse(valid_wake.json()["pending"])

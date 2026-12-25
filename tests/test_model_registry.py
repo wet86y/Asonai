@@ -3,12 +3,14 @@ from __future__ import annotations
 import asyncio
 import httpx
 import json
+import os
 import tempfile
 import unittest
 from unittest.mock import AsyncMock, patch
 from pathlib import Path
 
 from voice_terminal.config import AppConfig
+from voice_terminal.model_registry import WindowsCredentialVault
 from voice_terminal.model_registry.service import ModelRegistryError, ModelRegistryService
 
 
@@ -80,6 +82,66 @@ class ModelRegistryTests(unittest.TestCase):
         self.assertEqual(self.service.registry_path.read_bytes(), before)
         self.assertEqual(asyncio.run(self.service.runtime_fixed_credentials()), {"DEEPSEEK_API_KEY": "original"})
         self.assertEqual(len(self.service.vault.values), 1)
+
+    def test_unreadable_new_credential_does_not_replace_a_working_reference(self) -> None:
+        asyncio.run(self.service.save_fixed_credentials({"deepseek_api_key": "retained"}))
+        before = self.service.registry_path.read_bytes()
+        with patch.object(self.service.vault, "get", return_value=None):
+            with self.assertRaisesRegex(ModelRegistryError, "已保留原配置"):
+                asyncio.run(self.service.save_fixed_credentials({"deepseek_api_key": "unreadable"}))
+        self.assertEqual(self.service.registry_path.read_bytes(), before)
+        self.assertEqual(list(self.service.vault.values.values()), ["retained"])
+
+    def test_system_vault_error_is_redacted_and_does_not_block_the_other_provider(self) -> None:
+        from unittest.mock import Mock
+
+        asyncio.run(self.service.save_fixed_credentials(
+            {"deepseek_api_key": "test-language", "minimax_api_key": "test-speech"}))
+        references = self.service._load()["fixed_credentials"]
+        vault = WindowsCredentialVault.__new__(WindowsCredentialVault)
+
+        def read_secret(_service, reference):
+            if reference == references["deepseek"]:
+                raise OSError("private-target-marker")
+            return "test-speech"
+
+        vault._backend = Mock(get_password=Mock(side_effect=read_secret))
+        self.service.vault = vault
+        with self.assertLogs("voice_terminal.model_registry.service", level="WARNING") as log:
+            restored = asyncio.run(self.service.runtime_fixed_credentials())
+        self.assertEqual(restored["MINIMAX_API_KEY"], "test-speech")
+        self.assertNotIn("private-target-marker", str(log.output))
+        self.assertNotIn(references["deepseek"], str(log.output))
+        snapshot = asyncio.run(self.service.fixed_credentials_snapshot())
+        self.assertFalse(snapshot["providers"]["deepseek"]["configured"])
+        self.assertTrue(snapshot["providers"]["minimax"]["configured"])
+
+    def test_fixed_credentials_restore_each_provider_without_reusing_an_unreadable_reference(self) -> None:
+        asyncio.run(self.service.save_fixed_credentials(
+            {"deepseek_api_key": "synthetic-language", "minimax_api_key": "synthetic-speech"}))
+        references = self.service._load()["fixed_credentials"]
+        for unavailable, missing_env, working_env, expected in (
+            ("minimax", "MINIMAX_API_KEY", "DEEPSEEK_API_KEY", "synthetic-language"),
+            ("deepseek", "DEEPSEEK_API_KEY", "MINIMAX_API_KEY", "synthetic-speech"),
+        ):
+            with self.subTest(unavailable=unavailable), patch.dict(os.environ, {missing_env: "wrong-account"}):
+                reference = references[unavailable]
+                saved = self.service.vault.values.pop(reference)
+                try:
+                    snapshot = asyncio.run(self.service.fixed_credentials_snapshot())
+                    self.assertFalse(snapshot["providers"][unavailable]["configured"])
+                    with self.assertRaises(ModelRegistryError):
+                        asyncio.run(self.service.fixed_provider_usage(unavailable))
+                    with self.assertLogs("voice_terminal.model_registry.service", level="WARNING") as log:
+                        restored = asyncio.run(self.service.runtime_fixed_credentials())
+                    self.assertEqual(restored[working_env], expected)
+                    os.environ.update(restored)
+                    self.assertFalse(self.service.config.api_key(missing_env))
+                    self.assertNotIn(reference, str(log.output))
+                    self.assertNotIn(expected, str(log.output))
+                finally:
+                    self.service.vault.values[reference] = saved
+        self.assertEqual(self.service._load()["fixed_credentials"], references)
 
     def test_managed_provider_credentials_are_scoped_to_data_root(self) -> None:
         request = {
@@ -267,8 +329,8 @@ class ModelRegistryTests(unittest.TestCase):
         self.assertTrue(applied["applied"])
         self.assertEqual(applied["assignments"]["tts_profile_id"], tts["id"])
         self.assertEqual(len(self.applied), 1)
-        self.assertIn("status", self.applied[0])
-        self.assertEqual(self.applied[0]["status"]["settings"]["reasoning_effort"], "none")
+        self.assertNotIn("status", self.applied[0])
+        self.assertEqual(applied["assignments"]["status_llm_model_id"], status["id"])
         self.assertEqual(self.applied[0]["tts"]["profile"]["model_id"], next(item["id"] for item in scanned["models"] if item["capability"] == "tts"))
         with self.assertRaises(ModelRegistryError):
             asyncio.run(self.service.hide(voice["id"]))
@@ -368,7 +430,7 @@ class ModelRegistryTests(unittest.TestCase):
         self.assertTrue(applied["applied"])
         self.assertEqual(self.applied[0]["voice"]["settings"]["reasoning_effort"], "low")
         self.assertNotIn("shadow", self.applied[0])
-        self.assertEqual(self.applied[0]["status"]["settings"]["reasoning_effort"], "none")
+        self.assertNotIn("status", self.applied[0])
         self.assertEqual(self.applied[0]["tts"]["profile"]["model_id"], tts_id)
         self.assertEqual(self.applied[0]["voice"]["api_key"], "llm-secret")
         self.assertEqual(applied["assignments"]["policy_mode"], "model")

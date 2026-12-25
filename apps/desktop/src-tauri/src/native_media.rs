@@ -260,6 +260,7 @@ mod tests {
 
     fn frame(generation: u64, sequence: u64) -> WorkerCaptureFrame {
         WorkerCaptureFrame {
+            raw_sum_squares:0, raw_clipped_samples:0,
             capture_generation: generation,
             sequence,
             start_sample: sequence * 320,

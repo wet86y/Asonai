@@ -4,7 +4,15 @@ import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
 import type { SessionCompactionSettings } from './compaction.js'
 import { redactSensitive } from './protocol.js'
 export interface VoiceSessionContext {
+  /** 仅详细研究运行期间向当前工作会话开放待办写入。返回值在实际任务结算时释放。 */
+  readonly bindChecklist?: (agent: Agent, run: string, title: string, current: () => boolean) => (state: string) => void
+  readonly unfinishedResearch?: (session: string, run: string) => string[] // 同次调研清单中尚未完成的工作。
+  readonly settleChecklist?: (session: string, run: string, state: string) => void
+  readonly requestEvaluation?: (source: 'research_stage' | 'research_completed' | 'research_failed' | 'research_restored', id: string,
+    report?: import('./protocol.js').Json) => Promise<void>
+  readonly publishMaterial?: (id: string, version: string, value: import('./protocol.js').Json) => void
   readonly captureResearchFiles?: (paths: string[], exec: import('@deepseek-ai/dsh-tools').ToolRunContext) => Promise<import('./research-materials.js').ResearchMaterial[] | undefined>
+  readonly updateExecutionSnapshot?: (snapshot: unknown) => void // updateExecutionSnapshot（独立入口的已认证设备快照，沿用序列与核心身份检查）。
   readonly compaction?: SessionCompactionSettings // 根会话实际挂载的预设配置，供私有会话复用。
   readonly registerResearchCards?: (tool: ToolDefinition) => () => void
   readonly root: Agent // root（当前根代理）。

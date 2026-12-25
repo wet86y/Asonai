@@ -123,9 +123,9 @@ test('所有受管功能权限服从 DSH 完全权限，撤回后恢复受限审
   assert.equal(f.binding.pendingApprovals, undefined)
 })
 
-test('完全权限仍保留已撤销原生重派的取消结算', async t => {
-  const f = fixture(t, { mode: 'danger-full-access', nativeTools: { decideNative: () => 'cancelled' } })
-  assert.equal(await f.approval(f.root), 'cancelled')
+test('旧审批回放接口不能影响当前受管会话的沙箱选择', async t => {
+  const f = fixture(t, { mode: 'workspace-write', nativeTools: { decideNative: () => assert.fail('旧接口不可用') } })
+  assert.equal(await f.approval(f.root), 'unavailable')
   assert.equal(f.binding.pendingApprovals, undefined)
 })
 

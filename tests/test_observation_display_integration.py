@@ -1,4 +1,4 @@
-"""上游 display（悬浮图文）与本地 observation_note（关注发现）的合并回归。"""
+"""主语音保留 display（悬浮图文），拒绝退役的 observation_note（关注发现）。"""
 import json
 from types import SimpleNamespace
 
@@ -21,23 +21,30 @@ def combined_decision():
     }
 
 
-def test_combined_schema_and_stream_preserve_both_independent_outputs():
+def test_schema_and_stream_reject_obsolete_note_and_accept_display():
     value = combined_decision()
     raw = json.dumps(value, ensure_ascii=False)
     schema = decision_schema([], include_display=True)
-    assert set(schema['required']) == {'speak', 'actions', 'observation_note', 'display'}
-    assert provider_schema_diagnostics(raw, schema)['provider_schema_valid']
+    assert set(schema['required']) == {'speak', 'actions', 'display'}
+    assert not provider_schema_diagnostics(raw, schema)['provider_schema_valid']  # 旧字段不再接收。
+    current = {key: item for key, item in value.items() if key != 'observation_note'}
+    assert provider_schema_diagnostics(json.dumps(current), schema)['provider_schema_valid']
     parser = SpeechDecisionEnvelopeStream(require_controls=True)
     assert not parser.feed(raw)
+    with pytest.raises(EnvelopeError):
+        parser.finish()
+    parser = SpeechDecisionEnvelopeStream(require_controls=True)
+    assert not parser.feed(json.dumps(current))
     result = parser.finish()
     assert result.speak.state == 'wait' and result.speak.text == ''
-    assert result.observation_note == value['observation_note']
+    assert not hasattr(result, 'observation_note')
     assert result.display == DisplayDecision('# 编译完成', 12)
 
 
 @pytest.mark.parametrize('repair', ['missing_actions', 'empty_emotion'])
-def test_compatibility_repairs_preserve_observation_and_display(repair):
+def test_compatibility_repairs_preserve_display_without_observation(repair):
     value = combined_decision()
+    del value['observation_note']
     if repair == 'missing_actions':
         del value['actions']
     else:
@@ -45,11 +52,11 @@ def test_compatibility_repairs_preserve_observation_and_display(repair):
     parsed = parse_compatible_decision_envelope(json.dumps(value, ensure_ascii=False))
     assert parsed.repairs == (repair,)
     assert parsed.envelope.actions == ()
-    assert parsed.envelope.observation_note == value['observation_note']
+    assert not hasattr(parsed.envelope, 'observation_note')
     assert parsed.envelope.display == DisplayDecision('# 编译完成', 12)
 
 
-def test_legacy_action_normalization_preserves_observation_and_display():
+def test_legacy_action_normalization_preserves_display_without_observation():
     definitions = [
         {'name': 'continue_listening', 'parameters': {'properties': {'count': {}}}},
         {'name': 'request_shadow', 'parameters': {'properties': {'request': {}}}},
@@ -57,10 +64,10 @@ def test_legacy_action_normalization_preserves_observation_and_display():
     runtime = SimpleNamespace(legacy_merged_schema=True, _session_action_definitions=lambda: definitions)
     original = DecisionEnvelope(SpeechDecision('wait'),
         (Action('continue_listening', {'count': 2, 'request': True}),),
-        observation_note='关注的编译任务已完成。', display=DisplayDecision('# 编译完成', 12))
+        display=DisplayDecision('# 编译完成', 12))
     normalized = AgentContextMixin._normalize_schema_envelope(runtime, original)
     assert normalized.actions == (Action('continue_listening', {'count': 2}),)
-    assert normalized.observation_note == original.observation_note
+    assert not hasattr(normalized, 'observation_note')
     assert normalized.display == original.display
 
 

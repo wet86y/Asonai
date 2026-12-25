@@ -133,11 +133,11 @@ def test_dsh_approval_requires_host_auth_and_rejects_stale_requests(runtime, mon
                 response = await client.post(endpoint, json=invalid, headers=headers)
                 assert response.status_code == 422
             response = await client.post(endpoint, json=payload, headers=headers)
-            assert response.status_code == 200
-            session.decide_approval.assert_awaited_once_with("request-demo", "rejected", 2)
-            session.decide_approval.return_value = {"result": "stale"}
-            response = await client.post(endpoint, json=payload, headers=headers)
+            assert response.status_code == 422
+            session.decide_approval.assert_not_awaited()
+            response = await client.post(endpoint,json={**payload,"kind":"root_proposal"},headers=headers)
             assert response.status_code == 409
+            session.decide_approval.assert_not_awaited()
     asyncio.run(run())
 
 
@@ -154,8 +154,8 @@ def test_voice_approval_preferences_apply_without_rotating_the_episode(runtime, 
         response = await request(runtime, "approvals", preferences)
         assert response.status_code == 200
         assert response.json()["settings"]["approvals"] == preferences
-        assert session.approvals.continuous_voice
-        assert not session.approvals.continuous_active
+        assert not hasattr(session,"approvals")
+        assert not hasattr(session,"notify_voice_approval")
         assert runtime.conversation.conversation_id == original_conversation
         invalid = await request(runtime, "approvals", {**preferences, "continuous_enabled": "true"})
         assert invalid.status_code == 422
@@ -164,114 +164,84 @@ def test_voice_approval_preferences_apply_without_rotating_the_episode(runtime, 
     asyncio.run(run())
 
 
-def test_voice_approval_context_must_precede_user_answer_in_actual_conversation(runtime):
-    from types import SimpleNamespace
-    from voice_terminal.dsh.approvals import ApprovalBatch
-
+def test_voice_approval_window_excludes_wake_only(runtime):
     runtime.state.listening = True
-    runtime.state.input_owner = "asr"
-    runtime.controller = SimpleNamespace(episode=SimpleNamespace(inputs={
-        "reply": {"text": "可以", "final": True},
-        "late-reply": {"text": "全部同意", "final": True},
-    }))
-    question = "同意创建目录吗？"
-    batch = ApprovalBatch("batch", (), question, runtime._approval_window(), 1, 1000.0)
-    entries = runtime.history.conversation.entries
-    entries.extend([
-        {"seq": 1, "kind": "user_turn", "turn_id": "task", "text": "创建目录"},
-        {"seq": 2, "kind": "assistant_speech", "turn_id": "task", "text": question,
-         "delivery": {"status": "partial", "heard_text": "同意"}},
-        {"seq": 3, "kind": "user_turn", "turn_id": "reply", "text": "可以"},
-        {"seq": 4, "kind": "assistant_speech", "turn_id": "other", "text": question, "delivery": {"status": "full"}},
-        {"seq": 5, "kind": "user_turn", "turn_id": "late-reply", "text": "全部同意"},
-    ])
-    assert runtime._approval_evidence(batch, "reply") is None
-    assert runtime._approval_evidence(batch, "unknown") is None
-    evidence = runtime._approval_evidence(batch, "late-reply")
-    assert (evidence.speech_seq, evidence.input_seq, evidence.text) == (4, 5, "全部同意")
     runtime.state.input_owner = "kws"
-    assert runtime._approval_evidence(batch, "late-reply") is None
+    assert not hasattr(runtime,"_approval_window")
 
 
-def test_wake_save_replaces_worker_while_listening_without_a_new_session(runtime):
+def test_wake_save_replaces_matcher_while_listening_without_a_new_session(runtime):
     async def run():
         runtime.state.listening = True
         runtime.state.input_owner = "asr"
         controller = live_controller(runtime)
         session_id = runtime.conversation.conversation_id
-        candidate = Mock(running=True, error=None)
-        with patch.object(runtime.product_settings, "_compile_keyword"), \
-             patch.object(runtime, "_build_kws_worker", return_value=candidate) as build:
-            response = await request(runtime, "wake", {"enabled": True, "keywords": ["你好助手"], "sensitivity": 90})
+        response = await request(runtime, "wake", {"enabled": True, "keywords": ["你好助手"], "sensitivity": 90})
         assert response.status_code == 200
         assert response.json()["effective_from"] == "immediate"
         assert response.json()["pending"] is False
         assert runtime.config.wake.keywords == ("你好助手",)
-        assert controller.kws is runtime.kws is candidate
+        assert controller.kws is runtime.kws is None
         assert controller.wake_enabled is controller.wake_always_on is True
         assert controller.episode.episode_id == "same-episode"
         assert runtime.conversation.conversation_id == session_id and runtime.state.listening
-        build.assert_called_once()
-        assert build.call_args.args[0].wake.keywords == ("你好助手",)
+        assert controller.text_wake.words == ("你好助手",)
+        assert controller.text_wake.accept("你好助手，打开浏览器")
+        assert not runtime.config.kws_keywords_file.exists()
     asyncio.run(run())
 
 
-def test_failed_wake_replacement_keeps_old_worker_running_and_reports_failure(runtime):
+def test_failed_wake_replacement_keeps_old_matcher_and_reports_failure(runtime):
     async def run():
-        runtime.config = replace(runtime.config, wake=replace(runtime.config.wake, enabled=True, always_on=True))
         original = runtime.config
-        old_worker = Mock(running=True, error=None)
-        runtime.kws = old_worker
         runtime.state.listening = True
-        runtime.state.input_owner = "kws"
+        runtime.state.input_owner = "asr"
         controller = live_controller(runtime)
-        with patch.object(runtime.product_settings, "_compile_keyword"), \
-             patch.object(runtime, "_build_kws_worker", side_effect=RuntimeError("模型加载失败")):
+        controller.configure_text_wake(runtime.config.wake)
+        original_matcher = controller.text_wake
+        with patch.object(runtime, "_load_native", side_effect=RuntimeError("词表加载失败")):
             response = await request(runtime, "wake", {"enabled": True, "keywords": ["新唤醒词"], "sensitivity": 90})
         assert response.json()["effective_from"] == "retry_required"
         assert response.json()["pending"] is True
         assert runtime.config is original
-        assert runtime.kws is controller.kws is old_worker
-        assert runtime.state.listening and runtime.state.input_owner == "kws"
-        old_worker.close.assert_not_called()
+        assert controller.text_wake is original_matcher
+        assert runtime.state.listening and runtime.state.input_owner == "asr"
+        assert controller.text_wake.accept(original.wake.keyword)
+        controller._reset_owner_boundary.assert_not_awaited()
     asyncio.run(run())
 
 
 def test_changing_wake_words_does_not_end_an_active_asr_window(runtime):
     async def run():
-        runtime.config = replace(runtime.config, wake=replace(runtime.config.wake, enabled=True, always_on=True))
-        old_worker, new_worker = Mock(), Mock()
-        runtime.kws = old_worker
         runtime.state.listening = True
         runtime.state.input_owner = "asr"
         controller = live_controller(runtime)
-        with patch.object(runtime.product_settings, "_compile_keyword"), \
-             patch.object(runtime, "_build_kws_worker", return_value=new_worker):
-            response = await request(runtime, "wake", {"enabled": True, "keywords": ["新的唤醒词"], "sensitivity": 90})
+        controller.configure_text_wake(runtime.config.wake)
+        old_matcher = controller.text_wake
+        response = await request(runtime, "wake", {"enabled": True, "keywords": ["新的唤醒词"], "sensitivity": 90})
         assert response.json()["pending"] is False
         assert runtime.state.input_owner == "asr" and runtime.state.listening
-        assert runtime.kws is controller.kws is new_worker
+        assert controller.text_wake is not old_matcher
+        assert controller.text_wake.accept("新的唤醒词")
         controller._return_to_kws.assert_not_awaited()
-        old_worker.close.assert_called_once()
+        controller._reset_owner_boundary.assert_not_awaited()
     asyncio.run(run())
 
 
-def test_disabling_wake_switches_standby_to_asr_without_stopping_audio(runtime):
+def test_legacy_disabled_flag_keeps_text_wake_without_stopping_audio(runtime):
     async def run():
         runtime.config = replace(runtime.config, wake=replace(runtime.config.wake, enabled=True, always_on=True))
-        old_worker = Mock(running=True, error=None)
-        runtime.kws = old_worker
         runtime.state.listening = True
-        runtime.state.input_owner = "kws"
+        runtime.state.input_owner = "asr"
         controller = live_controller(runtime)
         response = await request(runtime, "wake", {"enabled": False, "keywords": [runtime.config.wake.keyword], "sensitivity": 75})
         assert response.json()["pending"] is False
         assert runtime.state.listening and runtime.state.input_owner == "asr"
         assert runtime.kws is controller.kws is None
-        assert controller.wake_enabled is controller.wake_always_on is False
-        assert controller.episode.defer_silence_until_output is False
-        controller._ensure_asr_ready.assert_awaited_once_with(preserve_listening=True)
-        old_worker.close.assert_called_once()
+        assert controller.wake_enabled is controller.wake_always_on is True
+        assert controller.episode.defer_silence_until_output is True
+        controller._ensure_asr_ready.assert_not_awaited()
+        assert controller.text_wake.accept(runtime.config.wake.keyword)
     asyncio.run(run())
 
 
@@ -353,7 +323,7 @@ def test_persona_save_waits_for_new_session_but_custom_instructions_refresh_same
 def test_loading_settings_apply_at_session_initialization_without_listening(runtime):
     async def run():
         runtime._application_phased_startup = True
-        with patch.object(runtime, "_build_kws_worker", return_value=Mock()) as build:
+        with patch.object(runtime, "_load_native", return_value=Mock()) as build:
             saved = await request(runtime, "silence", {"seconds": 45})
             assert saved.json()["effective_from"] == "components_ready"
             assert saved.json()["pending"] is True

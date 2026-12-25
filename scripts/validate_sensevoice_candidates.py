@@ -24,7 +24,6 @@ from typing import Any
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_MODEL_ROOT = ROOT / ".local" / "models"
 DEFAULT_CANDIDATE_MODEL = ROOT / ".local" / "cache" / "memory-optimization-20261010" / "models" / "sensevoice-onnx"
-DEFAULT_KWS_RELATIVE = Path("kws") / "sherpa-onnx-kws-zipformer-zh-en-3M" / "test_wavs"
 
 FIELD_DESCRIPTIONS_ZH = {
     "side": "被测侧的名称。",
@@ -156,24 +155,20 @@ def _wav_silence_bytes(seconds: int = 1) -> bytes:
 def _case_paths(args: argparse.Namespace) -> list[dict[str, Any]]:
     asr_example = args.asr_example or args.model_root / "funasr" / "paraformer-zh-streaming" / "example" / "asr_example.wav"
     vad_example = args.vad_example or args.model_root / "funasr" / "fsmn-vad" / "example" / "vad_example.wav"
-    kws_dir = args.kws_test_wavs_dir or (args.model_root / DEFAULT_KWS_RELATIVE)
-    if not kws_dir.is_absolute():
+    kws_dir = args.kws_test_wavs_dir
+    if kws_dir is not None and not kws_dir.is_absolute():
         kws_dir = (ROOT / kws_dir).resolve()
     base_cases = [
         ("paraformer_asr_example", "Paraformer示例音频", asr_example, None),
         ("fsmn_vad_example", "FSMN-VAD示例音频", vad_example, None),
     ]
-    if not kws_dir.is_dir():
-        raise FileNotFoundError(f"KWS test_wavs（关键字唤醒测试音频）目录不存在：{kws_dir}")
-    kws_files = sorted(path for path in kws_dir.glob("*.wav")
-                       if path.stem.startswith(("zh_", "en_")))
-    chinese = [path for path in kws_files if path.stem.startswith("zh_")]
-    english = [path for path in kws_files if path.stem.startswith("en_")]
-    if not chinese or not english:
-        raise FileNotFoundError(f"KWS测试目录必须至少包含zh_*.wav与en_*.wav：{kws_dir}")
-    for path in kws_files:
-        lang = "zh" if path.stem.startswith("zh_") else "en"
-        base_cases.append((f"kws_{path.stem}", f"KWS {lang} 测试音频", path, lang))
+    if kws_dir is not None:
+        files = sorted(path for path in kws_dir.glob("*.wav") if path.stem.startswith(("zh_", "en_")))
+        if not files:
+            raise FileNotFoundError(f"测试目录没有中英文示例音频：{kws_dir}")
+        for path in files:
+            lang = "zh" if path.stem.startswith("zh_") else "en"
+            base_cases.append((f"kws_{path.stem}", f"额外测试音频 {lang}", path, lang))
     cases = []
     for case_id, label, path, expected_language in base_cases:
         resolved = Path(path).resolve()
@@ -583,14 +578,15 @@ def _user_parser() -> argparse.ArgumentParser:
     parser.add_argument("--output", type=Path, help="最终 JSON（数据交换格式）报告；正常执行时必需")
     parser.add_argument("--program-root", type=Path, default=ROOT, help="当前应用源码根目录")
     parser.add_argument("--model-root", type=Path, default=DEFAULT_MODEL_ROOT,
-                        help="本机 Paraformer、FSMN-VAD 与 KWS 测试音频的资产根目录")
+                        help="本机语音识别与活动检测模型根目录")
     parser.add_argument("--reference-model-dir", type=Path, help="FunASR FP32 SenseVoice 模型目录")
     parser.add_argument("--vad-model-dir", type=Path, help="参考包装器内部 FSMN-VAD 模型目录")
     parser.add_argument("--candidate-model-dir", type=Path, default=DEFAULT_CANDIDATE_MODEL,
                         help="已下载的 funasr_onnx INT8 SenseVoice 模型目录；缺件不下载、不导出")
     parser.add_argument("--asr-example", type=Path, help="默认 Paraformer 示例 WAV 的替代路径")
     parser.add_argument("--vad-example", type=Path, help="默认 FSMN-VAD 示例 WAV 的替代路径")
-    parser.add_argument("--kws-test-wavs-dir", type=Path, help="KWS test_wavs（关键字测试音频）目录替代路径")
+    parser.add_argument("--test-wavs-dir", "--kws-test-wavs-dir", dest="kws_test_wavs_dir", type=Path,
+                        help="额外的中英文测试音频目录，可独立于模型安装目录")
     parser.add_argument("--threads", type=int, default=2, help="FunASR与ONNX的共同线程预算")
     parser.add_argument("--interop-threads", type=int, default=1, help="参考侧PyTorch算子间线程数")
     parser.add_argument("--python-executable", type=Path, default=Path(sys.executable),

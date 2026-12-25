@@ -70,6 +70,8 @@ struct Request {
     #[serde(default)]
     capture_generation: Option<u64>,
     #[serde(default)]
+    capture_owner: Option<String>, // capture_owner（声纹采集事务，启动回执未知时仍可精确释放）。
+    #[serde(default)]
     start_if_needed: Option<bool>,
     #[serde(default)]
     helper_request_id: Option<String>, // helper_request_id（常驻辅助进程任务编号）。
@@ -206,13 +208,82 @@ struct ProcessingEpoch {
 }
 
 #[cfg(windows)]
-fn apply_reference_error(status: &mut serde_json::Value, error: Option<String>) {
+fn apply_reference_error(status: &mut serde_json::Value, error: Option<&str>) {
     if let Some(error) = error.filter(|_| status["state"] == "ready") {
         status["state"] = serde_json::json!("degraded");
         status["error"] = serde_json::json!(error);
         status["near_end_voice"] = serde_json::Value::Null;
         status["protected_interruption_available"] = serde_json::json!(false);
     }
+}
+
+#[cfg(all(windows, feature = "ssh-device"))]
+#[derive(Default)]
+struct ReferenceDiagnostics {
+    counts: [u64; 8], // counts（本次采集逐类累计的系统参考结果）。
+    last_published: Option<std::time::Instant>,
+}
+
+#[cfg(all(windows, feature = "ssh-device"))]
+impl ReferenceDiagnostics {
+    fn observe(
+        &mut self,
+        unavailable: Option<&crate::playback_loopback::ReferenceUnavailable>,
+        now: std::time::Instant,
+    ) -> Option<serde_json::Value> {
+        use crate::playback_loopback::ReferenceUnavailable;
+        const LABELS: [(&str, &str); 8] = [
+            ("ready", "已取得完整参考窗口"),
+            ("lock_contended", "共享锁占用"),
+            ("not_arrived", "请求采样尚未到达"),
+            ("expired", "请求采样已超出留存窗口"),
+            ("discontinuous", "请求窗口跨过采样断点"),
+            ("device_changed", "播放端点已切换"),
+            ("capture_failed", "系统回采失败"),
+            ("invalid_timestamp", "设备时钟无法定位采样"),
+        ];
+        let index = match unavailable {
+            None => 0,
+            Some(ReferenceUnavailable::LockContended) => 1,
+            Some(ReferenceUnavailable::NotArrived) => 2,
+            Some(ReferenceUnavailable::Expired) => 3,
+            Some(ReferenceUnavailable::Discontinuous) => 4,
+            Some(ReferenceUnavailable::DeviceChanged) => 5,
+            Some(ReferenceUnavailable::CaptureFailed(_)) => 6,
+            Some(ReferenceUnavailable::InvalidTimestamp) => 7,
+        };
+        self.counts[index] = self.counts[index].saturating_add(1);
+        if self
+            .last_published
+            .is_some_and(|last| now.duration_since(last) < std::time::Duration::from_secs(1))
+        {
+            return None;
+        }
+        self.last_published = Some(now);
+        let counts: serde_json::Map<String, serde_json::Value> = LABELS
+            .iter()
+            .zip(self.counts)
+            .map(|((key, _), count)| ((*key).into(), count.into()))
+            .collect();
+        let labels: serde_json::Map<String, serde_json::Value> = LABELS
+            .iter()
+            .map(|(key, label)| ((*key).into(), (*label).into()))
+            .collect();
+        Some(serde_json::json!({
+            "latest": LABELS[index].0,
+            "counts": counts,
+            "labels": labels,
+            "fields": {"latest":"最近一次诊断快照的参考结果", "counts":"本次采集的参考窗口计数，每秒最多刷新一次", "labels":"参考结果中文释义"}
+        }))
+    }
+}
+
+#[cfg(windows)]
+#[derive(Clone, Default)]
+struct CapturePumpStatus {
+    processing: serde_json::Value, // processing（当前帧前处理状态）。
+    #[cfg(feature = "ssh-device")]
+    reference: Option<std::sync::Arc<serde_json::Value>>, // reference（限频的系统回采诊断快照）。
 }
 
 #[cfg(windows)]
@@ -244,7 +315,7 @@ struct CapturePump {
         std::sync::Mutex<Option<WorkerCaptureFrame>>,
         std::sync::Condvar,
     )>,
-    status: std::sync::Arc<std::sync::Mutex<serde_json::Value>>,
+    status: std::sync::Arc<std::sync::Mutex<CapturePumpStatus>>,
     thread: Option<std::thread::JoinHandle<()>>,
     running: std::sync::Arc<std::sync::atomic::AtomicBool>,
     outbox: ipc::Outbox,
@@ -270,7 +341,7 @@ impl CapturePump {
         let source = stream.clone();
         let latest = Arc::new((Mutex::new(None), Condvar::new()));
         let output_latest = latest.clone();
-        let status = Arc::new(Mutex::new(serde_json::Value::Null));
+        let status = Arc::new(Mutex::new(CapturePumpStatus::default()));
         let output_status = status.clone();
         let running = Arc::new(std::sync::atomic::AtomicBool::new(true));
         let active = running.clone();
@@ -278,13 +349,18 @@ impl CapturePump {
         let (ready, started) = std::sync::mpsc::sync_channel(1);
         let thread = std::thread::Builder::new().name("device-capture-pump".into()).spawn(move || {
             #[cfg(feature = "ssh-device")]
-            let system_reference = crate::playback_loopback::SystemReference::start();
+            use crate::playback_loopback::{ReferenceUnavailable, SystemReference, SystemReferenceRead};
+            #[cfg(feature = "ssh-device")]
+            let system_reference = SystemReference::start().map_err(|error| ReferenceUnavailable::CaptureFailed(error.into()));
+            #[cfg(feature = "ssh-device")]
+            let mut reference_diagnostics = ReferenceDiagnostics::default();
             let mut processing = AudioProcessingSlot::new();
             let mut publisher = ProcessingEpoch::new(reverse_generation);
             let initial = processing.start_capture();
-            if let Ok(mut status) = output_status.lock() { *status = initial; }
+            if let Ok(mut status) = output_status.lock() { status.processing = initial; }
             let _ = ready.send(());
             let mut reset_seen = reset.load(Ordering::Acquire);
+            #[cfg(feature = "ssh-device")]
             let mut reference_epoch = None;
             let mut gap = false;
             while active.load(Ordering::Acquire) {
@@ -301,15 +377,29 @@ impl CapturePump {
                 #[cfg(feature = "ssh-device")]
                 let aligned = match system_reference.as_ref() {
                     Ok(reference) => reference.read(frame.device_time_us),
-                    Err(error) => Some((0, None, Some(error.clone()))),
+                    Err(error) => SystemReferenceRead { generation: Some(0), samples: Err(error.clone()) },
+                };
+                #[cfg(feature = "ssh-device")]
+                let (reference, reference_error, reference_snapshot) = {
+                    if aligned.generation.is_some() && aligned.generation != reference_epoch {
+                        processing.reset_alignment();
+                        reference_epoch = aligned.generation;
+                    }
+                    let unavailable = aligned.samples.as_ref().err();
+                    let snapshot = reference_diagnostics
+                        .observe(unavailable, std::time::Instant::now())
+                        .map(Arc::new);
+                    let error = match unavailable {
+                        Some(ReferenceUnavailable::CaptureFailed(reason)) => Some(reason.as_ref()),
+                        _ => None,
+                    };
+                    (aligned.samples.as_ref().ok(), error, snapshot)
                 };
                 #[cfg(not(feature = "ssh-device"))]
-                let aligned: Option<(u64, Option<[i16; 320]>, Option<String>)> = None;
-                let epoch = aligned.as_ref().map(|(epoch,_,_)| *epoch);
-                if epoch.is_some() && epoch != reference_epoch { processing.reset_alignment(); reference_epoch = epoch; }
-                let reference_error = aligned.as_ref().and_then(|(_,_,error)| error.clone());
-                let reference = aligned.and_then(|(_,reference,_)| reference);
-                let mut status = processing.process_capture(&mut frame, reference.as_ref(), source.platform_effects());
+                let (reference, reference_error) = (None, None);
+                let raw_sum_squares: u64 = frame.pcm.iter().map(|value| { let value = i64::from(*value); (value * value) as u64 }).sum();
+                let raw_clipped_samples = frame.pcm.iter().filter(|value| i32::from(**value).abs() >= 32760).count() as u64;
+                let mut status = processing.process_capture(&mut frame, reference, source.platform_effects());
                 apply_reference_error(&mut status, reference_error);
                 status["reference_source"] = serde_json::json!(if cfg!(feature = "ssh-device") {"system_output_mix"} else {"unavailable"});
                 let published_generation = publisher.observe(status["reverse_generation"].as_u64().unwrap_or(0));
@@ -322,11 +412,15 @@ impl CapturePump {
                     reverse_generation:status["reverse_generation"].as_u64().unwrap_or(0),
                     error:status["error"].as_str().map(str::to_owned),
                 };
-                if let Ok(mut saved) = output_status.lock() { *saved = status; }
+                if let Ok(mut saved) = output_status.lock() {
+                    saved.processing = status;
+                    #[cfg(feature = "ssh-device")]
+                    if reference_snapshot.is_some() { saved.reference = reference_snapshot; }
+                }
                 let frame = WorkerCaptureFrame {capture_generation:generation,sequence:frame.sequence,
                     start_sample:frame.start_sample,device_time_us:frame.device_time_us,
                     discontinuity_before:frame.discontinuity_before || std::mem::take(&mut gap),
-                    pcm:frame.pcm_le_bytes(),budget:None,audio_processing:evidence};
+                    pcm:frame.pcm_le_bytes(),budget:None,audio_processing:evidence, raw_sum_squares, raw_clipped_samples};
                 if let Ok(mut latest) = output_latest.0.lock() { *latest = Some(frame.clone()); output_latest.1.notify_all(); }
                 match ipc::encode_capture(&frame) {
                     Ok(payload) => { gap = !outbox.capture(raw_packet(payload), &active); }
@@ -362,10 +456,15 @@ impl CapturePump {
             .is_some_and(|source| source.is_reconnecting())
     }
     fn status(&self) -> serde_json::Value {
-        self.status
-            .lock()
-            .map(|status| status.clone())
-            .unwrap_or_default()
+        let status = self.status.lock().map(|status| status.clone()).unwrap_or_default();
+        #[allow(unused_mut)]
+        let mut value = status.processing;
+        #[cfg(feature = "ssh-device")]
+        if let Some(reference) = status.reference {
+            value["reference_diagnostics"] = (*reference).clone();
+            value["fields"]["reference_diagnostics"] = serde_json::json!("系统回采参考窗口诊断");
+        }
+        value
     }
     fn next(&self, wait: std::time::Duration) -> Result<Option<serde_json::Value>, String> {
         let latest = self.latest.0.lock().map_err(|_| "采集状态不可用")?;
@@ -547,11 +646,24 @@ pub fn serve_with_helper_path(
     })
 }
 
+// 仅供本机服务在受管私有管道中检查组件就绪，不开放任意健康检查参数。
+fn valid_helper_call(operation: &str, arguments: &serde_json::Value) -> bool {
+    if operation == "desktop.cancel" {
+        return arguments.as_object().is_some_and(|o| o.len() == 1)
+            && arguments["task_id"].as_str().is_some_and(|id| (1..=128).contains(&id.len()));
+    }
+    if matches!(operation, "cua.health" | "desktop.identity") {
+        return arguments.as_object().is_some_and(|args| args.is_empty());
+    }
+    crate::device_helper::supports_control_operation(operation) && arguments.is_object()
+}
+
 #[cfg(windows)]
 fn helper_operation(
     request: &Request,
     helper_path: Option<&std::path::Path>,
     desktop_helper: &mut Option<crate::device_helper::DeviceHelper>,
+    guard: Option<&crate::device_helper::BatchGuard>,
 ) -> (bool, &'static str, bool, Option<serde_json::Value>) {
     match request.operation.as_str() {
         "desktop_helper_health" => {
@@ -560,7 +672,7 @@ fn helper_operation(
                 let start_error = if desktop_helper.is_none() {
                     match helper_path
                         .as_deref()
-                        .ok_or_else(|| "当前工作区没有已登记桌面辅助脚本".to_owned())
+                        .ok_or_else(|| "当前工作区没有已登记原生桌面组件".to_owned())
                         .and_then(crate::device_helper::DeviceHelper::start)
                     {
                         Ok(helper) => {
@@ -650,7 +762,7 @@ fn helper_operation(
                 let start_error = if desktop_helper.is_none() {
                     match helper_path
                         .as_deref()
-                        .ok_or_else(|| "当前工作区没有已登记桌面辅助脚本".to_owned())
+                        .ok_or_else(|| "当前工作区没有已登记原生桌面组件".to_owned())
                         .and_then(crate::device_helper::DeviceHelper::start)
                     {
                         Ok(helper) => {
@@ -671,7 +783,7 @@ fn helper_operation(
                             "fields":{"error":"桌面辅助进程启动失败或能力缺失原因"}})),
                     )
                 } else {
-                    match desktop_helper.as_mut().expect("辅助进程已创建").call(
+                    match desktop_helper.as_mut().expect("辅助进程已创建").call_guarded(
                         request.helper_request_id.as_deref().unwrap_or_default(),
                         request.helper_operation.as_deref().unwrap_or_default(),
                         request
@@ -681,6 +793,7 @@ fn helper_operation(
                         std::time::Duration::from_millis(
                             request.helper_timeout_ms.unwrap_or(10_000) as u64,
                         ),
+                        guard,
                     ) {
                         Ok(helper_response) => (
                             true,
@@ -747,15 +860,17 @@ fn serve_loop(
     #[cfg(not(windows))]
     let _ = helper_path;
     #[cfg(windows)]
+    let mut batches = crate::device_helper::BatchSession::default();
+    #[cfg(windows)]
     let helper_sender = {
-        let (sender, receiver) = std::sync::mpsc::sync_channel::<Request>(64);
+        let (sender, receiver) = std::sync::mpsc::sync_channel::<(Request, Option<crate::device_helper::BatchGuard>)>(64);
         let helper_outbox = outbox.clone();
         let helper_path = helper_path.clone();
         std::thread::spawn(move || {
             let mut desktop_helper = None;
-            while let Ok(request) = receiver.recv() {
+            while let Ok((request, guard)) = receiver.recv() {
                 let (ok, state, _, data) =
-                    helper_operation(&request, helper_path.as_deref(), &mut desktop_helper);
+                    helper_operation(&request, helper_path.as_deref(), &mut desktop_helper, guard.as_ref());
                 let mut writer = OutboxWriter {
                     outbox: helper_outbox.clone(),
                     bytes: Vec::new(),
@@ -780,6 +895,7 @@ fn serve_loop(
     };
     #[cfg(windows)]
     let mut capture_stream: Option<CapturePump> = None;
+    let mut capture_exclusive: Option<String> = None; // capture_exclusive（声纹独占麦克风）。
     #[cfg(windows)]
     let mut render_stream: Option<crate::wasapi_render::WasapiRenderStream> = None;
     #[cfg(windows)]
@@ -900,14 +1016,8 @@ fn serve_loop(
                     || (index > 0 && matches!(byte, b'.' | b'_' | b':' | b'-'))
             }) || request_id.is_empty()
                 || request_id.len() > 128
-                || !request
-                    .helper_operation
-                    .as_deref()
-                    .is_some_and(crate::device_helper::supports_control_operation)
-                || !request
-                    .helper_arguments
-                    .as_ref()
-                    .is_some_and(serde_json::Value::is_object)
+                || !request.helper_arguments.as_ref().is_some_and(|args|
+                    valid_helper_call(request.helper_operation.as_deref().unwrap_or_default(), args))
                 || request
                     .helper_timeout_ms
                     .is_none_or(|value| !(1..=600_000).contains(&value))
@@ -1023,13 +1133,28 @@ fn serve_loop(
                         request_id: &request.request_id,
                         ok: false,
                         state: "unavailable",
-                        data: Some(serde_json::json!({"error":"当前工作区没有已登记桌面辅助脚本"})),
+                        data: Some(serde_json::json!({"error":"当前工作区没有已登记原生桌面组件"})),
                     },
                 )?;
                 continue;
             }
-            if let Err(error) = helper_sender.try_send(request) {
-                let request = match error {
+            // 中止由管道读线程直接处理，不排在需要中止的批次之后。
+            let operation = request.helper_operation.as_deref();
+            let id = request.helper_request_id.as_deref().unwrap_or_default();
+            if operation == Some("desktop.cancel") {
+                let args = request.helper_arguments.as_ref().expect("参数已验证");
+                batches.cancel(args["task_id"].as_str().expect("编号已验证"), 0);
+                write_frame(output, &Response {
+                    protocol_version: IPC_PROTOCOL_VERSION, request_id: &request.request_id,
+                    ok: true, state: "ready",
+                    data: Some(serde_json::json!({"helper_response":{"protocol_version":1,
+                        "request_id":id,"ok":true,"result":{"received":true}}})),
+                })?;
+                continue;
+            }
+            let guard = (operation == Some("desktop.execute")).then(|| batches.register(id, 0));
+            if let Err(error) = helper_sender.try_send((request, guard)) {
+                let (request, _) = match error {
                     std::sync::mpsc::TrySendError::Full(request)
                     | std::sync::mpsc::TrySendError::Disconnected(request) => request,
                 };
@@ -1122,7 +1247,18 @@ fn serve_loop(
                 ),
             },
             #[cfg(windows)]
-            "capture_start" => {
+            "capture_start" | "capture_start_exclusive" => {
+                if capture_stream.is_some() && (capture_exclusive.is_some() || request.operation == "capture_start_exclusive") {
+                    write_frame(output, &Response { protocol_version: IPC_PROTOCOL_VERSION,
+                        request_id: &request.request_id, ok: false, state: "busy",
+                        data: Some(serde_json::json!({"error":"麦克风已由另一采集事务占用"})) })?;
+                    continue;
+                }
+                if request.operation == "capture_start_exclusive" && request.capture_owner.as_ref().is_none_or(|owner| owner.is_empty() || owner.len() > 256) {
+                    write_frame(output, &Response { protocol_version:IPC_PROTOCOL_VERSION,request_id:&request.request_id,
+                        ok:false,state:"invalid",data:Some(serde_json::json!({"error":"缺少有效采集事务"})) })?;
+                    continue;
+                }
                 if capture_stream.is_none() {
                     match CapturePump::start(
                         outbox.clone(),
@@ -1134,6 +1270,7 @@ fn serve_loop(
                             if let Some(render) = &render_stream {
                                 render.track_capture_reference(true);
                             }
+                            capture_exclusive = if request.operation == "capture_start_exclusive" {request.capture_owner.clone()} else {None};
                             capture_stream = Some(stream);
                         }
                         Err(error) => {
@@ -1163,6 +1300,8 @@ fn serve_loop(
                 )
             }
             #[cfg(windows)]
+            "capture_next" if capture_exclusive.is_some() => (false, "busy", false, Some(serde_json::json!({"error":"声纹采集不允许调试取帧"}))),
+            #[cfg(windows)]
             "capture_next" => match capture_stream.as_ref() {
                 Some(stream) => match stream.next(std::time::Duration::from_millis(
                     request.wait_ms.unwrap_or(20) as u64,
@@ -1188,7 +1327,7 @@ fn serve_loop(
                 ),
             },
             #[cfg(not(windows))]
-            "capture_start" | "capture_next" => (
+            "capture_start" | "capture_start_exclusive" | "capture_next" => (
                 false,
                 "unsupported",
                 false,
@@ -1196,6 +1335,17 @@ fn serve_loop(
             ),
             #[cfg(windows)]
             "capture_stop" => {
+                if request.capture_owner.is_some() && request.capture_owner != capture_exclusive {
+                    write_frame(output, &Response { protocol_version: IPC_PROTOCOL_VERSION, request_id:&request.request_id,
+                        ok:true,state:"ready",data:Some(serde_json::json!({"stopped":false})) })?;
+                    continue;
+                }
+                if capture_exclusive.is_some() && request.capture_owner != capture_exclusive {
+                    write_frame(output, &Response { protocol_version: IPC_PROTOCOL_VERSION,
+                        request_id: &request.request_id, ok: false, state: "busy",
+                        data: Some(serde_json::json!({"error":"必须指定声纹原采集代次才能停止"})) })?;
+                    continue;
+                }
                 if request.capture_generation.is_some_and(|generation| {
                     capture_stream
                         .as_ref()
@@ -1216,6 +1366,7 @@ fn serve_loop(
                 if let Some(render) = &render_stream {
                     render.track_capture_reference(false);
                 }
+                capture_exclusive = None;
                 let stopped = capture_stream
                     .take()
                     .map(|mut stream| stream.stop())
@@ -1920,8 +2071,16 @@ impl ManagedWorker {
             .map_err(|error| format!("无法解析设备工作进程候选：{error}"))?;
         let helper_path = helper_path
             .map(|helper| {
-                let metadata = std::fs::symlink_metadata(helper)
-                    .map_err(|error| format!("无法读取桌面辅助脚本：{error}"))?;
+                let metadata = match std::fs::symlink_metadata(helper) {
+                    Ok(value) => value,
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound
+                        && helper.is_absolute()
+                        && helper.ends_with("tools/dsh-cua/win-x64/dsh-cua-windows.exe") => {
+                        // 原生执行器仍核验组件清单。缺失脚本的执行代次不加载脚本。
+                        return Ok(helper.to_path_buf());
+                    }
+                    Err(error) => return Err(format!("无法读取桌面辅助脚本：{error}")),
+                };
                 if crate::workspace::metadata_reparse(&metadata) || !metadata.is_file() {
                     return Err("桌面辅助脚本必须是普通文件，不能是重解析点。".into());
                 }
@@ -2398,8 +2557,7 @@ impl WorkerClient {
         arguments: &serde_json::Value,
         timeout_ms: u32,
     ) -> Result<serde_json::Value, String> {
-        if !crate::device_helper::supports_control_operation(operation)
-            || !arguments.is_object()
+        if !valid_helper_call(operation, arguments)
             || !(1..=600_000).contains(&timeout_ms)
         {
             return Err("桌面辅助操作、参数对象或时限无效。".into());
@@ -2493,6 +2651,19 @@ impl WorkerClient {
             .and_then(serde_json::Value::as_str)
             .unwrap_or("默认麦克风启动失败");
         Err(error.to_owned())
+    }
+
+    /// capture_start_exclusive（声纹专用）：原子取得未占用的设备麦克风。
+    pub fn capture_start_exclusive(&self, owner: &str) -> Result<u64, String> {
+        let response = self.send_request(serde_json::json!({"operation":"capture_start_exclusive","capture_owner":owner}), std::time::Duration::from_secs(15))?;
+        if response["ok"] != true { return Err(response["data"]["error"].as_str().unwrap_or("麦克风独占启动失败").into()); }
+        response["data"]["capture_generation"].as_u64().ok_or_else(|| "采集启动缺少原代次".into())
+    }
+
+    /// capture_stop_owner（按原事务释放）：不依赖可能迟到的启动回执，不触碰其他采集。
+    pub fn capture_stop_owner(&self, owner: &str) -> Result<(), String> {
+        let response = self.send_request(serde_json::json!({"operation":"capture_stop","capture_owner":owner}), std::time::Duration::from_secs(15))?;
+        if response["ok"] == true { Ok(()) } else { Err("设备未确认原声纹采集释放".into()) }
     }
 
     /// capture_next（读取一帧）：0 为即时取帧，正值最多等待 250 毫秒。
@@ -3115,6 +3286,41 @@ mod tests {
         assert_eq!(restarted.observe(0), restarted.published);
     }
 
+    #[cfg(all(windows, feature = "ssh-device"))]
+    #[test]
+    fn system_reference_diagnostics_count_every_result_and_limit_status_refresh() {
+        use crate::playback_loopback::ReferenceUnavailable as Reason;
+        use std::time::{Duration, Instant};
+        let mut diagnostics = ReferenceDiagnostics::default();
+        let now = Instant::now();
+        let snapshot = diagnostics.observe(Some(&Reason::NotArrived), now).unwrap();
+        assert_eq!(snapshot["latest"], "not_arrived");
+        assert_eq!(snapshot["counts"]["not_arrived"], 1);
+        for reason in [
+            Reason::LockContended,
+            Reason::NotArrived,
+            Reason::Expired,
+            Reason::Discontinuous,
+            Reason::DeviceChanged,
+            Reason::CaptureFailed("回采失败".into()),
+            Reason::InvalidTimestamp,
+        ] {
+            assert!(diagnostics
+                .observe(Some(&reason), now + Duration::from_millis(999))
+                .is_none());
+        }
+        let snapshot = diagnostics
+            .observe(None, now + Duration::from_secs(1))
+            .unwrap();
+        assert_eq!(snapshot["latest"], "ready");
+        let counts = snapshot["counts"].as_object().unwrap();
+        assert_eq!(counts.len(), 8);
+        for (name, count) in counts {
+            assert_eq!(count, if name == "not_arrived" { 2 } else { 1 });
+            assert!(snapshot["labels"][name].is_string());
+        }
+    }
+
     #[test]
     fn oversized_reply_preserves_the_control_pipe_for_following_requests() {
         let mut output = Vec::new();
@@ -3206,11 +3412,15 @@ mod tests {
         assert!(health["data"]["error"]
             .as_str()
             .unwrap()
-            .contains("没有已登记桌面辅助脚本"));
+            .contains("没有已登记原生桌面组件"));
     }
 
     #[test]
     fn desktop_helper_control_rejects_unscoped_or_unbounded_operations() {
+        assert!(valid_helper_call("cua.health", &serde_json::json!({})));
+        assert!(valid_helper_call("desktop.identity", &serde_json::json!({})));
+        assert!(!valid_helper_call("desktop.identity", &serde_json::json!({"command":"bad"})));
+        assert!(!valid_helper_call("cua.health", &serde_json::json!({"path":"bad"})));
         let token = "a".repeat(64);
         for request in [
             serde_json::json!({"protocol_version":2,"request_id":"b","operation":"desktop_helper_call",
@@ -3441,13 +3651,13 @@ mod tests {
     fn native_audio_processing_reference_failure_is_reported_without_masking_dsp_errors() {
         let mut status = serde_json::json!({"state":"ready", "error":null,
             "near_end_voice":true, "protected_interruption_available":true});
-        apply_reference_error(&mut status, Some("output_endpoint_unavailable".into()));
+        apply_reference_error(&mut status, Some("output_endpoint_unavailable"));
         assert_eq!(status["state"], "degraded");
         assert_eq!(status["error"], "output_endpoint_unavailable");
         assert!(status["near_end_voice"].is_null());
         assert_eq!(status["protected_interruption_available"], false);
         status["error"] = serde_json::json!("microphone_dsp_failed");
-        apply_reference_error(&mut status, Some("output_endpoint_unavailable".into()));
+        apply_reference_error(&mut status, Some("output_endpoint_unavailable"));
         assert_eq!(status["error"], "microphone_dsp_failed");
     }
 

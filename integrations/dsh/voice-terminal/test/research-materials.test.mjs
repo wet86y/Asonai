@@ -25,10 +25,12 @@ test('私有研究只读取已捕获附件，同内容上传缓存保留各设�
 
 test('捕获研究文档的缓存不能代替客户端本次来源访问授权',async()=>{
   let denied=false;const calls=[]
-  const binding={transferFile:async args=>{calls.push(args);if(denied)throw Error('来源访问拒绝');return args.known_version
+  const binding={activationId:'active',transferFile:async (args,_exec,frozen)=>{assert.equal(frozen.activationId,'active');calls.push(args);if(denied)throw Error('来源访问拒绝');return args.known_version
     ?{not_modified:true,source_version:'v1'}:{source_version:'v1',attachment:{attachmentId:'sha256:'+'a'.repeat(64),name:'client.pdf',bytes:3}}}}
   const execution=new DeviceExecution(binding,{})
-  execution.prepare=async()=>({device_id:'client',workspace_id:'workspace',scope_id:'scope',path:'D:\\client',cwd:'D:\\client'})
+  execution.contexts.update({core_session_id:'core-a',server_device_id:'host-real',interaction_device_id:'client',sequence:1,
+    devices:[{device_id:'client',connected:true,connection_generation:7,executor_generation:8,capabilities:['execution_v1'],
+      workspaces:[{workspace_id:'workspace',scope_id:'scope',path:'D:\\client',temporary_path:'D:\\client\\tmp',default:true}]}]})
   const exec={agent:{},signal:new AbortController().signal}
   const first=await execution.captureResearchFiles(['client.pdf'],exec)
   const second=await execution.captureResearchFiles(['client.pdf'],exec)

@@ -43,11 +43,9 @@ def required_model_resources(config: Any) -> dict[str, list[str]]:
     """Return selected resource ids（已选资源编号）for each model-loading role."""
     requirements: dict[str, list[str]] = {
         "asr": ["paraformer-streaming", "streaming-punctuation"],
-        # Voice（语音服务）的活动检测器始终初始化，KWS（关键词唤醒）按配置选择。
+        # 主流式识别同时用于唤醒，无需单独的唤醒模型。
         "voice": ["fsmn-vad"],
     }
-    if config.wake.enabled:
-        requirements["voice"].append("kws-sherpa-onnx")
     analysis: list[str] = []
     if config.smart_turn.smart_turn:
         analysis.append("smart-turn")
@@ -124,7 +122,7 @@ def inspect_model_resources(
             import hashlib
             runtime_record = json.loads(runtime_path.read_text("utf-8-sig"))
             digest = hashlib.sha256((program_root / "config/runtime/voice-runtime.lock.json").read_bytes()).hexdigest()
-            groups = {"voice-core", "torch-cpu", "onnx-cpu", "sherpa-cpu", "modelscope-download", "onnx-vad"}
+            groups = {"voice-core", "torch-cpu", "onnx-cpu", "modelscope-download", "onnx-vad"}
             if (not isinstance(runtime_record, dict) or runtime_record.get("schema") != 2
                     or runtime_record.get("lock_sha256") != digest
                     or not isinstance(runtime_record.get("groups"), list)

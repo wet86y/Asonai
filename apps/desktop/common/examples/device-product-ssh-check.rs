@@ -297,7 +297,7 @@ fn run() -> Result<(), String> {
                 manager.connect(&identity_ref, Some(&transport_ref), &device_id, target,
                     Duration::from_secs(10)).await?;
                 let lease = match manager.open_remote_device_session_with_capabilities(
-                    vec!["file_transfer".into(), "terminal_control".into()], Duration::from_secs(10),
+                    vec!["file_transfer".into()], Duration::from_secs(10),
                 ).await {
                     Ok(lease) => lease,
                     Err(error) => { let _ = manager.disconnect().await; return Err(error); }
@@ -326,7 +326,7 @@ fn run() -> Result<(), String> {
                     "heartbeat_confirmed":true,"empty_poll":true,"session_closed":closed,
                     "fields":{"device_id":"固定远端设备编号","core_session_id":"本次权威核心运行编号",
                         "connection_generation":"主机授予的连接代次","executor_generation":"主机授予的执行器代次",
-                        "capabilities":"本次远端会话登记的安全文件/终端能力","heartbeat_confirmed":"签名租约续接获得确认",
+                        "capabilities":"本次远端会话登记的文件传输能力","heartbeat_confirmed":"签名租约续接获得确认",
                         "empty_poll":"未取得或执行任务","session_closed":"主机确认关闭远端会话"},
                 }))
             })?;

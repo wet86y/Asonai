@@ -11,7 +11,7 @@ import { record } from '../shared/json-record.js'
 const scopeOf = (connection: DeepSeekFileConnection) => {
   const base = connection.baseURL.replace(/\/+$/u, '')
   const root = new URL(base).pathname.endsWith('/v1') ? base : `${base}/v1`
-  return deepSeekFileScope(root, JSON.stringify(Object.entries(connection.headers).sort(([a], [b]) => a.localeCompare(b))))
+  return deepSeekFileScope(root, JSON.stringify(Object.entries(connection.credentialHeaders ?? connection.headers).sort(([a], [b]) => a.localeCompare(b))))
 }
 const keyOf = (cycle: string) => createHash('sha256').update(cycle).digest('hex')
 
@@ -58,7 +58,8 @@ export class VoiceObservationFiles extends DeepSeekFileStore {
   }
 
   remember(connection: DeepSeekFileConnection): void {
-    this.connections.set(String(scopeOf(connection)), { baseURL: connection.baseURL, headers: { ...connection.headers } })
+    this.connections.set(String(scopeOf(connection)), { baseURL: connection.baseURL, headers: { ...connection.headers },
+      ...(connection.credentialHeaders ? {credentialHeaders:{ ...connection.credentialHeaders }} : {}) })
     if (Date.now() >= this.recoveryAt) {
       this.recoveryAt = Date.now() + 10000
       this.track(this.recover())

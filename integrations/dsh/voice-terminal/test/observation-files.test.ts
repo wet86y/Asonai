@@ -46,16 +46,19 @@ test('周期官方上传复用并等待云端租约，删除不触及普通截�
   try {
     const png = encodePng(Buffer.alloc(798 * 450 * 3, 80), 798, 450)
     const ref = await attachments.saveCycleImage('cycle', 'asset', { data: png, mediaType: 'image/png' })
-    const target = { width: 512, height: 512, maxBytes: 100000 }
+    const target = { width: 512, height: 512, maxImageBytes: 100000, imageTargetBytes: 100000 }
     const version = await attachments.readImageRequest(ref, target)
-    const connection = { baseURL: 'https://deepseek.invalid/anthropic', headers: { 'x-api-key': 'synthetic-secret' } }
+    const key = { 'x-api-key': 'synthetic-secret' }
+    const connection = { baseURL: 'https://deepseek.invalid/anthropic', headers: { ...key, 'x-request-id':'one' }, credentialHeaders:key }
     const policy = { expiresAfterSeconds: 604800, refreshMarginSeconds: 3600, quotaCleanupBatch: 100 }
     const first = await files.ensureUploaded(version, connection, policy)
     assert.equal((await files.ensureUploaded(version, connection, policy)).record.fileId, first.record.fileId)
+    assert.equal((await files.ensureUploaded(version, { ...connection, headers:{...key, 'x-request-id':'two'} }, policy)).record.fileId,
+      first.record.fileId, '请求跟踪字段改变不会改变凭据归属或产生重复云文件')
     assert.equal(uploads, 1)
     const normalRef = { ...ref, attachmentId: AttachmentId(`sha256:${createHash('sha256').update(png).digest('hex')}`) }
     await files.ensureUploaded({ ...version, attachment: normalRef,
-      variantId: requestImageVariantId(normalRef, target) }, connection, policy)
+      variantId: requestImageVariantId(normalRef, target, { minShrinkFactor: 1.1, byteHeadroom: 0.95 }) }, connection, policy)
     assert.equal(uploads, 2)
     files.retire('cycle')
     attachments.retire('cycle')

@@ -139,10 +139,14 @@ def test_profile_local_bundle_survives_official_plugin_install_and_relocation(tm
     """复现旧物理包迁移，再经锁定官方 pnpm 入口安装、重装及失败，最后搬迁工作区。"""
     from voice_terminal.dsh.distribution import discover_node, target_spec
     root = Path(__file__).resolve().parents[1]
-    runtime = root / ".local/runtimes/dsh"
+    runtime = root / ".local/build/dsh/rc3/host"
+    if not (runtime / "dsh-bootstrap.mjs").is_file():
+        runtime = root / ".local/runtimes/dsh"
     if not (runtime / "dsh-bootstrap.mjs").is_file():
         pytest.skip("需要已安装的锁定 DSH 宿主")
-    node, _ = discover_node(target_spec(root))
+    spec = target_spec(root)
+    assert json.loads((runtime / "node_modules/@deepseek-ai/dsh/package.json").read_text(encoding="utf-8"))["version"] == spec["version"]
+    node, _ = discover_node(spec)
     program, bundles = tmp_path / "program", tmp_path / "build"
     (program / "config/dsh").mkdir(parents=True)
     (program / "config/dsh/web-profile.patch.yml").write_text("[]\n", encoding="utf-8")
@@ -171,6 +175,9 @@ def test_profile_local_bundle_survives_official_plugin_install_and_relocation(tm
     build_profile(program, bundles, profile)
     link_profile_bundles(profile)
     env = {**os.environ, "DSH_HOME": str(home), "DSH_TELEMETRY_DISABLED": "1"}
+
+    # 用户添加本地插件后首次安装应生成新锁，随后的冻结重装单独验证。
+    env.pop("CI", None)
 
     def plugin(*args, succeeds=True):
         result = subprocess.run([str(node), str(runtime / "dsh-bootstrap.mjs"), "plugin", "--profile", "web", *args,

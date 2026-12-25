@@ -131,7 +131,7 @@ pub const DISPLAY_WIDTH: f64 = 256.;
 pub const DISPLAY_HEIGHT: f64 = 160.;
 const CAPTION_WIDTH: f64 = 126.;
 const CAPTION_HEIGHT: f64 = 32.;
-pub const APPROVAL_HEIGHT: f64 = 128.;
+pub const APPROVAL_HEIGHT: f64 = 192.; // APPROVAL_HEIGHT（审批卡片高度）：与前端卡片及设备、按钮分行布局保持一致。
 pub const NOTICE_HEIGHT: f64 = 44.;
 const DISPLAY_EXPANSION: f64 = 1.25;
 pub const DISPLAY_CLIP_MARGIN: f64 = 2.;
@@ -335,6 +335,9 @@ impl Placement {
     pub fn display_surface(
         self, caption: bool, document: bool, focused: bool, notification_height: f64,
     ) -> DisplaySurface {
+        self.projected_surface(false,caption,document,focused,notification_height)
+    }
+    pub fn projected_surface(self, preview:bool, caption:bool,document:bool,focused:bool,notification_height:f64)->DisplaySurface {
         let desktop = self.area.bounds;
         // 先在工作区内给描边与像素取整留出余量，整块原生画布也不会伸出屏幕。
         let work = Bounds {
@@ -366,10 +369,10 @@ impl Placement {
         };
         let max_scale = (available_width / DISPLAY_WIDTH)
             .min(available_height / full_height)
-            .min(self.area.scale * DISPLAY_EXPANSION)
+            .min(self.area.scale * if preview {360./DISPLAY_WIDTH} else {DISPLAY_EXPANSION})
             .max(0.01);
         let max_width = DISPLAY_WIDTH * max_scale;
-        let max_height = ((full_height + APPROVAL_HEIGHT + NOTICE_HEIGHT) * max_scale)
+        let max_height = ((full_height + APPROVAL_HEIGHT + NOTICE_HEIGHT + if preview {168.} else {0.}) * max_scale)
             .min(available_height).max(1.);
         let envelope = Bounds {
             origin: Point {
@@ -401,7 +404,7 @@ impl Placement {
             + (if caption { CAPTION_HEIGHT } else { 0. }) + notification_height).max(1.);
         let max_scale = max_scale.min(max_height / height);
         let rest_scale = max_scale.min(self.area.scale);
-        let scale = if document && focused {
+        let scale = if preview || document && focused {
             max_scale
         } else {
             rest_scale
@@ -892,6 +895,19 @@ mod tests {
                     (if caption { 192. } else { 160. }) * area.scale,
                 );
             }
+        }
+    }
+
+    #[test]
+    fn floating_preview_expands_without_pointer_and_fits_with_approvals() {
+        let area=screen(1.);
+        for dock in [Dock::Free,Dock::Left,Dock::Right,Dock::Top,Dock::Bottom] {
+            let p=Placement::new(area.bounds.center(),dock,area);
+            let alone=p.projected_surface(true,false,false,false,168.);
+            assert_close(alone.frame.width*alone.frame.scale,360.);
+            let both=p.projected_surface(true,true,true,false,168.+APPROVAL_HEIGHT+NOTICE_HEIGHT);
+            assert_close(both.frame.height,168.+DISPLAY_HEIGHT+CAPTION_HEIGHT+APPROVAL_HEIGHT+NOTICE_HEIGHT);
+            inside(both.region,Bounds{origin:Point{x:0.,y:0.},..both.canvas});
         }
     }
 

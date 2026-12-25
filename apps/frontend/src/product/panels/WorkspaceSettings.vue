@@ -46,6 +46,26 @@ const debugPort = props.storagePort ?? desktopPort() as DesktopPort & DesktopWor
 const localVersion = ref('') // localVersion（本机程序版本，不随远端目标切换）。
 const localRoot = ref('') // localRoot（客户端本机工作区，与远端服务分离）。
 const debugAccess = ref<boolean | null>(null)
+const localIdentity = ref('')
+const controlIdentity = ref('') // controlIdentity（当前电脑控制执行身份或切换阶段）。
+let identityTimer: ReturnType<typeof setTimeout> | undefined
+async function refreshControl(info?: Awaited<ReturnType<DesktopWorkspacePort['workspaceInfo']>>) {
+  if (disposed) return
+  try {
+    const permission = (info ?? await debugPort.workspaceInfo()).permission
+    if (!permission) return
+    const { state, source, stage } = permission
+    controlIdentity.value = stage && stage !== '空闲' ? stage
+      : state === 'elevated' ? (source === 'on_demand' ? '管理员权限（按需提升）' : '管理员权限（随程序启动）')
+      : state === 'requesting' ? '正在申请' : state === 'releasing' ? '正在释放'
+      : state === 'standard' ? '普通权限' : '不可用，请核对设备权限'
+  } catch { controlIdentity.value = '无法确认' }
+  if (!disposed) identityTimer = setTimeout(() => void refreshControl(), 2000)
+}
+const elevated = ref<boolean | null>(null)
+const adminStartup = ref<boolean | null>(null)
+const startupBusy = ref(false)
+const startupError = ref('')
 const debugSaving = ref(false)
 const debugError = ref('')
 
@@ -53,13 +73,35 @@ onMounted(async () => {
   if (!debugPort.available) return
   try {
     const info = await debugPort.workspaceInfo()
+    void refreshControl(info)
     localRoot.value = info.root
     localVersion.value = info.version
+    elevated.value = info.desktop_elevated ?? null
+    adminStartup.value = info.administrator_startup ?? null
+    if (info.administrator_startup === null) startupError.value = '本机启动身份设置不可读。'
+    localIdentity.value = info.desktop_elevated === true ? '管理员权限'
+      : info.desktop_elevated === false ? '普通权限' : '无法确认'
     debugAccess.value = info.allow_external_debug ?? null
   } catch (error) {
     debugError.value = error instanceof Error ? error.message : '无法读取外部调试设置。'
   }
 })
+
+async function setStartupIdentity(control?: HTMLInputElement) {
+  if (startupBusy.value || adminStartup.value === null) return
+  const value = control?.checked ?? adminStartup.value
+  startupBusy.value = true
+  startupError.value = ''
+  try {
+    await debugPort.setStartupIdentity(value, !control)
+    adminStartup.value = value
+  } catch (error) {
+    if (control) control.checked = adminStartup.value === true
+    startupError.value = error instanceof Error ? error.message : String(error)
+  } finally {
+    startupBusy.value = false
+  }
+}
 
 async function changeDebugAccess(event: Event) {
   const control = event.target as HTMLInputElement
@@ -131,7 +173,7 @@ async function previewUninstall(id: string) {
 }
 let storagePoll: ReturnType<typeof setTimeout> | undefined
 let disposed = false
-onBeforeUnmount(() => { disposed = true; clearTimeout(storagePoll) })
+onBeforeUnmount(() => { disposed = true; clearTimeout(storagePoll); clearTimeout(identityTimer) })
 async function confirmUninstall() {
   const plan = uninstallPlan.value
   if (!plan || cleanupBusy.value || uninstallJob.value) return
@@ -231,7 +273,26 @@ function cancelJob() {
 
     <p v-if="controller.eventError.value" class="workspace-error" role="status">{{ controller.eventError.value }}</p>
 
-    <section v-if="debugAccess !== null || debugError" class="workspace-job-card debug-access-card">
+    <section v-if="localIdentity || debugAccess !== null || debugError" class="workspace-job-card debug-access-card">
+      <div v-if="localIdentity" class="workspace-job-heading">
+        <strong>本机桌面程序运行身份</strong><span>{{ localIdentity }}</span>
+      </div>
+      <div v-if="controlIdentity" class="workspace-job-heading">
+        <strong>本机电脑控制权限</strong><span role="status">{{ controlIdentity }}</span>
+      </div>
+      <p v-if="controlIdentity">按需提升仅用于电脑控制，命令继续使用原执行身份。切换后自动核验旧观察，现场变化时请重新定位。</p>
+      <label v-if="adminStartup !== null" class="switch-row debug-access-toggle">
+        <div><strong>以管理员身份启动</strong><span>下次启动{{ adminStartup ? '将请求系统管理员确认' : '沿用启动者权限' }}。仅影响本机，不改变工作区沙箱。</span></div>
+        <input type="checkbox" role="switch" aria-label="以管理员身份启动" :checked="adminStartup"
+          :disabled="startupBusy || controlsBusy" @change="setStartupIdentity($event.target as HTMLInputElement)" /><i aria-hidden="true"></i>
+      </label>
+      <p v-if="adminStartup !== null || elevated">管理员启动时，电脑控制和通用命令采用该进程的实际令牌，不再仅因管理员身份被禁用；命令和文件的沙箱范围由「完全权限」单独控制。</p>
+      <div v-if="adminStartup && elevated === false" class="workspace-job-heading">
+        <span>重启会结束当前会话。</span>
+        <button type="button" class="outline-button" :disabled="startupBusy || controlsBusy" @click="setStartupIdentity()">重启并应用</button>
+      </div>
+      <p v-if="adminStartup === false && elevated">请退出程序，再从普通桌面打开，恢复普通权限。</p>
+      <p v-if="startupError" class="workspace-error" role="alert">{{ startupError }}</p>
       <label v-if="debugAccess !== null" class="switch-row debug-access-toggle">
         <div><strong>允许外部调试</strong><span>允许同一系统账户查询状态和切换启动模式。调试模式下可操作此程序的控件和业务接口。</span></div>
         <input type="checkbox" role="switch" aria-label="允许外部调试" :checked="debugAccess" :disabled="debugSaving" @change="changeDebugAccess" /><i aria-hidden="true"></i>

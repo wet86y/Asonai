@@ -1,0 +1,8 @@
+{
+  "path": "bundles/voice-terminal/native/win32/device-helper.ps1",
+  "sha256": "87c757dfc866fd157c0da8cef07d71b974beb048a05e82ad9cfdf9721031373f",
+  "fields": {
+    "path": "退役的受管配置档相对路径",
+    "sha256": "统一换行后已知旧脚本的 SHA-256（安全散列算法）摘要；其他修改保留为非执行归档"
+  }
+}

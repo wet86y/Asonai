@@ -11,14 +11,18 @@ import threading
 import time
 from uuid import uuid4
 
+from ..devices.desktop_cua import PROGRAM_REQUEST_BYTES, PROGRAM_RESPONSE_BYTES
+
+MAX_PROGRAM_RESPONSE_BYTES = PROGRAM_RESPONSE_BYTES + 4096  # 电脑程序回执含宿主信封
 MAX_CONTROL_MESSAGE_BYTES = 512 * 1024  # MAX_CONTROL_MESSAGE_BYTES（父子宿主消息上限）。
-MAX_MATERIAL_RESPONSE_BYTES = 8 * 1024 * 1024  # 本机图像或整批资料沿用辅助进程的响应上限。
+MAX_MATERIAL_RESPONSE_BYTES = 8 * 1024 * 1024 + 4096  # 原生响应加父子控制信封。
 MAX_DEVICE_ARGUMENT_BYTES = 256 * 1024  # MAX_DEVICE_ARGUMENT_BYTES（桌面操作参数上限）。
 DEVICE_HELPER_OPERATIONS = frozenset({
-    "windows", "apps", "snapshot", "shot", "tree", "click", "type", "scroll", "key", "move",
-    "windowControl", "invokePattern", "readText", "readTable", "clipboard", "process", "displays",
-    "cursorPosition", "audio", "notify", "file.list", "file.read", "file.stat", "terminal.create", "terminal.input",
-    "terminal.output", "terminal.status", "terminal.cancel", "terminal.close",
+    "preview.connect",  # 仅供核心为本机桌面建立一次性预览通道
+    "desktop.identity",  # 桌面执行进程身份查询
+    "desktop.execute", "desktop.cancel", "cua.health", "cua.visual", "cua.watch", "windows", "apps", "tree",
+    "readText", "readTable", "clipboard", "process", "displays",
+    "cursorPosition", "audio", "notify", "file.list", "file.read", "file.stat",
     "window.capture", "material.cursor", "material.metadata",
 })
 
@@ -28,6 +32,7 @@ class DesktopControl:
         self.application = application
         self._write_lock = threading.Lock()
         self._pending_device_calls: dict[str, asyncio.Future] = {}
+        self._device_response_limits: dict[str, int] = {}
         self._pending_device_calls_lock = threading.Lock()
         self.owned = asyncio.Event()  # owned（外壳已接管）：进入作业对象前不启动业务子进程。
         application.exit_callback = lambda: self.send("exit_requested")
@@ -64,16 +69,16 @@ class DesktopControl:
         connection_generation = payload["connection_generation"]
         executor_generation = payload["executor_generation"]
         if (not isinstance(request_id, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}", request_id)
-                or device_id != "local" or operation not in DEVICE_HELPER_OPERATIONS
+                or device_id != "server" or operation not in DEVICE_HELPER_OPERATIONS
                 or not isinstance(arguments, dict) or type(timeout_ms) is not int or not 1 <= timeout_ms <= 600_000
                 or type(connection_generation) is not int or connection_generation < 1
                 or type(executor_generation) is not int or executor_generation < 1):
             raise ValueError("桌面设备编号、操作、参数或时限无效。")
         try:
-            encoded = json.dumps(payload, ensure_ascii=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
+            encoded = json.dumps(payload, ensure_ascii=operation != "desktop.execute", separators=(",", ":"), allow_nan=False).encode("utf-8")
         except (TypeError, ValueError) as exc:
             raise ValueError("桌面设备请求无法编码。") from exc
-        if len(encoded) > MAX_DEVICE_ARGUMENT_BYTES:
+        if len(encoded) > (PROGRAM_REQUEST_BYTES + 4096 if operation == "desktop.execute" else MAX_DEVICE_ARGUMENT_BYTES):
             raise ValueError("桌面设备请求超过大小限制。")
         loop = asyncio.get_running_loop()
         future = loop.create_future()
@@ -81,6 +86,8 @@ class DesktopControl:
             if request_id in self._pending_device_calls:
                 raise ValueError("桌面设备请求编号正在使用。")
             self._pending_device_calls[request_id] = future
+            self._device_response_limits[request_id] = (MAX_PROGRAM_RESPONSE_BYTES if operation == "desktop.execute"
+                else MAX_MATERIAL_RESPONSE_BYTES if request_id.startswith("material-") else MAX_CONTROL_MESSAGE_BYTES)
         try:
             self.send("device_helper_request", **payload)
             try:
@@ -90,6 +97,7 @@ class DesktopControl:
         finally:
             with self._pending_device_calls_lock:
                 self._pending_device_calls.pop(request_id, None)
+                self._device_response_limits.pop(request_id, None)
 
     async def _set_device_gateway(self, request_id: int, enabled: bool) -> None:
         try:
@@ -114,6 +122,7 @@ class DesktopControl:
             return
         with self._pending_device_calls_lock:
             future = self._pending_device_calls.pop(request_id, None)
+            self._device_response_limits.pop(request_id, None)
         if future is None or future.done():
             return
         if message.get("ok") is not True or not isinstance(message.get("response"), dict):
@@ -126,6 +135,7 @@ class DesktopControl:
         with self._pending_device_calls_lock:
             pending = list(self._pending_device_calls.values())
             self._pending_device_calls.clear()
+            self._device_response_limits.clear()
         for future in pending:
             if not future.done():
                 future.set_exception(RuntimeError("Tauri 桌面设备控制通道已关闭，操作结果未知。"))
@@ -138,20 +148,25 @@ class DesktopControl:
     def _read(self) -> None:
         try:
             while True:
-                line = sys.stdin.readline(MAX_MATERIAL_RESPONSE_BYTES + 1)
+                line = sys.stdin.readline(MAX_PROGRAM_RESPONSE_BYTES + 1)
                 if not line:
                     break  # 父进程退出／管道关闭也进入同一退出流程。
                 size = len(line.encode("utf-8"))
-                if size > MAX_MATERIAL_RESPONSE_BYTES:
+                if size > MAX_PROGRAM_RESPONSE_BYTES:
                     break
                 message = json.loads(line)
                 if not isinstance(message, dict):
                     break
                 kind = message.get("kind")
-                if size > MAX_CONTROL_MESSAGE_BYTES and not (
-                    kind == "device_helper_response" and str(message.get("request_id", "")).startswith("material-")
-                ):
-                    break
+                if size > MAX_CONTROL_MESSAGE_BYTES:
+                    with self._pending_device_calls_lock:
+                        limit = self._device_response_limits.get(message.get("request_id"), MAX_CONTROL_MESSAGE_BYTES)
+                    if kind != "device_helper_response" or size > limit:
+                        if kind == "device_helper_response":
+                            self.application.loop.call_soon_threadsafe(self._settle_device_helper, {
+                                "request_id": message.get("request_id"), "ok": False, "error": "本机设备回执超过已登记容量。"})
+                            continue
+                        break
                 if message.get("protocol") != 1:
                     break
                 if kind == "start":

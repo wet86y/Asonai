@@ -29,6 +29,8 @@ pub struct WorkerCaptureFrame {
     #[serde(skip)]
     pub budget: Option<std::sync::Arc<tokio::sync::OwnedSemaphorePermit>>,
     pub audio_processing: ProcessingEvidence,
+    pub raw_sum_squares: u64, // raw_sum_squares（前处理前样本平方和）。
+    pub raw_clipped_samples: u64, // raw_clipped_samples（前处理前削波样本数）。
 }
 
 impl WorkerCaptureFrame {
@@ -186,6 +188,7 @@ mod tests {
     #[test]
     fn raw_capture_preserves_bytes_without_a_json_byte_array() {
         let frame = WorkerCaptureFrame {
+            raw_sum_squares:0,raw_clipped_samples:0,
             capture_generation: 7,
             sequence: 8,
             start_sample: 2560,

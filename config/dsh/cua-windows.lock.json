@@ -1,0 +1,253 @@
+{
+  "adapter": {
+    "BatchTargets.cs": "dba78712267881c4f0b96b417d8d66cea097e0d9c234b22e863e278b37140852",
+    "DesktopLaunch.cs": "0e8a089837650f49dfa0b040b79446c685b96c97b23af192487553320c6b4265",
+    "DeviceActions.cs": "bca289c40fe46ec7291efeacd57fcc671c806687bdef7413d3868521b630de94",
+    "DeviceAuxiliary.cs": "ce7109f14a0ba23c37ff6d02e3f99f656aa8fb0404f34a52b8a70d736c04af26",
+    "DeviceBridge.cs": "bcb0b6b62f8d986f543a6e8b0662faadd152c6386d2d145e2d6fbf98a5532499",
+    "DeviceExtensions.cs": "eb555a1102ef46ac99a3db829efe2e172e6c9612858198ab0a99b52675da109e",
+    "DeviceHeldInputs.cs": "e41cfcc6a9ff4058bf2cca5d3aecf9ca817a4c614b3e091a0ba897fa7fded1f1",
+    "DeviceMaterials.cs": "7fe3458a16c3f0e8c4b4e6ad1e70a2186a38e1d8d299ededccb31dede30c49cb",
+    "DeviceProgram.cs": "d5f62293f8b43873bc20c2e87b3bdfa5eaf58903d287b972c8f04f81da2a8479",
+    "MaterialClipboard.cs": "066602143d29f97ac2419b266a7aa3c74f7f5dafbaca9ccc01c5c563285d2cd1",
+    "PrivateEntry.cs": "8eb1fc03f85a0f764b4d6164025a4385f411ad3668fc9fd1a53c6c9272a1e5d1",
+    "ProgramAnimator.cs": "ce236c31a08e277540b80b1f1f3b26c4260a3ef8158e36348a289f1aeca31ca1",
+    "ProgramBusiness.cs": "758e2e0c08f2cb4ec2bcd7be1de473ba0ae422809eb9f2fa600a236d03969363",
+    "ProgramCooperation.cs": "6db807ef0fffc9e104fb82f3307787913d4a550af5f785f45e84b858a8876681",
+    "ProgramDelivery.cs": "ea7113b6dd3a0c5f981e2c668c903d2f62d43ed8d03f476b7f2e0ab69558be91",
+    "ProgramExtensions.cs": "f19aa657626b691ee135a1c421b24ec0982105d30d397cff050954c967b752b2",
+    "ProgramReadiness.cs": "c1b042856b5be5a3f1ae599bdcccc17e90a786993a7d9e03b71c85c8631c6116",
+    "RetirementArchive.cs": "cbc4a79eca281fa72e1d42a68fa4bf3db159bf43c069b1f83c4240df3bf00775",
+    "StructureWatch.cs": "bd5008eff13d561cd24cc246e10deb804586de1e3268f091c160387a8638eee9",
+    "adapt.py": "387ce813bbaf25569d7c2613c353e30d0c86f2bb5b0ab09c8a0a692ca3e966a2"
+  },
+  "commit": "181d6850adc0aee018af2e4d66def7f42f23e3be",
+  "dependencies": [
+    {
+      "content_hash": "15fyVO4aG6poR6IKmhM74zf7PUzaU6FZAGm2d3SQSO9yIyGAeo44e6t9qeKjjaqyMEqYdqcb2G1B0gpLoDU2cA==",
+      "license": "MIT",
+      "name": "System.CommandLine",
+      "version": "2.0.14"
+    },
+    {
+      "content_hash": "ucgUKn/HZ2W8/6hBtXFQVlARAHPXujA75W+Md/6xvnsMWFOlmyvzH4YjURQqG/lTKP0yvA/MF2o4fpvtion2NQ==",
+      "license": "License.md",
+      "name": "WindowsAPICodePack",
+      "version": "8.0.15.2"
+    },
+    {
+      "content_hash": "yZIhtw8sYuvsONzQbZxWpR60tMWYHXoo0DL6nyOqSFiU5POjBTSEyWFpTQtJEZuy+oqiYTXKXY/Mjx7KnqIQFw==",
+      "license": "MIT",
+      "name": "Humanizer.Core",
+      "version": "3.0.10"
+    },
+    {
+      "content_hash": "fRctF2J2SILYG6wqP21drmeEODmCVkVQ/b3MndDu2fT1swfySyUgq7ePCk+aENGlDcIm05fyfjh9vcuqDEfv3w==",
+      "license": "OSMFEULA.txt",
+      "name": "Json.More.Net",
+      "version": "3.0.1"
+    },
+    {
+      "content_hash": "oClYHv2ooeRrtPZyC9sb/Za/ie5pGhjTbNHlAyFg4XOCyU+606FdoZKS7UdaWvtsPlrF+U2w0Ja3TRvn5+spyA==",
+      "license": "OSMFEULA.txt",
+      "name": "JsonPointer.Net",
+      "version": "7.0.2"
+    },
+    {
+      "content_hash": "muE4nPuzbD9x5XA1mkXJNqX4mhz47oF3EY8qFLY1pyUY7lhXFKq65t/dSKIHeNSLBV17zwZuq24MD1em90rMNg==",
+      "license": "OSMFEULA.txt",
+      "name": "JsonSchema.Net",
+      "version": "9.4.0"
+    },
+    {
+      "content_hash": "Uw3pD0oeX6kNS+pa8U9VaqUh3tcdQeY/cUILF89zDLeYgvfat0pzIi9kjK1nkA9u+3R7ZtAY9GsU1cgqVS+u4A==",
+      "license": "MIT",
+      "name": "Microsoft.Bcl.AsyncInterfaces",
+      "version": "11.0.0"
+    },
+    {
+      "content_hash": "N8GXpmiLMtljq7gwvyS+1QvKT/W2J8sNAvx+HVg4NGmsG/H+2k/y9QI23auLJRterrzCiDH+IWAw4V/GPwsMlw==",
+      "license": "MIT",
+      "name": "System.Buffers",
+      "version": "4.6.1"
+    },
+    {
+      "content_hash": "nozrOKfEgfrvvswkCfxaumY68RA/x1F3ZYwtwRvva8ul91NCnUzb6MKpl5/P7u9v/nIagVL4OXXj8d007tucxw==",
+      "license": "MIT",
+      "name": "System.Collections.Immutable",
+      "version": "10.0.5"
+    },
+    {
+      "content_hash": "dMkqfy2el8A8/I76n2Hi1oBFEbG1SfxD2l5nhwXV3XjlnOmwxJlQbYpJH4W51odnU9sARCSAgv7S3CyAFMkpYg==",
+      "license": "MIT",
+      "name": "System.ComponentModel.Annotations",
+      "version": "5.0.0"
+    },
+    {
+      "content_hash": "F3biHUDT5JWIKhEcZrRjKuYy7XGZOe3GOU2N6rSOQeZBx+Ko/PY7K+VaC3BwD+ofQ9k0MXIhEB7uqJSRkZAkQQ==",
+      "license": "MIT",
+      "name": "System.IO.Pipelines",
+      "version": "11.0.0"
+    },
+    {
+      "content_hash": "qdcDOgnFZY40+Q9876JUHnlHu7bosOHX8XISRoH94fwk6hgaeQGSgfZd8srWRZNt5bV9ZW2TljcegDNxsf+96A==",
+      "license": "MIT",
+      "name": "System.Memory",
+      "version": "4.6.3"
+    },
+    {
+      "content_hash": "sQxefTnhagrhoq2ReR0D/6K0zJcr9Hrd6kikeXsA1I8kOCboTavcUC4r7TSfpKFeE163uMuxZcyfO1mGO3EN8Q==",
+      "license": "MIT",
+      "name": "System.Numerics.Vectors",
+      "version": "4.6.1"
+    },
+    {
+      "content_hash": "2hBr6zdbIBTDE3EhK7NSVNdX58uTK6iHW/P/Axmm9sl1xoGSLqDvMtpecn226TNwHByFokYwJmt/aQQNlO5CRw==",
+      "license": "MIT",
+      "name": "System.Runtime.CompilerServices.Unsafe",
+      "version": "6.1.2"
+    },
+    {
+      "content_hash": "yNdu/KHBHq1rCu0d6TwKWNL1SvomZB4c/S0l4XKF1PX0gOIlPfnGVeBg7sQ3dmgy5e3UA+JGidak3abyBdlYAQ==",
+      "license": "MIT",
+      "name": "System.Text.Encodings.Web",
+      "version": "11.0.0"
+    },
+    {
+      "content_hash": "hyLfq7fRYbq8m3ENGqgEYkqxLeLx2xmNMlf6UG1a7RQo9OsTsfm4Ch/E6O+A5vYQ2ThneLUn1CHF644lmH5QhA==",
+      "license": "MIT",
+      "name": "System.Text.Json",
+      "version": "11.0.0"
+    },
+    {
+      "content_hash": "7sCiwilJLYbTZELaKnc7RecBBXWXA+xMLQWZKWawBxYjp6DBlSE3v9/UcvKBvr1vv2tTOhipiogM8rRmxlhrVA==",
+      "license": "MIT",
+      "name": "System.Threading.Tasks.Extensions",
+      "version": "4.6.3"
+    }
+  ],
+  "fields": {
+    "adapter": "项目适配文件及摘要",
+    "commit": "官方源码提交编号",
+    "content_hash": "官方包锁内容摘要",
+    "dependencies": "运行时依赖",
+    "entry_sha256": "原始入口程序摘要",
+    "framework": "框架版本",
+    "license": "许可类型或协议名",
+    "manifest_sha256": "本项目独立构建组件的清单摘要",
+    "name": "依赖名称",
+    "platform": "目标平台",
+    "published_libraries": "官方样本中第三方动态库的摘要",
+    "reference": "原始发布样本，仅供比对",
+    "sdk": "构建工具版本",
+    "sha256": "文件摘要",
+    "source": "固定的官方源码位置",
+    "source_files": "已纳入构建的源码文件及摘要",
+    "url": "来源地址",
+    "version": "版本"
+  },
+  "framework": "net48",
+  "manifest_sha256": "5499aca6d8e07a6a952988b9d627bfbc1bfc3dce31cb13d570d2c169029d710f",
+  "platform": "win-x64",
+  "published_libraries": {
+    "Humanizer.dll": "545f7dbe75f4c8a99ac308454831f54a584aa7eedb4b9b663a700ea50eec3981",
+    "Json.More.dll": "f9ad7963d301965559290a89d7da3110ced721fde669d44735ca3fe6a22aa09f",
+    "JsonPointer.Net.dll": "d96af2399892ad569d8e30695e2da6e81491a7b1561da4be50806ed0f6e4e000",
+    "JsonSchema.Net.dll": "6f884d9c97a83aab314ca633638d3ad874b65f4301f8cea50b28ee6b63918576",
+    "Microsoft.Bcl.AsyncInterfaces.dll": "5ec1d4c6bd9c232a3124015b254a80968305782ae7d26bfe3638e52d1b1a939d",
+    "Microsoft.WindowsAPICodePack.Core.dll": "606fc21daccc6e5441db2ebb00ffc1826c9ff9712dcfa21a2ea3f50fe89ca4c4",
+    "Microsoft.WindowsAPICodePack.ExtendedLinguisticServices.dll": "95fc91626121ad27c75eab0823dcedd71e46351c8647c39129554e48ff507ab4",
+    "Microsoft.WindowsAPICodePack.Sensors.dll": "41e11b71b451a8245312619e9f244ec04bde899a2679adf6633320793a8e1741",
+    "Microsoft.WindowsAPICodePack.Shell.dll": "716b2f20c0690f56cfc022ddbbe1bee5fd59e9ed453666357f0ee173378a1b37",
+    "Microsoft.WindowsAPICodePack.ShellExtensions.dll": "f3e1172b832d3c309ea920f9651184fdb18ab2ffa3d2288fe31aaf45d2027cef",
+    "Microsoft.WindowsAPICodePack.dll": "d9c83b6dc4c85554cedf9700a98526a11d0f5b66d2a8d18a3dd81da99f263c28",
+    "System.Buffers.dll": "2d78d770c9cb997199154ae8c018b9f1d1efbc86729f7264dde6dbad2a12cac3",
+    "System.Collections.Immutable.dll": "3ed2aaec4942b8dae5e1b4c2cf204f3f38033b436d656607ef1571e778453ee0",
+    "System.CommandLine.dll": "567da5a7489c3c935b28d2f42170a1dd3b87fb6b251cd6408e91941e4127bcfe",
+    "System.ComponentModel.Annotations.dll": "04113c8549185519f3202790ceb23df609644872b9c249a56d2bcf59566102c4",
+    "System.IO.Pipelines.dll": "fe8a96be0e0516fd83f6f0469284ff1b97f22d6555fd70a120aed4dc347da1d5",
+    "System.Memory.dll": "d5e8e4866f9cfa66f7765660f84b210198893e55335487afe5ebda342c0e913d",
+    "System.Numerics.Vectors.dll": "20c2fa81b8c70d651099d762954f285fd4f942e63b2d7217c145dab8d4b2f4c9",
+    "System.Runtime.CompilerServices.Unsafe.dll": "08cbd7278b66f1e68425a82d4b97181a4130d93e3dd91831407aba7212ccdacf",
+    "System.Text.Encodings.Web.dll": "9725f15a977f9592955c0f8fd06ad6903deed081c222c89ef232d5b7c3525c7c",
+    "System.Text.Json.dll": "3dbe6d82ccd63aad9f5aaa2369999aa4f40bbca8d7b4be9a862ed8ff477ba8e8",
+    "System.Threading.Tasks.Extensions.dll": "af4e13ef418fd89b432de20cd1dfb7fa10a7179c8dd049c9856316e50c5949ca",
+    "cs/System.CommandLine.resources.dll": "6f9d0520cf8da404cf88a7ebf93adf2bbeff6c727f6a07f2d03b646b5501df6a",
+    "de/System.CommandLine.resources.dll": "fdd1cd573a92820baa9a37fbbe5b69af3c449426fc8a01e7a8808d374f540e48",
+    "es/System.CommandLine.resources.dll": "d68f0101f83f95295ddb5f46c9db4bf22298c42435174aaa880fde754aad4b98",
+    "fr/System.CommandLine.resources.dll": "822adcffa73fa1ad3cf96dd2ffb3cf77cd2117276b10373d7bfc81067c769747",
+    "it/System.CommandLine.resources.dll": "0a4ffedf777779df7230737ac12d269926e512c9b7553d5f88fa3625fb10cb6b",
+    "ja/System.CommandLine.resources.dll": "2de2bc17364a08a5e0bd1779fa4d4f434932b64cde546811a3076522a4e3154f",
+    "ko/System.CommandLine.resources.dll": "93ee9c6677f480e00cfb02851a7abcbe0ccb17be99b784ff2864835fb6508ed7",
+    "pl/System.CommandLine.resources.dll": "b95b4ba367ede838d2dbe28ae17012a4fce5a57e0879f5434fabe30050aa1bd8",
+    "pt-BR/System.CommandLine.resources.dll": "dd37548357b2b243656e1bb8c649143df08d605ed9d3f54b48fad6ac035a8b72",
+    "ru/System.CommandLine.resources.dll": "2f2c709be53fc04b9bc3a877fa9103ec44e448e2a4292624172c579ca60c5c19",
+    "tr/System.CommandLine.resources.dll": "ae0fa2815e727bc3cd92bdb8d2e5f9010a900f06db96007aa7b7123847836d0b",
+    "zh-Hans/System.CommandLine.resources.dll": "2d58e97e1d21cba1e59835ffd48c0c61d7e7920fe04fbf4c439c8e54eb7ef72c",
+    "zh-Hant/System.CommandLine.resources.dll": "0535502be6511e488374c9cffe5402cfef4837ebf304ad300b73f91b0a8c983c"
+  },
+  "reference": {
+    "commit": "f7175e9a708ba69258013bd119f2949e5cfd5f95",
+    "entry_sha256": "b3089433de47efcc570d4ec7ee679b084cd88333f1dd6673ae5fc9edb1a2424a",
+    "sha256": "c2cf03bf3d61adc043e5d37e32639ef75ac3edb97188cbf524aab88abd276db8",
+    "url": "https://registry.npmjs.org/@deepseek-ai/dsh-cua-windows/-/dsh-cua-windows-0.3.0-rc.3.tgz"
+  },
+  "sdk": "10.0.400",
+  "source": "https://github.com/deepseek-ai/deepseek-harness/tree/181d6850adc0aee018af2e4d66def7f42f23e3be/packages/computer-use/cua-windows",
+  "source_files": {
+    "LICENSE": "ebb4f09972aee8608be255debaf78451a68e95c290f55c240dec2ecfa16ea6be",
+    "packages/computer-use/cua-windows/native/Directory.Build.props": "9852e401fd5f37c738c4db15dbf7f3a6d5b3a9ca6b670da5be1dec215874487a",
+    "packages/computer-use/cua-windows/native/entry/Accessibility.cs": "5075870848dd93ca37c93a08da98e95d8865e2e4600f8903bcaa1c204f5d8f74",
+    "packages/computer-use/cua-windows/native/entry/AccessibilityActions.cs": "76dae1ac12f81739b0459ace46a20209cdb627ba83df5637a55ce0b3194ef268",
+    "packages/computer-use/cua-windows/native/entry/ActionResult.cs": "5438d28cf5148c77ebbbb2a6c3fa87433a296c55bf8b905e072b0de2a83a2e89",
+    "packages/computer-use/cua-windows/native/entry/ApplicationAuthorization.cs": "7fe9e11ca764db2ccbe3e087b81134653a974321bcbd6a2175d314d597bc981b",
+    "packages/computer-use/cua-windows/native/entry/ApplicationIcons.cs": "afb436e901c9d02036033e02a93bbc0234b1ccfe8965542bc78b8415d805484f",
+    "packages/computer-use/cua-windows/native/entry/ApplicationResolver.cs": "20f7bb80fa9f972a5c35c2ba8487fc42a10e0a96680bc00dcb093cf877d3c7c4",
+    "packages/computer-use/cua-windows/native/entry/Applications.cs": "e4c9236607c60575529b697c5c6dd27982cd74d2c2b9b64c2a6aa8e31468752f",
+    "packages/computer-use/cua-windows/native/entry/ClipboardPaste.cs": "e57b15d56a4cde1c43ee521b9c277ff0aedaeb19236e06b82000ccbccb0331f5",
+    "packages/computer-use/cua-windows/native/entry/CuaWindows.csproj": "84aa74cac1cd4a4f1bb93b671f177d3b8ed2ecfbd677a32ab38e0e896c773fe3",
+    "packages/computer-use/cua-windows/native/entry/DesktopActivity.cs": "047feb0e4962b3456f96b42eab85d74b9b3f2bbc42da9e2a1b1888889263fb43",
+    "packages/computer-use/cua-windows/native/entry/DesktopExecutor.InputGap.cs": "f51269135c832e34be3833c7927fc20223408da14db59f57b90bf96e45ec8cbf",
+    "packages/computer-use/cua-windows/native/entry/DesktopExecutor.Pointer.cs": "6b9e768577bceb6cfe0532212d757bef7537e0ae7a7d129181e09bae656c6f3b",
+    "packages/computer-use/cua-windows/native/entry/DesktopExecutor.cs": "e7731f83bf5590dd57e8df6a67367f23c975ad09835e24b6692c1ca78c93f0c6",
+    "packages/computer-use/cua-windows/native/entry/DesktopSession.cs": "384145e3407ae9096a063f0c5d9f3203fc7c4438e2b4e04aacf5edf57cdb5bc2",
+    "packages/computer-use/cua-windows/native/entry/DesktopWindows.cs": "9aeb0913d3c8d1e40acd6ca07a135d9414b01d5d6f91f388a949e33ac0b2cbbc",
+    "packages/computer-use/cua-windows/native/entry/Dispatchers.cs": "336864b98c50cef0a1aab0be1eda5dc58eb574572910689293b01a46c9bbc371",
+    "packages/computer-use/cua-windows/native/entry/FrameworkIpc.cs": "df1a71519a803dcb830e0d77598c7a5edf2b9ca95b84afc3b61565be3db960f6",
+    "packages/computer-use/cua-windows/native/entry/FrameworkPolyfills.cs": "3965454af5ea1f571f622f2b80eb61ee60fda09f7f0a3df52f6085e89d47a004",
+    "packages/computer-use/cua-windows/native/entry/GlobalUsings.cs": "a78d57925937956e548cccdf577076896943f5f39e2b70235247918e8bb71351",
+    "packages/computer-use/cua-windows/native/entry/HeldInputs.cs": "c3f197e809c94efca1ef136a4708e936c1fb198be47183863d7ae7246eefce54",
+    "packages/computer-use/cua-windows/native/entry/Input.cs": "5affd0b008bfd1bbc92fec88e1569de3f3e8d4c08ee831667a507353e7ac263f",
+    "packages/computer-use/cua-windows/native/entry/InputGap.cs": "0bcb851107bccf9e975b76132593ad873c34d6f2e5d60a63e63e845cf48d3869",
+    "packages/computer-use/cua-windows/native/entry/NativeConfig.cs": "4a59e0863fd18e969d2639dfa8c8678813f96f96acdb2a33847aec3f023617b0",
+    "packages/computer-use/cua-windows/native/entry/NativeExceptionLog.cs": "1d08dbeaa70178ffb6c0b37f9e51f91da52106bc5af4299a75f9b0231f2c1157",
+    "packages/computer-use/cua-windows/native/entry/NativeServer.cs": "86ad35f9f412a0207cc52d8fc1b6ac0fcc3abcb7b8567ef23f85a1d1dca11590",
+    "packages/computer-use/cua-windows/native/entry/NotificationBuffer.cs": "b1e4d7642a150166a616f3c1380610c56a704f1457d15e12ae0a461a6b4d0007",
+    "packages/computer-use/cua-windows/native/entry/NotificationCleanup.cs": "a441c60e317479416bc71a215021426271a652680ca6e02566e652cfde161b0c",
+    "packages/computer-use/cua-windows/native/entry/OperationPrepare.cs": "1898de287a7ab9a34dd12c7027f2d4efea0f0fa3e35990b2c4adf962644fb184",
+    "packages/computer-use/cua-windows/native/entry/PatternActions.cs": "8c0707c8ced04e093886bd7ec51487b7628025cea315f041b11761920e7ac5f3",
+    "packages/computer-use/cua-windows/native/entry/ProcessIntegrity.cs": "d55ead72412dd7d39f1717ffbf10bb8645f15ddcfb6a3552c2cb80a3ff655b73",
+    "packages/computer-use/cua-windows/native/entry/Program.cs": "9131c0f78aaae05f38ff351a58335ce4ee82f8d26a57732277664030bcfefa44",
+    "packages/computer-use/cua-windows/native/entry/SharedJob.cs": "b35521604e1d08d2b93496bc26685751428d75df9b79f82eaaacd51093abc160",
+    "packages/computer-use/cua-windows/native/entry/SharedRuntime.cs": "26bdeaa1a0b29ec6501ff0d9c39d7d7d1a9b894ed4340e81dc65d103b3eee000",
+    "packages/computer-use/cua-windows/native/entry/ShellLaunch.cs": "8b27c490f18469c08629f6e2840d75b51590f5fefb9b54fea61287dfa32e21da",
+    "packages/computer-use/cua-windows/native/entry/Win32.cs": "d0ae2baa4af3bfd776e94d6ba6cdbd0e1d661919efb00898c0623be9014d74d5",
+    "packages/computer-use/cua-windows/native/entry/WindowActivity.cs": "753657f5a0e794bab1e21b87e7d6f6e153f9cd0df4af7b272813c27c28ed516e",
+    "packages/computer-use/cua-windows/native/entry/WindowCapture.cs": "6cf31438e1b7ba2925c36672dfba9af14279f2ab3122f5198616e99976ad5bc5",
+    "packages/computer-use/cua-windows/native/entry/WindowInputMonitor.cs": "fda48c7e65bb526f95601305396be9f4661e36c675a2d158b855afdeca751490",
+    "packages/computer-use/cua-windows/native/entry/WindowNotifications.cs": "2a306316f7b6de41bff7b2297c4e1b3f234ef4d945a66d442d4d3676c234d4a1",
+    "packages/computer-use/cua-windows/native/entry/Windows.cs": "961c66114805a7352098e8761cec1cdb0c20cbaa6b52baf5bb12d078087dcbf3",
+    "packages/computer-use/cua-windows/native/entry/app.manifest": "52445501ab4b6c9c30756443315b8a7a5d20eca202da3086da874e6e3991a4c8",
+    "packages/computer-use/cua-windows/native/entry/packages.lock.json": "25b6e331a95ca91c7f9f18a7842e4789bea0c54a22ab6fef29bac902435c1610",
+    "packages/computer-use/cua-windows/native/protocol.schema.json": "da25f6588cc0c13ddb8b05cf514e856e20b06920163126e006b8288403e456e6",
+    "packages/computer-use/cua-windows/native/protocol/AccessibilityText.cs": "c988ce96adbd65468f255d523bf96b6777bce5ef231564dcae9eef337ab7b1a8",
+    "packages/computer-use/cua-windows/native/protocol/AccessibilityTraversal.cs": "d97c91f67b1e42cc3b77c5ef751823d9683fdc475775cbcadb533a42a6b07134",
+    "packages/computer-use/cua-windows/native/protocol/CuaProtocol.csproj": "b4d6f4fd9e977ff52e562fddfc28c87c2128fcbd2241540e4394c9913348a9d7",
+    "packages/computer-use/cua-windows/native/protocol/KeyChord.cs": "5c51b0c7b6f379a930550b3ebb77d5e49ea8dd3db4a0d7595cc900627d2bfe16",
+    "packages/computer-use/cua-windows/native/protocol/NativeControlFrame.cs": "39ebff950f2b1f7d9957e819113d0b4c07ac6f9ad9559b6f5c6fecf990b9ea80",
+    "packages/computer-use/cua-windows/native/protocol/NativeRequest.cs": "894c147c661e3d71b8d8726a416fd14601ee09b5832085128647432f4934e263",
+    "packages/computer-use/cua-windows/native/protocol/TextSelection.cs": "09280581e5e17b60f65dd876644f80b7d9e7c71300d790c3b7c5fd7953bb33e1",
+    "packages/computer-use/cua-windows/native/protocol/packages.lock.json": "5df891ec44c60dcd70932d6f53be6cc65c5e484463d5100386195544636022f8"
+  },
+  "version": "0.3.0-rc.3"
+}

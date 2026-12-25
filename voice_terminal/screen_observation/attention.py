@@ -4,21 +4,7 @@ from __future__ import annotations
 import json
 
 from ..session.context_frames import ContextFrame, ContextLane
-
-
-def observation_note(value):
-    """observation_note（关注发现）：接受空值和明确的无相关发现，不累积空话。"""
-    if value is None:
-        return None
-    if not isinstance(value, str):
-        raise ValueError("observation_note（关注发现）必须是文字或null（空值）")
-    text = value.strip()
-    empty = text.rstrip("。.!！ ")
-    if empty in {"", "无", "无变化", "无相关变化", "无新增变化", "无关注点", "无相关关注点",
-                 "无相关内容", "无相关描述", "无相关发现", "暂无相关发现", "暂无相关变化", "暂无关注点",
-                 "没有相关变化", "没有相关发现", "没有值得注意的变化", "没有值得记录的内容"}:
-        return None
-    return text
+from .queries import DETECTION_NAMES
 
 
 def full_time(value):
@@ -27,35 +13,18 @@ def full_time(value):
     return event_time(value)
 
 
-def observation_record_text(text):
-    """旧台账只标准化资料标签及来源时间表示；发现正文和原始台账保留。"""
-    old = '关注发现（模型观察，须按原图核对，不是用户陈述）：'
-    if not text.startswith(old):
-        return text
-    body = text[len(old):]
-    try:
-        payload = json.loads(body)
-        source = payload.get('sources（采集时间）', {})
-        mappings = [source, *source.get('materials', []), *source.get('references（参照时间）', [])]
-        for mapping in mappings:
-            for key in ('from', 'to', 'sort_anchor'):
-                if mapping.get(key) is not None:
-                    mapping[key] = full_time(mapping[key])
-        key = 'recorded_at（记录生成时间）'
-        if payload.get(key) is not None:
-            payload[key] = full_time(payload[key])
-        body = json.dumps(payload, ensure_ascii=False)
-    except (ValueError, TypeError, AttributeError, OverflowError, OSError):
-        # 无法解释的旧材料继续原样提供，不从标签或入库时间猜采集时刻。
-        pass
-    return '观察过程记录（模型观察，按采集时间衔接，不是用户陈述）：' + body
-
-
-def observation_frames(view, *, include_history=True):
+def observation_frames(view, *, include_history=True, visible_history=None):
     """投影冻结材料：保留图归观察历史，本批新图、召回和字幕补交归请求尾部。"""
     if not view:
         return []
     frames, positions, subtitle_ids = [], {}, set()
+    from ..context_reuse import verified_image_identity, NOTICE
+    complete_images = {}  # 仅本次实际输出的完整图片；隐藏保留图不提前授权。
+    # 装配器只传实际已选入历史的保留帧；比对有界附件身份，不重读像素。
+    visible_ids = {part.get('attachment_id') for frame in visible_history or ()
+                   if isinstance(frame.get('content'), list) for part in frame['content']
+                   if part.get('type') == 'image' and part.get('data')}
+    emitted_ids = set(visible_ids)  # 身份编号与“这次是否确实有原图”分开。
     points = view.get("points", [])
     focuses = [{"point_key（记录点名称）": point["point_key"], "focus（关注目标）": point.get("focus", ""),
                 **({"from": full_time(point["asset"]["from"]), "to": full_time(point["asset"]["to"])}
@@ -67,18 +36,27 @@ def observation_frames(view, *, include_history=True):
         if not assets:
             continue
         if label.startswith('观察历史') and not include_history:
-            # 保留图片已由后台历史投影交付；这里只建立共享图片位置。
-            # 未输出的临时参照帧不能抢先消耗本轮补交字幕的去重身份。
+            # 隐藏工作面不能证明原图已进入这次请求；本轮召回仍完整交付。
             for row in assets:
-                if row['asset_id'] not in positions:
-                    positions[row['asset_id']] = len(positions) + 1
+                positions.setdefault(row['asset_id'], len(positions) + 1)
             continue
         evidence, new_images = [], []
         for row in assets:
-            if row["asset_id"] not in positions:
-                positions[row["asset_id"]] = len(positions) + 1
-                new_images.append({"type": "image", "mime_type": "image/png", "observation_cycle": view["cycle_id"],
-                    "attachment_id": row["asset_id"], **({"data": row["data"]} if "data" in row else {}), "bytes": row["bytes"], "width": row["width"], "height": row["height"]})
+            positions.setdefault(row['asset_id'], len(positions) + 1)
+            if row["asset_id"] not in emitted_ids:
+                emitted_ids.add(row['asset_id'])
+                part = {"type": "image", "mime_type": "image/png", "observation_cycle": view["cycle_id"],
+                    "attachment_id": row["asset_id"], **({"data": row["data"]} if "data" in row else {}), "bytes": row["bytes"], "width": row["width"], "height": row["height"]}
+                if 'sha256' in row:
+                    part['content_sha256'] = row['sha256']
+                key = verified_image_identity(part, (view['cycle_id'], row.get('device_id'), row.get('capture_cycle_id', row.get('cycle_id'))))
+                previous = complete_images.get(key) if key else None
+                if previous is not None and 'data' in part:
+                    new_images.append({'type': 'text', 'text': NOTICE.format(locator=f'观察图片序号{previous}对应的完整图片')})
+                else:
+                    new_images.append(part)
+                    if key and 'data' in part:
+                        complete_images[key] = positions[row['asset_id']]
             detail = {"image_index（图片序号）": positions[row["asset_id"]],
                 "asset_id": row["asset_id"],
                 "delivery_source": row.get("delivery_source", label),
@@ -103,6 +81,17 @@ def observation_frames(view, *, include_history=True):
                                               for key, value in gap.items()} for gap in row.get("audio_gaps", [])]})
             if row.get("audio_strip"):
                 detail["audio_strip（底部音量时间条）"] = row["audio_strip"]
+            if "watch_region" in row:
+                region = dict(row["watch_region"])
+                mode = region.pop("algorithm", None)
+                if mode in DETECTION_NAMES:
+                    region["detection"] = DETECTION_NAMES[mode]
+                elif mode is None and "source_bounds" not in region:
+                    region["说明"] = "旧图坐标参照当时主画面，改派前按原图重新定位。"
+                detail["source_region（来源区域）"] = region
+                if any("cell" in frame for frame in row["frames"]):
+                    detail["cells（与采集时刻对应的单格坐标）"] = [frame.get("cell") for frame in row["frames"]]
+                detail["交付图片尺寸"] = [row["width"], row["height"]]
             evidence.append(detail)
         payload = {"source（来源）": label, "attention_points（当前关注点）": focuses,
                    "capture_times（真实采集时间）": evidence}
@@ -116,6 +105,6 @@ def observation_frames(view, *, include_history=True):
     if not view.get('assets') and not view.get('recalled'):
         frames.append(ContextFrame.make(ContextLane.REQUEST_TAIL, 'user', [{
             'type': 'text', 'text': '【本轮观察材料：无图片】本轮没有新采集图片、工具返回图片或转写补交。'
-            '观察历史中的保留图片仍代表各自采集时点，可用于回答；本轮observation_note为null。'}],
+            '观察历史中的保留图片仍代表各自采集时点，可用于回答；本轮没有新图。'}],
             context_kind='observation'))
     return frames

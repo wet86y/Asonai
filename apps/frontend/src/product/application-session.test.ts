@@ -8,7 +8,7 @@ import { productApi, ProductApiError } from './api'
 import { nativeDeviceApi, type DeviceConfigStatus, type RemoteManagementOperation, type RemoteManagementResponse, type RemoteVoiceForwarderResult } from './native-device-api'
 import { DEFAULT_REGISTRY, DEFAULT_SETTINGS } from './normalization'
 import { useProductAdapter } from './useProductAdapter'
-import { refreshRemoteConnection } from './remote-client-runtime'
+import { refreshRemoteConnection, invalidateRemoteConnection } from './remote-client-runtime'
 
 class FakeEventSource {
   /** instances（事件流实例列表）：用于断言不会重复建立状态连接。 */
@@ -341,7 +341,7 @@ describe('Host 会话失效处理', () => {
     await host.exit()
     expect(invoke).toHaveBeenCalledOnce()
     expect(invoke).toHaveBeenCalledWith('exit_application')
-    await expect(productApi.saveWake({ enabled: false, keywords: [], sensitivity: 0 })).rejects.toThrow('尚未允许业务请求')
+    await expect(productApi.saveWake({ enabled: false, keywords: [], sensitivity: 0 })).rejects.toMatchObject({code:'REMOTE_BUSINESS_NOT_READY'})
     adapter.retry()
     adapter.voice.connect()
     await host.start()
@@ -368,7 +368,7 @@ describe('远程 Host 管理代次', () => {
     window.__TAURI_INTERNALS__ = { invoke: vi.fn().mockResolvedValue({ runtime_recovery: { revision: 0, suspended: false, operation: null } }) }
     vi.spyOn(nativeDeviceApi, 'deviceConfigStatus').mockResolvedValue(remoteDeviceStatus)
     vi.spyOn(nativeDeviceApi, 'sshHostStatus').mockResolvedValue({ state: 'connected', connected: true, fields: {} })
-    vi.spyOn(nativeDeviceApi, 'remoteTaskChannel').mockResolvedValue({ state: 'running', device_id: 'client-a',
+    vi.spyOn(nativeDeviceApi, 'remoteTaskChannel').mockResolvedValue({ state: 'running', device_id: 'client-a', core_session_id: 'core-a',
       connection_generation: 12, executor_generation: 1, fields: {} })
     vi.spyOn(nativeDeviceApi, 'remoteMediaChannel').mockResolvedValue({ state: 'running', device_id: 'client-a',
       connection_generation: 12, executor_generation: 1, interaction_generation: 2, fields: {} })
@@ -376,7 +376,7 @@ describe('远程 Host 管理代次', () => {
 
   const deviceSnapshot = (revision: number, phase: string, mediaReady = true) => ({
     core_session_id: 'core-a', self_device_id: 'client-a', revision,
-    active_device_id: 'client-a', listening_requested: false, can_start: phase === 'idle',
+    server_device_id: 'server', interaction_device_id: null, voice_device_id: 'client-a', listening_requested: false, can_start: phase === 'idle',
     devices: [{ device_id: 'client-a', media_ready: mediaReady, recording_phase: phase }],
   })
 
@@ -471,12 +471,15 @@ describe('远程 Host 管理代次', () => {
     expect(host.snapshot.value?.voice_ws_url).toBe(url)
     expect(host.snapshot.value?.endpoint_revision).toBe(12)
     expect(forwarder).toHaveBeenCalledExactlyOnceWith('status')
+    expect(host.businessReady.value).toBe(false)
+    expect(window.__VOICE_APPLICATION__?.business_ready).toBe(false)
     expect(socket.close).not.toHaveBeenCalled()
     expect(adapter.sessionListening.value).toBe(true)
     expect(adapter.voice.activeSpeech.value?.speech_id).toBe('speech-a')
     expect(socket.sent.map(raw => JSON.parse(raw)).some(value => value.command === 'session.stop')).toBe(false)
     await host.refresh(); await flushPromises()
     expect(host.snapshot.value?.remote_voice_error).toBeNull()
+    expect(host.businessReady.value).toBe(true)
     expect(FakeWebSocket.instances).toHaveLength(1)
   })
 
@@ -511,7 +514,7 @@ describe('远程 Host 管理代次', () => {
     await host.refresh(); await flushPromises()
     const socket = FakeWebSocket.instances.at(-1)!
     socket.open()
-    vi.mocked(nativeDeviceApi.remoteTaskChannel).mockResolvedValueOnce({ state: 'running', device_id: 'client-a',
+    vi.mocked(nativeDeviceApi.remoteTaskChannel).mockResolvedValueOnce({ state: 'running', device_id: 'client-a', core_session_id: 'core-a',
       connection_generation: 13, executor_generation: 2, fields: {} })
     await host.refresh(); await flushPromises()
     expect(host.snapshot.value?.endpoint_revision).toBe(13)
@@ -738,4 +741,40 @@ describe('远程 Host 管理代次', () => {
     expect(host.snapshot.value?.remote_business_ready).toBe(true)
     expect(host.snapshot.value?.voice_api_ready).toBe(true)
   })
+
+  it.each(['旧媒体采样','旧本机鉴权失败'])('%s晚到不能覆盖新服务端或撤销新会话', async scenario => {
+    let hostId='server-a'; let local=false; let slow=false;
+    let releaseMedia!:(value:Awaited<ReturnType<typeof nativeDeviceApi.remoteMediaChannel>>)=>void;
+    let releaseLocal!:(value:Response)=>void;
+    vi.mocked(nativeDeviceApi.deviceConfigStatus).mockImplementation(async()=>local
+      ? {runtime:{mode:'local',device_id:'client-a'},device_config:{mode:'local',device_id:'client-a'}} as DeviceConfigStatus
+      : {...remoteDeviceStatus,device_config:{...remoteDeviceStatus.device_config!,paired_host:{...remoteDeviceStatus.device_config!.paired_host!,host_id:hostId,display_name:hostId}}});
+    vi.spyOn(nativeDeviceApi,'remoteManagementRequest').mockImplementation(async operation=>
+      remoteManagementResponse(operation,{core_state:'ready'},5,hostId));
+    vi.spyOn(nativeDeviceApi,'remoteVoiceForwarder').mockImplementation(async action=>action==='stop'
+      ? {state:'stopped',fields:{}}:{state:'running',url:hostId==='server-a'?'ws://127.0.0.1:43127/a/ws':'ws://127.0.0.1:43128/b/ws',fields:{}});
+    const media={state:'running' as const,device_id:'client-a',connection_generation:12,executor_generation:1,interaction_generation:2,fields:{}};
+    vi.mocked(nativeDeviceApi.remoteMediaChannel).mockImplementation(async()=>slow&&hostId==='server-a'
+      ? new Promise(resolve=>{releaseMedia=resolve;}):media);
+    const fetcher=vi.fn(()=>new Promise<Response>(resolve=>{releaseLocal=resolve;}));
+    vi.stubGlobal('fetch',fetcher);
+    await host.start(); await flushPromises();
+    expect(host.snapshot.value?.host_id).toBe('server-a');
+    local=scenario==='旧本机鉴权失败'; slow=!local;
+    const old=host.refresh(); await flushPromises();
+    if(local)expect(fetcher).toHaveBeenCalledOnce();
+    hostId='server-b'; local=false;
+    invalidateRemoteConnection();
+    await refreshRemoteConnection(); await flushPromises();
+    expect(host.snapshot.value?.host_id).toBe('server-b');
+    if(scenario==='旧媒体采样')releaseMedia(media);
+    else releaseLocal(new Response('{}',{status:403}));
+    await old; await flushPromises();
+    expect(host.snapshot.value?.host_id).toBe('server-b');
+    expect(window.__VOICE_APPLICATION__?.voice_ws_url).toBe('ws://127.0.0.1:43128/b/ws');
+    expect(host.sessionInvalid.value).toBe(false);
+    expect(host.error.value).toBe('');
+    if(scenario==='旧媒体采样')expect(fetcher).not.toHaveBeenCalled();
+  });
+
 })

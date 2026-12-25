@@ -2,6 +2,7 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { ToolRunContext } from '@deepseek-ai/dsh-tools'
 import type { Context } from '../shared/services.js'
 import { defineTool } from '@deepseek-ai/dsh-tools'
+import { isRecurringScheduleRecord, type ScheduleRecord } from '@deepseek-ai/dsh-schedule'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { stableVoiceEventId } from './event-id.js'
 import { authorized } from '../shared/protocol.js'
@@ -9,7 +10,7 @@ import { record } from '../shared/json-record.js'
 import { voiceApi } from './voice-api.js'
 import { TaskService } from './task-service.js'
 import { isPrivateResearchAgent } from '../shared/voice-session-context.js'
-import { voiceScope } from '../shared/voice-scope.js'
+import { stableVoiceExecution, voiceScope } from '../shared/voice-scope.js'
 import { WAKE_TASKS_NAME } from '../shared/identity.js'
 
 export const name = WAKE_TASKS_NAME
@@ -85,7 +86,17 @@ const everySecondsSchema = {
   description: 'every_seconds（间隔秒数）：60 至 86400 秒的整分钟数，范围为 1 分钟至 24 小时。',
 } as const
 
-function responseToolOutput() {
+/** 仅改变语音模型的正文，结构化原件、管理界面和原任务存储保持完整。 */
+function reminderSummary(value: unknown) {
+  const { delivery_history, ...task } = record(value)
+  if (!Array.isArray(delivery_history)) return value
+  return { ...task, history_summary: {
+    retained_count: delivery_history.length, // 已保存投递条数，并非全部触发次数
+    last_delivered_at: record(delivery_history.at(-1)).deliveredAt ?? null, // 最近留存投递时间
+  } }
+}
+
+function responseToolOutput(project: (args: unknown, value: unknown) => unknown = (_, value) => value) {
   const nullableText = (description: string) => ({
     oneOf: [
       { type: 'string' as const },
@@ -134,7 +145,7 @@ function responseToolOutput() {
       },
       additionalProperties: true,
     },
-    render: (_args: unknown, value: unknown) => [{ type: 'text' as const, text: JSON.stringify(value) }],
+    render: (args: unknown, value: unknown) => [{ type: 'text' as const, text: JSON.stringify(project(args, value)) }],
   }
 }
 
@@ -181,6 +192,14 @@ function freezeCurrentContext(agent: Agent): string {
 
 function installAgentTools(agentCtx: Context, agent: Agent, service: TaskService): () => void {
   const dispose: Array<() => void> = []
+  // 宿主会复制返回值，执行和渲染共用本次调用独有的冻结参数。旧规则无需写入任务或回执。
+  const changedFromRecurring = new WeakSet<object>()
+  const changeOutput = () => responseToolOutput((args, value) => {
+    if (!voiceScope(agent)) return value
+    const rule = record(value).rule as ScheduleRecord | undefined
+    return changedFromRecurring.has(record(args)) || (rule && isRecurringScheduleRecord(rule))
+      ? reminderSummary(value) : value
+  })
   const ensureRoot = (exec: ToolRunContext): void => {
     if (exec.agent !== agent) {
       throw new Error('Wake task tools are available only to the DSH root Agent')
@@ -210,7 +229,7 @@ function installAgentTools(agentCtx: Context, agent: Agent, service: TaskService
     parameters: {
       task_id: { type: 'string', required: true, description: 'task_id（任务标识）：schedule_wake 返回的任务标识。' },
     },
-    output: responseToolOutput(),
+    output: changeOutput(),
     async execute(args, exec) {
       ensureRoot(exec)
       return service.cancel(args.task_id)
@@ -230,9 +249,10 @@ function installAgentTools(agentCtx: Context, agent: Agent, service: TaskService
   })))
   dispose.push(agentCtx.tools.register(defineTool({
     name: 'publish_voice_event',
-    description: '把自由文本事件投递到 Voice（语音）持久信箱；无需 Voice 先唤醒 DSH。',
+    description: '向主语音投递事件，无需预先激活。收件回执不能证明用户已听到。',
     parameters: {
       text: { type: 'string', required: true, description: 'text（事件内容）：给语音模型处理的普通事件文本。' },
+      delivery: { type: 'string', enum: ['user_notice', 'model_guidance'], description: 'user_notice（默认用户提醒）持久投递，主语音可用时唤醒。model_guidance（模型引导）随下次业务请求读取，不单独唤醒。' },
       event_id: { type: 'string', description: 'event_id（事件标识）：重试同一事件时复用，可省略。' },
       payload: { type: 'object', description: 'payload（附加内容）：可选的结构化数据。', additionalProperties: true },
     },
@@ -246,10 +266,13 @@ function installAgentTools(agentCtx: Context, agent: Agent, service: TaskService
     async execute(args, exec) {
       ensureRoot(exec)
       const sourceSessionId = String(agent.session.id)
+      const execution = stableVoiceExecution(agent)
       const result = await voiceApi('/api/internal/dsh-bridge/voice.publish', 'POST', {
         event_id: args.event_id || stableVoiceEventId(sourceSessionId, exec.callId),
         source_session_id: sourceSessionId,
         ...voiceScope(agent),
+        ...(execution ? { execution_id: execution } : {}),
+        delivery: args.delivery ?? 'user_notice',
         text: args.text, ...(args.payload ? { payload: args.payload } : {}),
       }, exec.signal)
       if (result.result !== 'accepted' && result.result !== 'duplicate') throw new Error('Voice 信箱未接受事件。')
@@ -277,11 +300,15 @@ function installAgentTools(agentCtx: Context, agent: Agent, service: TaskService
   })))
   dispose.push(agentCtx.tools.register(defineTool({
     name: 'wake_task_list',
-    description: '列出项目语音链路任务；不包含官方 DSH 会话提醒。',
-    parameters: {},
+    description: '列出项目语音链路任务，不包含官方会话提醒。查投递历史直接要求详情，不必重做操作。',
+    parameters: {
+      task_id: { type: 'string', description: 'task_id（任务编号），指定单项，省略查全部。' },
+      detail: { type: 'boolean', description: 'detail（完整详情）为真时附 delivery_history（全部留存投递记录），投递不代表用户已听。' },
+    },
     output: { schema: { type: 'array', items: responseToolOutput().schema },
-      render: (_args: unknown, value: unknown) => [{ type: 'text', text: JSON.stringify(value) }] },
-    async execute(_args, exec) { ensureRoot(exec); return service.list() },
+      render: (args: unknown, value: unknown) => [{ type: 'text', text: JSON.stringify(
+        voiceScope(agent) && record(args).detail !== true && Array.isArray(value) ? value.map(reminderSummary) : value) }] },
+    async execute(args, exec) { ensureRoot(exec); return service.list(args.task_id) },
   })))
   dispose.push(agentCtx.tools.register(defineTool({
     name: 'wake_task_update',
@@ -298,22 +325,24 @@ function installAgentTools(agentCtx: Context, agent: Agent, service: TaskService
       weekly: weeklyInputSchema,
       cron: cronInputSchema,
     },
-    output: responseToolOutput(),
+    output: changeOutput(),
     async execute(args, exec) {
       ensureRoot(exec)
       const change: Record<string, unknown> = {}
       for (const key of ['at', 'every_seconds', 'daily', 'weekly', 'cron'] as const) if (args[key] !== undefined) change[key] = args[key]
-      return service.update(args.id, { title: args.title, prompt: args.prompt,
+      const { task, wasRecurring } = await service.updateWithRule(args.id, { title: args.title, prompt: args.prompt,
         ...(Object.keys(change).length ? { change } : {}),
         ...(args.loop !== undefined ? { loop: args.loop } : {}),
         ...(args.trigger_count !== undefined ? { trigger_count: args.trigger_count } : {}) })
+      if (wasRecurring) changedFromRecurring.add(args)
+      return task
     },
   })))
   dispose.push(agentCtx.tools.register(defineTool({
     name: 'wake_task_delete',
     description: '取消项目语音链路任务；不删除官方 DSH 会话提醒。',
     parameters: { id: { type: 'string', required: true, description: 'id（任务标识）。' } },
-    output: responseToolOutput(),
+    output: changeOutput(),
     async execute(args, exec) { ensureRoot(exec); return service.cancel(args.id) },
   })))
   return () => { for (const release of dispose.reverse()) release() }
@@ -324,7 +353,7 @@ export function apply(ctx: Context): void {
   const service = new TaskService(taskId => voiceApi('/api/internal/wake-tasks/created', 'POST', { task_id: taskId }))
   ctx.effect(() => async () => { await service.close() })
   ctx.effect(() => ctx.webServer.register({
-    kind: 'prefix', path: '/api/voice-terminal-wake/v1',
+    auth: 'anonymous', kind: 'prefix', path: '/api/voice-terminal-wake/v1',
     async handler(req: IncomingMessage, res: ServerResponse) {
       if (!authorized(req)) {
         res.statusCode = 401; res.end('{}'); return

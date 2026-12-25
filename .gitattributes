@@ -1,3 +1,16 @@
 # 固定摘要的模型资产按原始字节保存，防止 Git（版本管理）自动换行改变内容摘要。
 /config/resources/assets/** binary
 /.githooks/* text eol=lf
+# 代理宿主派生许可按上游原文校验内容摘要，检出时保留换行。
+/licenses/dsh-subagent-MIT.txt text eol=lf
+/licenses/dsh-tool-jobs-MIT.txt text eol=lf
+/config/dsh/licenses/LICENSE text eol=lf
+/config/dsh/licenses/THIRD_PARTY_NOTICES.md text eol=lf
+
+# 投屏适配源码的已登记摘要对应 CRLF（Windows 换行格式）。
+/integrations/dsh/app-cast/adapt.py text eol=crlf
+/integrations/dsh/app-cast/PixelTransport.h text eol=crlf
+
+# 电脑控制适配源码按 LF（换行格式）逐字节核验。
+/integrations/dsh/cua-windows/*.cs text eol=lf
+/integrations/dsh/cua-windows/adapt.py text eol=lf

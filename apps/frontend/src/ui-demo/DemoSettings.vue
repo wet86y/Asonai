@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import PassiveCollectionSwitch from '../interface/PassiveCollectionSwitch.vue';
-import AuthorizationLeases from '../interface/AuthorizationLeases.vue';
 import TtsSettings from "./DemoTtsSettings.vue";
 import { provideTtsVoiceState } from "../interface/useTtsVoiceState";
 provideTtsVoiceState();
@@ -37,11 +36,6 @@ const emit = defineEmits<{
   /** confirm（展示确认弹窗）：apply（应用配置）或 exit（退出应用）。 */ confirm: [purpose: 'apply' | 'exit']
 }>()
 const form = reactive(structuredClone(demoSettings))
-const authorizationLeases = ref([{device_id:'local',category:'window_control',window_id:'demo-recording-window'}])
-function revokeAuthorization(deviceId: string, category: string) {
-  authorizationLeases.value=authorizationLeases.value.filter(row=>row.device_id!==deviceId || row.category!==category)
-  feedback('本设备的此类授权已撤销')
-}
 const latencyPreview = computed<ResponseLatencySnapshot | null>(() => {
   if (props.scene === 'empty' || props.scene === 'error') return null
   const collecting = props.scene === 'loading'
@@ -249,10 +243,8 @@ function cancelTask(item: DemoWakeTask) {
         <div v-if="!instructionRows.length" class="pool-empty">还没有自定义指令。</div>
         <div class="instruction-demo-list"><InstructionEditorRow v-for="item in instructionRows" :key="item.id" v-model:expanded="instructionExpanded[item.id]" :row="item" :disabled="loading" removable @save="saveInstruction(item.id)" @toggle="item.enabled = $event" @remove="removeInstruction(item.id)" /></div>
       </section>
-      <section class="preview-section approval-settings-section" aria-label="授权确认">
-        <div class="section-row"><h3>授权确认</h3></div>
-        <label class="switch-row"><div><strong>连续审批</strong><span>语音明确同意一笔单项审批后，本次录音窗口内连续同意该设备的同类请求。进入关键词待机或停止录音时结束。</span></div><input v-model="form.continuousApprovalEnabled" type="checkbox" role="switch" :disabled="loading" @change="feedback('连续审批设置已保存')"><i></i></label>
-        <AuthorizationLeases :leases="authorizationLeases" :busy="loading" @revoke="revokeAuthorization" />
+      <section class="preview-section approval-settings-section" aria-label="采集设置">
+        <div class="section-row"><h3>采集设置</h3></div>
         <PassiveCollectionSwitch v-model="form.passiveCollectionEnabled" :disabled="loading" @change="feedback('被动采集设置已保存')" />
       </section>
       <footer><button class="save-button" type="button" :disabled="loading" @click="feedback('人格资料已保存')">{{ loading ? '正在保存…' : '保存人格资料' }}</button></footer>

@@ -8,6 +8,7 @@ semantic validation authoritative.
 from __future__ import annotations
 
 from .display_decision import DisplayDecision, parse_display
+from .decision_schema import ACTION_SHAPE_GUIDANCE
 
 from dataclasses import dataclass
 import json
@@ -27,6 +28,11 @@ EARLY_NON_JSON_NON_WHITESPACE_LIMIT = 10
 class EnvelopeError(ValueError):
     """A model response that can be corrected by the recovery lane."""
 
+    def __init__(self, message: str, *, code: str = "INVALID_ENVELOPE", path: str = "$"):
+        super().__init__(message)
+        self.code = code  # code（可供纠正的稳定错误码）。
+        self.path = path  # path（出错字段路径）。
+
 
 class ProtocolError(ValueError):
     """可通过有界恢复纠正的模型协议错误；旧入口继续使用同一类型。"""
@@ -38,6 +44,21 @@ class ActionContractError(EnvelopeError, ProtocolError):
         super().__init__(message)
         self.path = path  # path（动作错误字段路径）。
         self.code = code  # code（稳定错误码）。
+
+
+def _unique_decision_object(pairs):
+    value = {}
+    for key, item in pairs:
+        if key in value:
+            raise EnvelopeError(f"决策字段 {key} 重复，请只保留一次。",
+                                code="DUPLICATE_FIELD", path="$.." + key)
+        value[key] = item
+    return value
+
+
+def decision_json(raw: str):
+    """完整决策解码：拒绝歧义字段，禁止兼容修复静默采用最后一个值。"""
+    return json.loads(raw, object_pairs_hook=_unique_decision_object)
 
 
 @dataclass(frozen=True)
@@ -58,8 +79,9 @@ class Action:
 class DecisionEnvelope:
     speak: SpeechDecision
     actions: tuple[Action, ...]
-    observation_note: str | None = None  # observation_note（本轮值得保留的关注发现，不播报）。
     display: DisplayDecision | None = None  # display（独立图文决策），兼容没有该字段的旧响应。
+    proposal_reply: str | None = None  # proposal_reply（本轮用户对根代理询问的答复）。
+    expects_reply: bool | None = None  # 交互是否仍需用户补充
 
 
 @dataclass(frozen=True)
@@ -148,7 +170,10 @@ def provider_schema_diagnostics(raw: str, schema: Any) -> dict[str, Any]:
     """Return content-free syntax and provider-schema validation fields."""
 
     try:
-        value = json.loads(raw)
+        value = decision_json(raw)
+    except EnvelopeError as exc:
+        return {"transport_valid": True, "json_syntax_valid": True, "provider_schema_valid": False,
+                "provider_schema_error_code": exc.code, "provider_schema_error_path": exc.path}
     except (TypeError, json.JSONDecodeError):
         return {
             "transport_valid": True,
@@ -293,10 +318,10 @@ def _default_missing_actions(raw: str) -> str | None:
     """Interpret one complete top-level speak object as having no actions."""
 
     try:
-        value = json.loads(raw)
-    except (TypeError, json.JSONDecodeError):
+        value = decision_json(raw)
+    except (TypeError, json.JSONDecodeError, EnvelopeError):
         return None
-    if (not isinstance(value, dict) or "speak" not in value or set(value) - {"speak", "observation_note", "display"}
+    if (not isinstance(value, dict) or "speak" not in value or set(value) - {"speak", "display", "proposal_reply", "expects_reply"}
             or not isinstance(value.get("speak"), dict)):
         return None
     return json.dumps({**value, "actions": []}, ensure_ascii=False, separators=(",", ":"))
@@ -306,11 +331,11 @@ def _default_empty_emotion(raw: str) -> str | None:
     """Map an empty emotion slot to the existing neutral local default."""
 
     try:
-        value = json.loads(raw)
-    except (TypeError, json.JSONDecodeError):
+        value = decision_json(raw)
+    except (TypeError, json.JSONDecodeError, EnvelopeError):
         return None
     if (not isinstance(value, dict) or not {"speak", "actions"} <= set(value)
-            or set(value) - {"speak", "actions", "observation_note", "display"}):
+            or set(value) - {"speak", "actions", "display", "proposal_reply", "expects_reply"}):
         return None
     speak = value.get("speak")
     if not isinstance(speak, dict) or set(speak) != {"state", "emotion", "text"} or speak.get("emotion") != "":
@@ -504,6 +529,9 @@ class SpeechDecisionEnvelopeStream:
             pos = whitespace(pos)
             if not isinstance(key, str) or pos >= len(raw) or raw[pos] != ":":
                 return members, None
+            if key in members:
+                # 重复成员不得覆盖已受理的播报前缀；完整解析仍会给出字段错误。
+                return members, None
             pos = whitespace(pos + 1)
             try:
                 value, end = decoder.raw_decode(raw, pos)
@@ -673,26 +701,33 @@ class SpeechDecisionEnvelopeStream:
 
     @staticmethod
     def _action(value: Any) -> Action:
+        if isinstance(value, dict) and value.get("name") == "request_shadow":
+            if set(value) != {"name"}:
+                raise ActionContractError("请求根代理只传动作名，不附参数。", code="INVALID_ACTION_SHAPE")
+            return Action("request_shadow", {})
         if not isinstance(value, dict) or set(value) != {"name", "arguments"}:
-            raise EnvelopeError("each action must contain exactly name and arguments")
+            raise ActionContractError(ACTION_SHAPE_GUIDANCE, code="INVALID_ACTION_SHAPE")
         name, arguments = value.get("name"), value.get("arguments")
         if not isinstance(name, str) or not isinstance(arguments, dict):
-            raise EnvelopeError("invalid action shape")
+            raise ActionContractError("动作名称须为字符串，动作参数须为对象。", code="INVALID_ACTION_SHAPE")
         return Action(name, arguments)
 
     def finish(self) -> DecisionEnvelope:
         try:
-            value = json.loads(self.raw)
+            value = decision_json(self.raw)
         except (TypeError, json.JSONDecodeError) as exc:
             raise EnvelopeError("incomplete or invalid decision JSON") from exc
         if (not isinstance(value, dict) or not {"speak", "actions"} <= set(value)
-                or set(value) - {"speak", "actions", "observation_note", "display"}):
-            raise EnvelopeError("decision envelope requires speak/actions and optional observation_note（关注发现）/display（图文展示）")
-        from ..screen_observation.attention import observation_note
-        try:
-            note = observation_note(value.get("observation_note"))
-        except ValueError as exc:
-            raise EnvelopeError(str(exc)) from exc
+                or set(value) - {"speak", "actions", "display", "proposal_reply", "expects_reply"}):
+            raise EnvelopeError("决策需要 speak（播报）和 actions（动作）；可选字段为 display（图文展示）和 proposal_reply（动作询问答复）。")
+        expects = value.get("expects_reply")
+        # 窗口标记不控制动作权限。兼容供应方常见布尔表示，未知值沿用旧版追问判断。
+        if type(expects) is not bool:
+            marker = str(expects).strip().casefold() if isinstance(expects, (int, str)) else ""
+            expects = {"1": True, "true": True, "是": True, "0": False, "false": False, "否": False}.get(marker)
+        reply = value.get("proposal_reply")
+        if reply not in (None, "同意", "拒绝", "修改"):
+            raise EnvelopeError("proposal_reply（动作询问答复）仅接受同意、拒绝、修改或空值。")
         speak = value.get("speak")
         if not isinstance(speak, dict) or set(speak) - {"state", "emotion", "controls", "text"}:
             raise EnvelopeError("invalid speak object")
@@ -725,5 +760,6 @@ class SpeechDecisionEnvelopeStream:
         controls = self._control_tuple(speak["controls"]) if "controls" in speak else None
         return DecisionEnvelope(
             SpeechDecision(state, emotion, text, controls), tuple(self._action(item) for item in actions),
-            observation_note=note, display=parse_display(value["display"]) if "display" in value else None,
+            display=parse_display(value["display"]) if "display" in value else None,
+            proposal_reply=reply, expects_reply=expects,
         )

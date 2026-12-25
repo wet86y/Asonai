@@ -122,6 +122,7 @@ class SourceStream:
         self.outgoing = asyncio.Event()
         self.outbox: OrderedDict[tuple[str, str], tuple[Claim | None, dict]] = OrderedDict()
         self.retired = False
+        self.observing = False  # 仅控制端显式订阅后发送来源文字。
         self.driver: asyncio.Task | None = None
         self.sender: asyncio.Task | None = None
 
@@ -210,7 +211,13 @@ class ContinuousRecognition:
 
     def _control(self, stream: SourceStream, message: StreamMessage) -> None:
         kind, turn_id = message.kind, message.turn_id
-        if kind == "stream.prime":
+        if kind == "stream.observe":
+            if not stream.observing:
+                stream.observing = True
+                if stream.base is not None:
+                    for span in stream.base.spans:
+                        self._observe(stream, span)
+        elif kind == "stream.prime":
             stream.prime_start, stream.prime_lane = message.sample, None
         elif kind == "stream.claim":
             existing = stream.claims.get(turn_id)
@@ -276,6 +283,19 @@ class ContinuousRecognition:
             claim.failed = True
             payload.update(turn_id=claim.turn_id, generation=claim.generation)
         self._enqueue(stream, claim, payload)
+
+    def _observe(self, stream: SourceStream, span: tuple[int, int, str]) -> None:
+        """只投递主解码窗，避免认领重放的文字重复进入回查与唤醒。"""
+        start, end, delta = span
+        key = ("", "asr.transcript")
+        pending = stream.outbox.get(key)
+        if pending is None:
+            self._enqueue(stream, None, {"type": key[1], "stream_id": stream.stream_id,
+                                         "segments": self._segments([span], 0)})
+        else:
+            segments = pending[1]["segments"]
+            segments.append({"revision": len(segments) + 1, "text_delta": delta,
+                             "audio_start_sample": start, "audio_end_sample": end})
 
     def _enqueue(self, stream: SourceStream, claim: Claim | None, payload: dict) -> None:
         key = (claim.turn_id if claim is not None else "", payload["type"])
@@ -356,6 +376,8 @@ class ContinuousRecognition:
         lane.cursor = end
         if result.text:
             lane.spans.append((start, end, result.text))
+            if stream.observing and lane is stream.base and not stream.retired:
+                self._observe(stream, lane.spans[-1])
         lane.checkpoints.append(Checkpoint(end, result.punctuation, len(lane.spans)))
         return result
 

@@ -1,0 +1,9 @@
+[package]
+name = "voxlock-overlay-filter"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "本地连续画面的固定面板变化与时序候选掩码评估模块"
+
+[lib]
+path = "mod.rs"

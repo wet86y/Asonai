@@ -10,9 +10,14 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterator
 
+from .desktop_cua import PROGRAM_REQUEST_BYTES, PROGRAM_RESPONSE_BYTES
+
 
 class TaskConflict(ValueError):
     """TaskConflict（任务冲突）：同一编号被用于不同设备或操作。"""
+
+class ProgramRequestCancelled(TaskConflict):
+    """ProgramRequestCancelled（原程序已取消）：事务确认未受理，迟到请求不能执行。"""
 
 
 @dataclass(frozen=True)
@@ -34,9 +39,9 @@ def _identifier(value: str, label: str) -> str:
     return value
 
 
-def _canonical(value: Any) -> str:
+def _canonical(value: Any, *, ascii_only: bool = True) -> str:
     try:
-        return json.dumps(value, sort_keys=True, ensure_ascii=True, separators=(",", ":"), allow_nan=False)
+        return json.dumps(value, sort_keys=True, ensure_ascii=ascii_only, separators=(",", ":"), allow_nan=False)
     except (TypeError, ValueError, RecursionError) as exc:
         raise ValueError("任务参数或结果不是有效 JSON（结构化数据）。") from exc
 
@@ -61,6 +66,9 @@ class DeviceTaskJournal:
             )""")
             db.execute("""CREATE TABLE IF NOT EXISTS device_media_control_identity (
                 request_id TEXT PRIMARY KEY, command_json TEXT NOT NULL
+            )""")
+            db.execute("""CREATE TABLE IF NOT EXISTS device_program_cancellations (
+                request_id TEXT PRIMARY KEY, identity_json TEXT NOT NULL, updated_at REAL NOT NULL
             )""")
 
     @contextmanager
@@ -87,7 +95,12 @@ class DeviceTaskJournal:
         operation = _identifier(operation, "操作名称")
         run_id = _identifier(run_id, "运行编号")
         serialized = _canonical({"device_id": device_id, "operation": operation, "arguments": arguments})
-        if len(serialized.encode("utf-8")) > 256 * 1024:
+        # 沿用原摘要序列化，避免升级后重查旧任务发生冲突。电脑请求按实际传输编码计量。
+        if operation == "desktop.execute":
+            oversized = len(_canonical(arguments, ascii_only=False).encode("utf-8")) > PROGRAM_REQUEST_BYTES
+        else:
+            oversized = len(serialized.encode("utf-8")) > 256 * 1024
+        if oversized:
             raise ValueError("任务参数超过允许的大小。")
         digest = hashlib.sha256(serialized.encode("utf-8")).hexdigest()
         with self._connect() as db:
@@ -97,11 +110,29 @@ class DeviceTaskJournal:
                 if existing["request_digest"] != digest:
                     raise TaskConflict("请求编号已绑定其他设备、操作或参数。")
                 return self._record(existing), False
+            if db.execute("SELECT 1 FROM device_program_cancellations WHERE request_id = ?", (request_id,)).fetchone():
+                raise ProgramRequestCancelled("原电脑程序已取消，迟到请求未受理。")
             db.execute("INSERT INTO device_tasks VALUES (?, ?, ?, ?, ?, 'accepted', NULL, ?)",
                        (request_id, device_id, operation, digest, run_id, time.time()))
             row = db.execute("SELECT * FROM device_tasks WHERE request_id = ?", (request_id,)).fetchone()
             assert row is not None
             return self._record(row), True
+
+    def cancel_unadmitted_program(self, request_id: str, identity: dict[str, Any]) -> bool:
+        """与受理共用即时写事务。只取消未入账请求，保留原身份并阻止重启后的迟到派发。"""
+        request_id = _identifier(request_id, "原程序请求编号")
+        encoded = _canonical(identity)
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            if db.execute("SELECT 1 FROM device_tasks WHERE request_id = ?", (request_id,)).fetchone():
+                return False
+            previous = db.execute("SELECT identity_json FROM device_program_cancellations WHERE request_id = ?", (request_id,)).fetchone()
+            if previous:
+                if previous["identity_json"] != encoded:
+                    raise TaskConflict("原程序取消归属冲突。")
+                return True
+            db.execute("INSERT INTO device_program_cancellations VALUES (?, ?, ?)", (request_id, encoded, time.time()))
+            return True
 
     def get(self, request_id: str) -> TaskRecord | None:
         """get（查询任务）：不根据连接状态推断执行结果。"""
@@ -203,12 +234,17 @@ class DeviceTaskJournal:
                                 (time.time(), request_id, run_id))
             return cursor.rowcount == 1
 
+    def _result_limit(self, request_id: str) -> int:
+        """仅统一桌面本机回执沿用原生 32 MiB（兆字节）边界；远端只持久化材料描述符。"""
+        record = self.get(request_id)
+        return PROGRAM_RESPONSE_BYTES if record is not None and record.operation == "desktop.execute" else 256*1024
+
     def finish(self, request_id: str, run_id: str, *, succeeded: bool, result: Any) -> bool:
         """finish（结算任务）：只结算已开始的同一运行实例。"""
         if type(succeeded) is not bool:
             raise ValueError("任务结果状态必须为布尔值。")
-        encoded = _canonical(result)
-        if len(encoded.encode("utf-8")) > 256 * 1024:
+        encoded = _canonical(result, ascii_only=False)
+        if len(encoded.encode("utf-8")) > self._result_limit(request_id):
             raise ValueError("任务结果超过允许的大小。")
         with self._connect() as db:
             cursor = db.execute("UPDATE device_tasks SET status = ?, result_json = ?, updated_at = ? "
@@ -216,13 +252,30 @@ class DeviceTaskJournal:
                                 ("succeeded" if succeeded else "failed", encoded, time.time(), request_id, run_id))
             return cursor.rowcount == 1
 
-    def mark_unknown(self, request_id: str, run_id: str) -> bool:
-        """mark_unknown（标记未知）：不推断设备是否执行了副作用。"""
+    def mark_unknown(self, request_id: str, run_id: str, *, evidence=None) -> bool:
+        """标记未知时可保存批次的已确认前缀，保留原号查询和迟到结算语义。"""
+        encoded = _canonical(evidence, ascii_only=False) if evidence is not None else None
+        if encoded and len(encoded.encode("utf-8")) > self._result_limit(request_id):
+            encoded = None
         with self._connect() as db:
-            cursor = db.execute("UPDATE device_tasks SET status = 'unknown', updated_at = ? "
+            cursor = db.execute("UPDATE device_tasks SET status = 'unknown', result_json = ?, updated_at = ? "
                                 "WHERE request_id = ? AND run_id = ? AND status IN ('accepted', 'running')",
-                                (time.time(), request_id, run_id))
+                                (encoded, time.time(), request_id, run_id))
             return cursor.rowcount == 1
+
+    def retain_unknown_batch(self, request_id: str, device_id: str, run_id: str, evidence: Any) -> bool:
+        """原设备回执在等待结束后到达时补记证据。终态与冲突内容都不能覆盖。"""
+        if not isinstance(evidence, dict) or evidence.get("code") != "DESKTOP_OUTCOME_UNKNOWN":
+            return False
+        encoded = _canonical(evidence, ascii_only=False)
+        if len(encoded.encode("utf-8")) > self._result_limit(request_id):
+            return False
+        with self._connect() as db:
+            updated = db.execute("UPDATE device_tasks SET status = 'unknown', result_json = ?, updated_at = ? "
+                                 "WHERE request_id = ? AND device_id = ? AND run_id = ? AND operation IN ('desktop.batch', 'desktop.execute') "
+                                 "AND status IN ('running', 'unknown') AND (result_json IS NULL OR result_json = ?)",
+                                 (encoded, time.time(), request_id, device_id, run_id, encoded))
+            return updated.rowcount == 1
 
     def recover_stopped_owner(self, run_id: str) -> int:
         """recover_stopped_owner（恢复已停止运行实例）：仅在外部确认原实例已退出后调用。
@@ -241,8 +294,8 @@ class DeviceTaskJournal:
         """resolve_unknown（确认未知结果）：仅允许匹配设备和原请求摘要的回执结算。"""
         if type(succeeded) is not bool:
             raise ValueError("任务结果状态必须为布尔值。")
-        encoded = _canonical(result)
-        if len(encoded.encode("utf-8")) > 256 * 1024:
+        encoded = _canonical(result, ascii_only=False)
+        if len(encoded.encode("utf-8")) > self._result_limit(request_id):
             raise ValueError("任务结果超过允许的大小。")
         with self._connect() as db:
             cursor = db.execute("UPDATE device_tasks SET status = ?, result_json = ?, updated_at = ? "

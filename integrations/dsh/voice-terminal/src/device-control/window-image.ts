@@ -15,7 +15,7 @@ function rectOf(value: unknown): Rect {
   return { x: Number(row.x), y: Number(row.y), width: Number(row.width), height: Number(row.height) }
 }
 
-function encodedImage(row: Record<string, unknown>, limit: number): Buffer {
+export function encodedImage(row: Record<string, unknown>, limit: number): Buffer {
   if (typeof row.data_base64 !== 'string' || row.data_base64.length > Math.ceil(limit / 3) * 4
     || !Number.isSafeInteger(row.bytes) || Number(row.bytes) < 1 || Number(row.bytes) > limit
     || typeof row.sha256 !== 'string' || !['width', 'height'].every(key => Number.isSafeInteger(row[key]) && Number(row[key]) > 0)) {
@@ -86,7 +86,7 @@ export async function prepareWindowImage(binding: DeviceToolBinding, value: unkn
     capture_fallback_reason: sanitizeVisible(String(row.capture_fallback_reason ?? ''), 240),
     annotation_error: annotationError, mapping_error: mappingError,
     fields: { attachment: '所选目标窗口图片引用，默认标注版；整张画布含外侧标尺留白',
-      original_attachment: '同一帧未标注图片引用，必要时用 device_observation_image（观察图片读取）查看',
+      original_attachment: '同一帧未标注图片引用，必要时用 device_observation_read（观察资料读取）查看',
       image_variant: 'annotated（标注版）或 original（未标注版）', coordinate_space: '动作使用 image_content（参考内容坐标）',
       reference_width: '参考内容区宽度；有效横坐标为 0 至宽度减一', reference_height: '参考内容区高度；有效纵坐标为 0 至高度减一',
       content_rect: '原截图在参考画布中的位置及尺寸；新增留白不属于内容区', grid_interval: '参考内容坐标中的网格间距，单位像素',

@@ -28,7 +28,7 @@ class DeviceMaterials:
         self.references = references
         self.scope = None
         self.passive = False
-        self.named = set()
+        self.bindings = {}  # bindings（显式读取固定目标）：不会创建被动订阅。
         self.targets = {}
         self.latest = {}
         self.pages = {}
@@ -36,12 +36,14 @@ class DeviceMaterials:
         self.errors = {}
         self.clips = {}
         self._watchers = {}
+        self._passive_scopes = {}  # _passive_scopes（每次连续交互持有期的独立采集范围）。
         self._retiring = set()
         self.directory = []
         self._revision = 0
         self._tick = None
         self._change = None
         self._automatic_generation = 0
+        self._reuse_views = {}  # _reuse_views（本设备会话的已准备页）。
 
     def start(self, scope):
         if self.scope == scope:
@@ -62,13 +64,18 @@ class DeviceMaterials:
         for task, _ in self.pending.values():
             task.cancel()
         self.pending.clear()
+        for _, material in self._reuse_views.values():
+            if material is not None and material.future is not None:
+                material.future.cancel()
+        self._reuse_views.clear()
         self.latest.clear()
         self.pages.clear()
         self.errors.clear()
         self.clips.clear()
         self._release_watchers()
         self.targets.clear()
-        self.named.clear()
+        self._passive_scopes.clear()
+        self.bindings.clear()
         self.directory = []
         self.references.replace("device", [], read_action="read_research_card")
 
@@ -90,6 +97,7 @@ class DeviceMaterials:
             return
         if not enabled:
             self._release_watchers()
+            self._passive_scopes.clear()
         self.passive = enabled
         self._automatic_generation += 1
         if self._tick:
@@ -107,31 +115,39 @@ class DeviceMaterials:
         if self.scope is None:
             return
         self._expire_pages(time.monotonic())
-        devices, _, active = self.runtime.device_registry.state_snapshot()
+        for device, binding in tuple(self.bindings.items()):
+            try:
+                self.runtime.devices.check(binding)
+            except RuntimeError:
+                self.bindings.pop(device, None)
+                self._release_watchers(device)
+                for cache in (self.latest, self.errors, self.pages):
+                    for key in tuple(cache):
+                        if key[0] == device: cache.pop(key, None)
+                self.clips.pop(device, None)
+        devices = self.runtime.devices.list()
+        active = self.runtime.devices.interaction
         sessions = getattr(self.runtime, "device_remote_sessions", None)
         online = {d.device_id: d for d in devices if d.connected and (
-            d.device_id == "local" or sessions is None or sessions.is_connected(
+            self.runtime.devices.is_server(d.device_id) or sessions is None or sessions.is_connected(
                 d.device_id, d.connection_generation, d.executor_generation))}
-        targets = {k: d for k, d in online.items() if k in self.named or active and k == active.device_id}
+        targets = {k: d for k, d in online.items() if self.runtime.devices.interaction is not None and k == self.runtime.devices.interaction.device_id}
         for key, connection in self.targets.items():
             if targets.get(key) != connection:
                 self.clips.pop(key, None)
                 self._release_watchers(key)
-                for entry in list(self.pending):
-                    if entry[0] == key:
-                        self.pending.pop(entry)[0].cancel()
-                for cache in (self.latest, self.errors, self.pages):
-                    for entry in list(cache):
-                        if entry[0] == key:
-                            del cache[entry]
+                self._passive_scopes.pop(key, None)
         self.targets = targets
+        for key in targets:
+            if self.passive and key not in self._passive_scopes:
+                self._passive_scopes[key] = uuid4().hex
         entries = []
         for d in devices:
-            local = d.device_id == "local"
+            local = self.runtime.devices.is_server(d.device_id)
             connected = d.device_id in online
             caps = set(d.capabilities)
             if local and self.runtime._local_desktop_transport is not None:
-                caps.update(("desktop_control", "desktop_materials", "terminal_control", "file_transfer"))
+                caps.update(("desktop_control", "desktop_materials", "file_transfer"))
             screen = self.runtime.history.screen_capture
             if screen.config.enabled and screen.available_for(d.device_id):
                 caps.add("screen_capture")
@@ -149,7 +165,7 @@ class DeviceMaterials:
             if count:
                 summary += f"。剪贴板 {count} 条"
             rev = max((s.revision for (device, _), s in self.latest.items() if device == d.device_id), default=1)
-            entries.append(dict(id=d.device_id, title="本机" if local else d.device_id, summary=summary,
+            entries.append(dict(id=d.device_id, title=d.name or ("服务端" if local else d.device_id), summary=summary,
                                 revision=rev, has_body=bool(available), connected=connected,
                                 capabilities=sorted(caps), sections=available))
         trust = getattr(self.runtime, "device_trust_store", None)
@@ -175,16 +191,16 @@ class DeviceMaterials:
                     self._request(d, section, explicit=False)
 
     def available(self, device, section):
-        return any(entry["id"] == device and section in entry["sections"] for entry in self.directory)
+        identity = self.runtime.devices.identity(device)
+        return any(entry["id"] == identity and section in entry["sections"] for entry in self.directory)
 
     def select(self, device):
-        d = self.runtime.device_registry.connection(device)
-        if self.scope is None or d is None or not d.connected:
-            raise ValueError("设备未连接或会话已结束")
-        if device not in self.named or self.targets.get(device) != d:
-            self.named.add(device)
-            self.sync()
-        return d
+        if self.scope is None:
+            raise ValueError("设备会话已结束")
+        self.sync()
+        binding = self.runtime.devices.bind(device, purpose="task")
+        self.bindings[binding.device_id] = binding
+        return self.runtime.devices.check(binding)
 
     @staticmethod
     def args(arguments):
@@ -201,38 +217,93 @@ class DeviceMaterials:
     def prepare(self, arguments):
         device, section, _, _, _ = self.args(arguments)
         d = self.select(device)
-        if not self.available(device, section):
+        if not self.available(d.device_id, section):
             raise ValueError("设备不具备该分项能力或屏幕图像已关闭")
         section = "overview" if section in ("apps", "displays", "windows") else section
-        return self._request(d, section, explicit=True)
+        task = self._request(d, section, explicit=True)
+        reuse_scope, reuse_watch = self.scope, self._watch_id
+        def prepare_reuse(_finished=None):
+            if (self.scope != reuse_scope or self._watch_id != reuse_watch
+                    or _finished is not None and _finished.cancelled()):
+                return
+            try:
+                self.runtime.devices.check(task.device_target)
+                value, _ = self.ready(arguments, target=task.device_target, update_pages=False)
+                prepare = getattr(self.runtime.history, 'prepare_tool_material', None)
+                if not callable(prepare) or value.get('status') != 'ready':
+                    return
+                material = prepare('read_research_card', arguments, value, detached=True)
+                key = self._reuse_page_key(arguments, value)
+                cache = getattr(self, '_reuse_views', None)
+                if cache is None:
+                    cache = self._reuse_views = {}
+                cache[key] = (value, material)
+                while len(cache) > 64:
+                    _, retired = cache.pop(next(iter(cache)))
+                    if retired is not None and retired.future is not None:
+                        retired.future.cancel()
+            except (RuntimeError, ValueError, AttributeError):
+                pass  # 旁路失败不影响资料读取。
+        prepare_reuse()
+        task.add_done_callback(prepare_reuse)
+        return task
+
+    @staticmethod
+    def _reuse_page_key(arguments, value):
+        return tuple(value.get(key) for key in ('id', 'section', 'revision', 'captured_at', 'connection_generation', 'executor_generation')) + (
+            arguments.get('offset', 0), arguments.get('limit', 100), arguments.get('force_reload') is True)
+
+    def _reuse_page(self, arguments, value):
+        cached = getattr(self, '_reuse_views', {}).get(self._reuse_page_key(arguments, value))
+        if cached:
+            original, material = cached
+            # 同一生产修订、同页的列表由来源版本保证；最新状态外壳仍逐字段核对。
+            if {key: item for key, item in value.items() if key != 'items'} == {key: item for key, item in original.items() if key != 'items'}:
+                class PreparedDeviceResult(dict):
+                    pass
+                result = PreparedDeviceResult(value)
+                result.reuse_prepared = material
+                return result
+        return value
 
     def _request(self, connection, section, *, explicit):
         key = (connection.device_id, section)
         current = self.pending.get(key)
-        if current and current[1] == connection:
+        if (current and current[1] == connection and getattr(current[0], "explicit_source", False) == explicit
+                and (explicit or getattr(current[0], "passive_scope", None) == self._passive_scopes.get(key[0]))):
             task = current[0]
             # Calls arriving before dispatch share the same physical acquisition.
             # An already-dispatched sample may have been taken before this read.
             if not explicit or not getattr(task, "sampling_started", False):
                 return task
+        binding = self.runtime.devices.bind(connection.device_id, purpose="task")
+        self.bindings[connection.device_id] = binding
         scope, lifetime, generation = self.scope, self._watch_id, self._automatic_generation
+        watch_scope = self._passive_scopes.get(key[0])
         async def acquire():
-            if current:
+            if current and current[1] == connection:
                 await asyncio.gather(current[0], return_exceptions=True)
-            if self.scope != scope or self._watch_id != lifetime or self.targets.get(key[0]) != connection:
+            if self.scope != scope or self._watch_id != lifetime:
+                return
+            try:
+                self.runtime.devices.check(binding)
+            except RuntimeError:
+                return
+            if not explicit and (self.targets.get(key[0]) != connection or self._passive_scopes.get(key[0]) != watch_scope):
                 return
             if not explicit and (not self.passive or self._automatic_generation != generation):
                 return
             asyncio.current_task().sampling_started = True
             try:
-                watch_scope = f"{self._watch_id}:{generation}"
-                if self.passive and (section == "clipboard" or section == "processes" and not explicit):
+                watch = self.passive and self.targets.get(key[0]) == connection and watch_scope is not None
+                if watch and (section == "clipboard" or section == "processes" and not explicit):
                     self._watchers[key[0]] = (connection, watch_scope)
                 screen = self.runtime.history.screen_capture
                 screen_generation = getattr(screen, "generation", 0)
-                value = await sample(self.runtime, connection, section, watch_scope, passive=not explicit, watch=self.passive)
-                if (self.scope != scope or self._watch_id != lifetime or self.runtime.device_registry.connection(key[0]) != connection
-                        or self.targets.get(key[0]) != connection):
+                value = await sample(self.runtime, connection, section, watch_scope or uuid4().hex, passive=not explicit, watch=watch)
+                self.runtime.devices.check(binding)
+                if (self.scope != scope or self._watch_id != lifetime
+                        or not explicit and (self.targets.get(key[0]) != connection or self._passive_scopes.get(key[0]) != watch_scope)):
                     return
                 if not explicit and (not self.passive or self._automatic_generation != generation):
                     return
@@ -245,9 +316,13 @@ class DeviceMaterials:
                 self._publish(key[0], section, value)
                 self.sync()
             except Exception as exc:
-                if self.scope == scope and self._watch_id == lifetime and self.targets.get(key[0]) == connection:
+                if (self.scope == scope and self._watch_id == lifetime and self.runtime.devices.connection(key[0]) == connection
+                        and (explicit or self._passive_scopes.get(key[0]) == watch_scope)):
                     self.errors[key] = str(exc)[:240]
         task = asyncio.create_task(acquire(), name="device-material-" + section)
+        task.explicit_source = explicit  # explicit_source（本次为点名读取），不与已退休的被动请求混用。
+        task.passive_scope = watch_scope
+        task.device_target = binding  # device_target（采样开始前固定的目标）。
         self.pending[key] = task, connection
         def done(finished):
             if self.pending.get(key, (None,))[0] is finished:
@@ -256,6 +331,8 @@ class DeviceMaterials:
         return task
 
     def _publish(self, device, section, value):
+        if device not in self.bindings:
+            self.bindings[device] = self.runtime.devices.bind(device, purpose="task")
         key = (device, section)
         old = self.latest.get(key)
         if old is not None and value["captured_at"] < old.captured_at:
@@ -272,12 +349,15 @@ class DeviceMaterials:
             return
         self._revision += 1
         self.latest[key] = Snapshot(self._revision, value["captured_at"], value)
+        changed = getattr(self.runtime, "root_device_changed", None)
+        if changed is not None:
+            changed(device, section, self._revision)
 
     async def read(self, arguments, *, reader="root"):
         task = self.prepare(arguments)
         if task is not None:
             await asyncio.wait({task}, timeout=READ_WINDOW)
-        value, image = self.ready(arguments, reader=reader)
+        value, image = self.ready(arguments, reader=reader, target=task.device_target if task else None)
         if task is not None and not task.done():
             value["refresh_pending"] = True
         return value, image
@@ -287,12 +367,14 @@ class DeviceMaterials:
             if expires <= now:
                 del self.pages[key]
 
-    def ready(self, arguments, *, reader="voice"):
+    def ready(self, arguments, *, reader="voice", target=None, update_pages=True):
         device, section, offset, limit, revision = self.args(arguments)
+        device = self.runtime.devices.identity(device)
+        target = target or self.bindings.get(device)
+        if target is None or target.device_id != device:
+            raise ValueError("缺少原设备读取绑定")
+        connection = self.runtime.devices.check(target)
         key = (device, "overview" if section in ("windows", "apps", "displays") else section)
-        connection = self.targets.get(device)
-        if connection is None or self.runtime.device_registry.connection(device) != connection:
-            raise ValueError("原设备已断开或代次已变化")
         if section == "cursor":
             screen = self.runtime.history.screen_capture
             if not screen.config.enabled:
@@ -331,7 +413,9 @@ class DeviceMaterials:
         out.update(items=page, total=len(records))
         if offset + len(page) < len(records):
             out["next_offset"] = offset + len(page)
-            self.pages[device, section, snap.revision, reader] = (snap, now + 120)
+            if update_pages:
+                self.pages[device, section, snap.revision, reader] = (snap, now + 120)
         else:
-            self.pages.pop((device, section, snap.revision, reader), None)
-        return out, None
+            if update_pages:
+                self.pages.pop((device, section, snap.revision, reader), None)
+        return self._reuse_page(arguments, out), None

@@ -59,10 +59,10 @@ pub(super) async fn start(state: Arc<Desktop>, task: &RemoteDeviceTask) -> Resul
     if state.stopping.load(Ordering::Acquire) {
         return Err("客户端正在退出".into());
     }
-    if task.arguments["stream_protocol"] != 1
+    if task.arguments["stream_protocol"] != 2
         || !matches!(
             task.arguments["operation"].as_str(),
-            Some("open" | "open_window" | "open_region")
+            Some("open" | "open_window" | "open_region" | "open_audio")
         )
     {
         return Err("持续观察需要长期传输协议，旧文件交付操作已移除".into());

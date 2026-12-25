@@ -14,13 +14,13 @@ from fastapi import HTTPException
 from voice_terminal.devices.media_protocol import PROTOCOL_VERSION, MediaFrame, MediaProtocolError, decode_frame, encode_frame
 from voice_terminal.devices.opus_codec import OpusEncoder, find_opus_library
 from voice_terminal.devices.pcm_stream import PcmInputStream
-from voice_terminal.devices.registry import DeviceRegistry
+from voice_terminal.devices.manager import Devices
 from voice_terminal.audio.processing_status import AudioProcessingStatus
 from voice_terminal.server.http_api import _device_media_open_payload
 
 
-def _active_lease() -> tuple[DeviceRegistry, object]:
-    registry = DeviceRegistry()
+def _active_lease() -> tuple[Devices, object]:
+    registry = Devices()
     registry.connect("opus-device", capabilities=("audio_stream",))
     lease = registry.prepare_switch("opus-device", registry.generation)
     assert registry.commit_switch(lease)

@@ -214,6 +214,7 @@ class ComputeHealthTests(unittest.IsolatedAsyncioTestCase):
                 runtime._compute_models = {}
                 runtime.startup_errors = []
                 runtime.speaker_profile = SimpleNamespace(snapshot=lambda: {"available": True})
+                runtime._speaker_model_present = True
                 runtime._speaker_test_result = {}
                 runtime.speaker = None if client_state == "missing" else SimpleNamespace(
                     connected=client_state != "disconnected", degraded=client_state == "degraded",

@@ -13,7 +13,7 @@ def install(app, runtime, root, device_id):
     from voice_terminal.screen_capture import ScreenCaptureConfig, ScreenCaptureService
 
     screen = ScreenCaptureRouter(ScreenCaptureService(ScreenCaptureConfig(enabled=True)),
-                                 runtime.device_registry, runtime.device_router,
+                                 runtime.devices, runtime.device_router,
                                  runtime.device_file_transfer_store)
     store = runtime.device_file_transfer_store
     bulk_path = root / "latency-bulk.bin"
@@ -22,7 +22,7 @@ def install(app, runtime, root, device_id):
     state = {"workers": [], "stop": False, "bulk_completed": 0, "bulk_bytes": 0}
 
     def connection():
-        value = runtime.device_registry.connection(device_id)
+        value = runtime.devices.connection(device_id)
         if value is None or not value.connected:
             raise HTTPException(409, "模拟客户端尚未登记")
         return value
@@ -91,14 +91,14 @@ def install(app, runtime, root, device_id):
         binding = dict(device_id=device_id, connection_generation=current.connection_generation,
                        executor_generation=current.executor_generation,
                        transfer_id=device_file_transfer_id(current, label))
-        store.prepare_screen_upload(**binding)
+        store.prepare_material_upload(**binding)
         started = time.perf_counter()
         try:
             record = await runtime.device_router.execute(request_id=label, device_id=device_id,
                 operation="file.sftp.upload", arguments={"simulation_bytes": size,
                     "transfer_id": binding["transfer_id"]}, expected_connection=current, timeout_seconds=30)
             assert record.status == "succeeded"
-            raw = await store.consume_screen_material(**binding,
+            raw = await store.consume_material(**binding,
                 expected_bytes=size, expected_sha256=record.result["sha256"])
             assert raw == b"s" * size
             return {"label": label, "bytes": size, "elapsed_ms": (time.perf_counter() - started) * 1000}

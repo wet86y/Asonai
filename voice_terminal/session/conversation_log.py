@@ -91,7 +91,9 @@ class ConversationLog:
         delivery: dict[str, Any] | None = None,
         termination: str = "",
         at: str | None = None,
+        text_input: dict | None = None,  # text_input（主动文字项）
         attachments: list[dict] | None = None,  # attachments（图像描述，不携带编码）。
+        capture_scope: str | None = None,  # capture_scope（用户主动框选来源）。
     ) -> dict[str, Any]:
         """Record one line and publish it.
 
@@ -127,8 +129,14 @@ class ConversationLog:
                 entry["delivery"] = dict(delivery)
             if conversation_id:
                 entry["conversation_id"] = conversation_id
+        if text_input is not None:
+            items = {x["id"]: x for x in entry.get("text_inputs", [])}
+            items[text_input["id"]] = text_input
+            entry["text_inputs"] = list(items.values())
         if attachments is not None:
             entry["attachments"] = [dict(item) for item in attachments]
+        if capture_scope == "selection":
+            entry["capture_scope"] = capture_scope
         published = dict(entry)
         published["delivery"] = dict(entry.get("delivery") or {})
         if self.on_change is not None:

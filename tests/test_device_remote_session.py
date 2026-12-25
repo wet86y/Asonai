@@ -6,16 +6,73 @@ import pytest
 
 from voice_terminal.devices.remote_session import RemoteDeviceSessionHub
 from voice_terminal.devices.router import DeviceOutcomeUnknown, DeviceRouter, DeviceUnavailable
-from voice_terminal.devices.registry import DeviceRegistry
+from voice_terminal.devices.manager import Devices
 from voice_terminal.devices.task_journal import DeviceTaskJournal
 
 
 def _runtime(tmp_path):
-    registry = DeviceRegistry()
-    registry.connect("local")
+    registry = Devices()
+    registry.connect("server")
     journal = DeviceTaskJournal(tmp_path / "device-tasks.sqlite3")
     router = DeviceRouter(registry, journal, run_id="core-session-remote-test")
     return registry, journal, router, RemoteDeviceSessionHub(router)
+
+
+@pytest.mark.asyncio
+async def test_desktop_identity_requires_negotiation_and_empty_arguments(tmp_path):
+    _, _, router, hub = _runtime(tmp_path)
+    try:
+        with pytest.raises(ValueError):
+            await hub.open("client", ["desktop_identity_v1"])
+        await hub.open("client", ["desktop_control"])
+        async def dispatch(key, args):
+            return await router.execute(request_id=key, device_id="client", operation="desktop.identity",
+                                        arguments=args, timeout_seconds=2)
+        with pytest.raises(DeviceUnavailable):
+            await dispatch("legacy", {})
+        connection = await hub.open("client", ["desktop_control", "desktop_identity_v1"])
+        with pytest.raises(DeviceUnavailable):
+            await dispatch("invalid", {"command": "bad"})
+        pending = asyncio.create_task(dispatch("status", {}))
+        task = await hub.poll("client", connection.connection_generation, connection.executor_generation)
+        assert task.operation == "desktop.identity" and task.arguments == {}
+        await hub.complete(device_id="client", connection_generation=connection.connection_generation,
+                           executor_generation=connection.executor_generation, task_id=task.task_id,
+                           sequence=task.sequence, core_session_id=task.core_session_id,
+                           succeeded=True, result={"elevated": False})
+        assert (await pending).result == {"elevated": False}
+    finally:
+        await hub.close_all()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("operation, arguments", [
+    ("desktop.assist_start", {}),
+    ("desktop.assist_stop", {}),
+    ("desktop.focus_once", {"window_id": 15, "process_id": 22}),
+])
+async def test_retired_window_assist_rejected_before_remote_dispatch(tmp_path, operation, arguments):
+    _, _, router, hub = _runtime(tmp_path)
+    try:
+        old = await hub.open("client", ["desktop_control"])
+        async def dispatch(key, args, connection):
+            return await router.execute(request_id=key, device_id="client", operation=operation,
+                                        arguments=args, expected_connection=connection, timeout_seconds=2)
+        with pytest.raises(DeviceUnavailable):
+            await dispatch("legacy", arguments, old)
+        conn = await hub.open("client", ["desktop_control", "desktop_identity_v1"])
+        with pytest.raises(DeviceUnavailable):
+            await dispatch("stale", arguments, old)
+        with pytest.raises(DeviceUnavailable):
+            await dispatch("invalid", {**arguments, "command": "bad"}, conn)
+        identity = ("client", conn.connection_generation, conn.executor_generation)
+        for _ in range(2):
+            with pytest.raises(DeviceUnavailable):
+                await dispatch("review", arguments, conn)
+            assert await hub.poll(*identity, wait_ms=0) is None
+        assert await hub.poll(*identity, wait_ms=0) is None
+    finally:
+        await hub.close_all()
 
 
 def _execution_workspace(scope="physical-1"):
@@ -327,7 +384,7 @@ def test_remote_session_requires_supported_capability_and_disconnect_does_not_mi
                 operation="windows", arguments={}, timeout_seconds=1)
         record = journal.get("offline-device-1")
         assert record is not None and record.status == "unknown" and record.device_id == "client-c"
-        assert registry.connection("local").connected is True
+        assert registry.connection("server").connected is True
         assert await hub.poll("client-c", connection.connection_generation,
                               connection.executor_generation, wait_ms=0) is None
         assert await hub.close("client-c", connection.connection_generation)
@@ -344,3 +401,12 @@ def test_remote_session_can_register_authenticated_audio_stream_capability(tmp_p
         assert registry.active is None
 
     asyncio.run(scenario())
+
+
+def test_session_close_requires_the_live_executor_generation(tmp_path):
+    async def run():
+        *_, hub = _runtime(tmp_path)
+        session = await hub.open("fixture", ["desktop_control"])
+        assert not await hub.close("fixture", session.connection_generation, session.executor_generation + 1)
+        assert await hub.close("fixture", session.connection_generation, session.executor_generation)
+    asyncio.run(run())

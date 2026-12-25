@@ -4,13 +4,14 @@ from __future__ import annotations
 import asyncio
 import time
 from types import SimpleNamespace
+from contextlib import asynccontextmanager
 
 import pytest
 
 from tests.test_sentence_scheduling import _sentence_output_harness
 from voice_terminal.devices.client_tts import RemoteClientTtsOutbox, RemoteClientTtsSession
 from voice_terminal.devices.media_protocol import create_tts_control
-from voice_terminal.devices.registry import InteractionLease
+from voice_terminal.devices.manager import InteractionLease
 from voice_terminal.providers.client_tts import ClientAwareMiniMaxTtsClient
 from voice_terminal.tts.controls import SpeechControls
 
@@ -25,6 +26,7 @@ class _DirectSession:
         self.enough_output = enough_output
         self.sent: list[str] = []
         self.accepted = asyncio.Event()
+        self.started = asyncio.Event()  # started（会话已准备）：与是否获准播放分别验证。
         self.finished = asyncio.Event()
         self.closed = False
         self.first_audio_ready_at = None
@@ -34,7 +36,7 @@ class _DirectSession:
         }
 
     async def start(self) -> None:
-        return None
+        self.started.set()
 
     async def send_text(self, text: str) -> None:
         self.sent.append(text)
@@ -168,6 +170,87 @@ def test_direct_pipeline_rejects_short_device_output() -> None:
         finally:
             if not running.done():
                 running.cancel()
+            await asyncio.gather(running, return_exceptions=True)
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("cancelled", [False, True])
+def test_direct_pipeline_holds_playable_text_until_user_releases_output(cancelled):
+    async def scenario():
+        output, handle, session, _player = _pipe()
+        output.hold_unplayed()
+
+        async def deltas():
+            yield handle.text
+            yield None
+
+        running = asyncio.create_task(output._play_stream(
+            handle.workspace, handle.workspace.token, deltas(), speech_id=handle.speech_id, handle=handle,
+        ))
+        try:
+            await asyncio.wait_for(session.started.wait(), 2)
+            await asyncio.sleep(0.02)
+            assert not session.sent, "客户端直放发送文字即可能发声，必须先取得播放许可"
+            assert not handle.workspace.playback_started
+            if cancelled:
+                running.cancel()
+            output.release_held(reason="smart_turn")
+            if cancelled:
+                with pytest.raises(asyncio.CancelledError):
+                    await asyncio.wait_for(running, 2)
+                assert not session.sent, "暂停期间取消的旧答复不能在放行后送往客户端"
+            else:
+                await asyncio.wait_for(session.accepted.wait(), 2)
+                session.progress.update(accepted_samples=3200, played_samples=3200, buffered_samples=0,
+                                        output_complete=True, device_time_us=12000)
+                session.finished.set()
+                await asyncio.wait_for(running, 2)
+                assert session.sent == [handle.text]
+                assert handle.workspace.timings["playback_output_complete"] is True
+        finally:
+            if not running.done():
+                running.cancel()
+            await asyncio.gather(running, return_exceptions=True)
+
+    asyncio.run(scenario())
+
+
+def test_direct_pipeline_rechecks_hold_after_waiting_for_submission_boundary():
+    async def scenario():
+        output, handle, session, _player = _pipe()
+        entered, release_submission = asyncio.Event(), asyncio.Event()
+
+        @asynccontextmanager
+        async def submission(*_args):
+            entered.set()
+            await release_submission.wait()
+            yield True
+
+        output.inference_boundary = SimpleNamespace(
+            wait_ready=lambda *_args: asyncio.sleep(0, result=True), submission=submission)
+
+        async def deltas():
+            yield handle.text
+            yield None
+
+        running = asyncio.create_task(output._play_stream(
+            handle.workspace, handle.workspace.token, deltas(), speech_id=handle.speech_id, handle=handle))
+        try:
+            await asyncio.wait_for(entered.wait(), 2)
+            output.hold_unplayed()
+            release_submission.set()
+            await asyncio.sleep(0.02)
+            assert not session.sent, "提交锁等待期间的新讲话必须收回尚未发出的直放文字"
+            output.release_held(reason="smart_turn")
+            await asyncio.wait_for(session.accepted.wait(), 2)
+            session.progress.update(accepted_samples=3200, played_samples=3200, buffered_samples=0,
+                                    output_complete=True, device_time_us=12000)
+            session.finished.set()
+            await asyncio.wait_for(running, 2)
+            assert session.sent == [handle.text]
+        finally:
+            running.cancel()
             await asyncio.gather(running, return_exceptions=True)
 
     asyncio.run(scenario())

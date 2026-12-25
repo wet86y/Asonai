@@ -80,20 +80,20 @@ def test_same_setting_waits_for_server_rollback_before_accepting_next_request(ru
                                         workspace=store.path.parent)
         runtime.shadow_session = session
         entered, release = asyncio.Event(), asyncio.Event()
-        apply = session.notify_voice_approval
+        apply = runtime.bus.publish
         calls = 0
 
-        async def delayed_apply():
+        async def delayed_apply(*args, **kwargs):
             nonlocal calls
             calls += 1
             if calls == 1:
                 entered.set()
                 await release.wait()
                 raise RuntimeError("第一条请求应用失败")
-            return await apply()
+            return await apply(*args, **kwargs)
 
         app = create_app(runtime, product_settings=store)
-        with patch.object(session, "notify_voice_approval", side_effect=delayed_apply):
+        with patch.object(runtime.bus, "publish", side_effect=delayed_apply):
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app, raise_app_exceptions=False), base_url="http://test") as client:
                 first = asyncio.create_task(client.put("/api/v1/product/settings/approvals", json={"continuous_enabled": True}))
                 await asyncio.wait_for(entered.wait(), 5)
@@ -107,7 +107,7 @@ def test_same_setting_waits_for_server_rollback_before_accepting_next_request(ru
                 failed, saved = await asyncio.wait_for(asyncio.gather(first, second), 5)
         assert failed.status_code == 500 and saved.status_code == 200
         assert saved.json()["settings_snapshot"] == store.snapshot()
-        assert runtime.shadow_session.approvals.continuous_voice is True
+        assert not hasattr(runtime.shadow_session,"approvals")
         assert store.settings_only()["approvals"]["continuous_enabled"] is True
     asyncio.run(run())
 
@@ -140,7 +140,7 @@ def test_wake_loading_or_rollback_preserves_concurrent_server_quiet_hours(runtim
             return SimpleNamespace(close=lambda: None)
 
         app = create_app(runtime, product_settings=store)
-        with patch.object(store, "_compile_keyword"), patch.object(runtime, "_load_measured_model", side_effect=load):
+        with patch.object(runtime, "_load_native", side_effect=load):
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
                 wake = asyncio.create_task(client.put("/api/v1/product/settings/wake", json={
                     "enabled": True, "keywords": ["hei claw"], "sensitivity": 75}))

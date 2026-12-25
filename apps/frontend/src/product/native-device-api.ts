@@ -1,3 +1,4 @@
+import type { ServiceTarget } from './devices'
 import { locateNativeInvoker } from '../runtime/desktop-preflight'
 import type { ProductLocalTtsModelId, ProductTtsAsset, RemoteTtsAssetImportCancelled } from '../interface/tts-voice-types'
 
@@ -56,7 +57,7 @@ export interface NativePlaybackSnapshot {
 
 /** DeviceConfig（设备角色配置）：第 3 版同时兼容旧角色投影。 */
 export interface DeviceConfig {
-  schema_version: 3 // schema_version（设备配置格式版本）。
+  schema_version: 3 | 4 // schema_version（设备配置格式版本，兼容单服务端登记）。
   device_id: string // device_id（稳定本机设备编号）。
   server_name?: string // server_name（支持中文的服务端显示名称；旧配置缺省时使用默认名称）。
   mode: 'local' | 'remote' // mode（本地运行或远程配对）。
@@ -67,6 +68,7 @@ export interface DeviceConfig {
   desired_role: 'standalone' | 'shared_host' | 'remote_client' // desired_role（期望运行角色）。
   audio_mode: 'pcm' | 'opus_experimental' // audio_mode（PCM 或实验 Opus 音频档）。
   paired_host: DeviceHostTrust | null // paired_host（已配对服务端身份、地址及凭据引用）。
+  other_paired_hosts?: Array<{ host: DeviceHostTrust; reconnect_suspended_reason?: string | null }> // other_paired_hosts（非当前服务端及各自暂停重连的原因）。
   host?: DeviceHostTrust | null // host（仅读取旧界面测试和旧响应；正式保存使用 paired_host）。
 }
 
@@ -276,7 +278,9 @@ function isRemoteSshSystemFeatureJob(value: unknown): value is RemoteSshSystemFe
 export interface RemoteDeviceSnapshot {
   protocol_version: 1 // protocol_version（设备网关协议版本）。
   ready: boolean // ready（核心是否完成启动）。
-  active_device_id: string | null // active_device_id（当前获准语音交互的设备编号）。
+  server_device_id: string // server_device_id（服务程序稳定编号）。
+  interaction_device_id: string | null // interaction_device_id（实际监听设备）。
+  voice_device_id: string | null // voice_device_id（当前获准语音交互的设备编号）。
   interaction_generation: number // interaction_generation（当前语音占用代次；切换时递增）。
   devices: Array<{
     device_id: string // device_id（稳定设备编号）。
@@ -362,17 +366,16 @@ export const nativeDeviceApi = {
       ? status.device_config.paired_host?.host_id ?? null : null
     if (!hostId || activeRemoteManagementSession?.host_id !== hostId) {
       activeRemoteManagementSession = null
-      activeRemoteTaskSession = null
-    }
+        }
     return status
   },
-  saveDeviceConfig: async (config: DeviceConfig, preserveInvalid = false) => {
-    const status = await call<DeviceConfigStatus>('device_config_save', { config, preserveInvalid })
-    const hostId = config.mode === 'remote' ? config.paired_host?.host_id ?? null : null
+  saveDeviceConfig: async (config: DeviceConfig, preserveInvalid = false, selectHostId?: string) => {
+    const status = await call<DeviceConfigStatus>('device_config_save', { config, preserveInvalid, ...(selectHostId ? { selectHostId } : {}) })
+    if (selectHostId) resetRemoteManagementSession()
+    const hostId = config.mode === 'remote' ? selectHostId ?? config.paired_host?.host_id ?? null : null
     if (!hostId || activeRemoteManagementSession?.host_id !== hostId) {
       activeRemoteManagementSession = null
-      activeRemoteTaskSession = null
-    }
+        }
     return status
   },
   /** searchDevices（搜索服务端）：固定为局域网 mDNS 搜索，不接受手工地址。 */
@@ -416,13 +419,15 @@ export const nativeDeviceApi = {
     'device_pairing_window_status',
   ),
   /** pairWithDiscoveredDevice（配对已发现服务端）：没有手工地址、账户或指纹参数。 */
-  pairWithDiscoveredDevice: (hostId: string, pairingCode: string) => call<DevicePairingResult>(
-    'device_pairing_connect', { hostId, pairingCode },
-  ),
+  pairWithDiscoveredDevice: async (hostId: string, pairingCode: string) => {
+    const result = await call<DevicePairingResult>('device_pairing_connect', { hostId, pairingCode })
+    resetRemoteManagementSession()
+    return result
+  },
   /** removePairedHost（移除已断开的服务端）：原生端校验固定目标后清理其本机密钥和配对资料。 */
   removePairedHost: async (expectedHostId: string, confirmed: boolean) => {
     await call<void>('device_pairing_remove', { expectedHostId, confirmed })
-    resetRemoteManagementSession()
+    if (!activeRemoteManagementSession || activeRemoteManagementSession.host_id === expectedHostId) resetRemoteManagementSession()
   },
   /** openSshServerStatus（读取 OpenSSH Server 状态）：仅共享主机管理页显式读取。 */
   openSshServerStatus: (refresh = false) => call<OpenSshServerStatus>('resource_system_feature_status', { refresh }),
@@ -463,10 +468,10 @@ export const nativeDeviceApi = {
     'device_ssh_request', { path, body, timeoutMs },
   ),
   /** remoteManagementRequest（远程业务操作）：固定主机与操作，并校验回执属于当前管理代次。 */
-  remoteManagementRequest: (operation: RemoteManagementOperation, argumentsValue: Record<string, unknown>, requestId?: string) =>
-    requestRemoteManagement(operation, argumentsValue, requestId),
+  remoteManagementRequest: (operation: RemoteManagementOperation, argumentsValue: Record<string, unknown>, requestId?: string, target?: Readonly<ServiceTarget>) =>
+    requestRemoteManagement(operation, argumentsValue, requestId, target),
   /** startRemoteResourceImport（客户端选择并上传资源）：本机绝对路径只由原生文件选择器和 FILE 通道处理。 */
-  startRemoteResourceImport: (resourceId?: string) => call<{
+  startRemoteResourceImport: (resourceId?: string, target?: Readonly<ServiceTarget>) => call<{
     cancelled?: boolean // cancelled（用户关闭客户端来源选择器）。
     job_id?: string // job_id（客户端受管 FILE 上传编号）。
     resource_id?: string // resource_id（服务端目标组件编号）。
@@ -474,7 +479,7 @@ export const nativeDeviceApi = {
     phase?: string // phase（服务端确认的上传阶段）。
     can_cancel?: boolean // can_cancel（上传期间是否可取消）。
     fields: Record<string, string> // fields（字段中文说明）。
-  }>('device_ssh_import_start', { resource_id: resourceId ?? null }),
+  }>('device_ssh_import_start', { resource_id: resourceId ?? null, expected_host_id: target?.host_id, expected_management_generation: target?.management_generation, expected_native_instance_id: target?.native_instance_id }),
   /** cancelRemoteResourceImport（取消客户端远程上传）：只取消当前原生传输。 */
   cancelRemoteResourceImport: (jobId: string) => call<void>(
     'device_ssh_import_cancel', { job_id: jobId },
@@ -491,7 +496,7 @@ export const nativeDeviceApi = {
     )
     if (response.status < 200 || response.status >= 300 || response.body?.protocol_version !== 1
       || typeof response.body.ready !== 'boolean'
-      || !(response.body.active_device_id === null || typeof response.body.active_device_id === 'string')
+      || !(response.body.voice_device_id === null || typeof response.body.voice_device_id === 'string')
       || !Number.isInteger(response.body.interaction_generation)
       || !Array.isArray(response.body.devices)) {
       throw new Error(`共享主机设备快照无效（HTTP ${response.status}）。`)
@@ -535,11 +540,11 @@ export const nativeDeviceApi = {
     return { state: 'running', url: result.url, fields: result.fields }
   },
   remoteTaskChannel: async (action: 'start' | 'status' | 'stop') => {
-    const management = activeRemoteManagementSession
     const result = await call<{
     state: 'running' | 'stopped' | 'error' // state（远端桌面任务通道状态）。
     stopped?: boolean // stopped（本次是否停止了轮询任务）。
     device_id?: string // device_id（已登记的远端设备编号）。
+    core_session_id?: string // core_session_id（任务通道所属核心运行编号）。
     connection_generation?: number // connection_generation（主机授予的连接代次）。
     executor_generation?: number // executor_generation（主机授予的执行器代次）。
     error?: string | null // error（最近一次通道错误）。
@@ -547,22 +552,6 @@ export const nativeDeviceApi = {
     desktop_control_error?: string | null // desktop_control_error（桌面能力登记失败原因）。
       fields: Record<string, string> // fields（字段中文说明）。
     }>('device_ssh_task_channel', { action })
-    const currentManagement = activeRemoteManagementSession
-    const managementStillCurrent = !!management && currentManagement?.host_id === management.host_id
-      && currentManagement.session_generation === management.session_generation
-    if (action === 'stop' || result.state !== 'running' || !management
-      || !managementStillCurrent
-      || !Number.isSafeInteger(result.connection_generation) || (result.connection_generation ?? 0) <= 0) {
-      activeRemoteTaskSession = null
-    } else {
-      activeRemoteTaskSession = {
-        host_id: management.host_id,
-        management_session_generation: management.session_generation,
-        connection_generation: result.connection_generation!,
-        ...(Number.isSafeInteger(result.executor_generation) && (result.executor_generation ?? 0) > 0
-          ? { executor_generation: result.executor_generation } : {}),
-      }
-    }
     return result
   },
   remoteMediaChannel: (action: 'start' | 'status' | 'stop') => call<{
@@ -587,8 +576,7 @@ export const nativeDeviceApi = {
     const status = await call<{ state: 'connected' | 'disconnected' | 'unavailable'; connected: boolean; fields: Record<string, string> }>('device_ssh_status')
     if (!status.connected) {
       activeRemoteManagementSession = null
-      activeRemoteTaskSession = null
-    }
+        }
     return status
   },
   startWorker: () => call<{ state: 'ready'; fields: Record<string, string> }>('device_worker_start'),
@@ -638,7 +626,7 @@ export type RemoteManagementOperation =
   | 'settings.hotwords.read' | 'settings.hotwords.save' | 'settings.wake.save' | 'settings.silence.save'
   | 'settings.quiet_hours.save' | 'settings.approvals.save' | 'settings.persona.save'
   | 'settings.custom_instructions.save' | 'settings.speaker.save' | 'settings.compute.save'
-  | 'settings.audio_enhancements.save' | 'settings.screen_capture.save' | 'screen_observation.control' | 'settings.tts.save' | 'settings.inference.save'
+  | 'settings.audio_enhancements.save' | 'settings.screen_capture.save' | 'settings.observation_policy.save' | 'screen_observation.control' | 'settings.tts.save' | 'settings.inference.save'
   | 'models.registry.read' | 'models.scan' | 'models.validate' | 'models.providers.add'
   | 'models.assignments.apply' | 'models.credentials.read' | 'models.credentials.save'
   | 'provider.usage' | 'model.update' | 'model.delete' | 'model.hide' | 'model.restore'
@@ -651,7 +639,7 @@ export type RemoteManagementOperation =
   | 'tts.aniflive.import.scan' | 'tts.aniflive.import.start' | 'tts.aniflive.model.rename'
   | 'tts.voices.capabilities' | 'tts.status' | 'speaker.status' | 'speaker.profile'
   | 'approval.decide' // approval.decide（服务端权限答复）。
-  | 'approval.revoke'
+  | 'dsh.permissions.set' // dsh.permissions.set（当前语音根的两档权限修改）。
   | 'speaker.enrollment.start' | 'speaker.enrollment.segment' | 'speaker.enrollment.capture'
   | 'speaker.enrollment.capture_stop' | 'speaker.enrollment.commit' | 'speaker.enrollment.delete'
   | 'speaker.test.capture' | 'speaker.test.capture_stop' | 'speaker.test.run'
@@ -665,6 +653,7 @@ export interface RemoteManagementResponse {
   session_generation?: number // session_generation（由 session_kind（会话类型）区分的当前通道代次）。
   connection_generation?: number // connection_generation（task 会话使用的核心设备连接代次）。
   executor_generation?: number // executor_generation（客户端本地执行器代次）。
+  core_session_id?: string // core_session_id（业务回执所属的核心运行编号）。
   operation?: RemoteManagementOperation // operation（固定服务端业务操作）。
   status: number // status（服务端原业务 HTTP 状态码，或远程网关错误码）。
   body: Record<string, unknown> // body（服务端现有业务逻辑回执或错误）。
@@ -704,21 +693,13 @@ interface ActiveRemoteManagementSession {
   host_id: string // host_id（当前管理会话固定的配对服务端编号）。
   session_generation: number // session_generation（当前服务端签发的管理会话代次）。
 }
-interface ActiveRemoteTaskSession {
-  host_id: string // host_id（当前任务通道固定的配对服务端编号）。
-  management_session_generation: number // management_session_generation（任务通道所属的管理会话代次）。
-  connection_generation: number // connection_generation（任务通道当前核心连接代次）。
-  executor_generation?: number // executor_generation（客户端执行器代次）。
-}
 let activeRemoteManagementSession: ActiveRemoteManagementSession | null = null
-let activeRemoteTaskSession: ActiveRemoteTaskSession | null = null
 let remoteManagementStatusInFlight: Promise<RemoteManagementResponse> | null = null
 let remoteSessionRevision = 0 // remoteSessionRevision（显式连接/断开代次）：阻止旧状态复活已断开的会话。
 
 function resetRemoteManagementSession() {
   remoteSessionRevision++
   activeRemoteManagementSession = null
-  activeRemoteTaskSession = null
   remoteManagementStatusInFlight = null
 }
 
@@ -731,16 +712,17 @@ function call<T>(command: string, args?: Record<string, unknown>): Promise<T> {
 }
 
 /** remoteTtsAssetImport（远程 TTS 资产导入）：source_and_asset（原件与参考资产）共用一次选择和 FILE 上传。 */
-function remoteTtsAssetImport(modelId: ProductLocalTtsModelId, purpose: 'source_and_asset'): Promise<RemoteTtsAssetImportCancelled | {
+function remoteTtsAssetImport(modelId: ProductLocalTtsModelId, purpose: 'source_and_asset', target: Readonly<ServiceTarget>): Promise<RemoteTtsAssetImportCancelled | {
   asset: ProductTtsAsset // asset（供转写或合成使用的参考音频资产）。
   source: ProductTtsAsset // source（保留可裁剪的原始录音资产）。
 }>
-function remoteTtsAssetImport(modelId: ProductLocalTtsModelId, purpose: 'asset' | 'source'): Promise<RemoteTtsAssetImportCancelled | {
+function remoteTtsAssetImport(modelId: ProductLocalTtsModelId, purpose: 'asset' | 'source', target: Readonly<ServiceTarget>): Promise<RemoteTtsAssetImportCancelled | {
   asset: ProductTtsAsset // asset（服务端接收并登记的参考音频资产）。
 }>
-function remoteTtsAssetImport(modelId: ProductLocalTtsModelId, purpose: 'asset' | 'source' | 'source_and_asset') {
+function remoteTtsAssetImport(modelId: ProductLocalTtsModelId, purpose: 'asset' | 'source' | 'source_and_asset', target: Readonly<ServiceTarget>) {
   return call<RemoteTtsAssetImportCancelled | { asset: ProductTtsAsset; source?: ProductTtsAsset }>(
-    'device_ssh_tts_asset_import', { model_id: modelId, purpose },
+    'device_ssh_tts_asset_import', { model_id: modelId, purpose, expected_host_id:target.host_id,
+      expected_core_session_id:target.core_session_id, expected_connection_generation:target.connection_generation, expected_executor_generation:target.executor_generation },
   )
 }
 
@@ -757,18 +739,13 @@ function readRemoteManagementStatus(): Promise<RemoteManagementResponse> {
     const revision = remoteSessionRevision
     const requestId = newRemoteManagementRequestId()
     const response = await call<RemoteManagementResponse>('device_ssh_management_request', {
-      operation: 'management.status', arguments: {}, request_id: requestId,
+      operation: 'management.status', arguments: {}, request_id: requestId, expected_host_id: hostId,
     })
     if (revision !== remoteSessionRevision) throw new Error('服务端连接已切换，已丢弃旧管理状态。')
     if (response.status === 200 && matchesRemoteManagementEnvelope(response, hostId, 'management.status', undefined, undefined, requestId)) {
-      if (activeRemoteManagementSession?.host_id !== hostId
-        || activeRemoteManagementSession.session_generation !== response.session_generation) {
-        activeRemoteTaskSession = null
-      }
       activeRemoteManagementSession = { host_id: hostId, session_generation: response.session_generation! }
     } else {
       activeRemoteManagementSession = null
-      activeRemoteTaskSession = null
     }
     return response
   })()
@@ -780,57 +757,28 @@ function readRemoteManagementStatus(): Promise<RemoteManagementResponse> {
 }
 
 async function requestRemoteManagement(
-  operation: RemoteManagementOperation,
-  argumentsValue: Record<string, unknown>,
-  requestId?: string,
+  operation: RemoteManagementOperation, argumentsValue: Record<string, unknown>, requestId?: string,
+  target?: Readonly<ServiceTarget>,
 ): Promise<RemoteManagementResponse> {
   if (operation === 'management.status') return readRemoteManagementStatus()
-  if (!activeRemoteManagementSession) {
-    const status = await readRemoteManagementStatus()
-    if (status.status !== 200 || !activeRemoteManagementSession) {
-      const detail = typeof status.body?.detail === 'string' ? status.body.detail : ''
-      throw new Error(detail || '服务端管理会话尚未就绪，已取消本次业务请求。')
-    }
-  }
-  const expected = { ...activeRemoteManagementSession! }
-  const expectedKind = operation.startsWith('resource.') || operation.startsWith('system.ssh.') ? 'management' : 'task'
-  const expectedTask = activeRemoteTaskSession
-  const expectedConnectionGeneration = expectedKind === 'task' && expectedTask?.host_id === expected.host_id
-    && expectedTask.management_session_generation === expected.session_generation
-    ? expectedTask.connection_generation : undefined
-  const requestIdValue = requestId ?? newRemoteManagementRequestId()
-  const response = await call<RemoteManagementResponse>('device_ssh_management_request', {
-    operation, arguments: argumentsValue, request_id: requestIdValue,
+  const layer = (await import('./devices')).devices
+  const management = operation.startsWith('resource.') || operation.startsWith('system.ssh.')
+  target = target ?? layer.bind(management ? 'management' : 'business')
+  layer.check(target)
+  const id = requestId ?? newRemoteManagementRequestId()
+  const result = await call<RemoteManagementResponse>('device_ssh_management_request', {
+    operation, arguments: argumentsValue, request_id:id, expected_host_id:target.host_id,
+    expected_core_session_id:target.core_session_id, expected_connection_generation:target.connection_generation,
+    expected_executor_generation:target.executor_generation, expected_management_generation:target.management_generation, expected_native_instance_id:target.native_instance_id,
   })
-  const current = activeRemoteManagementSession
-  if (!current || current.host_id !== expected.host_id || current.session_generation !== expected.session_generation
-    || !matchesRemoteManagementEnvelope(response, expected.host_id, operation,
-      expectedKind === 'management' ? expected.session_generation : undefined, expectedConnectionGeneration, requestIdValue)
-    || expectedKind === 'task' && expectedTask
-      && (expectedTask.executor_generation !== undefined && response.executor_generation !== expectedTask.executor_generation
-        || activeRemoteTaskSession?.connection_generation !== expectedTask.connection_generation)) {
-    if (activeRemoteManagementSession?.host_id === expected.host_id
-      && activeRemoteManagementSession.session_generation === expected.session_generation) {
-      if (expectedKind === 'management') {
-        activeRemoteManagementSession = null
-        activeRemoteTaskSession = null
-      } else {
-        activeRemoteTaskSession = null
-      }
-    }
-    throw new Error('服务端连接代次已切换，已丢弃迟到的业务回执；请刷新服务端状态后重试。')
+  layer.check(target)
+  if (!matchesRemoteManagementEnvelope(result,target.host_id,operation,
+      management ? target.management_generation ?? undefined : undefined,
+      management ? undefined : target.connection_generation ?? undefined,id)
+      || !management && (result.executor_generation !== target.executor_generation || result.core_session_id !== target.core_session_id)) {
+    throw new Error('服务端回执不属于原主机或运行代次，已丢弃迟到结果。')
   }
-  if (expectedKind === 'task' && !activeRemoteTaskSession && Number.isSafeInteger(response.connection_generation)
-    && (response.connection_generation ?? 0) > 0) {
-    activeRemoteTaskSession = {
-      host_id: expected.host_id,
-      management_session_generation: expected.session_generation,
-      connection_generation: response.connection_generation!,
-      ...(Number.isSafeInteger(response.executor_generation) && (response.executor_generation ?? 0) > 0
-        ? { executor_generation: response.executor_generation } : {}),
-    }
-  }
-  return response
+  return result
 }
 
 function newRemoteManagementRequestId(): string {

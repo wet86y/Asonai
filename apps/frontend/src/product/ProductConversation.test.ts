@@ -85,12 +85,12 @@ afterEach(() => {
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
 })
-async function renderConversation() {
+async function renderConversation(attachToDocument = false) {
   let controls!: ReturnType<typeof useProductControls> // controls（真实前端投影链路）。
   const wrapper = mount({ setup() {
     controls = useProductControls()
     return () => h(Workbench, { model: controls.workbenchModel.value })
-  } })
+  } }, { attachTo: attachToDocument ? document.body : undefined })
   mounted.push(wrapper)
   controls.voice.connect(); socket.open()
   await flushPromises()
@@ -201,6 +201,99 @@ describe('会话气泡跨流式与结算阶段的连续显示', () => {
     expect(imageRequests()).toHaveLength(2)
     expect(createObjectURL).toHaveBeenCalledTimes(2)
     expect(revokeObjectURL).not.toHaveBeenCalled()
+  })
+  it('语音更新只改语音部分，同时保留快捷文字及未送达状态', async () => {
+    const { wrapper } = await renderConversation()
+    await socket.push('input.started', {})
+    const text_inputs = [{ id: 'a', text: '示例代码', status: '待发送' }]
+    await socket.push('conversation.append', { ...userEntry(''), text_inputs })
+    for (const type of ['input.updated', 'input.finalized']) {
+      await socket.push(type, { text: '检查', source: 'paraformer' })
+      await advance(500)
+      const bubble = wrapper.get('.user-message')
+      expect(visible(bubble)).toContain('示例代码')
+      expect(visible(bubble)).toContain('检查')
+      expect(bubble.text()).toContain('文字待发送')
+    }
+    await socket.push('conversation.append', { ...userEntry('检查'),
+      text_inputs: [{ ...text_inputs[0], status: '未发送' }] })
+    expect(wrapper.get('.user-message').text()).toContain('未发送')
+  })
+  it('空语音轮次保留主动文字，识别定稿后仍然同一条消息', async () => {
+    const { wrapper } = await renderConversation()
+    const text_inputs = [{ id: 'a', text: '代码内容', status: '已发送' }]
+    await socket.push('conversation.append', { ...userEntry(''), status: 'empty_input', text_inputs })
+    await advance(500)
+    expect(wrapper.get('.user-message').text()).toContain('代码内容')
+    await socket.push('conversation.append', { ...userEntry('检查'), text_inputs })
+    await advance(500)
+    expect(wrapper.findAll('.user-message')).toHaveLength(1)
+    expect(wrapper.get('.user-message').text()).toContain('检查')
+    expect(wrapper.get('.user-message').text()).toContain('代码内容')
+  })
+  it('框选图归入松键时关联的用户消息，纯图请求保留独立气泡', async () => {
+    const { wrapper } = await renderConversation()
+    await socket.push('conversation.append', userEntry('看这里'))
+    const selection = { kind: 'screen_capture', capture_scope: 'selection', text: '用户框选',
+      status: '已发送', conversation_id: 'episode-a', seq: 2, speech_id: 'select-a', turn_id: 'input-a',
+      attachments: ['global','local'].map(role => ({ role, attachment_id: 'select-a-' + role,
+        width: 12, height: 10, mime_type: 'image/jpeg', bytes: 64, sha256: 'fixture' })) }
+    await socket.push('conversation.append', selection)
+    expect(wrapper.findAll('.user-message')).toHaveLength(1)
+    expect(wrapper.get('.user-message').findAll('figure')).toHaveLength(2)
+    await socket.push('conversation.append', { ...selection, seq: 3, turn_id: '', speech_id: 'select-b' })
+    expect(wrapper.findAll('.user-message')).toHaveLength(2)
+    expect(wrapper.findAll('.tool-message')).toHaveLength(0)
+  })
+  it('从任一缩略图浏览整个会话，跨气泡切图、追加消息和识别稿更新都保留同一查看器', async () => {
+    const { wrapper } = await renderConversation(true)
+    const capture = (seq: number, scope?: 'selection', turnId = '') => ({
+      kind: 'screen_capture', capture_scope: scope, seq, conversation_id: 'episode-a', speech_id: `gallery-${seq}`, turn_id: turnId,
+      text: '测试截图', status: '已发送', // kind（截图条目）、capture_scope（框选来源）、seq（消息序号）、speech_id（截图标识）、turn_id（用户轮次）、text（正文）、status（发送状态）。
+      attachments: (['global', 'local'] as const).map(role => ({
+        attachment_id: `gallery-${seq}-${role}`, conversation_id: 'episode-a', role,
+        width: 1200, height: 800, mime_type: 'image/png', bytes: 3, sha256: '', preview_url: `data:image/png;base64,${seq}-${role}`,
+      })), // attachments（固定测试附件，不读取真实图片）。
+    })
+    await socket.push('conversation.append', userEntry('看这张图'))
+    await socket.push('conversation.append', capture(2, 'selection', 'input-a'))
+    await socket.push('conversation.append', capture(3))
+    await flushPromises()
+    const thumbnail = wrapper.findAll('.capture-thumbnail')[1] // thumbnail（第一条消息的第二张图）。
+    ;(thumbnail.element as HTMLElement).focus()
+    await thumbnail.trigger('click'); await flushPromises()
+    const dialog = document.querySelector('dialog')! // dialog（由工作台统一持有的查看器）。
+    const source = () => dialog.querySelector('img')?.getAttribute('src') // source（当前查看图片地址）。
+    expect(source()).toBe('data:image/png;base64,2-local')
+    expect(dialog.querySelector('.panel-kicker')?.textContent).toContain('2 / 4')
+    dialog.querySelector<HTMLButtonElement>('[aria-label="下一张图片"]')!.click(); await flushPromises()
+    expect(source()).toBe('data:image/png;base64,3-global')
+    await socket.push('conversation.append', capture(4)); await flushPromises()
+    expect(document.querySelectorAll('dialog')).toHaveLength(1)
+    expect(document.querySelector('dialog')).toBe(dialog)
+    expect(source()).toBe('data:image/png;base64,3-global')
+    expect(dialog.querySelector('.panel-kicker')?.textContent).toContain('3 / 6')
+    dialog.querySelector<HTMLButtonElement>('[aria-label="上一张图片"]')!.click(); await flushPromises()
+    expect(source()).toBe('data:image/png;base64,2-local')
+    await socket.push('input.updated', { text: '看这张图的细节' }, 'input-a'); await flushPromises()
+    expect(document.querySelector('dialog')).toBe(dialog)
+    expect(source()).toBe('data:image/png;base64,2-local')
+    expect(wrapper.findAll('.capture-thumbnail')).toHaveLength(4)
+    dialog.querySelector<HTMLButtonElement>('[aria-label="下一张图片"]')!.click(); await flushPromises()
+    expect(source()).toBe('data:image/png;base64,3-global')
+    await socket.push('conversation.snapshot', { entries: [], latest_seq: 0 }); await flushPromises()
+    expect(document.querySelector('dialog')).toBeNull()
+  })
+  it('旧框选记录的窗口图不会显示或进入前台图片读取通道', async () => {
+    const { wrapper } = await renderConversation()
+    const imageRequests = () => socket.sent.map(raw => JSON.parse(raw)).filter(command => command.command === 'conversation.image.read') // imageRequests（前台实际取图命令）。
+    await socket.push('conversation.append', { kind: 'screen_capture', capture_scope: 'selection', text: '用户框选',
+      status: '已发送', conversation_id: 'episode-a', seq: 1, speech_id: 'select-old', turn_id: '',
+      attachments: ['global','local','window'].map(role => ({ role, attachment_id: 'select-old-' + role,
+        width: 12, height: 10, mime_type: 'image/jpeg', bytes: 64, sha256: 'fixture' })) })
+    expect(wrapper.get('.user-message').findAll('figure')).toHaveLength(2)
+    expect(wrapper.text()).not.toContain('窗口原图')
+    expect(imageRequests().map(command => command.payload.attachment_id)).toEqual(['select-old-global', 'select-old-local'])
   })
   it('识别中、最终稿与正式记录复用同一节点和逐字进度', async () => {
     const { wrapper } = await renderConversation()

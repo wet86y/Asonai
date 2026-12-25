@@ -4,15 +4,42 @@
 
 ## 按任务查阅
 
+使用工作台时，先看[常驻语音助手使用指南](guides/resident-assistant.md)。核对静默与总开关、唤醒对话、后台续办和转写留存时，查[常驻助手验收](testing/main-voice-interaction.md#常驻助手验收)。
+
+排查根代理空闲后工具失效、重复推理或后台结果丢失时，先核对[根代理生命周期与交错验收](testing/root-agent-lifecycle.md)，再按[运行与结算](architecture/root-agent-runtime.md#运行与结算)追踪具体消息。
+
+排查代理为何启动、看到了什么、哪些内容留在历史中，先查[各代理与会话的上下文](architecture/agent-context-delivery.md)。复核普通交流开关、待答续接和空闲调用时，按[主语音交互验证](testing/main-voice-interaction.md#事件唤醒与待答验收)逐项对照模型请求与工作台状态。
+
+主语音与根代理的交互可从[稳定交流的交付边界](architecture/root-agent-runtime.md#稳定交流的交付边界)开始，随后核对[中断原文回查](architecture/context-and-tools.md#中断原文回查)、[新版切换与恢复](architecture/root-agent-runtime.md#新版切换与恢复)和[增量交付验收](testing/main-voice-interaction.md#增量交付验收)。
+
+用户与代理同时操作电脑时，先查[人机并用与输入焦点](guides/device-window-control.md#人机并用与输入焦点)、[前台输入与用户停止](architecture/approvals.md#前台输入与用户停止)和[配对端并用验收](testing/operations-and-quality.md#配对端并用验收)。正式指令到达后根代理提前结束时，查[运行与结算](architecture/root-agent-runtime.md#运行与结算)。
+
 | 任务 | 入口及用途 |
 | --- | --- |
+| 后台操作与焦点保护 | [统一操作指南](../integrations/dsh/voice-terminal/computer-use.md)、[动作超时与恢复](guides/device-window-control.md#动作超时与恢复)、[动作询问验收](testing/operations-and-quality.md#动作询问验收)、[分项超时验收](development/dsh-rc3.md#分项超时验收) |
+| 执行权限与主语音提醒 | [主语音权限提醒](architecture/approvals.md#权限不足时的主语音提醒)、[手动开关和作业验收](testing/operations-and-quality.md#执行审批验收) |
+| 接入、替换或移除插件与代理功能 | 先查[兼容性核对与登记](guides/dsh-plugin-maintenance.md#兼容性核对与登记)和[官方能力清单](../config/dsh/plugin-compatibility.json)，再按[工具接入规范](development/tool-integration.md)实现，按[兼容性专项验收](testing/operations-and-quality.md#插件兼容性验收)回归 |
 | 首次安装、组件配置 | [统一正式程序与安装器](guides/unified-product-installer.md)、[组件设置](guides/component-settings.md)、[模型运行环境](guides/模型运行环境配置指南.md) |
-| 设备连接、配对及远程业务 | [设备操作指南](guides/device-connection.md)、[分布式设备架构](architecture/distributed-device-runtime.md)、[远程代理网页](architecture/remote-dsh-console.md)、[局域网版本同步](architecture/lan-version-sync.md) |
+| 代理宿主升级与电脑操控 | [第三候选版维护边界与验收](development/dsh-rc3.md)、[官方对象、统一执行与旧脚本退役](architecture/root-agent-hybrid-runtime.md#统一桌面维护约束)、[宿主接口与构建](guides/dsh-plugin-maintenance.md#宿主接口适配)、[完整包与轻端组件交付](development/desktop-pipeline.md#电脑操控组件随包交付)、[应用与窗口操作](guides/device-window-control.md#应用发现与启动)、[手动权限](architecture/approvals.md) |
+| 管理员启动与设备身份 | [设备执行身份与手动权限](architecture/device-permission.md) · [权限不足与手动重启](guides/device-window-control.md#窗口权限不足时的处理) · [本机与双机验收](testing/operations-and-quality.md#设备执行身份与权限验证) |
+| 独立主机登记与执行 | [登记、检查及准备](guides/device-connection.md#独立执行主机)、[执行范围与沙箱](architecture/device-execution.md#独立执行主机)、[回环与现场验收](testing/operations-and-quality.md#统一设备执行验收) |
+| 设备连接、配对及远程业务 | [设备层合同](architecture/devices.md)、[设备操作指南](guides/device-connection.md)、[分布式设备架构](architecture/distributed-device-runtime.md)、[远程代理网页](architecture/remote-dsh-console.md)、[局域网版本同步](architecture/lan-version-sync.md) |
 | 文档结构、代理指令及提示词维护 | [文档维护与代理指引](development/documentation.md) |
-| 桌面资料、操控和持续观察 | [设备资料与被动采集](guides/device-window-control.md#设备资料与被动采集)、[截图与窗口操作](guides/device-window-control.md#截图和动作)、[屏幕双图输入](guides/screen-input.md)、[持续观察合同](architecture/screen-observation-principles.md) |
+| 答复根代理主动提出的动作 | [界面与语音答复](guides/dsh-console.md#答复动作询问)、[询问的生命周期](architecture/root-agent-runtime.md#一次动作询问)、[专项验收](testing/operations-and-quality.md#动作询问验收) |
+| 在工作台和悬浮窗查看图文与操作画面 | [展示位置与计时](guides/desktop-application.md#图文与窗口预览)、[跨设备预览](guides/device-window-control.md#查看正在操作的窗口)、[展示协议](architecture/websocket-protocol.md#桌面图文展示)、[专项验收](testing/operations-and-quality.md#统一图文与窗口预览) |
+| 双击发送文字或图片，按住说话或拖选截图 | [操作与示例](guides/screen-input.md#快捷文字输入)、[快捷键录制](guides/screen-input.md#录制框选快捷键)、[截图选区与发送](guides/screen-input.md#选区与发送) |
+| 主动输入的交付与验证 | [语音关联与代理交付](architecture/agent-dispatch.md#主动文字与同轮语音)、[文字及选图协议](architecture/websocket-protocol.md#主动文字输入)、[截图协议](architecture/websocket-protocol.md#本机主动框选)、[自动化回归](testing/operations-and-quality.md#主动框选与截屏验收)、[桌面验收](testing/desktop-acceptance.md#共用快捷键验收) |
+| 在工作台浏览、缩放及拖动会话图片 | [图片查看操作及历史范围](guides/screen-input.md#工作台图片查看)、[图片查看器验收](testing/operations-and-quality.md#工作台图片查看器验收) |
+| 桌面资料、操控和持续观察 | [设备资料与被动采集](guides/device-window-control.md#设备资料与被动采集)、[截图与窗口操作](guides/device-window-control.md#截图和动作)、[屏幕双图输入](guides/screen-input.md)、[观察任务委派示例](guides/device-window-control.md#持续观察)、[观察代理与材料消费](architecture/screen-observation-principles.md#根代理委派与消费) |
 | 开发、界面资产及调试 | [代理调试入口](guides/agent-debug.md)、[UI（用户界面）规范](development/ui-standards.md)、[本机目录](guides/local-layout.md) |
-| 新增或调整 Agent 工具、执行后端 | [工具接入与分布式适配规范](development/tool-integration.md)、[统一设备执行合同](architecture/device-execution.md)、[执行审批](architecture/approvals.md) |
+| 新增或调整 Agent 工具、执行后端 | [工具接入与分布式适配规范](development/tool-integration.md)、[统一设备执行合同](architecture/device-execution.md)、[运行链路变更规则](architecture/approvals.md#运行链路变更规则) |
+| DSH（代理执行宿主）侧代理、权限及结果提交 | [统一运行与提交合同](architecture/dsh-agent-contracts.md)：固定角色、原生运行、任务回执、可靠交付和重启切换；[研究阶段恢复](architecture/presearch-cards.md#合并与通知一致性) |
+| 观察发现、调研失败与通知排查 | [观察决策与应用回执](architecture/screen-observation-principles.md#观察决策与应用回执)、[调研失败报告](architecture/presearch-cards.md#卡片与运行任务)、[根代理调度](architecture/bridge-2.0-protocol.md#观察回执与根代理调度)、[专项回归](testing/operations-and-quality.md#观察研究与通信契约回归) |
+| 根代理等待、子代理委派和重复调用排查 | [根与子代理统一调度](architecture/agent-dispatch.md)、[作业调度与结果交付](architecture/agent-job-scheduling.md)、[普通委派与插话验收](architecture/agent-job-scheduling.md#普通委派与插话验收)、[验收与成本口径](architecture/agent-job-scheduling.md#验收与成本口径)、[作业离线核算](../scripts/dsh-diagnose/README.md#作业调用核算) |
+| 根代理混合工具与电脑程序 | [独立运行环境、官方方法及结果交付](architecture/root-agent-hybrid-runtime.md)、[自适应等待与固定延时](architecture/root-agent-hybrid-runtime.md#电脑程序的自适应等待)、[等待专项验收](testing/operations-and-quality.md#电脑程序自适应等待验收)、[自动化与实机验收边界](testing/operations-and-quality.md#根代理混合运行与电脑程序验收) |
 | 主语音、后台及协议开发 | [实时链路开发手册](development/realtime-voice.md)串起各阶段的源码和生产者／消费者边界；按行为查[上下文缓存契约](architecture/llm-context-cache-contract.md)、[后台桥接](architecture/bridge-2.0-protocol.md)与[设备协议](architecture/distributed-device-runtime.md) |
+| 语音预设各代理的上下文管理 | [统一装配](architecture/context-reuse.md#语音预设的统一装配)、[委派资料交接](architecture/delegation-material-handoff.md)、[观察日记](architecture/observation-diary.md)、[连续步骤验收](architecture/context-reuse.md#连续步骤验收) |
+| 图文和桌面资料去重 | [统一上下文增量去重](architecture/context-reuse.md)涵盖后台准备、实际请求原件、冻结表示与恢复边界 |
 | 构建、本机更新和公开发行 | [同包交付流程](development/desktop-pipeline.md)、[更新日志规范](development/release-notes.md)、[GitHub（代码托管平台）发行](development/github-release.md) |
 | 故障、验证与未完成事项 | [测试入口](testing/operations-and-quality.md)、[现场验收清单](testing/desktop-acceptance.md)、[本机证据与问题维护](development/documentation.md#写入与保留) |
 
@@ -21,20 +48,29 @@
 ## 架构
 
 - [系统架构与生命周期](architecture/architecture.md)
+- [根代理长期运行与会话决策](architecture/root-agent-runtime.md)
+- [根代理混合运行与电脑程序](architecture/root-agent-hybrid-runtime.md)
+- [环境信息变化驱动与许可核对](architecture/environment-changes.md)
+- [DSH 代理运行、权限与提交](architecture/dsh-agent-contracts.md)
+- [语音根代理与子代理的作业调度](architecture/agent-job-scheduling.md)
 - [主麦克风连续识别与业务轮次](architecture/continuous-asr.md)
+  - [独立语气词过滤与播后两秒确认规则](architecture/continuous-asr.md#独立语气词与播后确认窗口) · [回归与真人验收](testing/operations-and-quality.md#独立语气词过滤验收)
 - [本地语音独立参考登记与默认选择](architecture/aniflive-reference-import.md)
 - [Bridge 2.0（第二版桥接协议）](architecture/bridge-2.0-protocol.md)
 - [DSH 统一设备执行与作用域确认](architecture/device-execution.md)
-- [执行审批与异步挂起](architecture/approvals.md)
+- [设备执行身份与手动权限](architecture/device-permission.md)
+- [手动执行权限与作业管理](architecture/approvals.md)
 - [独立预搜索与调研卡片](architecture/presearch-cards.md)
+- [按代理会话查看待办与纠偏](guides/dsh-console.md#按会话查看待办)
 - [能力就绪与能力级恢复](architecture/capability-readiness-and-recovery.md)
 - [兼容性组件与更新交接](architecture/compatibility-component.md)
-- [上下文与工具契约](architecture/context-and-tools.md)
-- [三端会话压缩、清除与定时唤醒](architecture/continuity-foundation.md)
+- [上下文与工具契约](architecture/context-and-tools.md) · [语音提醒的摘要与完整历史](architecture/context-and-tools.md#语音提醒的模型回执) · [即时任务与后台分工](architecture/agent-dispatch.md#即时任务与后台分工) · [工具回执对照检查](development/tool-integration.md#回执精简的对照检查)
+- [会话压缩、清除与定时唤醒](architecture/continuity-foundation.md)
 - [分布式设备运行架构与开发进度](architecture/distributed-device-runtime.md)
 - [局域网正式版本同步](architecture/lan-version-sync.md)
 - [LLM（大语言模型）上下文缓存契约](architecture/llm-context-cache-contract.md)
-- [持续屏幕观察合同](architecture/screen-observation-principles.md)
+- [持续屏幕观察合同](architecture/screen-observation-principles.md) · [创建与调整示例](architecture/agent-dispatch.md#根侧操作) · [检测选择与运行核对](architecture/screen-observation-principles.md#检测选择与运行核对)
+- [观察日记、各会话读取规则、旧会话归档与历史导出](architecture/observation-diary.md)
 - [项目进程管理与系统显示身份](architecture/process-management.md)
 - [远程 DSH（代理执行宿主）原生网页转发](architecture/remote-dsh-console.md)
 - [TTS（语音合成）能力驱动的语音调节](architecture/speech-controls.md)
@@ -49,7 +85,8 @@
 - [统一正式程序与分发安装器](guides/unified-product-installer.md)
 - [本地目录与覆盖发布](guides/local-layout.md)
 - [代理调试模式与调用入口](guides/agent-debug.md)
-- [应用生命周期](guides/application-lifecycle.md)
+- [应用生命周期](guides/application-lifecycle.md) · [本机启动身份](guides/application-lifecycle.md#本机启动身份)
+- [窗口权限不足时的处理](guides/device-window-control.md#窗口权限不足时的处理) · [配对端并用验收](testing/operations-and-quality.md#配对端并用验收)
 - [ASR（自动语音识别）热词](guides/asr-hotwords.md)
 - [ASR 延迟与 CUDA（显卡计算平台）配置](guides/asr-latency-and-cuda.md)
 - [音频增强：双路精修、情绪背景与声学信箱](guides/audio-enhancements.md)
@@ -65,7 +102,7 @@
 - [语音服务运行依赖卡片](guides/runtime-dependency-components.md)
 - [运行资源管理](guides/runtime-resource-management.md)
 - [在线切换、自动停听与状态提示](guides/runtime-switching.md)
-- [屏幕双图输入](guides/screen-input.md)
+- [快捷键主动输入与屏幕双图](guides/screen-input.md)
 - [桌面读取、操控与观察](guides/device-window-control.md)
 - [可选声纹增强](guides/speaker-enhancement.md)
 - [启动与退出图标动画](guides/startup-logo-animation.md)

@@ -68,11 +68,11 @@ def test_quiet_hours_daytime_and_invalid_settings(tmp_path):
             QuietHoursConfig(*args)
     config = AppConfig(persona=PersonaConfig(directory=tmp_path / "persona"))
     store = ProductSettingsStore(path=tmp_path / "settings.json", config=config)
-    with pytest.raises(ProductSettingsError, match="KWS"):
-        store.save_quiet_hours({"enabled":True,"start":"23:00","end":"07:00"})
-    store._settings["wake"]["enabled"] = True
+    assert not store.settings_only()["wake"]["enabled"]
+    with pytest.raises(ProductSettingsError):
+        store.save_quiet_hours({"enabled":True,"start":"23:00","end":"23:00"})
     assert store.save_quiet_hours({"enabled":True,"start":"23:00","end":"07:00"})["quiet_hours"]["enabled"]
-    with pytest.raises(ProductSettingsError, match="先关闭"):
+    with pytest.raises(ProductSettingsError, match="sensitivity"):
         asyncio.run(store.save_wake({"enabled":False}))
     restored = ProductSettingsStore(path=tmp_path / "settings.json", config=config)
     assert restored.settings_only()["quiet_hours"]["enabled"]
@@ -272,7 +272,7 @@ def test_held_stream_only_captures_complete_validated_output(validated):
     asyncio.run(scenario())
 
 
-def test_quiet_hours_api_requires_effective_kws_and_applies_immediately(tmp_path):
+def test_quiet_hours_api_uses_transcript_wake_and_applies_immediately(tmp_path):
     import httpx
     from voice_terminal.server.websocket import create_app
     async def scenario():
@@ -284,9 +284,9 @@ def test_quiet_hours_api_requires_effective_kws_and_applies_immediately(tmp_path
         app = create_app(runtime, product_settings=store)
         body = {"enabled":True,"start":"23:00","end":"07:00"}
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),base_url="http://test") as client:
-            assert (await client.put("/api/v1/product/settings/quiet-hours",json=body)).status_code == 422
+            assert not runtime.config.wake.enabled
+            assert (await client.put("/api/v1/product/settings/quiet-hours",json={**body,"end":"23:00"})).status_code == 422
             assert not store.settings_only()["quiet_hours"]["enabled"]
-            runtime.config = replace(runtime.config,wake=replace(runtime.config.wake,enabled=True))
             saved = await client.put("/api/v1/product/settings/quiet-hours",json=body)
             assert saved.status_code == 200 and saved.json()["effective_from"] == "immediate"
             assert runtime.quiet_policy.passive()
@@ -580,9 +580,17 @@ def test_clear_archives_both_sessions_and_context_without_organizer_or_later_rev
         await runtime._voice_mailbox.publish(DurableVoiceEvent("old-event", "旧后台待投递", old_dsh_id))
         await runtime._voice_mailbox.publish(DurableVoiceEvent("other-event", "其他会话通知", "other-dsh"))
         runtime._dispatch_session_compaction = AsyncMock(side_effect=AssertionError("清除不能调用模型"))
+        from voice_terminal.session.transcripts import TranscriptStore, Transcript
+        transcripts = runtime.transcript_store = TranscriptStore(tmp_path / "source.db", old_voice_id, clock=lambda: 1)
+        ambient = [Transcript("microphone", 0, 100, 500, "仅在转写库出现")]
+        assert transcripts.append(old_voice_id, ambient) == 1
 
         await runtime.clear_session()
 
+        assert not transcripts.read(old_voice_id, 0, 1000, limit=1)
+        assert not transcripts.append(old_voice_id, ambient)
+        assert not transcripts.read(runtime.conversation.conversation_id, 0, 1000, limit=1)
+        assert transcripts.append(runtime.conversation.conversation_id, ambient) == 1
         runtime._dispatch_session_compaction.assert_not_called()
         assert "session.export" in operations and "session.reset" in operations
         assert "session.retire" not in operations
@@ -607,6 +615,7 @@ def test_clear_archives_both_sessions_and_context_without_organizer_or_later_rev
         assert context["pending_transfers"][0]["text"] == "旧待传达材料"
         assert context["voice_events"][0]["event_id"] == "old-event"
         assert raw["dsh"] == rows
+        assert "仅在转写库出现" not in str(raw)
         assert await runtime.publish_voice_event({"source_session_id": old_dsh_id,
             "event_id": "late-event", "text": "旧会话的迟到内容"}) == "stale"
         recovered = make_runtime(tmp_path)
@@ -755,7 +764,7 @@ def test_main_loop_suppressed_output_normalizes_once_without_replaying_actions(t
             async def stream_events(self, messages, **kwargs):
                 requests.append(messages)
                 text = "任务已完成，需要确认发布。" if len(requests) == 1 else "任务完成，等待确认是否发布。"
-                actions = [{"name":"request_shadow", "arguments":{"request":True}}] if source == "durable" and len(requests) == 1 else []
+                actions = [{"name":"request_shadow"}] if source == "durable" and len(requests) == 1 else []
                 yield {"type":"content","text":json.dumps({"speak":{"state":"speak","emotion":"calm","text":text},"actions":actions},ensure_ascii=False)}
                 yield {"type":"finish"}
         class Registry:

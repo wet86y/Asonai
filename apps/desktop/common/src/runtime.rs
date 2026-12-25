@@ -15,12 +15,11 @@ use std::{
 };
 #[path = "runtime_update.rs"]
 mod update; // update（原位依赖增量更新）。
-            // ENVIRONMENT_GROUPS（完整语音环境）：语音服务、各模型及轻量 VAD（语音活动检测）所需的六个必需依赖组。
-const ENVIRONMENT_GROUPS: [&str; 6] = [
+            // ENVIRONMENT_GROUPS（完整语音环境）：语音服务、各模型及轻量 VAD（语音活动检测）所需的五个必需依赖组。
+const ENVIRONMENT_GROUPS: [&str; 5] = [
     "voice-core",
     "torch-cpu",
     "onnx-cpu",
-    "sherpa-cpu",
     "modelscope-download",
     "onnx-vad",
 ];
@@ -29,7 +28,6 @@ pub fn model_group(id: &str) -> &'static str {
         "paraformer-streaming" | "paraformer-offline" | "fsmn-vad" | "emotion2vec-plus-base" => {
             "torch-cpu"
         }
-        "kws-sherpa-onnx" => "sherpa-cpu",
         _ => "onnx-cpu",
     }
 }
@@ -1869,7 +1867,6 @@ mod tests {
             "torchaudio",
             "funasr",
             "onnxruntime",
-            "sherpa-onnx",
             "modelscope",
             "funasr-onnx",
         ] {
@@ -1878,7 +1875,7 @@ mod tests {
                 "完整环境缺少 {name}（依赖）"
             );
         }
-        assert_eq!(ENVIRONMENT_GROUPS.len(), 6);
+        assert_eq!(ENVIRONMENT_GROUPS.len(), 5);
         assert!(lock["groups"]["onnx-vad"].as_array().is_some());
         assert_eq!(
             names.len(),

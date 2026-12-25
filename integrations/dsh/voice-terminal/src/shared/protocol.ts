@@ -1,15 +1,16 @@
 import { createHash, timingSafeEqual } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 
+export const maintenancePause = 'TASK_STATUS_PAUSED' // 两次补交均失败，本轮暂停。
 export const BRIDGE_PROTOCOL_VERSION = '2.0'
 export type Json = null | boolean | number | string | Json[] | { [key: string]: Json }
-type ResultCode = 'accepted' | 'duplicate' | 'stale' | 'resync_required' | 'conflict' | 'not_found' | 'unauthorized'
+type ResultCode = 'not_started' | 'accepted' | 'duplicate' | 'stale' | 'resync_required' | 'conflict' | 'not_found' | 'unauthorized'
 
 /** Bridge 2.0 shadow.event 正文（影子事件正文）的严格判别联合。 */
 export type ShadowEventBody =
   | { /** 事件类型：仅更新产品界面，不触发语音推理。 */ type: 'progress'; /** 进度文本：去除首尾空白后 1～512 字符。 */ text: string }
   | { /** 事件类型：更新 Voice 信息单槽并触发一次可合并推理。 */ type: 'information'; /** 信息文本：去除首尾空白后 1～2000 字符。 */ text: string }
-  | { /** 事件类型：请求用户澄清，是激活终态。 */ type: 'input_required'; /** 问题文本：去除首尾空白后最多 1000 字符。 */ question: string; /** 选项列表：最多 8 项，每项最多 200 字符。 */ options: string[] }
+  | { /** 兼容旧版请求用户澄清的激活终态。新问题走语音提醒。 */ type: 'input_required'; /** 问题文本：去除首尾空白后最多 1000 字符。 */ question: string; /** 选项列表：最多 8 项，每项最多 200 字符。 */ options: string[] }
   | { /** 事件类型：返回自包含最终结果，是激活终态。 */ type: 'result'; /** 最终结果文本：包含完整后续事实，最多 8000 字符。 */ text: string }
   | { /** 事件类型：确认无需动作，是无语义历史的激活终态。 */ type: 'no_action'; /** 内部原因：可选，不作为 Voice 语义内容，最多 500 字符。 */ reason?: string }
   | { /** 事件类型：仅 Bridge 内部生成的基础设施失败终态。 */ type: 'failed'; /** 失败说明：最多 2000 字符。 */ message: string; /** 失败代码：最多 128 字符。 */ code: string; /** 基础设施标记：说明是否为基础设施故障。 */ infrastructure: boolean }
@@ -70,6 +71,41 @@ export function authorized(req: IncomingMessage): boolean {
   const a = Buffer.from(actual)
   const b = Buffer.from(expected)
   return a.length === b.length && timingSafeEqual(a, b)
+}
+
+/** readContextChunks（读取整批上下文）：字节切片可跨字符，收齐后仅解析一次。 */
+export async function readContextChunks(req: IncomingMessage, maxBytes: number): Promise<Record<string, unknown>> {
+  // 仅保留跨网络块的长度头，正文由解码器跨片处理多字节字符。
+  const header = Buffer.alloc(4)
+  const decoder = new TextDecoder('utf-8', { fatal: true })
+  let filled = 0, remaining = 0, ended = false, text = ''
+  for await (const chunk of req) {
+    const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
+    let offset = 0
+    while (offset < bytes.length) {
+      if (ended) throw new Error('context-trailing')
+      if (!remaining) {
+        const count = Math.min(4 - filled, bytes.length - offset)
+        bytes.copy(header, filled, offset, offset + count)
+        offset += count
+        filled += count
+        if (filled < 4) continue
+        filled = 0
+        remaining = header.readUInt32BE(0)
+        if (remaining > maxBytes) throw new Error('body-too-large')
+        ended = remaining === 0
+        continue
+      }
+      const count = Math.min(remaining, bytes.length - offset)
+      text += decoder.decode(bytes.subarray(offset, offset + count), { stream: true })
+      offset += count
+      remaining -= count
+    }
+  }
+  if (!ended) throw new Error('context-incomplete')
+  const value: unknown = JSON.parse(text + decoder.decode())
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('body')
+  return value as Record<string, unknown>
 }
 
 export async function readBody(req: IncomingMessage, maxBytes: number): Promise<Record<string, unknown>> {

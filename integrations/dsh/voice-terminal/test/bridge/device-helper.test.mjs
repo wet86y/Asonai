@@ -1,12 +1,10 @@
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
+import { spawn,execFileSync } from 'node:child_process'
+import {readFileSync} from 'node:fs'
+import {createHash,randomUUID} from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import test from 'node:test'
-import { testBundle } from '../bundle-paths.mjs'
-
-const helper = fileURLToPath(process.env.VOICE_DSH_SOURCE_TEST === '1'
-  ? new URL('../../native/win32/device-helper.ps1', import.meta.url)
-  : new URL('native/win32/device-helper.ps1', testBundle))
+const helper=fileURLToPath(new URL('../../../../../.local/build/tools/dsh-cua/win-x64/dsh-cua-windows.exe',import.meta.url))
 
 function frame(value) {
   const payload = Buffer.from(JSON.stringify(value), 'utf8')
@@ -16,20 +14,30 @@ function frame(value) {
 }
 
 test('设备辅助进程复用管道，拒绝任意 PowerShell（系统命令行）入口', { skip: process.platform !== 'win32', timeout: 30000 }, async () => {
-  const child = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-STA', '-File', helper],
+  const session=execFileSync('powershell.exe',['-NoProfile','-NonInteractive','-Command','[Diagnostics.Process]::GetCurrentProcess().SessionId'],{encoding:'utf8',windowsHide:true}).trim()
+  const digest=createHash('sha256').update(readFileSync(helper)).digest('hex')
+  const child = spawn(helper, ['--private',digest,session,randomUUID().replaceAll('-','')],
     { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true })
   const stdout = [], stderr = []
-  child.stdout.on('data', chunk => stdout.push(chunk))
+  const requests=[
+    frame({protocol_version:1,request_id:'health-1',op:'health',args:{}}),
+    frame({protocol_version:1,request_id:'deny-2',op:'powershell',args:{script:'exit 99'}}),
+    frame({protocol_version:1,request_id:'health-3',op:'health',args:{}}),
+  ]
+  let pending=Buffer.alloc(0),received=0
+  child.stdout.on('data',chunk=>{
+    stdout.push(chunk);pending=Buffer.concat([pending,chunk])
+    while(pending.length>=4&&pending.length>=4+pending.readUInt32BE()){
+      pending=pending.subarray(4+pending.readUInt32BE());received++
+      if(received===requests.length)child.stdin.end();else child.stdin.write(requests[received])
+    }
+  })
   child.stderr.on('data', chunk => stderr.push(chunk))
   const completed = new Promise((resolve, reject) => {
     child.once('error', reject)
     child.once('close', code => code === 0 ? resolve() : reject(new Error(`设备辅助进程退出：${code}，${Buffer.concat(stderr).toString('utf8')}`)))
   })
-  child.stdin.end(Buffer.concat([
-    frame({ protocol_version: 1, request_id: 'health-1', op: 'health' }),
-    frame({ protocol_version: 1, request_id: 'deny-2', op: 'powershell', args: { script: 'exit 99' } }),
-    frame({ protocol_version: 1, request_id: 'health-3', op: 'health' }),
-  ]))
+  child.stdin.write(requests[0])
   await completed
   let data = Buffer.concat(stdout)
   const messages = []

@@ -186,9 +186,10 @@ class DshRuntimeManager:
             self._prepare_official_environment(env)
             from ..download_sources import npm_environment
             env = npm_environment(env)
+            compatibility = (self.repo_root / "config/dsh/managed-host.mjs").resolve().as_uri()
             if self._official_executable is not None:
                 env["ELECTRON_RUN_AS_NODE"] = "1"
-                command = [str(self._official_executable), "--expose-internals"]
+                command = [str(self._official_executable), "--expose-internals", "--import", compatibility]
                 if self._managed_shutdown:
                     command += ["--require", str(self.repo_root / "scripts/managed-node.cjs")]
                 command += [str(cli), "web", "--host", self.config.host,
@@ -196,7 +197,7 @@ class DshRuntimeManager:
             else:
                 if node is None:
                     raise RuntimeError("DSH 运行目录缺少 Node.js（脚本运行环境）。")
-                command = [node]
+                command = [node, "--import", compatibility]
                 if self._managed_shutdown:
                     command += ["--require", str(self.repo_root / "scripts/managed-node.cjs")]
                 command += [str(cli), "web", "--host", self.config.host,
@@ -327,6 +328,8 @@ class DshRuntimeManager:
         for source in template.rglob("*"):
             if not source.is_file():
                 continue
+            if source.relative_to(template) == Path("bundles/voice-terminal/native/win32/device-helper.ps1"):
+                continue
             target = profile / source.relative_to(template)
             # 只保护配置档根部的用户补丁；插件包内同名加载清单必须随程序更新。
             if source.relative_to(template) == Path("cordis.patch.yml") and target.exists():
@@ -338,6 +341,8 @@ class DshRuntimeManager:
                 atomic_json(target, merge_profile_package(managed, existing))
             else:
                 shutil.copyfile(source, target)
+        from .profile import retire_desktop_script
+        retire_desktop_script(profile, self.repo_root / "config/dsh/desktop-retirement.json")
         # 本地插件实体不放在 pnpm 管理的 node_modules 中；启动前接入声明的 link 依赖。
         await asyncio.to_thread(link_profile_bundles, profile)
         # 运行包的安装锚点和配置档解析器负责宿主依赖定位，不再建立整棵依赖联接。
@@ -427,30 +432,23 @@ class DshRuntimeManager:
 
     @staticmethod
     def _profile_patch_preserves_managed_defaults(source: Path, managed: Path) -> bool:
-        """Allow volatile user settings（热更新用户设置） in cordis.patch.yml（Cordis 配置补丁） while retaining managed rows（受管配置项）."""
+        """只校验部署模板与配置档形状。实际模块在宿主最终装配和热重载时校验。"""
+        import yaml
         try:
-            source_text = source.read_text(encoding="utf-8-sig")
-            managed_text = managed.read_text(encoding="utf-8-sig")
-        except OSError:
+            template = yaml.safe_load(source.read_text(encoding="utf-8-sig"))
+            rows = yaml.safe_load(managed.read_text(encoding="utf-8-sig"))
+        except (OSError, ValueError, yaml.YAMLError):
             return False
-
-        def entry_block(text: str, entry_id: str) -> str | None:
-            match = re.search(
-                rf"(?ms)^- id: {re.escape(entry_id)}\s*$\n(?P<body>.*?)(?=^- id:|\Z)",
-                text,
-            )
-            return match.group("body") if match else None
-
-        checks = (
-            ("agent-preset-registry", re.compile(r"(?m)^\s+default:\s*shadow-agent\s*$")),
-            ("session-log-deepseek", re.compile(r"(?m)^\s+disabled:\s*true\s*$")),
-        )
-        for entry_id, expected in checks:
-            source_block = entry_block(source_text, entry_id)
-            managed_block = entry_block(managed_text, entry_id)
-            if source_block is None or managed_block is None or not expected.search(source_block) or not expected.search(managed_block):
+        for entries in (template, rows):
+            if not isinstance(entries, list) or not all(isinstance(row, dict) for row in entries):
                 return False
-        return True
+            if not any(row.get("id") == "agent-preset-registry" for row in entries):
+                return False
+            if not any(row.get("id") == "session-log-deepseek" for row in entries):
+                return False
+        return (any(row.get("id") == "session-log-deepseek" and row.get("disabled") is True for row in template)
+                and any(row.get("id") == "agent-preset-registry" and isinstance(row.get("config"), dict)
+                        and row["config"].get("default") == "shadow-agent" for row in template))
 
     def _tree_hash(self, *paths: Path) -> str:
         rows: list[str] = []

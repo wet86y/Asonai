@@ -369,7 +369,7 @@ def test_local_reference_generation_change_retires_barge_candidate_even_when_new
     controller.barge_in_gate = BargeInGate()
     controller.output = SimpleNamespace(handle=SimpleNamespace(workspace=SimpleNamespace(playback_key='same-output')))
     def feed(at):
-        frame = AudioFrame(bytes(640), 0, at)
+        frame = AudioFrame(bytes(640), round((at - 10.) * 16000), at)
         processor.process(frame.pcm, adc_at=at)
         return controller._feed_barge_in_gate(VadActivity(True, False, False), frame,
                                              near_voice=True, protected_available=processor.protected_interruption_available)

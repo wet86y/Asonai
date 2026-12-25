@@ -91,25 +91,97 @@ async def test_slow_image_adoption_does_not_block_audio_and_ack_requires_ownersh
 
 
 @pytest.mark.asyncio
-async def test_remote_open_registers_one_long_stream_without_file_transfer(tmp_path):
+@pytest.mark.parametrize("region", [None, {"x": 5, "y": 8, "width": 20, "height": 12,
+    "reference_width": 100, "reference_height": 100, "focus_color": "#12aBcD", "color_tolerance": 19}])
+async def test_remote_open_registers_one_long_stream_without_file_transfer(tmp_path, region):
     hub=ObservationStreamHub();calls=[]
     connection=SimpleNamespace(connected=True,connection_generation=3,executor_generation=7)
     registry=SimpleNamespace(connection=lambda _:connection)
     async def execute(**call):
         calls.append(call)
         assert hub.find("remote","cycle") is transport
-        assert call["arguments"]=={"operation":"open_window","cycle_id":"cycle","capture_audio":True,
-            "stream_protocol":1,"window":{"process_id":123}}
-        return SimpleNamespace(status="succeeded",result={"state":"running","stream_protocol":1})
-    transport=RemoteObservationTransport(SimpleNamespace(execute=execute),hub,registry,"remote",connection,window={"process_id":123})
+        expected = {"operation":"open_window","cycle_id":"cycle","capture_audio":True,
+            "stream_protocol":2,"window":{"process_id":123}}
+        if region is not None:
+            expected.update(operation="open_region", region=region)
+        assert call["arguments"] == expected
+        return SimpleNamespace(status="succeeded",result={"state":"running","stream_protocol":2})
+    transport=RemoteObservationTransport(SimpleNamespace(execute=execute),hub,registry,"remote",connection,
+                                         window={"process_id":123}, region=region)
     transport.bind(SimpleNamespace())
     try:
-        assert await transport.open("cycle")=={"state":"running","stream_protocol":1}
+        assert await transport.open("cycle")=={"state":"running","stream_protocol":2}
         assert len(calls)==1 and calls[0]["expected_connection"] is connection
         connection.connected=False
         with pytest.raises(RuntimeError):transport.ensure_current()
     finally:await transport.close()
     assert hub.find("remote","cycle") is None
+
+
+@pytest.mark.asyncio
+async def test_native_open_region_transmits_detection_fields_unchanged(tmp_path, monkeypatch):
+    from unittest.mock import AsyncMock
+    executable = tmp_path / "synthetic-host.exe"
+    executable.write_bytes(b"never executed")
+    region = dict(x=7, y=3, width=20, height=10, reference_width=100, reference_height=100,
+                  detection="local", focus_color="#12aBcD", color_tolerance=24)
+    reader, calls = asyncio.StreamReader(), []
+
+    class Writer:
+        def write(self, raw):
+            header = json.loads(raw[4:])
+            calls.append(header)
+            reader.feed_data(packet({"kind": "reply", "request_id": header["request_id"],
+                                     "ok": True, "result": {"state": "running"}}))
+
+        async def drain(self): pass
+        def close(self): pass
+
+    process = SimpleNamespace(returncode=None, stdin=Writer(), stdout=reader, wait=AsyncMock(return_value=0))
+    spawn = AsyncMock(return_value=process)
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", spawn)
+    transport = NativeObservationTransport(executable, tmp_path, region=region, monitor_id="fixture-screen")
+    try:
+        assert await transport.open("cycle") == {"state": "running"}
+        assert len(calls) == 1
+        assert calls[0]["token"] == spawn.await_args.kwargs["env"]["VOICE_OBSERVATION_TOKEN"]
+        assert {k: v for k, v in calls[0].items() if k not in {"request_id", "token"}} == {
+            "operation": "open_region", "region": region, "monitor_id": "fixture-screen",
+            "capture_audio": True, "cycle_id": "cycle"}
+    finally:
+        await transport.close()
+
+
+@pytest.mark.asyncio
+async def test_remote_stop_waits_for_matching_reply_before_unregistering_stream():
+    hub = ObservationStreamHub()
+    connection = SimpleNamespace(connected=True)
+    transport = RemoteObservationTransport(None, hub, SimpleNamespace(connection=lambda _: connection), "remote", connection)
+    transport.start_receivers("cycle")
+    hub.register(transport)
+    incoming, commands = asyncio.Queue(), asyncio.Queue()
+    async def send(packet):
+        if packet["type"] == "control":
+            commands.put_nowait(packet)
+    socket = SimpleNamespace(accept=lambda: asyncio.sleep(0), send_json=send, receive=incoming.get)
+    reader = asyncio.create_task(transport.attach(socket))
+    stopping = asyncio.create_task(transport.stop_capture())
+    try:
+        command = await asyncio.wait_for(commands.get(), 2)
+        assert command["cycle_id"] == "cycle" and command["operation"] == "stop"
+        def reply(identity):
+            incoming.put_nowait({"type": "websocket.receive", "text": json.dumps({
+                "type": "reply", "ok": True, "request_id": identity, "result": {}})})
+        reply("unrelated")
+        await asyncio.sleep(0)
+        assert not stopping.done() and hub.find("remote", "cycle") is transport
+        reply(command["request_id"])
+        await asyncio.wait_for(stopping, 2)
+        assert hub.find("remote", "cycle") is None and commands.empty()
+    finally:
+        incoming.put_nowait({"type": "websocket.disconnect"})
+        await reader
+        await transport.close()
 
 
 @pytest.mark.asyncio
@@ -166,8 +238,8 @@ async def test_full_material_budget_resumes_image_receiver_after_empty_asr_consu
             await asyncio.sleep(.001)
         assert cycle.state["image_receive_state"]=="capacity" and transport.received["image"]==0
         assert cycle.archive.storage.status()["audio_pending_bytes"]==640
-        permit=("fixture",False)
-        await cycle.audio._recognize(*permit)
+        permit="fixture"
+        await cycle.audio._recognize(permit)
         for _ in range(100):
             if transport.received["image"]==1:break
             await asyncio.sleep(.001)

@@ -12,7 +12,10 @@ import { settingsSections } from '../interface/settings'
 import { productApi, ProductApiError } from './api'
 import { useProductAdapter } from './useProductAdapter'
 import { useProductControls } from './useProductControls'
+import { invalidateRemoteConnection } from './remote-client-runtime'
+import { deviceState } from './device-state'
 import { nativeDeviceApi } from './native-device-api'
+import { projectDevices } from '../testing/device-fixtures'
 import * as desktopBridge from './desktop-port'
 import ComputeSettings from './panels/ComputeSettings.vue'
 import WorkspaceSettings from './panels/WorkspaceSettings.vue'
@@ -35,6 +38,11 @@ const application = {
   retryCapability: vi.fn(), retryFailed: vi.fn(),
 }
 
+// 界面用例替换正式请求依赖；固定目标合同在 devices.test.ts 中使用真实工厂验证。
+vi.mock('./api', async importOriginal => {
+  const actual = await importOriginal<typeof import('./api')>()
+  return { ...actual, createProductApi: () => actual.productApi }
+})
 vi.mock('./application-host', () => ({
   applicationStateLabel: (state: string) => state,
   useApplicationHost: () => application,
@@ -46,14 +54,14 @@ function render(component: Parameters<typeof mount>[0], options?: Parameters<typ
 async function renderComponentSettings(component: Parameters<typeof mount>[0], options?: Parameters<typeof mount>[1]) {
   const wrapper = render(component, options)
   await flushPromises()
-  for (const toggle of wrapper.findAll('.local-category-toggle')) {
+  for (const toggle of wrapper.findAll('.local-category-disclosure')) {
     if (toggle.attributes('aria-expanded') !== 'true') await toggle.trigger('click')
   }
   await flushPromises()
   return wrapper
 }
 async function expandComponent(wrapper: ReturnType<typeof mount>, id: string, category: string) {
-  const categoryToggle = wrapper.get(`[data-category="${category}"] .local-category-toggle`)
+  const categoryToggle = wrapper.get(`[data-category="${category}"] .local-category-disclosure`)
   if (categoryToggle.attributes('aria-expanded') !== 'true') await categoryToggle.trigger('click')
   const card = wrapper.get(`[data-component="${id}"]`)
   const detailToggle = card.find('.local-component-action')
@@ -72,8 +80,9 @@ async function adapter() {
 }
 function deferred<T>() {
   let resolve!: (value: T) => void
-  const promise = new Promise<T>(done => { resolve = done })
-  return { promise, resolve }
+  let reject!: (reason: unknown) => void
+  const promise = new Promise<T>((done, fail) => { resolve = done; reject = fail })
+  return { promise, resolve, reject }
 }
 function instructionService(entries: CustomInstruction[]) {
   let saved = structuredClone(entries)
@@ -108,6 +117,7 @@ function allowBusinessReady(value: { voice: ReturnType<typeof useProductAdapter>
   application.businessReady.value = true
 }
 beforeEach(() => {
+  invalidateRemoteConnection(); deviceState.value = null
   vi.spyOn(productApi, 'stopSpeakerCapture').mockResolvedValue({ stopped: true })
   vi.spyOn(productApi, 'controlScreenObservation').mockResolvedValue({ screen_observation: { state: 'stopped' } } as never)
   history.replaceState({}, '', '/'); vi.useFakeTimers()
@@ -190,6 +200,26 @@ describe('正式界面的真实控件交互', () => {
     expect(read).toHaveBeenCalledTimes(2)
     expect(value.settings.sync).toEqual(latest.sync)
     expect(value.settings.approvals.continuous_enabled).toBe(true)
+  })
+  it.each(['home', 'settings'] as const)('在%s页保持语音连接时，主窗隐藏后仍重试失败的设置读取直到追平', async page => {
+    vi.useFakeTimers()
+    const { value } = liveAdapter(); allowBusinessReady(value); await flushPromises()
+    value.page.value = page; await flushPromises()
+    value.settings.sync = { instance_id: 'server', revision: 1 }
+    const latest = structuredClone(DEFAULT_SETTINGS)
+    latest.sync = { instance_id: 'server', revision: 2 }; latest.approvals.continuous_enabled = true
+    const read = vi.mocked(productApi.snapshot).mockClear().mockRejectedValueOnce(new Error('模拟管理通道短暂中断'))
+      .mockResolvedValue({ settings: latest, models: DEFAULT_REGISTRY } as never)
+    value.voice.settingsSync.value = latest.sync; await flushPromises()
+    expect(read).toHaveBeenCalledOnce()
+    expect(value.settings.sync.revision).toBe(1)
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
+    await vi.advanceTimersByTimeAsync(5000); await flushPromises()
+    expect(read).toHaveBeenCalledTimes(2)
+    expect(value.settings.sync).toEqual(latest.sync)
+    expect(value.settings.approvals.continuous_enabled).toBe(true)
+    await vi.advanceTimersByTimeAsync(5000); await flushPromises()
+    expect(read).toHaveBeenCalledTimes(2)
   })
   it('保存最终回执优先于旧读取及旧回执字段，旧实例快照也不能回写', async () => {
     const value = await adapter(); application.businessReady.value = true
@@ -407,7 +437,7 @@ describe('正式界面的真实控件交互', () => {
       context_max_ms: 6400, pending_ttl_ms: 45000, calibration_similarity: .7, continuity_window_ms: 4000 })
   })
 
-  it('DSH（代理执行宿主）轨迹保留所有当前工具和输出，授权按钮携带原请求与运行序号', async () => {
+  it('DSH（代理执行宿主）轨迹保留所有当前工具和输出，历史审批无可操作按钮', async () => {
     const { value } = liveControls()
     value.voice.connection.value = 'connected'
     value.voice.shadowProduct.value.backend = 'dsh'
@@ -421,79 +451,71 @@ describe('正式界面的真实控件交互', () => {
       onApproval: (id: string, runSeq: number, decision: 'allowed-once' | 'allowed-until-silence' | 'rejected') => value.decideDshApproval(id, runSeq, decision),
     } })
     expect(value.workbenchModel.value.shadow.trace).toHaveLength(3)
-    expect(wrapper.get('.trace-permission-content').text()).toContain('需要执行目录写入')
-    await button(wrapper, '同意').trigger('click')
-    await flushPromises()
-    expect(decide).toHaveBeenCalledWith({ approval_id: 'request-a', run_seq: 3, decision: 'allowed-once' })
+    expect(wrapper.find('.trace-permission-content').exists()).toBe(false)
+    expect(wrapper.find('.trace-permission-actions').exists()).toBe(false)
     await value.decideDshApproval('old-request', 2, 'rejected')
-    expect(decide).toHaveBeenCalledOnce()
+    expect(decide).not.toHaveBeenCalled()
   })
 
-  it('连续同意位于中间，只在录音窗口可用，摘要不再进入工作台模型', async () => {
+  it('旧审批在录音期间也不显示，摘要不再进入工作台模型', async () => {
     const { value } = liveControls()
     value.voice.connection.value = 'connected'
     value.voice.shadowProduct.value.backend = 'dsh'
     value.voice.shadowProduct.value.summary = '后台观察器摘要'
-    value.voice.shadowProduct.value.activities = [{ run_seq: 2, item_id: 'approval', stream: 'approval', phase: 'started', timestamp: '', approval_id: 'request', category: 'file_write', device_id: 'local', text: '创建目录' }]
+    value.voice.shadowProduct.value.activities = [{ run_seq: 2, item_id: 'approval', stream: 'approval', phase: 'started', timestamp: '', approval_id: 'request', category: 'file_write', device_id: 'server', text: '创建目录' }]
     const decide = vi.spyOn(productApi, 'decideDshApproval').mockResolvedValue({ result: 'accepted' })
     const wrapper = render(Workbench, { props: { model: value.workbenchModel.value }, attrs: {
       onApproval: (id: string, seq: number, decision: 'allowed-once' | 'allowed-until-silence' | 'rejected') => value.decideDshApproval(id, seq, decision),
     } })
-    expect(wrapper.findAll('.trace-permission-actions button').map(item => item.text())).toEqual(['同意', '连续同意此类', '拒绝'])
-    expect(button(wrapper, '连续同意此类').attributes('disabled')).toBeDefined()
+    expect(wrapper.findAll('.trace-permission-actions button')).toHaveLength(0)
     expect(wrapper.find('.shadow-summary-card').exists()).toBe(false)
     expect(wrapper.text()).not.toContain('后台观察器摘要')
     expect(value.workbenchModel.value.shadow).not.toHaveProperty('title')
-    expect(wrapper.text()).toContain('文件写入')
-    expect(wrapper.text()).toContain('核心主机')
+    expect(wrapper.find('.trace-permission-content').exists()).toBe(false)
     value.voice.listening.value = true
     await wrapper.setProps({ model: value.workbenchModel.value })
-    await button(wrapper, '连续同意此类').trigger('click')
-    await flushPromises()
-    expect(decide).toHaveBeenCalledWith({ approval_id: 'request', run_seq: 2, decision: 'allowed-until-silence' })
+    expect(wrapper.find('.continuous-approval-button').exists()).toBe(false)
+    expect(decide).not.toHaveBeenCalled()
     value.voice.shadowProduct.value.continuous_approval = true
     await wrapper.setProps({ model: value.workbenchModel.value })
-    expect(wrapper.get('.shadow-status').text()).toBe('连续授权中')
+    expect(wrapper.get('.shadow-status').text()).not.toBe('连续授权中')
   })
 
-  it('分类授权逐项撤销原设备和类别，并消费服务端租约投影',async()=>{
+  it('历史租约展示保留原设备和类别，事件不连接现役管理接口',async()=>{
     const {value}=liveControls()
     value.voice.connection.value='connected'
     value.voice.shadowProduct.value.backend='dsh'
-    value.voice.shadowProduct.value.authorization_leases=[{device_id:'local',category:'window_control',window_id:'w'},
+    value.voice.shadowProduct.value.authorization_leases=[{device_id:'server',category:'window_control',window_id:'w'},
       {device_id:'client',category:'file_write',window_id:'w'}]
-    const revoke=vi.spyOn(productApi,'revokeDshAuthorization').mockResolvedValue({result:'accepted'})
-    const wrapper=render(AuthorizationLeases,{props:{leases:value.authorizationLeases.value},attrs:{onRevoke:value.revokeDshAuthorization}})
+    const revoke=vi.fn()
+    expect(productApi).not.toHaveProperty('revokeDshAuthorization')
+    const wrapper=render(AuthorizationLeases,{props:{leases:value.voice.shadowProduct.value.authorization_leases},attrs:{onRevoke:(device_id:string,category:string)=>revoke({device_id,category})}})
     expect(wrapper.get('[role="group"]').attributes('aria-label')).toContain('分类授权')
+    expect(wrapper.text()).toContain('真实系统键鼠')
+    expect(wrapper.text()).toContain('剪贴板替换')
     expect(wrapper.findAll('button')).toHaveLength(2)
     await wrapper.findAll('button')[0]!.trigger('click');await flushPromises()
-    expect(revoke).toHaveBeenCalledWith({device_id:'local',category:'window_control'})
+    expect(revoke).toHaveBeenCalledWith({device_id:'server',category:'window_control'})
     value.voice.shadowProduct.value.authorization_leases=[{device_id:'client',category:'file_write',window_id:'w'}]
-    await wrapper.setProps({leases:value.authorizationLeases.value})
+    await wrapper.setProps({leases:value.voice.shadowProduct.value.authorization_leases})
     expect(wrapper.findAll('button')).toHaveLength(1)
     expect(wrapper.text()).toContain('client');expect(wrapper.text()).toContain('文件写入')
     expect(wrapper.text()).not.toContain('窗口控制')
   })
 
-  it('人格页保留完整后台进展，连续审批可独立切换且保存失败回退', async () => {
+  it('人格页保留完整进展和采集设置，移除分类授权', async () => {
     let value!: ReturnType<typeof useProductControls>
     const wrapper = render({ setup() { value = useProductControls(); provideProductContext(value); return () => h(PersonaSettings) } })
     expect(wrapper.text()).not.toContain('语音确认')
     expect(wrapper.text()).not.toContain('上下文门禁')
-    const continuous = wrapper.findAll('label').find(item => item.text().includes('连续审批'))!.get('input[role="switch"]')
-    expect(continuous.attributes('disabled')).toBeUndefined()
+    expect(wrapper.text()).not.toContain('连续审批')
+    expect(wrapper.text()).not.toContain('撤销此类授权')
     value.voice.connection.value = 'connected'
     const text = '已确认的任务结果。'.repeat(100)
     value.voice.shadowProduct.value.latest_event = { text, event_kind: 'result', timestamp: '' }
     expect(value.workbenchModel.value.shadow.event).toBe(text)
-    const saved = { continuous_enabled: true, passive_collection_enabled: false }
-    const save = vi.spyOn(productApi, 'saveApprovals').mockResolvedValue({ settings: { approvals: saved } } as never)
-    await continuous.setValue(true); await flushPromises()
-    expect(save).toHaveBeenCalledWith(saved)
-    save.mockRejectedValueOnce(new Error('保存失败'))
-    await continuous.setValue(false); await flushPromises()
-    expect(value.settings.approvals.continuous_enabled).toBe(true)
-    expect((continuous.element as HTMLInputElement).checked).toBe(true)
+    expect(wrapper.findComponent(AuthorizationLeases).exists()).toBe(false)
+    expect(wrapper.find('.approval-settings-section input[role="switch"]').exists()).toBe(true)
   })
 
   it('被动采集可以独立于连续审批保存并撤销', async () => {
@@ -627,7 +649,7 @@ describe('正式界面的真实控件交互', () => {
     await button(wrapper, '组件设置').trigger('click')
     expect(wrapper.get('.local-components').text()).toContain('组件设置')
     for (const category of ['speech', 'inference']) {
-      await wrapper.get(`[data-category="${category}"] .local-category-toggle`).trigger('click')
+      await wrapper.get(`[data-category="${category}"] .local-category-disclosure`).trigger('click')
     }
     expect(wrapper.get('[data-component="paraformer"]').text()).toContain('加载语音识别模型')
     expect(wrapper.get('[data-component="dsh"]').text()).toContain('等待启动')
@@ -726,7 +748,7 @@ describe('正式界面的真实控件交互', () => {
     const components = wrapper.findComponent({ name: 'LocalComponents' })
     expect(compute.props('expandAnifLiveTts')).toBe(true)
     expect(components.props('expandAnifLiveTts')).toBe(true)
-    expect(components.get('[data-category="tts"] .local-category-toggle').attributes('aria-expanded')).toBe('true')
+    expect(components.get('[data-category="tts"] .local-category-disclosure').attributes('aria-expanded')).toBe('true')
   })
 
   it('远程产品页在 DSH 就绪时启用原生网页入口', async () => {
@@ -768,7 +790,9 @@ describe('正式界面的真实控件交互', () => {
     expect(value.wakeForm.keywords).toEqual(['保留的业务设置草稿'])
   })
 
-  it('正式主窗口按悬浮模式代次转交图文、通知和审批', async () => {
+  it.each([false, true])('正式主窗口按悬浮模式代次转交图文、通知和审批，远程模式=%s', async remote => {
+    if (remote) application.snapshot.value = { remote_mode: true, management_connected: true,
+      voice_ws_url: 'ws://127.0.0.1:9123/ws', host_id: 'server-a', components: [], core_phase: 'ready' } as never
     const sent = vi.fn()
     let socket!: { onopen: () => void; onmessage: (value: { data: string }) => void }
     vi.stubGlobal('WebSocket', class {
@@ -779,8 +803,11 @@ describe('正式界面的真实控件交互', () => {
     })
     try {
       const callbacks = new Map<string, (event: { payload: unknown }) => void>()
-      const floatingWindow = vi.fn(async ({ kind }: { kind: string }) =>
-        kind === 'mode_status' ? { enabled: false, generation: 0 } : null)
+      const floatingWindow = vi.fn(async (action: { kind: string; hotkey?: string }) => {
+        if (action.kind === 'mode_status') return { enabled: false, generation: 0 }
+        if (action.kind === 'selection_hotkey') return action.hotkey ?? 'Ctrl, Ctrl'
+        return null
+      })
       vi.spyOn(desktopBridge, 'desktopPort').mockReturnValue({
         available: true, floatingWindow,
         listen: vi.fn(async (name: string, callback: (event: { payload: unknown }) => void) => {
@@ -799,11 +826,18 @@ describe('正式界面的真实控件交互', () => {
       const wrapper = render(ProductApp)
       await flushPromises()
       socket.onopen()
+      let sequence = 0
+      if (remote) {
+        expect(sent.mock.calls.some(([raw]) => JSON.parse(raw).command === 'display.mode')).toBe(false)
+        socket.onmessage({ data: JSON.stringify({ type: 'devices.snapshot', seq: ++sequence, timestamp: '',
+          conversation_id: 'voice-test', payload: { core_session_id: 'core-a', revision: 1,
+            self_device_id: 'client-a', server_device_id: 'server', interaction_device_id: null, voice_device_id: 'client-a', interaction_generation: 1,
+            devices: [], can_start: true, listening_requested: false } }) })
+      }
 
       function mode(enabled: boolean, generation: number) {
         callbacks.get('voice-terminal:floating-mode')!({ payload: { enabled, generation } })
       }
-      let sequence = 0
       const command = { generation: 1, delivery: 1, content: '# 当前结果', duration_seconds: 12 }
       function show(payload: typeof command) {
         socket.onmessage({ data: JSON.stringify({
@@ -814,21 +848,114 @@ describe('正式界面的真实控件交互', () => {
       function submitted() {
         return floatingWindow.mock.calls.filter(([action]) => action.kind === 'submit')
       }
-      show(command)
-      expect(submitted()).toHaveLength(0)
-      mode(true, 1)
-      expect(JSON.parse(sent.mock.lastCall![0])).toMatchObject({
-        command: 'display.mode', payload: { enabled: true, generation: 1 },
+      const original = window.getComputedStyle.bind(window)
+      vi.spyOn(window,'getComputedStyle').mockImplementation(el => {
+        if (!el.matches('.floating-display-line')) return original(el)
+        const style = document.createElement('p').style
+        style.lineHeight = '20px'
+        return style
       })
       show(command)
-      expect(submitted()).toEqual([[{ kind: 'submit', ...command }]])
+      expect(submitted()).toHaveLength(0)
+      await flushPromises()
+      expect(wrapper.get('.conversation-column .work-display').text()).toContain('当前结果')
+      const currentScope = () => floatingWindow.mock.calls.filter(([action]) => action.kind === 'selection_scope').at(-1)?.[0]
+      expect(currentScope()).toMatchObject({ generation: 0, conversation: null })
+      socket.onmessage({ data: JSON.stringify({ type: 'session.state', seq: ++sequence, timestamp: '',
+        conversation_id: 'voice-test', payload: { state: 'IDLE', listening: true, can_start: false } }) })
+      await flushPromises()
+      expect(currentScope()).toMatchObject({ generation: 0, conversation: 'voice-test' })
+      const manual = { generation: 0, conversation_id: 'voice-test', stage: 'text', id: 'manual-a', source: { title: '原稿' }, held: false, mode: 'full', text: '行'.repeat(39999) + '🙂结尾' }
+      const startText = sent.mock.calls.length
+      callbacks.get('voice-terminal:text-selection')!({ payload: manual })
+      const chunks = sent.mock.calls.slice(startText).map(([raw]) => JSON.parse(raw))
+      expect(chunks.map(c => c.command)).toEqual(['display.text', 'display.text'])
+      expect(chunks.map(c => c.payload.text).join('')).toBe(manual.text)
+      expect(chunks[0].payload).not.toHaveProperty('source')
+      expect(chunks[1].payload).toMatchObject({source: manual.source, held: false, mode: 'full'})
+      callbacks.get('voice-terminal:text-selection')!({payload: {...manual, stage: 'png', text: 'A'.repeat(42000)}})
+      expect(JSON.parse(sent.mock.lastCall![0]).payload).toMatchObject({stage: 'png', index: 1, final: true})
+      expect(chunks[1].payload).toMatchObject({ index: 1, final: true, text: '🙂结尾' })
+      sent.mockImplementationOnce(() => undefined).mockImplementationOnce(() => { throw new Error('中途断开') })
+      callbacks.get('voice-terminal:text-selection')!({ payload: { ...manual, id: 'manual-b' } })
+      expect(JSON.parse(sent.mock.lastCall![0])).toMatchObject({ command: 'display.text',
+        payload: { id: 'manual-b', stage: 'abort', generation: 0, conversation_id: 'voice-test' } })
+      const picture = { generation: 0, conversation_id: 'voice-test', stage: 'picture',
+        id: 'manual-c', material: { key: 'test-ticket' } }
+      callbacks.get('voice-terminal:text-selection')!({ payload: picture })
+      expect(JSON.parse(sent.mock.lastCall![0])).toMatchObject({ command: 'display.text', payload: picture })
+      const workbenchSelection = { generation: 0, conversation_id: 'voice-test', stage: 'release', id: 'aff-0' }
+      callbacks.get('voice-terminal:region-selection')!({ payload: workbenchSelection })
+      expect(JSON.parse(sent.mock.lastCall![0])).toMatchObject({ command: 'display.selection', payload: workbenchSelection })
+      await wrapper.get('.compact-settings-button').trigger('click')
+      await wrapper.get('button[aria-label="快捷键"]').trigger('click')
+      await flushPromises()
+      await button(wrapper, '录制快捷键').trigger('click')
+      await flushPromises()
+      expect(currentScope()).toMatchObject({ generation: 0, conversation: null })
+      const workbenchRecorder = wrapper.get('[aria-label="快捷键录制区"]')
+      await workbenchRecorder.trigger('keydown', { key: 'F8', code: 'F8' })
+      await workbenchRecorder.trigger('keyup', { key: 'F8', code: 'F8' })
+      await workbenchRecorder.trigger('keydown', { key: 'F8', code: 'F8' })
+      await workbenchRecorder.trigger('keyup', { key: 'F8', code: 'F8' })
+      await button(wrapper, '保存快捷键').trigger('click')
+      await flushPromises()
+      expect(currentScope()).toMatchObject({ generation: 0, conversation: 'voice-test' })
+      await wrapper.get('button[aria-label="返回工作台"]').trigger('click')
+      mode(true, 1)
+      expect(JSON.parse(sent.mock.lastCall![0])).toMatchObject({
+        command: 'display.mode', payload: { selection_generation: 1, generation: 1 },
+      })
+      await flushPromises()
+      expect(floatingWindow.mock.calls.some(([action]) => action.kind === 'set_notifications' && (action as any).notifications.card?.id === 1)).toBe(true)
+      show(command)
+      expect(submitted()).toHaveLength(0)
+      const selection = { generation: 1, conversation_id: 'voice-test', stage: 'release', id: 'aff-1' }
+      callbacks.get('voice-terminal:region-selection')!({ payload: selection })
+      expect(JSON.parse(sent.mock.lastCall![0])).toMatchObject({ command: 'display.selection', payload: selection })
+      const sends = sent.mock.calls.length
+      callbacks.get('voice-terminal:region-selection')!({ payload: { ...selection, generation: 0 } })
+      expect(sent.mock.calls).toHaveLength(sends)
+      await wrapper.get('.compact-settings-button').trigger('click')
+      await wrapper.get('button[aria-label="快捷键"]').trigger('click')
+      await flushPromises()
+      await button(wrapper, '录制快捷键').trigger('click')
+      await flushPromises()
+      const lastScope = () => floatingWindow.mock.calls.filter(([action]) => action.kind === 'selection_scope').at(-1)?.[0]
+      expect(lastScope()).toMatchObject({ generation: 1, conversation: null })
+      const recorder = wrapper.get('[aria-label="快捷键录制区"]')
+      await recorder.trigger('keydown', { key: 'F8', code: 'F8' })
+      await recorder.trigger('keyup', { key: 'F8', code: 'F8' })
+      await recorder.trigger('keydown', { key: 'F8', code: 'F8' })
+      await recorder.trigger('keyup', { key: 'F8', code: 'F8' })
+      await button(wrapper, '保存快捷键').trigger('click')
+      await flushPromises()
+      expect(floatingWindow).toHaveBeenCalledWith({ kind: 'selection_hotkey', hotkey: 'F8, F8' })
+      expect(lastScope()).toMatchObject({ generation: 1, conversation: 'voice-test' })
+      await wrapper.get('button[aria-label="返回工作台"]').trigger('click')
       const receipt = { generation: 1, delivery: 1, status: 'visible', reason: null }
-      callbacks.get('voice-terminal:floating-display-result')!({ payload: receipt })
-      expect(JSON.parse(sent.mock.lastCall![0])).toMatchObject({ command: 'display.receipt', payload: receipt })
+      callbacks.get('voice-terminal:projection')!({ payload: {generation:1,id:1,state:'visible'} })
+      expect(sent.mock.calls.map(([raw]) => JSON.parse(raw)).filter(item => item.command === 'display.receipt')).toMatchObject([{ command: 'display.receipt', payload: receipt }])
       mode(false, 2)
+      await flushPromises()
+      expect(wrapper.get('.work-display').text()).toContain('当前结果')
+      await wrapper.get('.compact-settings-button').trigger('click')
+      show({...command,delivery:2,content:'设置页新内容'})
+      await flushPromises()
+      expect(wrapper.find('.work-display').exists()).toBe(false)
+      expect(sent.mock.calls.map(([raw]) => JSON.parse(raw)).filter(item => item.command === 'display.receipt')).toHaveLength(1)
+      await wrapper.get('button[aria-label="有新的展示内容，点击查看"]').trigger('click')
+      await flushPromises()
+      expect(wrapper.get('.work-display').text()).toContain('设置页新内容')
+      callbacks.get('voice-terminal:window-preview')!({payload:{id:42,device:'server'}})
+      await flushPromises()
+      expect(wrapper.get('.work-display.with-both').element.firstElementChild?.classList.contains('window-preview')).toBe(true)
+      callbacks.get('voice-terminal:window-preview')!({payload:null})
       mode(true, 3)
-      show({ ...command, delivery: 2 })
-      expect(submitted()).toHaveLength(1)
+      show({ ...command, generation: 0, delivery: 3 })
+      await flushPromises()
+      expect(submitted()).toHaveLength(0)
+      expect(notificationUpdate()).toMatchObject({notifications:{card:{id:2}}})
 
       function publish(type: string, payload: unknown) {
         socket.onmessage({ data: JSON.stringify({ type, seq: ++sequence, timestamp: '2026-11-26',
@@ -846,7 +973,7 @@ describe('正式界面的真实控件交互', () => {
       await flushPromises()
       const firstUpdate = notificationUpdate()
       expect(firstUpdate).toMatchObject({ generation: 3, notifications: {
-        approvals: [{ approvalId: 'pending', runSeq: 4, text: approval.text }],
+        approvals: [],
         message: { text: '已创建定时任务。', fading: false },
       } })
       expect(wrapper.get('.save-notice').text()).toContain('已创建定时任务')
@@ -859,12 +986,30 @@ describe('正式界面的真实控件交互', () => {
       click({ payload: { ...choice, generation: 1 } })
       expect(decide).not.toHaveBeenCalled()
       click({ payload: choice })
-      expect(decide).toHaveBeenCalledWith({ approval_id: 'pending', run_seq: 4, decision: 'allowed-once' })
+      expect(decide).not.toHaveBeenCalled()
       publish('shadow.product', { ...shadow, activities: [{ ...approval, phase: 'failed' }] })
       await flushPromises()
       expect(notificationUpdate()).toMatchObject({ notifications: { approvals: [], message: { fading: false } } })
       click({ payload: choice })
-      expect(decide).toHaveBeenCalledOnce()
+      expect(decide).not.toHaveBeenCalled()
+      // 根本轮已结束，工作台与浮窗仍能回答同一张会话级询问卡。
+      const proposal = { proposal_id: 'ask', run_seq: 2, question: '现在查看日志吗？' }
+      publish('shadow.product', { ...shadow, active: false, phase: 'idle', activities: [], pending_proposals: [proposal] })
+      await flushPromises()
+      expect(notificationUpdate()).toMatchObject({ notifications: { approvals: [
+        { approvalId: 'ask', runSeq: 2, text: proposal.question, kind: 'root_proposal' },
+      ] } })
+      expect(wrapper.get('.trace-permission-content').text()).toContain(proposal.question)
+      expect(wrapper.findAll('.trace-permission-actions button').map(button => button.text())).toEqual(['同意', '算了'])
+      await wrapper.get('.trace-permission-actions button:last-child').trigger('click')
+      expect(decide).toHaveBeenLastCalledWith({kind: 'root_proposal', approval_id: 'ask', run_seq: 2, decision: 'rejected'})
+      await flushPromises()
+      click({payload: {...choice, approval_id: 'ask', run_seq: 2}})
+      expect(decide).toHaveBeenLastCalledWith({kind: 'root_proposal', approval_id: 'ask', run_seq: 2, decision: 'allowed-once'})
+      publish('shadow.product', { ...shadow, activities: [], pending_proposals: [] })
+      await flushPromises()
+      expect(wrapper.find('.trace-permission-actions').exists()).toBe(false)
+      expect(notificationUpdate()).toMatchObject({ notifications: { approvals: [] } })
     } finally { vi.unstubAllGlobals() }
   })
 
@@ -1057,6 +1202,50 @@ describe('正式界面的真实控件交互', () => {
     await flushPromises()
     expect(value.workbenchModel.value.action).toBe('开始语音会话')
   })
+  it('会话栏同步和深度开关在聆听中仍可切换，固定推理模型仅隐藏思考开关', async () => {
+    const { value } = liveControls()
+    allowBusinessReady(value)
+    application.snapshot.value = {
+      instance_id: 'isolated-mode-test', revision: 1, phase: 'ready', started_at: 0,
+      state: 'ready', startup_complete: true, core_available: true, core_phase: 'ready', stopping: false,
+      voice_api_url: '', voice_ws_url: '', capabilities: {}, sampled_at: null, total_memory_rss_bytes: null,
+      completed_components: 0, total_components: 0, components: [],
+    }
+    await flushPromises()
+    value.voice.inference.value = { backend: 'minimax', model: 'DeepSeek-Flash', pending_backend: null, reasoning_effort: 'none', reasoning_mode_selectable: true }
+    value.voice.reasoningMode.value = 'fast'
+    const choose = vi.spyOn(value.voice, 'setReasoningMode')
+    const wrapper = render(Workbench, { props: { model: value.workbenchModel.value }, attrs: { onMode: (mode: 'fast' | 'deep') => value.setReasoningMode(mode) } })
+    expect(wrapper.findAll('.conversation-footer [role="switch"]').map(item => item.text())).toEqual(['根代理同步', '深度思考'])
+    expect(wrapper.get('.reasoning-switch').attributes('aria-checked')).toBe('false')
+    expect(wrapper.get('.system-column').classes()).not.toContain('fixed-inference')
+    const wake = wrapper.get('.exchange-switch')
+    expect(wake.attributes('aria-checked')).toBe('true')
+    await wake.trigger('click')
+    expect(wrapper.emitted('rootWake')).toEqual([[false]])
+    expect(value.workbenchModel.value.voiceModel).toBe('DeepSeek-Flash')
+    await wrapper.get('.reasoning-switch').trigger('click')
+    expect(choose).toHaveBeenLastCalledWith('deep')
+    expect(value.voice.reasoningMode.value).toBe('deep')
+    await wrapper.setProps({ model: value.workbenchModel.value })
+    expect(wrapper.get('.reasoning-switch').attributes('aria-checked')).toBe('true')
+    value.voice.listening.value = true
+    await wrapper.setProps({ model: value.workbenchModel.value })
+    expect(wrapper.find('.mode-picker').exists()).toBe(false)
+    await wrapper.get('.exchange-switch').trigger('click')
+    expect(wrapper.emitted('rootWake')).toEqual([[false], [false]])
+    expect(wrapper.get('.reasoning-switch').attributes('disabled')).toBeUndefined()
+    value.voice.listening.value = false
+    value.voice.inference.value = { backend: 'deepseek', model: 'deepseek-flash', pending_backend: null, reasoning_effort: 'low', reasoning_mode_selectable: true }
+    await wrapper.setProps({ model: value.workbenchModel.value })
+    expect(wrapper.get('.reasoning-switch').attributes('aria-checked')).toBe('true')
+    await wrapper.get('.reasoning-switch').trigger('click')
+    expect(choose).toHaveBeenLastCalledWith('fast')
+    await wrapper.setProps({ model: { ...value.workbenchModel.value, modeVisible: false, rootExchangeWake: false } })
+    expect(wrapper.find('.reasoning-switch').exists()).toBe(false)
+    expect(wrapper.get('.exchange-switch').attributes('aria-checked')).toBe('false')
+  })
+
   it('运行期组件加载中只显示启动中，不进入报错状态，也不弹出启动画面', async () => {
     const { value } = liveControls()
     allowBusinessReady(value)
@@ -1079,6 +1268,18 @@ describe('正式界面的真实控件交互', () => {
     application.snapshot.value = { ...application.snapshot.value, state: 'ready', core_available: true, core_phase: 'ready' }
     await flushPromises()
     expect(value.workbenchModel.value.action).toBe('开始语音会话')
+  })
+  it('语音会话初始化失败时，横幅优先显示语音服务故障，不把未连接的断句通道当成根因', async () => {
+    application.snapshot.value = { state: 'failed', startup_complete: true, core_available: false, core_phase: 'failed',
+      unavailable_capabilities: [{ id: 'analysis', label: '语音结束判断', state: 'OFFLINE', blocking: true }],
+      components: [{ id: 'voice', name: '语音服务', state: 'failed', phase: '会话初始化失败', error: '语音会话初始化失败' }],
+    } as unknown as ApplicationSnapshot
+    application.runtimeFailure.value = true
+    const wrapper = render(ProductApp)
+    await flushPromises()
+    expect(wrapper.get('.application-degraded').text()).toContain('语音会话初始化失败')
+    expect(wrapper.get('.application-degraded').text()).not.toContain('语音结束判断')
+    application.runtimeFailure.value = false
   })
   it('运行期核心能力失败只显示横幅与查看入口', async () => {
     const { value } = liveControls()
@@ -1249,6 +1450,7 @@ describe('正式界面的真实控件交互', () => {
   })
 
   it('远程组件仍映射服务端，关于页独立读取本机版本并执行本机更新', async () => {
+    projectDevices({hostId:'server-a',remote:true,managementGeneration:1})
     application.snapshot.value = { remote_mode: true, host_id: 'server-a', management_connected: true } as ApplicationSnapshot
     const inventoryRead = vi.fn(async () => [])
     const workspaceRead = vi.fn(async () => ({ root: 'D:/客户端', data_dir: 'D:/客户端/data', version: '1.0', can_manage: true }))
@@ -1312,7 +1514,8 @@ describe('正式界面的真实控件交互', () => {
     expect(inventoryRead).not.toHaveBeenCalled()
     expect(workspaceRead).toHaveBeenCalledTimes(2)
     expect(localImport).not.toHaveBeenCalled()
-    expect(invoke).toHaveBeenCalledWith('device_ssh_import_start', { resource_id: 'paraformer-offline' })
+    expect(invoke).toHaveBeenCalledWith('device_ssh_import_start', expect.objectContaining({ resource_id: 'paraformer-offline',
+      expected_host_id:'server-a', expected_management_generation:1, expected_native_instance_id:'native-fixture' }))
     expect(invoke.mock.calls.some(([command, args]) => command === 'device_ssh_management_request'
       && (args as Record<string, unknown>)?.operation === 'resource.inventory')).toBe(true)
     wrapper.unmount()
@@ -1320,6 +1523,7 @@ describe('正式界面的真实控件交互', () => {
   })
 
   it('远程尚未配对时组件页显示等待，连接恢复后自动读取，不访问客户端资源', async () => {
+    projectDevices({hostId:'',remote:true,ready:false})
     window.__VOICE_APPLICATION__!.remote_mode = true
     application.snapshot.value = { remote_mode: true, remote_connection_state: 'unpaired', startup_complete: true,
       management_connected: false, core_phase: 'starting', components: [] } as unknown as ApplicationSnapshot
@@ -1346,6 +1550,7 @@ describe('正式界面的真实控件交互', () => {
     expect(manager).not.toHaveBeenCalled()
     application.snapshot.value = { ...application.snapshot.value!, host_id: 'server-a',
       remote_connection_state: 'connected', management_connected: true }
+    projectDevices({hostId:'server-a',remote:true})
     await flushPromises()
     expect(resources.resourcesCanManage.value).toBe(true)
     expect(manager).toHaveBeenCalledTimes(2)
@@ -1388,6 +1593,7 @@ describe('正式界面的真实控件交互', () => {
   })
 
   it('运行中的组件页把随包更新显示为必需更新操作，并复用既有下载计划', async () => {
+    projectDevices()
     const inventoryRead = vi.fn(async () => [{ resource_id: 'paraformer-streaming', label: 'Paraformer（流式识别）',
       installation_state: 'installed' as const, files_installed: true, runtime_ready: true, can_start: true,
       update_available: true, installed_version: '1.0.0', version: '1.1.0' }])
@@ -1479,7 +1685,8 @@ describe('正式界面的真实控件交互', () => {
     } as unknown as ApplicationSnapshot
     await flushPromises()
     expect(wrapper.find('.voice-environment').exists()).toBe(false)
-    expect(wrapper.findAll('.local-component-card[data-component]')).toHaveLength(14)
+    expect(wrapper.findAll('.local-component-card[data-component]')).toHaveLength(13)
+    expect(wrapper.find('[data-component="kws"]').exists()).toBe(false)
     expect(wrapper.find('[data-component="tts-aniflive"]').exists()).toBe(true)
     expect(wrapper.findAll('[data-component="voxcpm"]')).toHaveLength(0)
     expect(wrapper.findAll('[data-component="minimax"]')).toHaveLength(1)
@@ -1496,7 +1703,7 @@ describe('正式界面的真实控件交互', () => {
     expect(wrapper.find('[data-component="emotion"] [data-metric="memory"]').exists()).toBe(false)
     expect(wrapper.find('[data-component="analysis-runtime"]').exists()).toBe(false)
     expect(wrapper.get('[data-component="voice-system"] [data-metric="memory"]').text()).toBe('常驻内存／提交内存640 MB / 6.25 GB')
-    for (const id of ['voice_vad', 'kws', 'smart_turn']) expect(wrapper.find(`[data-component="${id}"] [data-metric="memory"]`).exists()).toBe(false)
+    for (const id of ['voice_vad', 'smart_turn']) expect(wrapper.find(`[data-component="${id}"] [data-metric="memory"]`).exists()).toBe(false)
     for (const id of ['voice', 'host', 'desktop', 'web', 'setup']) expect(wrapper.find(`[data-component="${id}"]`).exists()).toBe(false)
     // 模型采样补齐进程身份后，共享开销从语音服务转回模型，页面不再重复计算。
     const emotion = (value.computeStatus.value as ProductComputeStatus).models.emotion!
@@ -1546,12 +1753,12 @@ describe('正式界面的真实控件交互', () => {
     expect(row.find('.retry-action').exists()).toBe(false)
     expect(row.find('.local-error').exists()).toBe(false)
   })
-  it('Voice（语音服务）进程仍运行但核心能力未就绪时，VAD（语音活动检测）/KWS（关键词唤醒）按自身状态呈现', async () => {
+  it('Voice（语音服务）进程仍运行但核心能力未就绪时，VAD（语音活动检测）/CAM++（声纹识别）按自身状态呈现', async () => {
     let value!: ReturnType<typeof useProductControls>
     const wrapper = await renderComponentSettings({ setup() { value = useProductControls(); provideProductContext(value); return () => h(ComputeSettings) } })
     const modelStatuses = {
       voice_vad: { service: 'READY', device: 'cpu', runtime: 'PyTorch（推理框架）' },
-      kws: { service: 'READY', device: 'cpu', runtime: 'Sherpa-ONNX（唤醒引擎）' },
+      campplus: { service: 'READY', device: 'cpu', runtime: 'CAM++（声纹识别）' },
     }
     value.computeStatus.value = { models: modelStatuses } as never
     application.snapshot.value = { startup_complete: true, voice_api_ready: true, components: [
@@ -1560,7 +1767,7 @@ describe('正式界面的真实控件交互', () => {
     ] } as unknown as ApplicationSnapshot
     await flushPromises()
 
-    for (const id of ['voice_vad', 'kws']) {
+    for (const id of ['voice_vad', 'campplus']) {
       const row = wrapper.get(`[data-component="${id}"]`)
       expect(row.classes()).toContain('ready')
       expect(row.get('.local-state').text()).toBe('运行中')
@@ -1569,72 +1776,67 @@ describe('正式界面的真实控件交互', () => {
 
     value.computeStatus.value = { models: {
       ...modelStatuses,
-      kws: { service: 'DISABLED', device: null },
+      campplus: { service: 'DISABLED', device: null },
     } } as never
     await flushPromises()
-    const kws = await expandComponent(wrapper, 'kws', 'extensions')
-    expect(kws.classes()).toContain('disabled')
-    expect(kws.get('.local-state').text()).toBe('已停用')
-    expect(kws.find('.retry-action').exists()).toBe(false)
+    const campplus = await expandComponent(wrapper, 'campplus', 'extensions')
+    expect(campplus.classes()).toContain('disabled')
+    expect(campplus.get('.local-state').text()).toBe('已停用')
+    expect(campplus.find('.retry-action').exists()).toBe(false)
   })
-  it.each(['RUNNING', 'STREAMING', 'CONNECTED'])('将 %s（正常工作状态）的 KWS（关键词唤醒）呈现为可用', async (service) => {
+  it.each(['RUNNING', 'STREAMING', 'CONNECTED'])('将 %s（正常工作状态）的 CAM++（声纹识别）呈现为可用', async (service) => {
     let value!: ReturnType<typeof useProductControls>
     const wrapper = await renderComponentSettings({ setup() { value = useProductControls(); provideProductContext(value); return () => h(ComputeSettings) } })
-    value.computeStatus.value = { models: { kws: { service, device: 'cpu' } } } as never
+    value.computeStatus.value = { models: { campplus: { service, device: 'cpu' } } } as never
     application.snapshot.value = { startup_complete: false, components: [
       { id: 'voice', name: '语音服务', state: 'ready', pid: 4321, retry_allowed: false },
     ] } as unknown as ApplicationSnapshot
     await flushPromises()
-    const kws = await expandComponent(wrapper, 'kws', 'extensions')
-    expect(kws.classes()).toContain('ready')
-    expect(kws.get('.local-state').text()).toBe('运行中')
-    expect(kws.find('.local-error').exists()).toBe(false)
-    expect(kws.find('.retry-action').exists()).toBe(false)
+    const campplus = await expandComponent(wrapper, 'campplus', 'extensions')
+    expect(campplus.classes()).toContain('ready')
+    expect(campplus.get('.local-state').text()).toBe('运行中')
+    expect(campplus.find('.local-error').exists()).toBe(false)
+    expect(campplus.find('.retry-action').exists()).toBe(false)
     application.snapshot.value!.startup_complete = true
     await flushPromises()
-    expect(kws.classes()).toContain('ready')
-    expect(kws.get('.local-state').text()).toBe('运行中')
+    expect(campplus.classes()).toContain('ready')
+    expect(campplus.get('.local-state').text()).toBe('运行中')
   })
   it('Voice（语音服务）模型自身错误仍可重试，宿主确认所属进程退出时拒绝沿用 READY（就绪）快照', async () => {
     let value!: ReturnType<typeof useProductControls>
     const wrapper = await renderComponentSettings({ setup() { value = useProductControls(); provideProductContext(value); return () => h(ComputeSettings) } })
     value.computeStatus.value = { models: {
-      voice_vad: { service: 'READY', device: 'cpu' },
-      kws: { service: 'ERROR', load_error: 'KWS（关键词唤醒）模型加载失败' },
+      voice_vad: { service: 'ERROR', load_error: '语音活动检测模型加载失败' },
     } } as never
     application.snapshot.value = { startup_complete: true, voice_api_ready: true, components: [
       { id: 'voice', name: '语音服务', state: 'failed', pid: 4321, retry_allowed: true,
         error: '核心能力未就绪：LLM（大语言模型）、TTS（语音合成）', external: false },
     ] } as unknown as ApplicationSnapshot
     await flushPromises()
-
-    const kws = await expandComponent(wrapper, 'kws', 'extensions')
-    expect(kws.classes()).toContain('failed')
-    expect(kws.get('.local-state').text()).toBe('运行异常')
-    expect(kws.get('.local-error').text()).toBe('KWS（关键词唤醒）模型加载失败')
-    await kws.get('.retry-action').trigger('click')
+    const row = await expandComponent(wrapper, 'voice_vad', 'speech')
+    expect(row.classes()).toContain('failed')
+    expect(row.get('.local-state').text()).toBe('运行异常')
+    expect(row.get('.local-error').text()).toBe('语音活动检测模型加载失败')
+    await row.get('.retry-action').trigger('click')
     expect(application.retry).toHaveBeenCalledWith('voice')
-
+    value.computeStatus.value = { models: { voice_vad: { service: 'READY', device: 'cpu' } } } as never
     application.snapshot.value!.components[0]!.state = 'stopped'
     application.snapshot.value!.components[0]!.pid = null
     await flushPromises()
-    for (const id of ['voice_vad', 'kws']) {
-      const row = await expandComponent(wrapper, id, 'extensions')
-      expect(row.classes()).toContain('failed')
-      expect(row.get('.local-state').text()).toBe('不可用')
-      expect(row.get('.local-error').text()).not.toBe('')
-      expect(row.text()).not.toContain('运行中')
-    }
+    expect(row.classes()).toContain('failed')
+    expect(row.get('.local-state').text()).toBe('不可用')
+    expect(row.get('.local-error').text()).not.toBe('')
+    expect(row.text()).not.toContain('运行中')
   })
   it('外部 Voice（语音服务）组件即使没有 pid（进程编号）也不因缺少 pid 被误判为退出', async () => {
     let value!: ReturnType<typeof useProductControls>
     const wrapper = await renderComponentSettings({ setup() { value = useProductControls(); provideProductContext(value); return () => h(ComputeSettings) } })
-    value.computeStatus.value = { models: { kws: { service: 'READY', device: 'cpu' } } } as never
+    value.computeStatus.value = { models: { voice_vad: { service: 'READY', device: 'cpu' } } } as never
     application.snapshot.value = { startup_complete: true, components: [
       { id: 'voice', name: '语音服务', state: 'external', pid: null, external: true },
     ] } as unknown as ApplicationSnapshot
     await flushPromises()
-    const kws = wrapper.get('[data-component="kws"]')
+    const kws = wrapper.get('[data-component="voice_vad"]')
     expect(kws.classes()).toContain('ready')
     expect(kws.get('.local-state').text()).toBe('运行中')
   })
@@ -1666,7 +1868,8 @@ describe('正式界面的真实控件交互', () => {
     ] } as unknown as ApplicationSnapshot
     await flushPromises()
     expect(wrapper.find('.voice-environment').exists()).toBe(false)
-    expect(wrapper.findAll('.local-component-card[data-component]')).toHaveLength(14)
+    expect(wrapper.findAll('.local-component-card[data-component]')).toHaveLength(13)
+    expect(wrapper.find('[data-component="kws"]').exists()).toBe(false)
     expect(wrapper.find('[data-component="analysis-runtime"]').exists()).toBe(false)
     expect(wrapper.findAll('[data-component="voxcpm"]')).toHaveLength(0)
     expect(wrapper.findAll('[data-component="minimax"]')).toHaveLength(1)
@@ -1685,6 +1888,34 @@ describe('正式界面的真实控件交互', () => {
       expect(row.get('.local-component-action').attributes('disabled')).toBeUndefined()
       expect(row.get('.local-state').text()).toBe('启动中')
     }
+  })
+  it.each([
+    ['smart_turn', 'analysis', 'speech'], ['paraformer', 'asr', 'speech'], ['campplus', 'speaker', 'extensions'],
+    ['deepseek', 'llm', 'inference'], ['minimax', 'tts', 'tts'], ['tts-aniflive', 'tts', 'tts'],
+    ['capability:audio', 'audio', 'voice-server'],
+  ])('%s（组件卡片）在原分类显示故障并调用所属恢复入口', async (id, capability, category) => {
+    application.retry.mockClear()
+    application.retryCapability.mockClear()
+    let value!: ReturnType<typeof useProductControls>
+    const wrapper = await renderComponentSettings({ setup() { value = useProductControls(); provideProductContext(value); return () => h(ComputeSettings) } })
+    value.settings.tts.backend = id === 'tts-aniflive' ? 'aniflive' : 'minimax'
+    value.computeStatus.value = { models: { [id]: { service: 'READY' } } } as never
+    const analysis = capability === 'analysis'
+    application.snapshot.value = { startup_complete: true,
+      components: [{ id: analysis ? 'analysis' : 'voice', name: '所属组件', state: analysis ? 'failed' : 'ready',
+        retry_allowed: analysis, pid: 123 }],
+      unavailable_capabilities: [{ id: capability, label: '测试能力', state: 'ERROR', blocking: true,
+        error: '指定的组件故障', retry: analysis ? null : capability }],
+    } as unknown as ApplicationSnapshot
+    await flushPromises()
+    const row = await expandComponent(wrapper, id, category)
+    expect(wrapper.findAll(`[data-category="${category}"] [data-component="${id}"]`)).toHaveLength(1)
+    expect(wrapper.find(`[data-category="extensions"] [data-component="capability:${capability}"]`).exists()).toBe(false)
+    expect(row.text()).toContain('指定的组件故障')
+    await row.get('.retry-action').trigger('click')
+    if (analysis) expect(application.retry).toHaveBeenCalledWith('analysis')
+    else expect(application.retryCapability).toHaveBeenCalledWith(capability)
+    expect(application.retry).not.toHaveBeenCalledWith(id)
   })
   it.each(['campplus', 'dsh', 'voice-system'])('%s（本地组件）点击重试立即进入加载状态，后台接管后持续加载并保留真正失败结果', async id => {
     const owner = id === 'campplus' ? 'speaker' : id === 'voice-system' ? 'voice' : 'dsh'
@@ -2037,8 +2268,10 @@ describe('正式界面的真实控件交互', () => {
     const ready = { enabled:true, state:'ready' as const, version:'0.1.7', profile:'web' as const,
       ui_origin:'http://127.0.0.1:3081', message:'宿主已就绪' }
     const status = vi.spyOn(productApi, 'dshStatus').mockResolvedValue(ready)
+    const hostSnapshot = { instance_id:'host-fixture', voice_api_url:window.__VOICE_APPLICATION__!.voice_api_url, voice_ws_url:window.__VOICE_APPLICATION__!.voice_ws_url }
+    application.snapshot.value = { ...hostSnapshot, components:[] } as never
     const { value } = liveAdapter()
-    application.snapshot.value = { components:[{id:'dsh',state:'ready'}] } as ApplicationSnapshot
+    application.snapshot.value = { ...hostSnapshot, components:[{id:'dsh',state:'ready'}] } as ApplicationSnapshot
     await flushPromises()
     expect(status).toHaveBeenCalledOnce()
     expect(value.dsh.value).toEqual(ready)
@@ -2046,7 +2279,7 @@ describe('正式界面的真实控件交互', () => {
       dsh:{...ready,state:'unavailable'} } as never)
     await flushPromises()
     expect(value.dsh.value).toEqual(ready)
-    application.snapshot.value = { components:[{id:'dsh',state:'retrying'}] } as ApplicationSnapshot
+    application.snapshot.value = { ...hostSnapshot, components:[{id:'dsh',state:'retrying'}] } as ApplicationSnapshot
     await flushPromises()
     expect(status).toHaveBeenCalledTimes(2)
   })
@@ -2120,12 +2353,141 @@ describe('正式界面的真实控件交互', () => {
     expect(apply.mock.calls.map(call => [call[0].voice_llm_model_id, call[1]])).toEqual([['previewed', false], ['previewed', true]])
     expect(value.modelAssignments.voice).toBe('new-draft')
   })
-  it('采集不可用允许回退，服务硬错误保留错误', async () => {
+  it('采集不可用与质量失败均显示原错误，不改投其他采集端', async () => {
     const capture = vi.spyOn(productApi, 'captureSpeakerTest'); const value = await adapter()
     capture.mockRejectedValueOnce(new ProductApiError('设备未配置', 503, { code: 'SPEAKER_CAPTURE_UNAVAILABLE' }))
-    expect(await value.captureSpeakerTest(6)).toBe(false)
+    expect(await value.captureSpeakerTest(6)).toBeNull()
+    expect(value.lastError.value).toBe('设备未配置')
     capture.mockRejectedValueOnce(new ProductApiError('录音质量不合格', 422, { code: 'SPEAKER_QUALITY_LOW' }))
     expect(await value.captureSpeakerTest(6)).toBe(null); expect(value.lastError.value).toBe('录音质量不合格')
+  })
+  it('换服务端后，旧音频开关失败不能回滚当前草稿', async () => {
+    projectDevices({hostId:'host-a'})
+    const pending=deferred<Awaited<ReturnType<typeof productApi.saveAudioEnhancements>>>()
+    vi.spyOn(productApi,'saveAudioEnhancements').mockReturnValue(pending.promise)
+    const {value}=liveAdapter(); allowBusinessReady(value); await flushPromises()
+    const saving=value.saveAudioEnhancement('dual_pass')
+    projectDevices({hostId:'host-b'})
+    value.settings.audio_enhancements!.dual_pass=false
+    pending.reject(new Error('甲设备已断开'))
+    await saving
+    expect(value.settings.audio_enhancements!.dual_pass).toBe(false)
+  })
+  it('旧主机单条指令清理不会移除新主机同名条目的占用', async () => {
+    projectDevices({hostId:'host-a'})
+    const old=deferred<Awaited<ReturnType<typeof productApi.saveCustomInstructions>>>()
+    const next=deferred<Awaited<ReturnType<typeof productApi.saveCustomInstructions>>>()
+    const save=vi.spyOn(productApi,'saveCustomInstructions').mockReturnValueOnce(old.promise).mockReturnValueOnce(next.promise)
+    const {value}=liveAdapter(); allowBusinessReady(value); await flushPromises()
+    const entry: CustomInstruction={id:'shared',name:'指令',trigger:'测试指令',target:'voice',instruction:'执行测试',keywords:[],enabled:true}
+    value.customInstructions.value=[{...entry}]
+    const first=value.saveInstructionEntry('shared'); await flushPromises()
+    projectDevices({hostId:'host-b'})
+    value.customInstructions.value=[{...entry,instruction:'乙端草稿'}]
+    const second=value.saveInstructionEntry('shared')
+    old.reject(new Error('甲端保存失败'))
+    await first; await flushPromises()
+    expect(save).toHaveBeenCalledTimes(2)
+    expect(value.instructionBusy.value).toEqual(['shared'])
+    expect(value.instructionErrors.value.shared).toBeUndefined()
+    next.reject(new Error('乙端保存失败'))
+    expect(await second).toBe(false)
+    expect(value.instructionBusy.value).toEqual([])
+    expect(value.instructionErrors.value.shared).toBe('乙端保存失败')
+    expect(value.customInstructions.value[0]!.instruction).toBe('乙端草稿')
+  })
+  it.each(['create', 'update', 'cancel', 'delete'] as const)('旧主机唤醒任务 %s（写操作）结束不能覆盖新主机错误及保存状态', async kind => {
+    projectDevices({hostId:'host-a'})
+    const {value}=liveAdapter(); allowBusinessReady(value); await flushPromises()
+    const old=deferred<never>(), next=deferred<never>()
+    const method=kind==='create' ? 'createWakeTask' : kind==='update' ? 'updateWakeTask'
+      : kind==='cancel' ? 'cancelWakeTask' : 'deleteWakeTask'
+    const write=vi.spyOn(productApi,method).mockReturnValueOnce(old.promise).mockReturnValueOnce(next.promise)
+    function begin() {
+      if(kind==='create') {
+        value.addWakeTask(); value.wakeTaskCreateDraft.text='当前设备草稿'
+        value.wakeTaskCreateDraft.when=new Date(Date.now()+3_600_000).toISOString()
+        return value.createWakeTask()
+      }
+      const task={task_id:'shared-task',status:kind==='delete'?'cancelled':'pending',target:'shadow_agent',
+        text:'当前设备任务',when:new Date(Date.now()+60_000).toISOString(),repeat:''}
+      if(kind==='update') { value.editWakeTask(task as never); return value.saveWakeTask() }
+      return value.removeWakeTask(task as never)
+    }
+    const first=begin(); await flushPromises()
+    projectDevices({hostId:'host-b'})
+    const second=begin()
+    expect(write).toHaveBeenCalledTimes(2)
+    old.reject(new Error('甲端旧任务失败'))
+    await first
+    expect(value.saving.value).toBe(true)
+    expect(value.lastError.value).toBe('')
+    next.reject(new Error('乙端当前任务失败'))
+    await second
+    expect(value.saving.value).toBe(false)
+    expect(value.lastError.value).toBe('乙端当前任务失败')
+  })
+  it('持续观察只保存选定偏好，暂停与停止始终指向原目标', async () => {
+    const {value}=liveControls()
+    allowBusinessReady(value)
+    await flushPromises()
+    const save = vi.spyOn(productApi,'saveObservationPolicy').mockImplementation(async policy=>({
+      settings:{screen_observation:{enabled:true,...policy}}, pending:true, effective_from:"components_ready", message:"观察设置已保存，组件加载完成后自动生效。",
+    }))
+    const control = vi.spyOn(productApi,'controlScreenObservation').mockResolvedValue({
+      screen_observation:{state:'stopped',task_id:'1',tasks:[{state:'running',task_id:'3',requested:true,device_id:'test-host',capture_audio:true,capture_structure:true,structure:{subscribed:true,reliable:true},observer:{model_block:'暂不支持图像'}}]},
+    })
+    const wrapper=render({setup(){provideProductContext(value);return()=>h(WakeTasksSettings)}})
+    const panel=wrapper.get('.observation-panel')
+    const selects=panel.findAll('select')
+    await selects[0]!.setValue('6')
+    await selects[1]!.setValue('dedicated')
+    await selects[2]!.setValue('medium')
+    await panel.get('input[type=checkbox]').setValue(true)
+    await button(wrapper,'保存观察设置').trigger('click')
+    await flushPromises()
+    expect(panel.text()).toContain("组件加载完成后自动生效")
+    expect(save).toHaveBeenCalledWith({max_targets:6,model_strategy:'dedicated',model_candidates:['minimax'],reasoning_effort:'medium'})
+    expect(control).not.toHaveBeenCalled()
+    await button(wrapper,'刷新观察任务').trigger('click')
+    await flushPromises()
+    expect(panel.text()).toContain('目标 3')
+    expect(panel.text()).toContain('结构事件、程序音')
+    expect(panel.text()).toContain('暂不支持图像')
+    await button(wrapper,'暂停').trigger('click')
+    await flushPromises()
+    expect(control).toHaveBeenLastCalledWith('pause','3')
+    await button(wrapper,'停止').trigger('click')
+    await flushPromises()
+    expect(control).toHaveBeenLastCalledWith('stop','3')
+  })
+  it('唤醒任务的手动刷新按钮不会把鼠标事件当成业务接口', async () => {
+    const {value}=liveControls(); allowBusinessReady(value); await flushPromises()
+    application.snapshot.value={components:[{id:'dsh',state:'ready'}]} as ApplicationSnapshot
+    const read=vi.spyOn(productApi,'wakeTasks').mockResolvedValue({tasks:[]})
+    const wrapper=render({setup(){provideProductContext(value);return()=>h(WakeTasksSettings)}})
+    await button(wrapper,'刷新').trigger('click'); await flushPromises()
+    expect(read).toHaveBeenCalledOnce()
+    expect(value.lastError.value).toBe('')
+  })
+  it('换服务端发生在唤醒任务刷新期间时，旧成功通知不能出现在新主机', async () => {
+    projectDevices({hostId:'host-a'})
+    const {value}=liveAdapter(); allowBusinessReady(value); await flushPromises()
+    application.snapshot.value={components:[{id:'dsh',state:'ready'}]} as ApplicationSnapshot
+    const list=deferred<Awaited<ReturnType<typeof productApi.wakeTasks>>>(), next=deferred<never>()
+    vi.spyOn(productApi,'wakeTasks').mockReturnValueOnce(list.promise)
+    vi.spyOn(productApi,'createWakeTask').mockResolvedValueOnce({} as never).mockReturnValueOnce(next.promise)
+    value.addWakeTask(); value.wakeTaskCreateDraft.text='甲端任务'
+    const first=value.createWakeTask(); await flushPromises()
+    projectDevices({hostId:'host-b'})
+    value.addWakeTask(); value.wakeTaskCreateDraft.text='乙端未提交草稿'
+    const second=value.createWakeTask()
+    list.resolve({tasks:[]}); await first
+    expect(value.notice.value).toBe('')
+    expect(value.saving.value).toBe(true)
+    expect(value.addingWakeTask.value).toBe(true)
+    expect(value.wakeTaskCreateDraft.text).toBe('乙端未提交草稿')
+    next.reject(new Error('乙端保存失败')); await second
   })
   it('注册请求迟于页面释放返回时，清理服务端会话而不复活界面', async () => {
     const response = deferred<Record<string, unknown>>()
@@ -2186,7 +2548,7 @@ describe('正式界面的真实控件交互', () => {
     expect(value.wakeForm.keywords).toEqual(['未保存的草稿'])
     await vi.advanceTimersByTimeAsync(30000); expect(value.lastError.value).toBe('')
   })
-  it('麦克风授权迟于组件重试返回时，立即释放设备而不开始录音', async () => {
+  it('原生采集不可用时不向浏览器申请麦克风，重试清理原注册', async () => {
     vi.spyOn(productApi, 'startSpeakerEnrollment').mockResolvedValue({ enrollment_id:'pending-microphone' })
     vi.spyOn(productApi, 'captureSpeakerEnrollmentSegment').mockRejectedValue(new ProductApiError('服务端采集不可用',503,{code:'SPEAKER_CAPTURE_UNAVAILABLE'}))
     vi.spyOn(productApi, 'cancelSpeakerEnrollment').mockResolvedValue({})
@@ -2202,7 +2564,8 @@ describe('正式界面的真实控件交互', () => {
       application.snapshot.value={components:[{id:'voice',retrying:true,state:'starting'}]} as ApplicationSnapshot
       permission.resolve({getTracks:()=>[{stop}]} as unknown as MediaStream)
       await recording
-      expect(stop).toHaveBeenCalledTimes(1)
+      expect(navigator.mediaDevices.getUserMedia).not.toHaveBeenCalled()
+      expect(stop).not.toHaveBeenCalled()
       expect(value.speakerRecordingSegment.value).toBeNull(); expect(value.speakerEnrollment.value).toBeNull()
     } finally {
       if(previous) Object.defineProperty(navigator,'mediaDevices',previous)
@@ -2389,12 +2752,21 @@ describe('共享呈现与展示隔离', () => {
     expect(wrapper.text()).not.toContain('已听到前半句')
     expect(wrapper.find('.model-summary').exists()).toBe(false)
     expect(wrapper.text()).not.toContain('合成模型'); expect(wrapper.text()).not.toContain('High（高强度）')
-    expect(wrapper.findAll('.mode-options button').every(item=>item.attributes('disabled') !== undefined)).toBe(true)
+    expect(wrapper.get('.reasoning-switch').attributes('disabled')).toBeDefined()
+    expect(wrapper.get('.exchange-switch').attributes('disabled')).toBeDefined()
     const consoleButton = wrapper.get('.shadow-panel-footer .console-button')
     expect(consoleButton.attributes('disabled')).toBeDefined()
     await consoleButton.trigger('click'); expect(wrapper.emitted('console')).toBeUndefined()
     await wrapper.setProps({ consoleEnabled: true })
     await consoleButton.trigger('click'); expect(wrapper.emitted('console')).toHaveLength(1)
+    const permissions = wrapper.get('[role="switch"][aria-label="完全权限"]')
+    expect(permissions.attributes('disabled')).toBeDefined()
+    await wrapper.setProps({ fullAccess: false, permissionsEnabled: true })
+    await permissions.trigger('click'); expect(wrapper.emitted('permissions')).toEqual([[true]])
+    expect(permissions.attributes('aria-checked')).toBe('false') // 回执前不乐观提权。
+    await wrapper.setProps({ fullAccess: true, permissionsBusy: true })
+    expect(permissions.attributes('disabled')).toBeDefined()
+    expect(permissions.attributes('aria-checked')).toBe('true')
     await wrapper.get('.conversation-column .workbench-settings-button').trigger('click')
     expect(wrapper.emitted('settings')).toHaveLength(1)
   })
@@ -2405,3 +2777,86 @@ describe('共享呈现与展示隔离', () => {
     document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'})); expect(wrapper.emitted('close')).toHaveLength(1)
   })
 })
+
+
+describe('审批操作的业务范围交接',()=>{
+ it('根权限只采纳权威回执，迟到响应不能覆盖较新的DSH选择',async()=>{
+  application.snapshot.value={instance_id:'host-a',host_id:'host-a',core_available:true,core_phase:'ready',components:[]} as never;
+  const {value}=liveControls();allowBusinessReady(value);await flushPromises();
+  value.dsh.value={...value.dsh.value,state:'ready'};
+  const permissions={voice_session_id:'voice',dsh_session_id:'root',epoch:1,revision:1,preset:'workspace-write' as const};
+  value.voice.shadowProduct.value={...value.voice.shadowProduct.value,permissions};
+  expect(value.permissionsEnabled.value).toBe(true);
+  const pending=deferred<Awaited<ReturnType<typeof productApi.setDshPermissions>>>();
+  const write=vi.spyOn(productApi,'setDshPermissions').mockReturnValue(pending.promise);
+  const operation=value.setFullAccess(true);await flushPromises();
+  expect(write).toHaveBeenCalledWith(expect.objectContaining({expected_revision:1,preset:'danger-full-access',epoch:1}));
+  expect(value.permissionsBusy.value).toBe(true);expect(value.fullAccess.value).toBe(false);
+  value.voice.shadowProduct.value={...value.voice.shadowProduct.value,permissions:{...permissions,revision:8}};
+  pending.resolve({result:'accepted',permissions:{...permissions,revision:4,preset:'danger-full-access'}});await operation;
+  expect(value.fullAccess.value).toBe(false);expect(value.permissionsBusy.value).toBe(false);expect(value.lastError.value).toBe('');
+ });
+ it('换根后旧权限失败不解锁新提交也不污染新会话',async()=>{
+  application.snapshot.value={instance_id:'host-a',host_id:'host-a',core_available:true,core_phase:'ready',components:[]} as never;
+  const {value}=liveControls();allowBusinessReady(value);await flushPromises();value.dsh.value={...value.dsh.value,state:'ready'};
+  const permissions={voice_session_id:'voice',dsh_session_id:'root',epoch:1,revision:1,preset:'workspace-write' as const};
+  value.voice.shadowProduct.value={...value.voice.shadowProduct.value,permissions};
+  const old=deferred<Awaited<ReturnType<typeof productApi.setDshPermissions>>>(),current=deferred<Awaited<ReturnType<typeof productApi.setDshPermissions>>>();
+  vi.spyOn(productApi,'setDshPermissions').mockReturnValueOnce(old.promise).mockReturnValueOnce(current.promise);
+  const first=value.setFullAccess(true);await flushPromises();
+  value.voice.shadowProduct.value={...value.voice.shadowProduct.value,permissions:{...permissions,epoch:2}};
+  const second=value.setFullAccess(true);await flushPromises();
+  old.reject(new Error('旧权限超时'));await first;expect(value.permissionsBusy.value).toBe(true);expect(value.lastError.value).toBe('');
+  current.resolve({result:'accepted',permissions:{...permissions,epoch:2,revision:4,preset:'danger-full-access'}});await second;
+  expect(value.fullAccess.value).toBe(true);expect(value.permissionsBusy.value).toBe(false);
+ });
+ it('待答不会覆盖正在运行和失败状态，休眠后才显示等待输入',async()=>{
+  const {value}=liveControls()
+  allowBusinessReady(value)
+  await flushPromises()
+  const snapshot = { ...value.voice.shadowProduct.value, available:true, user_input_required:true }
+  for (const [phase, active, label] of [
+    ['working',true,'运行中'], ['error',false,'失败'], ['waiting',false,'等待输入']
+  ] as const) {
+    value.voice.shadowProduct.value={...snapshot,phase,active}
+    expect(value.workbenchModel.value.shadow?.status).toBe(label)
+  }
+  value.voice.shadowProduct.value={...snapshot,phase:'idle',active:false,user_input_required:false}
+  expect(value.workbenchModel.value.shadow?.status).toBe('空闲')
+ })
+ it('旧询问失败不解锁新询问，也不将旧错误写入新服务端',async()=>{
+  application.snapshot.value={instance_id:'host-a',host_id:'host-a',revision:1,state:'ready',phase:'已就绪',started_at:1,
+    startup_complete:true,core_available:true,stopping:false,capabilities:{},sampled_at:1,total_memory_rss_bytes:0,
+    completed_components:0,total_components:0,voice_api_url:window.__VOICE_APPLICATION__!.voice_api_url,
+    voice_ws_url:window.__VOICE_APPLICATION__!.voice_ws_url,components:[]};
+  window.__VOICE_APPLICATION__!.host_id='host-a';
+  const {value}=liveControls(); allowBusinessReady(value); await flushPromises();
+  const old=deferred<unknown>(),current=deferred<unknown>();
+  const answer=vi.spyOn(productApi,'decideDshApproval').mockImplementationOnce(()=>old.promise as never).mockImplementationOnce(()=>current.promise as never);
+  const proposal = {proposal_id:'ask',run_seq:2,question:'查看本轮结果吗？'};
+  Object.assign(value.shadow.value,{pending_proposals:[proposal]});
+  const oldRequest=value.decideDshApproval('ask',2,'rejected'); await flushPromises();
+  window.__VOICE_APPLICATION__!.host_id='host-b';
+  application.snapshot.value={...application.snapshot.value!,instance_id:'host-b',host_id:'host-b'};
+  await flushPromises();
+  Object.assign(value.shadow.value,{pending_proposals:[proposal]});
+  const currentRequest=value.decideDshApproval('ask',2,'rejected'); await flushPromises();
+  expect(answer).toHaveBeenCalledTimes(2);
+  old.reject(new Error('旧主机超时')); await oldRequest;
+  expect(value.approvalBusy.value).not.toBe('');
+  expect(value.lastError.value).toBe('');
+  current.reject(new Error('当前主机真实失败')); await currentRequest;
+  expect(value.approvalBusy.value).toBe('');
+  expect(value.lastError.value).toBe('当前主机真实失败');
+ });
+ it('业务未就绪时答复询问会正常结束并显示错误',async()=>{
+  const {value}=liveControls();
+  window.__VOICE_APPLICATION__!.business_ready=false;
+  const answer=vi.spyOn(productApi,'decideDshApproval');
+  Object.assign(value.shadow.value,{pending_proposals:[{proposal_id:'ask',run_seq:2,question:'查看本轮结果吗？'}]});
+  await expect(value.decideDshApproval('ask',2,'rejected')).resolves.toBeUndefined();
+  expect(answer).not.toHaveBeenCalled();
+  expect(value.lastError.value).toContain('业务尚未就绪');
+  expect(value.approvalBusy.value).toBe('');
+ });
+});

@@ -26,19 +26,10 @@ const {
         <span class="preference-index">01</span>
         <div>
           <h3>唤醒词</h3>
-          <p>选择短语与识别灵敏度</p>
+          <p>在语音球下方选择连续对话或唤醒对话</p>
         </div>
       </header>
       <div class="settings-stack">
-        <label class="switch-row"
-          ><div>
-            <strong>启用关键词唤醒</strong
-            ><span
-              >开启后本次语音会话持续监听唤醒词；关闭后直接进入语音识别</span
-            >
-          </div>
-          <input v-model="wakeForm.enabled" type="checkbox" role="switch" /><i></i
-        ></label>
         <div class="form-field">
           <span
             >唤醒词
@@ -77,25 +68,8 @@ const {
             <small>命中任意一个即唤醒</small
             ><small>最多 {{ maxWakeKeywords }} 个说法</small>
           </div>
-          <small>支持中文、英文和常见标点；保存后会自动生成并验证识别标签。</small>
+          <small>静默期间持续转写，只有这里的专用词可以语音唤醒。中文短词可按近音匹配。</small>
         </div>
-        <label class="form-field"
-          ><span
-            >识别灵敏度 <b>{{ wakeForm.sensitivity }}%</b></span
-          ><input
-            v-model.number="wakeForm.sensitivity"
-            type="range"
-            min="1"
-            max="99"
-          />
-          <div class="range-label">
-            <small>更严格 · 少误触发</small><small>更容易唤醒</small>
-          </div>
-          <small
-            >灵敏度越高越容易唤醒；实测 75% 以上已是最宽松，低于 50%
-            基本无法唤醒，建议保持最高。</small
-          ></label
-        >
       </div>
       <footer>
         <button
@@ -155,13 +129,10 @@ const {
         }}</strong>
         <p>
           每天按本地时间暂停待机中的主动播报，后台任务继续。通过
-          KWS（关键词唤醒）唤醒后可以正常对话。
+          专用唤醒词唤醒后可以正常对话。
         </p>
-        <label class="switch-row"><div><strong>每日被动静默</strong><span>时段内抑制主动发声，保留用户主动交互</span></div><input v-model="quietHoursForm.enabled" type="checkbox" role="switch" :disabled="!settings.wake.enabled || saving" /><i></i></label>
+        <label class="switch-row"><div><strong>每日被动静默</strong><span>时段内抑制主动发声，保留用户主动交互</span></div><input v-model="quietHoursForm.enabled" type="checkbox" role="switch" :disabled="saving" /><i></i></label>
         <div class="provider-fields"><label><span>开始时间</span><TimePicker v-model="quietHoursForm.start" label="开始时间" :disabled="saving" /></label><label><span>结束时间</span><TimePicker v-model="quietHoursForm.end" label="结束时间" :disabled="saving" /></label></div>
-        <p v-if="!settings.wake.enabled">
-          请先开启并保存 KWS（关键词唤醒）设置。
-        </p>
         <p>
           支持跨午夜；开始时间包含、结束时间不包含。关闭后恢复普通运行，未传达内容由后续交接整理承接。
         </p>

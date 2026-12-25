@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import logging
 from collections import deque
 from collections.abc import Callable, Sequence
 from typing import Any
@@ -19,6 +20,8 @@ from ..providers.minimax_tts import MiniMaxTtsClient
 from ..vad.barge_in import BargeInGate
 from ..vad.detector import FsmnVadDetector
 from .turn_workspace import AudioProcessingIdentity
+
+logger = logging.getLogger(__name__)
 
 
 class InputController:
@@ -49,10 +52,6 @@ class InputController:
         # Every configured spelling is stripped from a transcript; ``wake_keyword``
         # stays the primary phrase for older fixtures and display.
         self.wake_keywords = tuple(wake_keywords or (wake_keyword,))
-        # Product semantics are intentionally single-switch: if KWS is
-        # enabled, the microphone starts in KWS standby and only transfers to
-        # ASR after a wake hit.  Keep the constructor argument for old
-        # fixtures/callers, but do not let it create a second product mode.
         self.wake_always_on = bool(wake_enabled)
         self.state.wake_always_on = self.wake_always_on
         self.state.input_owner = "none"
@@ -125,7 +124,7 @@ class InputController:
                 self.state.set_service("asr", "ERROR")
                 await self._error("ASR_WORKER_NOT_READY", str(exc), recoverable=True)
                 return
-        required = ("audio", "kws", "asr", "llm", "tts")
+        required = ("audio", "kws", "asr", "llm", "tts", *(("analysis",) if self.state.smart_turn_required else ()))
         missing = [name for name in required if self.state.services.get(name) not in {"READY", "RUNNING", "STREAMING", "CONNECTED"}
                    and not (name == "kws" and self.state.services.get(name) == "DISABLED")
                    ]
@@ -135,7 +134,7 @@ class InputController:
         if self.capture is None or self.vad is None or self.asr is None:
             await self._error("RUNTIME_NOT_READY", "真实音频链路尚未初始化。", recoverable=False)
             return
-        if self.wake_always_on and (
+        if self.wake_always_on and not getattr(self, "text_wake", None) and (
             self.kws is None or self.kws.error is not None or not self.kws.running
         ):
             self.state.set_service("kws", "ERROR")
@@ -172,7 +171,7 @@ class InputController:
             refresh = getattr(getattr(self, "output", None), "refresh_speech_controls", None)
             if callable(refresh):
                 refresh("listening_started", reset=False)
-            self.state.set_service("kws", "READY" if self.wake_enabled else "DISABLED")
+            self.state.set_service("kws", "READY" if self.wake_enabled and self.kws is not None else "DISABLED")
             self.state.set_service("asr", "RUNNING")
             self._listen_task = asyncio.create_task(self._listen_loop(), name="voice-input-loop")
             await self._state_event(TerminalState.IDLE, listening=True)
@@ -184,6 +183,7 @@ class InputController:
     async def stop_listening(self) -> None:
         self.state.listening = False
         self.state.input_owner = "none"
+        self._retire_barge_source("capture_stopped")
         self._clear_remote_audio_processing()
         if self._listen_task is not None:
             self._listen_task.cancel()
@@ -265,7 +265,7 @@ class InputController:
         previous_reverse_generation = getattr(self, "_remote_audio_reverse_generation", None)
         if (previous_reverse_generation is not None
                 and status.reverse_generation < previous_reverse_generation):
-            raise ValueError("远端音频处理状态引用了迟到的播放参考代次。")
+            status = status.without_reverse_reference(previous_reverse_generation)
         if (previous_reverse_generation is not None
                 and status.reverse_generation != previous_reverse_generation):
             # A fresh reverse generation invalidates every cached decision from
@@ -326,10 +326,12 @@ class InputController:
         return delivery
 
     def _barge_in_protected_available(self) -> bool:
-        if self.player is None or not bool(getattr(self.player, "running", False)):
-            return True
         output_handle = getattr(getattr(self, "output", None), "handle", None)
         output_workspace = getattr(output_handle, "workspace", None)
+        # 远端直放时主机播放器可处于空闲，不能据此跳过设备的逐帧保护。
+        if (not getattr(output_workspace, "playback_started", False)
+                and not getattr(self.player, "running", False)):
+            return True
         workspace = getattr(self, "workspace", None)
         # Input workspaces retire at ASR commit while their output continues.
         # The player's key includes the output generation; a bare input id
@@ -348,7 +350,29 @@ class InputController:
             status = getattr(self, "_remote_audio_processing", None)
             return bool(status is not None and status.state == "ready"
                         and status.protected_interruption_available)
-        return bool(self.audio_processor and self.audio_processor.enabled and self.audio_processor.protected_interruption_available)
+        processor = getattr(self, "audio_processor", None)
+        return bool(processor and processor.enabled and processor.protected_interruption_available)
+
+    def _reset_barge(self, reason, *, keep_onset=False):
+        """同步清理计时、识别预读和诊断。已确认的开口保留到识别认领。"""
+        gate = self.barge_in_gate
+        if getattr(gate, "candidate_id", None) is not None:
+            gate.reset(reason)
+        else:
+            gate.reset()
+        if not keep_onset:
+            self._asr_barge_start = self._asr_barge_id = None
+        self._barge_trace_state = self._barge_diagnostic = None
+
+    def _retire_barge_source(self, reason):
+        """物理采集、输入归属或播放事务结束时，连同未完成的声纹候选一起撤销。"""
+        if getattr(self, "barge_in_gate", None) is not None:
+            self._reset_barge(reason)
+        self._barge_source = None
+        clear_owner = getattr(self, "_clear_owner_barge_candidate", None)
+        if clear_owner:
+            clear_owner()
+            self._owner_barge_expired = False
 
     def _near_voice_activity(self) -> bool | None:
         if getattr(self, "_remote_audio_processing_identity", None) is not None:
@@ -356,9 +380,9 @@ class InputController:
             return (status.near_end_voice if status is not None and status.state == "ready" else None)
         if self.audio_processor is None or not self.audio_processor.enabled:
             return None
-        return self.audio_processor.last_voice_activity if self.audio_processor.last_voice_activity is not None else False
+        return self.audio_processor.last_voice_activity
 
-    def _feed_barge_in_gate(self, activity, frame, *, near_voice, protected_available):
+    def _feed_barge_in_gate(self, activity, frame, *, near_voice, protected_available, playback_remaining_ms=None):
         origin = getattr(self, "_vad_origin", None)
 
         def sample_time(sample):
@@ -366,14 +390,18 @@ class InputController:
                 return None
             return frame.captured_at - max(0, frame.end_sample - (origin + sample)) / 16000
 
-        identity = getattr(frame, "processing_identity", None)
-        if identity is not None:
-            identity = (identity, getattr(frame.audio_processing, "reverse_generation", None))
-        else:
-            identity = getattr(getattr(self, "audio_processor", None), "reference_generation", None)
+        stream = getattr(frame, "processing_identity", None)
+        processing = getattr(self, "_remote_audio_processing", None) if stream is not None else None
+        if processing is None:
+            processing = getattr(frame, "audio_processing", None)
+        generation = (getattr(processing, "reverse_generation", None) if stream is not None else
+                      getattr(getattr(self, "audio_processor", None), "reference_generation", None))
         handle = getattr(getattr(self, "output", None), "handle", None)
         output_workspace = getattr(handle, "workspace", None) or getattr(self, "workspace", None)
-        identity = (identity, getattr(output_workspace, "playback_key", None))
+        identity = (stream, getattr(output_workspace, "playback_key", None))
+        if getattr(self, "_barge_source", None) not in (None, identity):
+            self._retire_barge_source("stream_or_playback_changed")
+        self._barge_source = identity
         boundaries = tuple(
             (boundary.kind, at)
             for boundary in getattr(activity, "boundaries", ())
@@ -385,8 +413,18 @@ class InputController:
             speech_started_at=sample_time(getattr(activity, "speech_start_sample", None)),
             speech_ended_at=sample_time(getattr(activity, "speech_end_sample", None)),
             evidence_identity=identity,
+            reference_generation=generation,
+            end_sample=getattr(frame, "end_sample", None),
             speech_boundaries=boundaries,
         )
+        status = getattr(processing, "state", None) or getattr(getattr(self, "audio_processor", None), "status", None)
+        marker = (generation, status, protected_available, near_voice, decision.reason)
+        if marker != getattr(self, "_barge_diagnostic", None):
+            self._barge_diagnostic = marker
+            logger.info("barge.evidence candidate_id=%s speech_start_sample=%s reference_status=%s "
+                        "reverse_generation=%s protected_available=%s near_voice=%s playback_remaining_ms=%s reason=%s",
+                        getattr(self.barge_in_gate, "candidate_id", None), getattr(self, "_speech_start_sample", None),
+                        status, generation, protected_available, near_voice, playback_remaining_ms, decision.reason)
         prime = getattr(self, "_prime_barge_asr", None)
         if callable(prime):
             prime(decision, frame)

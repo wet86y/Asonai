@@ -7,6 +7,7 @@ import json
 from pathlib import Path, PurePosixPath
 import re
 import subprocess
+import zipfile
 from urllib.parse import quote, unquote, urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -19,7 +20,25 @@ def synchronize(source: Path, check: bool) -> dict:
     if not re.fullmatch(r'https://github\.com/[\w.-]+/[\w.-]+', repository) or not re.fullmatch(r'[0-9a-f]{40}', commit):
         raise ValueError('上游仓库或锁定提交格式无效，拒绝生成不确定来源的链接。')
 
+    archive = source.with_suffix('.zip')
+    contents = {}
+    if not (source / '.git').exists():
+        with archive.open('rb') as stream:
+            if hashlib.file_digest(stream, 'sha256').hexdigest() != lock['source_zip_sha256']:
+                raise ValueError('源码许可归档摘要不符。')
+        with zipfile.ZipFile(archive) as bundle:
+            if bundle.comment.decode('ascii') != commit:
+                raise ValueError('源码许可归档提交不符。')
+            for item in bundle.infolist():
+                relative = item.filename.partition('/')[2].rstrip('/')
+                contents[relative] = b'tree' if item.is_dir() else b'blob'
+                if relative in ('THIRD_PARTY_NOTICES.md', 'LICENSE'):
+                    contents[':' + relative] = bundle.read(item)
+
     def git(*args: str) -> bytes:
+        if contents:
+            key = args[-1].partition(':')[2]
+            return contents[(':' if args[0] == 'show' else '') + key]
         return subprocess.check_output(['git', '-C', str(source), *args], stderr=subprocess.PIPE)
 
     original = git('show', f'{commit}:THIRD_PARTY_NOTICES.md')
@@ -69,7 +88,7 @@ def synchronize(source: Path, check: bool) -> dict:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--source', type=Path, default=ROOT / '.local/build/dsh/source', help='已包含锁定提交的上游源码缓存；不自动下载或切换分支。')
+    parser.add_argument('--source', type=Path, default=ROOT / '.local/build/dsh/rc3/source', help='已包含锁定提交的上游源码缓存；不自动下载或切换分支。')
     parser.add_argument('--check', action='store_true', help='只核对许可证、来源和转换结果，不写文件。')
     args = parser.parse_args()
     try:

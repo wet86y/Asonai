@@ -5,15 +5,15 @@ import { WorkspaceUnknownSessionError } from '@deepseek-ai/dsh-workspace'
 import type { ProjectionDefinition } from '@deepseek-ai/dsh-session-projection'
 import type { Context } from '../shared/services.js'
 import type { Binding } from './contracts.js'
-import { record } from '../shared/json-record.js'
 import { createBridgeUserMessage } from './messages.js'
-import { GENERATED_SHADOW_PROMPT } from '../shared/generated-prompt.js'
+import { MANAGED_INSTRUCTIONS, CONTEXT_RESET_NOTICE } from './managed-instructions.js'
 import type { Envelope, Json } from '../shared/protocol.js'
 import { stopRuntimeReminder } from './context.js'
 import { stopRuntimeActivity } from './events.js'
 import { CallbackScope } from '../shared/callback.js'
 import { registerVoiceScope } from '../shared/voice-scope.js'
 import type { VoiceSessionBoundary as VoiceBoundary } from '../shared/voice-session-boundary.js'
+import { voiceBoundaryData } from '../shared/voice-session-boundary.js'
 import { isPrivateResearchAgent } from '../shared/voice-session-context.js'
 
 const boundarySchema = z.object({
@@ -26,7 +26,7 @@ const boundarySchema = z.object({
   record_start: z.number().int().nonnegative(), // record_start（本轮完整历史的起始水位）。
 })
 export const voiceBoundaryProjection = {
-  key: 'voiceSessionBoundary', stateVersion: 2, stateSchema: boundarySchema.nullable(),
+  key: 'voiceSessionBoundary', stateVersion: 4, stateSchema: boundarySchema.nullable(),
   init: (): VoiceBoundary | null => null,
   wire: {
     viewSchema: boundarySchema.pick({ voice_session_id: true, epoch: true, record_start: true }).nullable(),
@@ -35,8 +35,7 @@ export const voiceBoundaryProjection = {
     summary: false,
   },
   apply(state, event) {
-    if (event.type !== 'user/message') return state
-    const parsed = boundarySchema.safeParse(record(event.data.source).voice_session_boundary)
+    const parsed = boundarySchema.safeParse(voiceBoundaryData(event))
     return parsed.success ? parsed.data : state
   },
 } satisfies ProjectionDefinition<'voiceSessionBoundary', VoiceBoundary | null>
@@ -54,10 +53,24 @@ export async function sessionUnavailable(ctx: Context, id: string): Promise<'ses
   return undefined
 }
 
+/** 逐个归档。单个失败不跳过其他代理，后续只重试未完成的归档。 */
+export async function closeObservationWorkers(binding: Binding): Promise<void> {
+  const results = await Promise.allSettled(Array.from(binding.screenWorkers ?? [],async ([id,worker])=>{
+    await worker.close()
+    binding.screenWorkers?.delete(id)
+    const request = binding.observationReceipts?.get(id)
+    if (request) binding.requests.delete(request)
+    binding.observationReceipts?.delete(id)
+  }))
+  const failed = results.find(result=>result.status==='rejected')
+  if (failed) throw failed.reason
+}
+
 /** releaseVoiceBinding（释放旧绑定）：不删除或恢复 DSH 原始记录和原生归档状态。 */
 export async function releaseVoiceBinding(binding: Binding): Promise<void> {
-  await binding.contextPort?.closing('retire')
   binding.state = 'retired'
+  await closeObservationWorkers(binding)
+  await binding.contextPort?.closing('retire')
   stopRuntimeActivity(binding)
   stopRuntimeReminder(binding, true)
   binding.handle!.agent.cancel({ kind: 'hook', reason: 'voice-terminal-binding-unavailable' }, { keepInbox: false })
@@ -69,8 +82,11 @@ export async function releaseVoiceBinding(binding: Binding): Promise<void> {
   binding.pendingTools.clear()
   binding.pendingToolActivations.clear()
   binding.contextFrames = undefined
+  binding.userContextFrames = undefined
   binding.imageAttachments = undefined
   binding.pendingContext = undefined
+  binding.claimedContexts?.clear()
+  binding.discardedContexts?.clear()
   binding.queuedMessages?.clear()
 }
 
@@ -99,24 +115,28 @@ export async function reopenVoiceRuntime(ctx: Context, binding: Binding): Promis
   await binding.handle.agent.whenIdle()
   // reset（重置）仍在进行时，由新边界提交后重新发布。
   if (binding.state === 'active') await binding.contextPort?.opened()
+  if (binding.state === 'active') await ctx.get?.('voiceAgentTasks')?.deliveries.resume(binding.handle.agent)
 }
 
 function adoptBoundary(binding: Binding, boundary: VoiceBoundary): void {
   delete binding.resumeForInput
   binding.voiceSessionId = boundary.voice_session_id
   binding.epoch = boundary.epoch
-  binding.authorization?.revoke()
   binding.archiveStart = boundary.record_start
   binding.revision = 0
   binding.state = 'resetting'
   binding.contextDigest = undefined
+  binding.stepOwner = undefined
   binding.activationId = undefined
   binding.terminalActivationId = undefined
   binding.activationOrigin = undefined
   binding.pendingContext = undefined
+  binding.claimedContexts?.clear()
+  binding.discardedContexts?.clear()
   binding.pendingReminder = undefined
   binding.claimedRevision = 0
   binding.contextFrames = undefined
+  binding.userContextFrames = undefined
   binding.imageAttachments = undefined
   binding.queuedMessages?.clear()
   binding.requests.clear()
@@ -155,8 +175,9 @@ export async function resetSessionContext(ctx: Context, binding: Binding, body: 
     || previous && (previous.voice_session_id !== body.voice_session_id || previous.epoch !== body.epoch)) {
     throw new Error('stale reset（上下文重置代次已过期）')
   }
-  await binding.contextPort?.closing('reset')
   binding.state = 'resetting'
+  await closeObservationWorkers(binding)
+  await binding.contextPort?.closing('reset')
   stopRuntimeActivity(binding)
   stopRuntimeReminder(binding, true)
   binding.handle!.agent.cancel({ kind: 'hook', reason: 'voice-terminal-context-reset' }, { keepInbox: false })
@@ -178,11 +199,17 @@ export async function resetSessionContext(ctx: Context, binding: Binding, body: 
     const nodes = [...session.surface.nodes]
     if (nodes.length && session.eventAt(nodes[0]!)?.type === 'system/message') nodes.shift()
     const message = createBridgeUserMessage([{ type: 'text', text:
-      `MANAGED VOICE SHADOW INSTRUCTIONS\nSource: config/shadow_agent/instructions.md\n\n${GENERATED_SHADOW_PROMPT}\n\n上下文已重置。仅根据本代次后续同步的语音上下文处理请求；旧完整记录作为历史证据保留。`,
+      MANAGED_INSTRUCTIONS + CONTEXT_RESET_NOTICE,
     }], body.request_id)
-    session.append('user/message', { ...message, source: { kind: 'plugin:voice-terminal-shadow-bridge', voice_session_boundary: boundary } },
-      nodes.length ? { surfaceOp: { op: 'replace', startSeq: nodes[0]!, endSeq: nodes.at(-1)! }, sourceEventSeqs: nodes }
-        : { surfaceOp: 'append' })
+    if (!session.surface.nodes.length) {
+      // 说明与边界在同一个官方收件箱事件中持久化，消除两次写入之间的断点。
+      binding.handle!.agent.inject({ ...message,
+        source: { kind: 'plugin:voice-terminal-shadow-bridge', voice_session_boundary: boundary } })
+    } else {
+      session.append('user/message', { ...message, source: { kind: 'plugin:voice-terminal-shadow-bridge', voice_session_boundary: boundary } },
+        nodes.length ? { surfaceOp: { op: 'replace', startSeq: nodes[0]!, endSeq: nodes.at(-1)! }, sourceEventSeqs: nodes }
+          : { surfaceOp: 'append' })
+    }
     if (!await ctx.sessions.flush(session)) throw new Error('context reset persistence failed（上下文重置落盘失败）')
     adoptBoundary(binding, boundary)
   })

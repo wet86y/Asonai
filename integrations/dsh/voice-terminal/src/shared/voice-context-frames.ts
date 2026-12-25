@@ -18,6 +18,8 @@ export function voiceContextFramesOf(ctx: Context, session: Agent['session'], sc
 /** 根代理与监控共用事实身份、不可变修订检查及增量选择。 */
 export function contextFrameKey(epoch: number, frame: Json): string {
   const value = record(frame), messageId = record(value.content).message_id
+  if (value.kind === 'observation_settlement') return `${epoch}:settled:${record(value.content).settlement_id}`
+  if (value.kind === 'observation_diary') return `${epoch}:diary:${value.revision}`
   return value.kind === 'observation' && typeof messageId === 'string'
     ? `${epoch}:observation:${messageId}` : `${epoch}:${value.revision}`
 }

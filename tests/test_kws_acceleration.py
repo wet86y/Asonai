@@ -45,7 +45,7 @@ class WakeHarness(InputOwnershipMixin):
         self.events.append("health")
         await self.health_release.wait()
 
-    def cue(self, key):
+    async def cue(self, key):
         assert self.quiet_policy.user_interaction
         self.events.append("cue")
 
@@ -170,7 +170,7 @@ def test_first_post_detection_frame_must_start_at_detection_end():
 def test_cue_failure_does_not_stop_asr_or_model_preparation():
     async def scenario():
         controller = WakeHarness()
-        def fail_cue(key):
+        async def fail_cue(key):
             raise RuntimeError("扬声器暂时不可用")
         controller.player.play_wake_cue = fail_cue
         await controller._activate_kws_detection()
@@ -197,7 +197,7 @@ def test_local_cue_is_bounded_and_uses_existing_render_reference():
     rendered, started = [], []
     player.on_audio_rendered = rendered.append
     player.on_playback_started = started.append
-    player.play_wake_cue("cue-wake")
+    asyncio.run(player.play_wake_cue("cue-wake"))
     player._callback(bytearray(360), 180, None, None)
     assert started == ["cue-wake"] and rendered == [player._wake_cue_pcm]
 
@@ -209,8 +209,25 @@ def test_cue_cannot_replace_audio_in_the_device_output_tail():
     player._callback(bytearray(360), 180, None, None)
     assert player.buffered_ms == 0
     with pytest.raises(AudioPlayerError):
-        player.play_wake_cue("cue-wake")
+        asyncio.run(player.play_wake_cue("cue-wake"))
     assert player.progress()["key"] == "formal-speech"
+
+
+def test_remote_cue_uses_bound_output_without_opening_a_server_speaker():
+    from unittest.mock import AsyncMock, Mock
+    async def run():
+        player=PcmPlayer(sample_rate=16000,channels=1,output_device=None)
+        bound=set()
+        enqueue, finish=AsyncMock(return_value=True), AsyncMock()
+        player.start=Mock(side_effect=AssertionError("远端提示音不得打开服务端扬声器"))
+        player.configure_remote_output(bind=bound.add,enqueue=enqueue,is_bound=lambda key:key in bound,
+            progress=lambda _:None,buffered_ms=lambda _:0,wait_until_complete=AsyncMock(),
+            finish_stream=finish,transactions=lambda _:None)
+        await player.play_wake_cue("remote-cue")
+        player.start.assert_not_called()
+        enqueue.assert_awaited_once_with("remote-cue",16000,player._wake_cue_pcm)
+        finish.assert_awaited_once_with("remote-cue")
+    asyncio.run(run())
 
 
 def test_delayed_detection_preserves_all_post_wake_frames_and_drains_live_capture():

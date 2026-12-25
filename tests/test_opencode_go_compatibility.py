@@ -165,6 +165,7 @@ def test_session_reset_rotates_opencode_session_identity():
     async def scenario():
         runtime = SessionRuntime.__new__(SessionRuntime)
         runtime._session_lock = asyncio.Lock()
+        runtime._root_guidance_seen = {"old-guide": "old-session"}
         runtime.controller = None
         runtime.history = SessionLedger()
         runtime.conversation = ConversationRuntime()
@@ -181,6 +182,7 @@ def test_session_reset_rotates_opencode_session_identity():
 
         await runtime.reset_session()
 
+        assert not runtime._root_guidance_seen
         assert runtime.conversation.conversation_id != before
         assert runtime.llm.session_id == runtime.conversation.conversation_id
         assert runtime.reasoning_mode == "deep"

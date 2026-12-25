@@ -14,7 +14,7 @@ async function callbackResponse(path: string, payload: Record<string, Json>, sig
 }
 
 export class CallbackError extends Error {
-  constructor(readonly status: number, readonly detail: string) {
+  constructor(readonly status: number, readonly detail: string, readonly code?: string) {
     super(`callback rejected (${status})${detail ? `: ${detail}` : ''}`)
     this.name = 'CallbackError'
   }
@@ -26,7 +26,7 @@ function callbackError(response: Response, value: unknown): CallbackError {
   const message = typeof details?.detail === 'string' ? details.detail
     : typeof details?.reason === 'string' ? details.reason
     : typeof details?.status === 'string' ? details.status : ''
-  return new CallbackError(response.status, message.slice(0, 320))
+  return new CallbackError(response.status, message.slice(0, 320), typeof details?.code === 'string' ? details.code : undefined)
 }
 
 /**
@@ -36,9 +36,11 @@ function callbackError(response: Response, value: unknown): CallbackError {
  * @param signal - Caller cancellation（调用者取消信号）。
  * @returns Voice receipt（语音端回执对象）。
  */
-export async function callback(path: string, payload: Record<string, Json>, signal?: AbortSignal): Promise<Record<string, Json>> {
+export async function callback(path: string, payload: Record<string, Json>, signal?: AbortSignal, durable = false): Promise<Record<string, Json>> {
   const response = await callbackResponse(path, payload, signal)
   const value: unknown = await response.json()
+  if (durable && response.status === 409 && value && typeof value === 'object' && 'result' in value
+    && ['stale', 'conflict', 'not_found'].includes(String(value.result))) return value as Record<string, Json>
   if (!response.ok || value === null || typeof value !== 'object' || Array.isArray(value)) {
     throw callbackError(response, value)
   }
@@ -98,6 +100,9 @@ export class CallbackScope {
   }
 
   send(path: string, payload: Record<string, Json>, caller?: AbortSignal, observation = false): Promise<Record<string, Json>> {
+    // 仅固定释放票号可越过已结束的作用域；调用不能借此派发任何新动作。
+    if (path === '/api/internal/dsh-bridge/device.program.release' || path === '/api/internal/dsh-bridge/observation.release')
+      return this.track(callback(path,payload,caller ?? AbortSignal.timeout(5000)))
     const request = callback(path, payload, caller ? AbortSignal.any([this.signal, caller]) : this.signal)
     // 展示旁路由自身所有者取消/回收，不进入正式业务的 dispose 等待集合。
     return observation ? request : this.track(request)

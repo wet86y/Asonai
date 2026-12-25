@@ -183,3 +183,38 @@ def test_disabled_outcome_does_not_serialize_diagnostics(monkeypatch):
     context_audit.capture_request_outcome(conversation_id="c", request_id="r", turn_id="t",
                                           wire_sha256="digest", outcome="completed")
     serialize.assert_not_called()
+
+
+def test_ordered_responses_audit_matches_actual_transport_bytes():
+    import hashlib
+    import httpx
+
+    async def scenario():
+        provider = DeepSeekClient(base_url='https://example.invalid', model='deepseek-flash',
+            api_key='synthetic-credential', transport='responses')
+        messages = [ContextFrame.make(ContextLane.STATIC_INSTRUCTIONS, 'system', '固定规则'),
+                    ContextFrame.make(ContextLane.HISTORY, 'user', '测试输入')]
+        schema = {'type': 'object', 'properties': {'z': {'type': 'string'}, 'a': {'type': 'string'}}}
+        snapshot = context_audit.build_context_snapshot(provider, messages, schema,
+            conversation_id='c', request_id='r', turn_id='t', events=[], mode='normal',
+            reasoning_effort='none', context_compaction={}, context_token_estimate=1)
+        captured = []
+
+        def respond(request):
+            captured.append(request.content)
+            terminal = {'type': 'response.completed', 'response': {'status': 'completed', 'output': []}}
+            return httpx.Response(200, headers={'content-type': 'text/event-stream'},
+                                  text='data: ' + json.dumps(terminal) + '\n\n')
+
+        provider._client = httpx.AsyncClient(transport=httpx.MockTransport(respond))
+        try:
+            async for _ in provider.stream_events(messages, schema=schema, reasoning_effort='none'):
+                pass
+        finally:
+            await provider.close()
+        assert snapshot['wire_ordered_sha256'] == hashlib.sha256(captured[0]).hexdigest()
+        assert snapshot['wire_ordered_bytes'] == len(captured[0])
+        assert snapshot['wire_digest_scope'] == 'reconstructed_responses_body'
+        assert snapshot['wire_sha256'] != snapshot['wire_ordered_sha256']
+
+    asyncio.run(scenario())

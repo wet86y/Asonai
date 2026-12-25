@@ -7,8 +7,9 @@ import type { Binding } from './contracts.js'
 import { record } from '../shared/json-record.js'
 import { redactSensitive } from '../shared/protocol.js'
 import { LeadingSignatureFilter } from '../shared/signature-filter.js'
-import { queueActivityCallback, sendRuntimeActivity } from './events.js'
-import { hasPendingWork } from './tool-jobs.js'
+import { sendRuntimeActivity } from './events.js'
+import { registerRequestTrace } from './request-trace.js'
+import { executionId } from '../shared/execution-identity.js'
 import type { NativeApprovalTools } from './native-approval-tools.js'
 import { isPrivateResearchAgent } from '../shared/voice-session-context.js'
 
@@ -44,7 +45,8 @@ function display(value: unknown): string {
   return redactSensitive(typeof value === 'string' ? value : JSON.stringify(value ?? {}, null, 2)).slice(-12000)
 }
 
-export function registerExtendedActivity(ctx: Context, bindings: Map<string, Binding>, nativeTools?: NativeApprovalTools): void {
+export function registerExtendedActivity(ctx: Context, bindings: Map<string, Binding>, _nativeTools?: NativeApprovalTools): void {
+  registerRequestTrace(ctx, agent => ownedBinding(ctx, bindings, agent))
   ctx.on('session/event', (session, event) => {
     const agent = ctx.agents.list().find(value => value.session === session)
     const binding = agent && ownedBinding(ctx, bindings, agent)
@@ -141,18 +143,16 @@ export function registerExtendedActivity(ctx: Context, bindings: Map<string, Bin
   })
 
   ctx.on('approval/request', (request, next) => {
-    const resumed = nativeTools?.decideNative(request.agent, String(request.callId ?? ''), request.toolName, request.reason)
-    if (resumed) return Promise.resolve(resumed)
     const binding = ownedBinding(ctx, bindings, request.agent)
     if (!binding) return next()
-    // DSH 的 danger-full-access 覆盖所有原生权限请求，不改变会话模式；受限模式只允许已登记的审批作业恢复。
+    // DSH 的 danger-full-access 覆盖所有原生权限请求，不改变会话模式；受限模式不转发交互式扩权申请。
     const policy = ctx.get('sandboxPolicy')?.resolve({ session: request.agent.session })
     const mode = policy?.mode
     return Promise.resolve(mode === 'danger-full-access' ? 'allowed-once' : 'unavailable')
   }, { prepend: true })
 
   const offsets = new Map<JobId, number>() // offsets（作业输出游标）：独立于模型消费游标。
-  const owners = new Map<JobId, { binding: Binding; activationId: string; job: JobView }>()
+  const owners = new Map<JobId, { binding: Binding; execution: string; activationId: string; job: JobView }>()
   const receiveJob = (event: JobEvent) => {
     const job = event.type === 'output' ? undefined : event.job
     const id = event.type === 'output' ? event.id : event.job.id
@@ -160,21 +160,22 @@ export function registerExtendedActivity(ctx: Context, bindings: Map<string, Bin
     if (event.type === 'registered' && job?.owner && !owners.has(id)) {
       const agent = ctx.agents.list().find(value => value.id === job.owner)
       const binding = agent && ownedBinding(ctx, bindings, agent)
-      if (binding?.activationId) owners.set(id, { binding, activationId: binding.activationId, job })
+      const execution = binding && executionId(binding)
+      if (binding && execution) owners.set(id, { binding, execution, activationId: binding.activationId ?? '', job })
     }
     const owned = owners.get(id)
-    if (!owned || owned.binding.state !== 'active' || (owned.binding.activationId ?? owned.binding.terminalActivationId) !== owned.activationId) {
+    if (!owned || owned.binding.state !== 'active' || (executionId(owned.binding) ?? owned.binding.terminalActivationId) !== owned.execution) {
       owned?.binding.nativeJobs?.delete(id)
       owners.delete(id)
       offsets.delete(id)
       return
     }
-    if (event.type === 'registered' && owned.job.kind !== 'voice-tool' && owned.job.kind !== 'voice-approval') {
+    if (event.type === 'registered' && owned.job.kind !== 'voice-tool') {
       const owner = owned.job.owner
       const active = owned.binding.nativeJobs ??= new Map()
       active.set(id, () => {
         void ctx.jobs.wait(id, 2_147_483_647, owner).catch(() => undefined)
-        ctx.jobs.kill(id, owner, 'voice activation ended')
+        ctx.jobs.kill(id, owner, 'voice execution ended')
       })
     }
     if (event.type === 'settled' || event.type === 'removed') owned.binding.nativeJobs?.delete(id)
@@ -197,9 +198,6 @@ export function registerExtendedActivity(ctx: Context, bindings: Map<string, Bin
           owned.binding.pendingTools.delete(key)
           owned.binding.pendingToolActivations.delete(key)
           owned.binding.toolArguments?.delete(key)
-          if (root && owned.binding.terminalActivationId === owned.activationId && !hasPendingWork(owned.binding) && agent.status === 'idle') {
-            void queueActivityCallback(owned.binding, owned.activationId, { state: 'idle', trace_revision: owned.binding.traceRevision })
-          }
         }
       }
       return
@@ -226,6 +224,6 @@ export function registerExtendedActivity(ctx: Context, bindings: Map<string, Bin
   }
   ctx.effect(() => {
     const dispose = ctx.jobs.events.subscribe({ owners: 'all' }, receiveJob)
-    return () => { dispose(); owners.clear(); offsets.clear(); for (const binding of bindings.values()) for (const pending of binding.pendingApprovals?.values() ?? []) pending.settle('cancelled') }
+    return () => { dispose(); owners.clear(); offsets.clear() }
   })
 }

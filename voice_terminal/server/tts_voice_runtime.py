@@ -98,6 +98,9 @@ class TtsVoiceOperationManager:
         if require_library:
             self._require_library(request.get("model"))
         item = VoiceOperation(uuid4().hex, kind, dict(request))
+        if kind != "transcribe":
+            target = self.runtime.devices.bind(purpose="output")
+            self.runtime._bind_playback(item.id, target.device_id)
         self._items[item.id] = item
         self._active_id = item.id
         operations = runtime_operations(self.runtime)

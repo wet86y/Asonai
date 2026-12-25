@@ -31,6 +31,7 @@ function Record([string]$value) { [IO.File]::AppendAllText($events, $value + [En
  <StackPanel Margin="12">
   <TextBox x:Name="Note" AutomationProperties.Name="Fixture note" Text="before"/>
   <Button x:Name="Submit" AutomationProperties.Name="Fixture submit" Content="Submit"/>
+  <Button x:Name="Open" AutomationProperties.Name="Fixture open" Content="Open"/>
   <CheckBox x:Name="Flag" AutomationProperties.Name="Fixture check" Content="Check"/>
   <DataGrid x:Name="Grid" AutomationProperties.Name="Fixture table" Height="145" AutoGenerateColumns="True" IsReadOnly="True" CanUserAddRows="False"/>
  </StackPanel>
@@ -41,6 +42,24 @@ $window.Title = 'VoxLock form ' + $PID
 $note = $window.FindName('Note')
 $note.Add_TextChanged({ Record ('text=' + $note.Text) })
 $window.FindName('Submit').Add_Click({ Record 'button=clicked' })
+$window.FindName('Open').Add_Click({
+  [xml]$dialogLayout = @"
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+ Width="310" Height="160" ShowInTaskbar="False" ShowActivated="False" Title="Fixture dialog">
+ <StackPanel>
+  <TextBox x:Name="Entry" AutomationProperties.Name="Fixture entry"/>
+  <Button AutomationProperties.Name="Duplicate" Content="First"/>
+  <Button AutomationProperties.Name="Duplicate" Content="Second"/>
+  <Button x:Name="Accept" AutomationProperties.Name="Fixture accept" Content="Accept"/>
+ </StackPanel>
+</Window>
+"@
+  $script:dialog = [Windows.Markup.XamlReader]::Load([Xml.XmlNodeReader]::new($dialogLayout))
+  $script:dialog.Owner = $window
+  $script:dialog.FindName('Entry').Add_TextChanged({ Record ('dialog=' + $script:dialog.FindName('Entry').Text) })
+  $script:dialog.FindName('Accept').Add_Click({ Record 'dialog=accepted' })
+  $script:dialog.Show()
+})
 $window.FindName('Flag').Add_Checked({ Record 'flag=checked' })
 $table = [Data.DataTable]::new()
 [void]$table.Columns.Add('City'); [void]$table.Columns.Add('Value')
@@ -83,6 +102,8 @@ $timer.Add_Tick({
   }
   if ($clock.Elapsed.TotalMinutes -gt 5 -or (Test-Path -LiteralPath (Join-Path $Directory 'stop'))) {
     $timer.Stop()
+    if ($script:dialog -and $script:dialog.IsVisible) { $script:dialog.Close() }
+    $window.Close()
     [Windows.Threading.Dispatcher]::CurrentDispatcher.InvokeShutdown()
   }
 })
@@ -91,4 +112,4 @@ try {
   [IO.File]::WriteAllText((Join-Path $Directory 'ready'), [string]$PID, $utf8)
   $timer.Start()
   [Windows.Threading.Dispatcher]::Run()
-} finally { $timer.Stop(); $cover.Dispose(); $canvas.Dispose(); $window.Close() }
+} finally { $timer.Stop(); $cover.Dispose(); $canvas.Dispose(); if ($window.IsVisible) { $window.Close() } }

@@ -3,12 +3,12 @@ use crate::{
     desktop_capture::DesktopCapture,
     native_screen::ObservationFrame,
     observation_audio::{AudioQueue, ObservationAudio},
-    screen_observation::{Frame, NativeWorker, WorkerPacket},
+    screen_observation::{Detection, Frame, NativeWorker, WorkerPacket, WatchRegion},
     window_observation::WindowTarget,
 };
 use serde_json::{json, Value};
 use std::{
-    collections::{HashSet, VecDeque},
+    collections::{HashMap, HashSet, VecDeque},
     io::{Read, Write},
     path::Path,
     sync::{
@@ -35,6 +35,25 @@ pub struct CaptureRegion {
 }
 
 impl CaptureRegion {
+    /// 只在持续观察入口提取检测选项。单次截图仍只接受原来的六个几何字段。
+    fn observation(value: &Value) -> Result<(Self, Detection), String> {
+        let mut geometry = value.clone();
+        let fields = geometry.as_object_mut().ok_or("观察选区字段无效")?;
+        let mode = fields.remove("detection");
+        let color = fields.remove("focus_color");
+        let tolerance = fields.remove("color_tolerance");
+        let local = match mode.as_ref() {
+            None => color.is_some(),
+            Some(v) if v == "scene" => false,
+            Some(v) if v == "local" => true,
+            _ => return Err("选区检测方式应为 scene（场景）或 local（局部）".into()),
+        };
+        let focus = parse_focus(color, tolerance, local)?;
+        let region: Self = serde_json::from_value(geometry).map_err(|_| "观察选区字段无效")?;
+        region.bounds([0, 0, 1, 1])?;
+        Ok((region, if local { Detection::Local { focus } } else { Detection::Scene }))
+    }
+
     pub(crate) fn bounds(self, bounds: [i32; 4]) -> Result<[i32; 4], String> {
         fn axis(
             origin: i32,
@@ -75,13 +94,91 @@ impl CaptureRegion {
     }
 }
 
+pub(crate) fn parse_focus(color: Option<Value>, tolerance: Option<Value>, local: bool) -> Result<Option<([u8; 3], u8)>, String> {
+    Ok(match color {
+            Some(_) if !local => return Err("专注色仅用于局部检测".into()),
+            Some(value) => {
+                let hex = value.as_str().and_then(|v| v.strip_prefix('#'))
+                    .filter(|v| v.len() == 6 && v.bytes().all(|b| b.is_ascii_hexdigit()))
+                    .ok_or("专注色应为 #RRGGBB（六位十六进制红绿蓝）")?;
+                let [_, r, g, b] = u32::from_str_radix(hex, 16)
+                    .map_err(|_| "专注色数值无效")?.to_be_bytes();
+                let delta = match tolerance {
+                    Some(v) => v.as_u64().filter(|&n| n <= 127)
+                        .ok_or("专注色容差应为 0 至 127 的整数")? as u8,
+                    None => 32,
+                };
+                Some(([r, g, b], delta))
+            }
+            None if tolerance.is_some() => return Err("颜色容差需要专注色".into()),
+            None => None,
+    })
+
+}
+
+fn parse_watch_regions(value: &Value) -> Result<Vec<Value>, String> {
+    let rows = value.as_array().filter(|v| v.len() <= 4).ok_or("局部跟踪须为最多四项的列表")?;
+    let explicit = rows.iter().any(|row| row.get("algorithm").is_some());
+    let mut names = HashSet::new();
+    rows.iter().map(|row| {
+        let mut geometry = row.clone();
+        let fields = geometry.as_object_mut().ok_or("局部跟踪项无效")?;
+        let name = fields.remove("name").and_then(|v| v.as_str().map(str::trim).map(str::to_owned))
+            .filter(|v| (1..=32).contains(&v.chars().count()) && !v.chars().any(char::is_control))
+            .ok_or("局部跟踪名称无效")?;
+        if !names.insert(name.clone()) { return Err("局部跟踪名称重复".into()); }
+        let algorithm = fields.remove("algorithm");
+        let color = fields.remove("focus_color");
+        let tolerance = fields.remove("color_tolerance");
+        match algorithm.as_ref().and_then(Value::as_str) {
+            Some("scene" | "adaptive") if explicit => {
+                parse_focus(color.clone(), tolerance.clone(), algorithm.as_ref().is_some_and(|a| a == "adaptive"))?;
+            }
+            None if !explicit && algorithm.is_none() && color.is_none() && tolerance.is_none() => (),
+            _ => return Err("区域须统一指定 scene（场景）或 adaptive（自适应）算法".into()),
+        }
+        if !fields.is_empty() || !explicit {
+            let region: CaptureRegion = serde_json::from_value(geometry.clone()).map_err(|_| "局部跟踪坐标无效")?;
+            region.bounds([0,0,1,1])?;
+        }
+        geometry["name"] = json!(name);
+        if let Some(a) = algorithm { geometry["algorithm"] = a; }
+        if let Some(c) = color { geometry["focus_color"] = c; }
+        if let Some(t) = tolerance { geometry["color_tolerance"] = t; }
+        Ok(geometry)
+    }).collect()
+}
+
+struct SnapshotRequest {
+    id: String, // id（主动查证请求标识）。
+    name: Option<String>, // name（可选局部跟踪名称）。
+    reply: mpsc::SyncSender<Result<Value,String>>,
+}
+
 pub(crate) trait CaptureSource {
     /// None 表示暂无新帧，保留采集会话且不生成新材料。
     fn capture(&mut self) -> Result<Option<ObservationFrame>, String>;
     fn suspend(&mut self) {}
+    fn require_canvas(&mut self, _required: bool) {}
     fn describe(&self) -> Value {
         json!({"capture_engine":"synthetic"})
     }
+}
+
+struct AudioOnly;
+impl CaptureSource for AudioOnly {
+    fn capture(&mut self) -> Result<Option<ObservationFrame>, String> { Ok(None) }
+    fn describe(&self) -> Value { json!({"capture_engine":"audio_only"}) }
+}
+
+#[cfg(test)]
+#[test]
+fn audio_only_never_opens_an_image_source() {
+    let header = json!({"capture_audio":true,"capture_images":false});
+    assert_eq!(ObservationClient::open_operation(&header), "open_audio");
+    assert_ne!(ObservationClient::selection(&header), ObservationClient::selection(&json!({"capture_audio":true})));
+    assert!(AudioOnly.capture().unwrap().is_none());
+    assert!(ObservationClient::start_target(Path::new(""), "none", &json!({"capture_images":false,"capture_audio":false})).is_err());
 }
 
 /// 采集缺口保存客户端墙钟及设备单调时刻；接收端可沿用媒体时钟映射。
@@ -181,6 +278,9 @@ impl Shared {
     }
     fn status(&self, after: u64) -> Result<Value, String> {
         let d = self.delivery.lock().map_err(|_| "观察队列不可用")?;
+        Ok(self.delivery_status(&d, after))
+    }
+    fn delivery_status(&self, d: &Delivery, after: u64) -> Value {
         let mut value = observation_state(&d.state, after);
         value["audio"] = self
             .audio
@@ -188,7 +288,7 @@ impl Shared {
             .map(AudioQueue::status)
             .unwrap_or(json!({"state":"unsupported"}));
         value["pending_image_bytes"] = json!(d.bytes);
-        Ok(value)
+        value
     }
     fn acknowledge(&self, image: u64, audio: u64) -> Result<(), String> {
         let mut d = self.delivery.lock().map_err(|_| "观察队列不可用")?;
@@ -222,13 +322,16 @@ pub struct ObservationClient {
     audio: Option<ObservationAudio>,
     cycle_id: String,
     selection: Value,
+    snapshots: mpsc::SyncSender<SnapshotRequest>,
 }
 impl ObservationClient {
     pub fn start(root: &Path, cycle: &str) -> Result<Self, String> {
         Self::start_target(root, cycle, &json!({}))
     }
     fn open_operation(header: &Value) -> &'static str {
-        if header.get("region").is_some() || header.get("monitor_id").is_some() {
+        if header.get("capture_images") == Some(&Value::Bool(false)) {
+            "open_audio"
+        } else if header.get("region").is_some() || header.get("monitor_id").is_some() {
             "open_region"
         } else if header.get("window").is_some() {
             "open_window"
@@ -241,7 +344,8 @@ impl ObservationClient {
             h.get("window"),
             h.get("region"),
             h.get("monitor_id"),
-            h["capture_audio"].as_bool().unwrap_or(false)
+            h["capture_audio"].as_bool().unwrap_or(false),
+            h["capture_images"].as_bool().unwrap_or(true)
         ])
     }
     fn start_target(root: &Path, cycle: &str, h: &Value) -> Result<Self, String> {
@@ -250,21 +354,39 @@ impl ObservationClient {
             .map(|v| v.as_bool().ok_or("程序音采集标记无效"))
             .transpose()?
             .unwrap_or(false);
-        let region: Option<CaptureRegion> = h
-            .get("region")
-            .map(|v| serde_json::from_value(v.clone()))
-            .transpose()
-            .map_err(|_| "观察选区字段无效")?;
-        if let Some(r) = region {
-            r.bounds([0, 0, 1, 1])?;
+        let images = h.get("capture_images")
+            .map(|v| v.as_bool().ok_or("屏幕图片采集标记无效"))
+            .transpose()?.unwrap_or(true);
+        if !images {
+            if !audio || h.get("region").is_some() || h.get("monitor_id").is_some() || h.get("watch_regions").is_some() {
+                return Err("纯程序音不能指定图片范围或关闭程序音".into());
+            }
+            let window: Option<WindowTarget> = h.get("window")
+                .map(|value| serde_json::from_value(value.clone()))
+                .transpose().map_err(|_| "程序音窗口身份字段无效")?;
+            if let Some(target) = &window {
+                target.validate_audio_target()?;
+            }
+            // 不打开桌面或窗口捕获源。声音任务仍受同一暂停、断开和退出控制。
+            let mut actor = Self::start_with_factory(root, cycle, true, window, Detection::Scene, || Ok(AudioOnly))?;
+            actor.selection = Self::selection(h);
+            return Ok(actor);
         }
+        let watch = h.get("watch_regions").map(parse_watch_regions).transpose()?.unwrap_or_default();
+        let (region, detection) = match h.get("region") {
+            Some(value) => {
+                let (rect, detection) = CaptureRegion::observation(value)?;
+                (Some(rect), detection)
+            }
+            None => (None, Detection::Scene),
+        };
         let mut actor = if let Some(target) = h.get("window") {
             if h.get("monitor_id").is_some() {
                 return Err("窗口观察不能指定显示器".into());
             }
             let window: WindowTarget =
                 serde_json::from_value(target.clone()).map_err(|_| "观察窗口身份字段无效")?;
-            Self::start_with_factory(root, cycle, audio, Some(window.clone()), move || {
+            Self::start_with_factory_regions(root, cycle, audio, Some(window.clone()), detection, watch, move || {
                 crate::window_observation::WindowSource::new(window, region)
             })?
         } else {
@@ -273,7 +395,7 @@ impl ObservationClient {
                 .map(|v| v.as_str().ok_or("显示器标识无效"))
                 .transpose()?
                 .map(str::to_owned);
-            Self::start_with_factory(root, cycle, audio, None, move || {
+            Self::start_with_factory_regions(root, cycle, audio, None, detection, watch, move || {
                 DesktopCapture::bind(monitor.as_deref(), region)
             })?
         };
@@ -292,13 +414,26 @@ impl ObservationClient {
                 (self.0)().map(Some)
             }
         }
-        Self::start_with_factory(root, cycle, false, None, move || Ok(Synthetic(capture)))
+        Self::start_with_factory(root, cycle, false, None, Detection::Scene, move || Ok(Synthetic(capture)))
     }
     fn start_with_factory<S: CaptureSource>(
+        root: &Path,
+        cycle: &str,
+        observe_audio: bool,
+        window: Option<WindowTarget>,
+        detection: Detection,
+        create: impl FnOnce() -> Result<S, String> + Send + 'static,
+    ) -> Result<Self, String> {
+        Self::start_with_factory_regions(root, cycle, observe_audio, window, detection, Vec::new(), create)
+    }
+
+    fn start_with_factory_regions<S: CaptureSource>(
         _root: &Path,
         cycle: &str,
         observe_audio: bool,
         window: Option<WindowTarget>,
+        detection: Detection,
+        watch: Vec<Value>,
         create: impl FnOnce() -> Result<S, String> + Send + 'static,
     ) -> Result<Self, String> {
         let notify = Arc::new(tokio::sync::Notify::new());
@@ -307,10 +442,11 @@ impl ObservationClient {
         } else {
             None
         };
+        let explicit_regions=watch.iter().any(|row|row.get("algorithm").is_some());
         let shared = Arc::new(Shared {
             delivery: Mutex::new(Delivery {
                 state: json!({"cycle_id":cycle,"sequence":0,
-            "major_through":0,"state":"starting","algorithm":"rust","gaps":0,"stream_protocol":1}),
+            "major_through":0,"state":"starting","algorithm":"rust","gaps":0,"stream_protocol":2,"watch_regions":[],"watch_regions_requested":watch,"explicit_regions":explicit_regions,"watch_revision":0}),
                 images: VecDeque::new(),
                 bytes: 0,
                 ack_image: 0,
@@ -326,7 +462,7 @@ impl ObservationClient {
             notify,
             audio: audio.as_ref().map(|a| a.queue.clone()),
         });
-        let (sender, frames) = mpsc::sync_channel::<(ObservationFrame, u64)>(2);
+        let (sender, frames) = mpsc::sync_channel::<(ObservationFrame, u64, u64, bool)>(2);
         let (ready, readiness) = mpsc::sync_channel(1);
         let capture_shared = shared.clone();
         let capture = std::thread::Builder::new()
@@ -348,6 +484,7 @@ impl ObservationClient {
                 }
                 let mut reset = capture_shared.reset.load(Ordering::Acquire);
                 let mut epoch = 0u64;
+                let mut idle = false; // idle（未产生新窗口帧），与丢帧、设备失效和暂停分开记录。
                 while !capture_shared.stop.load(Ordering::Acquire) {
                     let tick = Instant::now();
                     let next = capture_shared.reset.load(Ordering::Acquire);
@@ -385,12 +522,14 @@ impl ObservationClient {
                         }
                         epoch += 1;
                     }
+                    let required=d.state["explicit_regions"] != true;
                     drop(d);
+                    source.require_canvas(required);
                     if capture_shared.stop.load(Ordering::Acquire) {
                         break;
                     }
                     match source.capture() {
-                        Ok(Some(frame)) => match sender.try_send((frame, epoch)) {
+                        Ok(Some(frame)) => match sender.try_send((frame, epoch, reset, std::mem::take(&mut idle))) {
                             Ok(()) => capture_shared.update(|s| {
                                 // 显式空值沿原状态合并清除客户端及服务端的旧捕获错误。
                                 s["error"] = Value::Null;
@@ -406,7 +545,7 @@ impl ObservationClient {
                             Err(mpsc::TrySendError::Disconnected(_)) => break,
                         },
                         // 不给旧像素添加新时间；下一有效帧另起采集段，覆盖不跨无帧区间。
-                        Ok(None) => epoch += 1,
+                        Ok(None) => idle = true,
                         Err(error) => {
                             epoch += 1;
                             source.suspend();
@@ -422,12 +561,13 @@ impl ObservationClient {
                 }
             })
             .map_err(|e| e.to_string())?;
+        let (snapshots, snapshot_requests) = mpsc::sync_channel(4);
         let mosaic_shared = shared.clone();
         let cycle_owned = cycle.to_owned();
         let mosaic = match std::thread::Builder::new()
             .name("observation-mosaic".into())
             .spawn(move || {
-                if let Err(error) = produce_images(&mosaic_shared, &cycle_owned, frames) {
+                if let Err(error) = produce_images(&mosaic_shared, &cycle_owned, frames, detection, snapshot_requests) {
                     mosaic_shared.update(|s| {
                         s["image_error"] = json!(error);
                         s["state"] = json!("unavailable");
@@ -448,6 +588,7 @@ impl ObservationClient {
             audio,
             cycle_id: cycle.into(),
             selection: Value::Null,
+            snapshots,
         };
         match readiness.recv_timeout(Duration::from_secs(20)) {
             Ok(Ok(())) => Ok(actor),
@@ -494,6 +635,48 @@ impl ObservationClient {
                     t.thread().unpark();
                 }
             }
+            "watch_regions" => {
+                let rows = parse_watch_regions(&h["watch_regions"])?;
+                if self.selection[4] == false && !rows.is_empty() { return Err("纯程序音没有局部跟踪画面".into()); }
+                let mut delivery = self.shared.delivery.lock().map_err(|_| "观察队列不可用")?;
+                if let (Some(width),Some(height)) = (delivery.state["source_width"].as_u64(),delivery.state["source_height"].as_u64()) {
+                    let regions=rows.iter().map(|row|WatchRegion::map(row,width as usize,height as usize)).collect::<Result<Vec<_>,_>>()?;
+                    delivery.state["watch_regions"]=json!(rows);
+                    delivery.state["watch_region_details"]=json!(regions.iter().filter(|r|r.explicit()).map(|r|r.configured_info([width as usize,height as usize])).collect::<Vec<_>>());
+                    delivery.state["watch_regions_error"]=Value::Null;
+                } else if rows.is_empty() {
+                    delivery.state["watch_regions"]=json!([]);
+                    delivery.state["watch_region_details"]=json!([]);
+                    delivery.state["watch_regions_error"]=Value::Null;
+                } else {
+                    delivery.state["watch_region_details"]=json!([]);
+                    delivery.state["watch_regions_error"]=json!("等待真实采样确认局部范围");
+                }
+                let before = delivery.state["watch_regions_requested"].as_array().cloned().unwrap_or_default();
+                if let Some(status) = delivery.state["watch_region_status"].as_object_mut() {
+                    status.retain(|name,_| rows.iter().any(|row| row["name"] == *name && before.contains(row)));
+                }
+                let explicit=if rows.is_empty() { delivery.state["explicit_regions"]==true } else { rows.iter().any(|row|row.get("algorithm").is_some()) };
+                delivery.state["explicit_regions"]=json!(explicit);
+                delivery.state["watch_revision"]=json!(delivery.state["watch_revision"].as_u64().unwrap_or(0)+1);
+                delivery.state["watch_regions_requested"] = json!(rows);
+                delivery.revision += 1;
+                drop(delivery);
+                self.shared.notify.notify_waiters();
+            }
+            "snapshot" => {
+                if !self.shared.enabled.load(Ordering::Acquire) || self.selection[4] == false {
+                    return Err("当前观察暂停或没有图片采集".into());
+                }
+                if self.shared.image_capacity.load(Ordering::Acquire) {
+                    return Err("当前图片通道积压，请在交付后重查".into());
+                }
+                let id = h["snapshot_id"].as_str().filter(|v| !v.is_empty() && v.len() <= 128).ok_or("主动查证标识无效")?.to_owned();
+                let name = h.get("name").map(|v| v.as_str().map(str::to_owned).ok_or("局部跟踪名称无效")).transpose()?;
+                let (reply, outcome) = mpsc::sync_channel(1);
+                self.snapshots.try_send(SnapshotRequest { id, name, reply }).map_err(|_| "主动查证通道暂不可用")?;
+                return outcome.recv_timeout(Duration::from_secs(3)).map_err(|_| "主动查证暂无可交付画面")?;
+            }
             "stop" => {
                 self.shared.stop();
             }
@@ -511,6 +694,7 @@ impl ObservationClient {
             cursors: [Cursor::default(), Cursor::default()],
             lane: 0,
             revision: 0,
+            audio_state: Value::Null,
             gap_after: 0,
         }
     }
@@ -531,51 +715,147 @@ impl Drop for ObservationClient {
     }
 }
 
+/// 配置写入可能与静止窗口的候选确认并发。先采样最新委派范围，再确认已有候选。
+fn flush_for_scope(shared:&Shared,algorithm:&mut NativeWorker) -> Result<Vec<WorkerPacket>,String> {
+    if shared.delivery.lock().map_err(|_| "观察队列不可用")?.state["explicit_regions"]==true {
+        algorithm.suppress_implicit();
+    }
+    algorithm.flush_pending()
+}
+
 fn produce_images(
     shared: &Shared,
     cycle: &str,
-    frames: mpsc::Receiver<(ObservationFrame, u64)>,
+    frames: mpsc::Receiver<(ObservationFrame, u64, u64, bool)>,
+    detection: Detection,
+    snapshot_requests: mpsc::Receiver<SnapshotRequest>,
 ) -> Result<(), String> {
-    let mut algorithm = NativeWorker::start(Path::new(""), cycle)?;
+    let mut algorithm = NativeWorker::with_detection(cycle, detection)?;
     let mut origin = 0;
     let mut epoch = None;
     let mut monitor = String::new();
     let mut pending_since = None;
     let mut last_frame_at = None;
     let mut serial = 0;
+    let mut latest: Option<ObservationFrame> = None;
+    let mut latest_reset = 0;
+    let mut watch_configuration=None;
     while !shared.stop.load(Ordering::Acquire) {
+        let mut snapshot_full=false;
+        while let Ok(request) = snapshot_requests.try_recv() {
+            let result = (|| -> Result<Value,String> {
+                if !shared.enabled.load(Ordering::Acquire) || latest_reset != shared.reset.load(Ordering::Acquire) { return Err("当前采集段已暂停或变更".into()); }
+                let source = latest.as_ref().ok_or("当前采集源尚无真实画面")?;
+                let state = shared.status(0)?;
+                if state["error"].is_string() { return Err("当前采集源暂不可用".into()); }
+                let raw = source.original.as_ref().ok_or("当前采集源未提供原分辨率画面")?;
+                let selected_name=request.name.as_deref().or_else(|| {
+                    if state["explicit_regions"]==true {
+                        let rows=state["watch_regions"].as_array()?;
+                        if rows.len()==1 { return rows[0]["name"].as_str(); }
+                    }
+                    None
+                });
+                if selected_name.is_none() && state["explicit_regions"]==true { return Err("独立区域主动查证须指定一个区域名称".into()); }
+                let (rgb,width,height,info,bounds) = if let Some(name) = selected_name {
+                    let row = state["watch_regions"].as_array().and_then(|rows| rows.iter().find(|row| row["name"] == name)).ok_or("当前观察没有此局部跟踪区域")?;
+                    let region = WatchRegion::map(row,raw.width,raw.height)?;
+                    let [x,y,right,bottom] = region.bounds;
+                    let info=region.info([raw.width,raw.height],state["watch_revision"].as_u64().unwrap_or(0),"snapshot");
+                    let (width,height)=region.size();
+                    let [left,top,_,_] = source.monitor_bounds;
+                    (region.crop(raw),width,height,info,json!([left+x as i32,top+y as i32,left+right as i32,top+bottom as i32]))
+                } else {
+                    (raw.rgb.to_vec(),raw.width,raw.height,Value::Null,json!(source.monitor_bounds))
+                };
+                let packets = algorithm.snapshot(Frame { rgb,t: (source.device_time_us-origin) as f64/1e6,
+                    captured_at: source.captured_at, device_time_us: source.device_time_us, monitor_bounds: bounds },
+                    width,height,info,request.id.clone())?;
+                snapshot_full|=packets.iter().any(|packet|packet.header["status"]["pause_reason"]=="capacity");
+                publish_ready(shared, packets, &mut pending_since);
+                Ok(json!({"snapshot_id":request.id,"device_time_us":source.device_time_us}))
+            })();
+            let _ = request.reply.send(result);
+            if snapshot_full { break; }
+        }
+        if snapshot_full { seal_images(shared,&mut algorithm,&mut serial)?;pending_since=None; }
         let wait = [pending_since, last_frame_at].into_iter().flatten()
             .map(|at: Instant| Duration::from_millis(400).saturating_sub(at.elapsed()))
             .min()
             .unwrap_or(Duration::from_millis(400));
         match frames.recv_timeout(wait) {
-            Ok((frame, frame_epoch)) => {
-                if epoch != Some(frame_epoch) || monitor != frame.monitor_key {
+            Ok((mut frame, frame_epoch, frame_reset, after_idle)) => {
+                if frame_reset != shared.reset.load(Ordering::Acquire) { continue; }
+                let reset = epoch != Some(frame_epoch) || monitor != frame.monitor_key;
+                if reset || after_idle {
                     // 先封旧段，覆盖范围不能跨越暂停、丢帧或目标切换。
-                    publish_ready(shared, algorithm.flush_pending()?, &mut pending_since);
+                    publish_ready(shared, flush_for_scope(shared,&mut algorithm)?, &mut pending_since);
                     seal_images(shared, &mut algorithm, &mut serial)?;
                     pending_since = None;
-                    algorithm.request(json!({"operation":"segment"}), &[])?;
+                    algorithm.begin_capture_segment(!reset)?;
+                    if reset { watch_configuration=None; }
                     origin = frame.device_time_us;
                     epoch = Some(frame_epoch);
-                    monitor = frame.monitor_key;
+                    monitor = frame.monitor_key.clone();
                 }
-                let packets = algorithm.push_frame(Frame {
+                latest_reset = frame_reset;
+                latest=Some(ObservationFrame { rgb:Vec::new(),original:frame.original.clone(),captured_at:frame.captured_at,
+                    device_time_us:frame.device_time_us,monitor_key:frame.monitor_key.clone(),monitor_bounds:frame.monitor_bounds });
+                if let Some(raw)=frame.original.as_ref() {
+                    let (config,rows)={
+                        let delivery=shared.delivery.lock().map_err(|_| "观察队列不可用")?;
+                        let config=(delivery.state["watch_revision"].as_u64().unwrap_or(0),raw.width,raw.height,delivery.state["explicit_regions"]==true);
+                        let rows=if watch_configuration!=Some(config) { delivery.state["watch_regions_requested"].as_array().cloned().unwrap_or_default() } else { Vec::new() };
+                        (config,rows)
+                    };
+                    if watch_configuration!=Some(config) {
+                        let mut regions=Vec::new();
+                        let mut errors=Vec::new();
+                        for row in &rows {
+                            match WatchRegion::map(row,raw.width,raw.height) {
+                                Ok(region)=>regions.push(region),
+                                Err(error)=>errors.push(format!("{}：{}",row["name"],error)),
+                            }
+                        }
+                        let packets=algorithm.watch_regions(&regions,raw.width,raw.height,config.3)?;
+                        let full=packets.iter().any(|packet|packet.header["status"]["pause_reason"]=="capacity");
+                        publish_ready(shared,packets,&mut pending_since);
+                        if full { seal_images(shared,&mut algorithm,&mut serial)?;pending_since=None; }
+                        let mut delivery=shared.delivery.lock().map_err(|_| "观察队列不可用")?;
+                        if delivery.state["watch_revision"].as_u64().unwrap_or(0)==config.0 {
+                            delivery.state["source_width"]=json!(raw.width);
+                            delivery.state["source_height"]=json!(raw.height);
+                            delivery.state["watch_regions"]=json!(regions.iter().map(|region|&region.request).collect::<Vec<_>>());
+                            delivery.state["watch_region_details"]=json!(regions.iter().filter(|region|region.explicit()).map(|region|region.configured_info([raw.width,raw.height])).collect::<Vec<_>>());
+                            delivery.state["watch_regions_error"]=if errors.is_empty() { Value::Null } else { json!(errors.join("；")) };
+                        }
+                        watch_configuration=Some(config);
+                    }
+                    if !config.3 && frame.rgb.is_empty() { frame.rgb=raw.canvas(); }
+                    let mut delivery=shared.delivery.lock().map_err(|_| "观察队列不可用")?;
+                    delivery.state["last_sample_device_time_us"]=json!(frame.device_time_us);
+                    delivery.revision+=1;
+                } else if shared.status(0)?["explicit_regions"]==true {
+                    return Err("当前采集源无法提供独立区域所需原始画面".into());
+                }
+                let packets = algorithm.push_source(Frame {
                     rgb: frame.rgb,
                     t: (frame.device_time_us - origin) as f64 / 1_000_000.,
                     captured_at: frame.captured_at,
                     device_time_us: frame.device_time_us,
                     monitor_bounds: json!(frame.monitor_bounds),
-                })?;
+                },frame.original.as_ref())?;
                 last_frame_at = Some(Instant::now());
+                let full=packets.iter().any(|packet|packet.header["status"]["pause_reason"]=="capacity");
                 publish_ready(shared, packets, &mut pending_since);
+                if full { seal_images(shared,&mut algorithm,&mut serial)?;pending_since=None; }
             }
             Err(mpsc::RecvTimeoutError::Disconnected) => break,
             Err(mpsc::RecvTimeoutError::Timeout) => {
                 if last_frame_at.is_some_and(|at| at.elapsed() >= Duration::from_millis(400)) {
                     // 静态窗口可能只提交一帧。沿既有封图窗口确认已持有的候选，
                     // 不等待下一次画面变化，也不复制旧像素充当后继采样。
-                    publish_ready(shared, algorithm.flush_pending()?, &mut pending_since);
+                    publish_ready(shared, flush_for_scope(shared,&mut algorithm)?, &mut pending_since);
                     seal_images(shared, &mut algorithm, &mut serial)?;
                     pending_since = None;
                     last_frame_at = None;
@@ -598,6 +878,20 @@ fn publish_ready(shared: &Shared, packets: Vec<WorkerPacket>, pending_since: &mu
                 s["sequence"] = packet.header["sequence"].clone();
                 if packet.header["major"] == true {
                     s["major_through"] = packet.header["sequence"].clone();
+                }
+                if packet.header["via"] != "snapshot" {
+                    if let Some(name) = packet.header["watch_name"].as_str() {
+                        let info=&packet.header["watch_region"];
+                        let current=s["watch_regions_requested"].as_array().is_some_and(|rows| rows.iter().any(|row| {
+                            row["name"]==name && row.as_object().is_some_and(|spec|spec.iter().all(|(key,value)|info[key]==*value))
+                        }));
+                        if current {
+                            let previous=s["watch_region_status"][name]["changes"].as_u64().unwrap_or(0);
+                            s["watch_region_status"][name]=json!({"changes":previous+1,"last_retained_device_time_us":packet.header["device_time_us"],"algorithm":info["algorithm"],"method":info["method"]});
+                        }
+                    } else {
+                        s["last_retained_device_time_us"] = packet.header["device_time_us"].clone();
+                    }
                 }
             }
         }
@@ -677,6 +971,7 @@ pub struct ObservationSubscription {
     cursors: [Cursor; 2],
     lane: usize,
     revision: u64,
+    audio_state: Value, // audio_state（上一次已推送的程序音状态），独立于画面修订号。
     gap_after: u64,
 }
 impl ObservationSubscription {
@@ -740,10 +1035,14 @@ impl ObservationSubscription {
                 )));
             }
         }
-        if self.revision != d.revision {
+        if self.revision != d.revision
+            || self.shared.audio.as_ref().is_some_and(|audio| audio.status() != self.audio_state)
+        {
             self.revision = d.revision;
+            // 同一次加锁采样画面和修订号，避免将新画面按旧修订号提前推送。
+            let state = self.shared.delivery_status(&d, self.gap_after);
             drop(d);
-            let state = self.shared.status(self.gap_after)?;
+            self.audio_state = state["audio"].clone();
             if let Some(rows) = state["gap_ranges"].as_array() {
                 for row in rows {
                     if let Some(id) = row["gap_id"].as_u64() {
@@ -796,7 +1095,7 @@ pub struct ObservationManager {
 #[derive(Default)]
 struct ObservationManagerState {
     generation: Option<(u64, u64)>, // generation（已认证任务通道的当前代次）。
-    active: Option<(String, ObservationClient)>,
+    active: HashMap<String, ObservationClient>,
     retired: HashSet<((u64, u64), String)>, // retired（结束后不能被迟到启动请求复活的周期）。
 }
 
@@ -804,7 +1103,8 @@ impl ObservationManager {
     pub fn activate_generation(&self, generations: (u64, u64)) {
         if let Ok(mut state) = self.state.lock() {
             if state.generation != Some(generations) {
-                state.active.take();
+                state.active.clear();
+                state.retired.clear();
                 state.generation = Some(generations);
             }
         }
@@ -829,48 +1129,28 @@ impl ObservationManager {
         if state.retired.contains(&(generations, cycle.clone())) {
             return Err("观察周期已经结束，不能重新启动".into());
         }
-        if matches!(operation, "open" | "open_window" | "open_region") {
+        if matches!(operation, "open" | "open_window" | "open_region" | "open_audio") {
             if operation != ObservationClient::open_operation(&header) {
                 return Err("观察启动操作与窗口目标不匹配".into());
             }
-            if state
-                .active
-                .as_ref()
-                .is_some_and(|(existing, _)| *existing != cycle)
-            {
-                if let Some((previous, _)) = state.active.take() {
-                    state.retired.insert((generations, previous));
-                }
-            }
-            if let Some((_, client)) = &state.active {
+            if let Some(client) = state.active.get(&cycle) {
                 if client.selection != ObservationClient::selection(&header) {
                     return Err("已开启的观察周期不能更换采集目标".into());
                 }
+                return client.request(json!({"operation":"status"}));
             }
-            if state.active.is_none() {
-                state.active = Some((
-                    cycle,
-                    ObservationClient::start_target(
-                        root,
-                        header["cycle_id"].as_str().unwrap(),
-                        &header,
-                    )?,
-                ));
+            if state.active.len() >= 8 {
+                return Err("该设备同时观察目标达到上限。".into());
             }
-            return state
-                .active
-                .as_ref()
-                .unwrap()
-                .1
-                .request(json!({"operation":"status"}));
+            let client = ObservationClient::start_target(root, &cycle, &header)?;
+            let status = client.request(json!({"operation":"status"}))?;
+            state.active.insert(cycle, client);
+            return Ok(status);
         }
-        let (existing, client) = state.active.as_ref().ok_or("观察周期未运行或租约已失效")?;
-        if *existing != cycle {
-            return Err("观察周期已更换".into());
-        }
+        let client = state.active.get(&cycle).ok_or("观察周期未运行或已结束")?;
         let result = client.request(header.clone());
         if operation == "stop" {
-            state.active.take();
+            state.active.remove(&cycle);
             state.retired.insert((generations, cycle));
         }
         result
@@ -885,17 +1165,14 @@ impl ObservationManager {
         if state.generation != Some(generations) {
             return Err("观察订阅代次已失效".into());
         }
-        let (current, client) = state.active.as_ref().ok_or("观察周期未运行")?;
-        if current != cycle {
-            return Err("观察周期已更换".into());
-        }
+        let client = state.active.get(cycle).ok_or("观察周期未运行")?;
         Ok(client.subscribe())
     }
 
     pub fn shutdown_generation(&self, generations: (u64, u64)) {
         if let Ok(mut state) = self.state.lock() {
             if state.generation == Some(generations) {
-                if let Some((cycle, _)) = state.active.take() {
+                for (cycle, _) in std::mem::take(&mut state.active) {
                     state.retired.insert((generations, cycle));
                 }
                 state.generation = None;
@@ -905,7 +1182,7 @@ impl ObservationManager {
 
     pub fn shutdown(&self) {
         if let Ok(mut state) = self.state.lock() {
-            if let Some((cycle, _)) = state.active.take() {
+            for (cycle, _) in std::mem::take(&mut state.active) {
                 if let Some(generation) = state.generation {
                     state.retired.insert((generation, cycle));
                 }
@@ -1014,6 +1291,186 @@ mod tests {
     use std::fs;
 
     #[test]
+    fn independent_watch_configuration_validates_full_source_color_and_single_mode() {
+        let rows=parse_watch_regions(&json!([{ "name":"full","algorithm":"scene" },
+            {"name":"subtitle","algorithm":"adaptive","focus_color":"#ffaa00","color_tolerance":18,"x":12,"y":30,"width":90,"height":12,"reference_width":120,"reference_height":60}])).unwrap();
+        assert!(rows[0].get("x").is_none());
+        assert_eq!(rows[1]["focus_color"],"#ffaa00");
+        for invalid in [json!([{"name":"scene","algorithm":"scene","focus_color":"#ffffff"}]),
+            json!([{"name":"scene","algorithm":"scene","width":100}]),
+            json!([{"name":"scene","algorithm":"scene"},{"name":"old","x":0,"y":0,"width":1,"height":1,"reference_width":1,"reference_height":1}])] {
+            assert!(parse_watch_regions(&invalid).is_err());
+        }
+        assert!(parse_watch_regions(&json!([{"name":"subtitle","algorithm":"adaptive","focus_color":"#ffffff"}])).is_ok());
+    }
+
+    #[test]
+    fn implicit_candidate_is_not_flushed_after_explicit_control_during_idle() {
+        struct Source(mpsc::Receiver<ObservationFrame>);
+        impl CaptureSource for Source {
+            fn capture(&mut self)->Result<Option<ObservationFrame>,String> { Ok(self.0.try_recv().ok()) }
+        }
+        let (sender,receiver)=mpsc::channel();
+        let mut client=ObservationClient::start_with_factory(Path::new("unused"),"change-idle",false,None,Detection::Scene,move||Ok(Source(receiver))).unwrap();
+        let sample=|time,canvas|ObservationFrame {rgb:if canvas { vec![70;OBSERVATION_WIDTH*OBSERVATION_HEIGHT*3] } else { Vec::new() },
+            original:Some(crate::native_screen::OriginalFrame {rgb:vec![70;64*32*3].into(),width:64,height:32}),captured_at:100.+time as f64/1e6,
+            device_time_us:time,monitor_key:"same".into(),monitor_bounds:[0,0,64,32]};
+        sender.send(sample(1_000_000,true)).unwrap();
+        let until=Instant::now()+Duration::from_secs(5);
+        while client.shared.status(0).unwrap()["last_sample_device_time_us"]!=1_000_000 {
+            assert!(Instant::now()<until);std::thread::sleep(Duration::from_millis(5));
+        }
+        let scoped=json!([{"name":"caption","algorithm":"adaptive","x":4,"y":6,"width":16,"height":8,"reference_width":64,"reference_height":32}]);
+        client.request(json!({"operation":"watch_regions","watch_regions":scoped})).unwrap();
+        std::thread::sleep(Duration::from_millis(650));
+        assert_eq!(client.shared.status(0).unwrap()["sequence"],0);
+        assert!(client.shared.delivery.lock().unwrap().images.is_empty());
+        sender.send(sample(2_000_000,false)).unwrap();
+        loop {
+            if !client.shared.delivery.lock().unwrap().images.is_empty() { break; }
+            assert!(Instant::now()<until);std::thread::sleep(Duration::from_millis(10));
+        }
+        client.stop();
+        let delivery=client.shared.delivery.lock().unwrap();
+        assert_eq!(delivery.images.len(),1);
+        assert_eq!(delivery.images[0].metadata["watch_region"]["name"],"caption");
+        assert_eq!(delivery.images[0].metadata["width"],16);
+    }
+
+    #[test]
+    fn explicit_watch_control_updates_actual_geometry_and_limits_snapshot() {
+        struct Source(mpsc::Receiver<ObservationFrame>);
+        impl CaptureSource for Source {
+            fn capture(&mut self)->Result<Option<ObservationFrame>,String> { Ok(self.0.try_recv().ok()) }
+        }
+        let (sender,receiver)=mpsc::channel();
+        let first=json!({"name":"subtitle","algorithm":"adaptive","x":0,"y":0,"width":32,"height":16,"reference_width":64,"reference_height":32});
+        let mut client=ObservationClient::start_with_factory_regions(Path::new("unused"),"scoped",false,None,Detection::Scene,vec![first],move||Ok(Source(receiver))).unwrap();
+        let mut rgb=vec![0;64*32*3];
+        for y in 0..32 { for x in 0..64 { let p=(y*64+x)*3;rgb[p..p+3].fill(x as u8); } }
+        sender.send(ObservationFrame {rgb:Vec::new(),original:Some(crate::native_screen::OriginalFrame {rgb:rgb.into(),width:64,height:32}),captured_at:100.,device_time_us:1_000_000,monitor_key:"synthetic".into(),monitor_bounds:[0,0,64,32]}).unwrap();
+        let until=Instant::now()+Duration::from_secs(5);
+        while client.shared.status(0).unwrap()["watch_region_details"][0]["actual_width"]!=32 {
+            assert!(Instant::now()<until);std::thread::sleep(Duration::from_millis(10));
+        }
+        let second=json!({"name":"subtitle","algorithm":"adaptive","x":8,"y":4,"width":16,"height":8,"reference_width":64,"reference_height":32});
+        let other=json!({"name":"other","algorithm":"scene","x":32,"y":0,"width":16,"height":16,"reference_width":64,"reference_height":32});
+        let state=client.request(json!({"operation":"watch_regions","watch_regions":[second,other]})).unwrap();
+        assert_eq!(state["watch_region_details"][0]["source_bounds"],json!([8,4,24,12]));
+        assert_eq!(state["watch_region_details"][0]["actual_width"],16);
+        assert!(client.request(json!({"operation":"snapshot","snapshot_id":"ambiguous"})).is_err());
+        assert!(client.request(json!({"operation":"snapshot","snapshot_id":"outside","name":"missing"})).is_err());
+        assert!(client.request(json!({"operation":"snapshot","snapshot_id":"inside","name":"subtitle"})).is_ok());
+        loop {
+            if client.shared.delivery.lock().unwrap().images.iter().any(|image|image.metadata["snapshot_id"]=="inside") { break; }
+            assert!(Instant::now()<until);std::thread::sleep(Duration::from_millis(10));
+        }
+        {
+            let delivery=client.shared.delivery.lock().unwrap();
+            let asset=delivery.images.iter().find(|image|image.metadata["snapshot_id"]=="inside").unwrap();
+            assert_eq!(asset.metadata["width"],16);
+            assert_eq!(asset.metadata["height"],8);
+            assert_eq!(asset.metadata["watch_region"]["source_bounds"],json!([8,4,24,12]));
+            assert!(delivery.images.iter().all(|image|image.metadata.get("watch_region").is_some()));
+        }
+        let empty=client.request(json!({"operation":"watch_regions","watch_regions":[]})).unwrap();
+        assert_eq!(empty["watch_region_details"],json!([]));
+        assert!(client.request(json!({"operation":"snapshot","snapshot_id":"no-region"})).is_err());
+        client.stop();
+    }
+
+    #[test]
+    fn region_detection_is_scoped_to_continuous_capture() {
+        let rect = json!({"x":3,"y":5,"width":90,"height":10,"reference_width":100,"reference_height":80});
+        let (plain, mode) = CaptureRegion::observation(&rect).unwrap();
+        assert_eq!(mode, Detection::Scene);
+        let parse = |opts: Value| {
+            let mut region = rect.clone();
+            region.as_object_mut().unwrap().extend(opts.as_object().unwrap().clone());
+            CaptureRegion::observation(&region)
+        };
+        assert_eq!(parse(json!({"detection":"scene"})).unwrap().1, Detection::Scene);
+        assert_eq!(parse(json!({"detection":"local"})).unwrap().1, Detection::Local { focus: None });
+        let (region, mode) = parse(json!({"focus_color":"#00AaFf"})).unwrap();
+        assert_eq!(region, plain);
+        assert_eq!(mode, Detection::Local { focus: Some(([0, 170, 255], 32)) });
+        for tolerance in [0, 127] {
+            assert_eq!(parse(json!({"detection":"local","focus_color":"#ff1100","color_tolerance":tolerance})).unwrap().1,
+                Detection::Local { focus: Some(([255, 17, 0], tolerance)) });
+        }
+        for invalid in [json!({"detection":"auto"}), json!({"detection":null}), json!({"focus_color":null}),
+            json!({"focus_color":"#FFF"}), json!({"focus_color":"#12345X"}), json!({"focus_color":"ABCDEF"}),
+            json!({"detection":"scene","focus_color":"#000000"}), json!({"color_tolerance":0}),
+            json!({"focus_color":"#FFFFFF","color_tolerance":true}), json!({"focus_color":"#FFFFFF","color_tolerance":128}),
+            json!({"other":42}), json!({"x":11,"detection":"local"})] {
+            assert!(parse(invalid.clone()).is_err(), "不应受理 {invalid}");
+        }
+        let mut focused = rect.clone();
+        focused["focus_color"] = json!("#ff0000");
+        assert!(serde_json::from_value::<CaptureRegion>(focused.clone()).is_err());
+        assert_ne!(ObservationClient::selection(&json!({"region":rect})),
+            ObservationClient::selection(&json!({"region":focused})));
+    }
+
+    #[test]
+    fn focused_capture_sends_only_selected_colors_transitions_and_retains_original_image() {
+        struct Strip { index: u64, idle: bool }
+        impl CaptureSource for Strip {
+            fn capture(&mut self) -> Result<Option<ObservationFrame>, String> {
+                let n = self.index;
+                if self.idle {
+                    self.idle = false;
+                    return Ok(None);
+                }
+                self.index += 1;
+                self.idle = matches!(n, 0 | 2);
+                if n >= 6 { return Ok(None); }
+                let mut rgb = vec![30 + 20 * n as u8; OBSERVATION_WIDTH * OBSERVATION_HEIGHT * 3];
+                if (2..5).contains(&n) {
+                    for y in 280..285 {
+                        let start = (y * OBSERVATION_WIDTH + 520) * 3;
+                        for pixel in rgb[start..start + 15].chunks_exact_mut(3) {
+                            pixel.copy_from_slice(&[220, 45, 38]);
+                        }
+                    }
+                }
+                Ok(Some(ObservationFrame {
+                    original: None,
+                    rgb, device_time_us: 1_000_000 + n * 83_333,
+                    captured_at: 1_700_000_000. + n as f64 / 12.,
+                    monitor_key: "strip".into(), monitor_bounds: [0, 0, 720, 64],
+                }))
+            }
+        }
+        let (_, detection) = CaptureRegion::observation(&json!({
+            "x":0,"y":0,"width":720,"height":64,"reference_width":720,"reference_height":64,
+            "focus_color":"#DC2D26","color_tolerance":0
+        })).unwrap();
+        let mut client = ObservationClient::start_with_factory(Path::new("unused"), "status-strip",
+            false, None, detection, || Ok(Strip { index: 0, idle: false })).unwrap();
+        let until = Instant::now() + Duration::from_secs(5);
+        while client.shared.delivery.lock().unwrap().images.len() < 3 {
+            assert!(Instant::now() < until, "未收到状态灯出现和消失的原始画面");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        client.stop();
+        let delivery = client.shared.delivery.lock().unwrap();
+        let times = delivery.images.iter().map(|image| {
+            let frames = image.metadata["frames"].as_array().unwrap();
+            assert_eq!(frames.len(), 1);
+            frames[0]["device_time_us"].as_u64().unwrap()
+        }).collect::<Vec<_>>();
+        assert_eq!(times, [1_000_000, 1_166_666, 1_416_665]);
+        assert_eq!(delivery.images[1].metadata["frames"][0]["via"], "focus_color");
+        // 无帧后仅变背景不留帧，真实变化不跨无帧区间继承时间覆盖。
+        for pair in delivery.images.iter().collect::<Vec<_>>().windows(2) {
+            assert_ne!(pair[0].metadata["segment_id"], pair[1].metadata["segment_id"]);
+            assert_eq!(pair[1].metadata["coverage_window"]["device_from_us"],
+                       pair[1].metadata["coverage_window"]["device_to_us"]);
+        }
+    }
+
+    #[test]
     fn idle_capture_keeps_session_and_recovery_clears_error_without_replaying_frames() {
         struct Source {
             input: mpsc::Receiver<Result<Option<ObservationFrame>, String>>,
@@ -1037,7 +1494,7 @@ mod tests {
         let (input, received) = mpsc::channel();
         let suspended = Arc::new(AtomicU64::new(0));
         let source_suspended = suspended.clone();
-        let mut client = ObservationClient::start_with_factory(Path::new("unused"), "idle", false, None,
+        let mut client = ObservationClient::start_with_factory(Path::new("unused"), "idle", false, None, Detection::Scene,
             move || Ok(Source { input: received, suspended: source_suspended })).unwrap();
         // 超过原两秒超时仍无新帧：会话持续、无错误、无伪造材料或采集水位。
         std::thread::sleep(Duration::from_millis(2200));
@@ -1048,6 +1505,7 @@ mod tests {
         assert_eq!(suspended.load(Ordering::Relaxed), 0);
         assert!(client.shared.delivery.lock().unwrap().images.is_empty());
         let frame = |time| ObservationFrame {
+                    original: None,
             rgb: vec![30; OBSERVATION_WIDTH * OBSERVATION_HEIGHT * 3],
             captured_at: 1_700_000_000. + time as f64 / 1_000_000.,
             device_time_us: time, monitor_key: "same-window".into(), monitor_bounds: [0, 0, 1050, 600],
@@ -1120,6 +1578,7 @@ mod tests {
             audio: None,
             cycle_id: "fair".into(),
             selection: Value::Null,
+            snapshots: mpsc::sync_channel(1).0,
         };
         let mut subscription = client.subscribe();
         let mut received = vec![];
@@ -1141,6 +1600,14 @@ mod tests {
                 (json!("image"), json!(CHUNK_BYTES * 2))
             ]
         );
+        // 静止画面下，程序音状态独立交付，不重复发送未变化的状态。
+        let first = subscription.try_next().unwrap().unwrap();
+        assert_eq!(first.header["state"]["audio"]["pending"], 1);
+        assert!(subscription.try_next().unwrap().is_none());
+        client.shared.acknowledge(1, 1).unwrap();
+        let next = subscription.try_next().unwrap().unwrap();
+        assert_eq!(next.header["state"]["audio"]["pending"], 0);
+        assert!(subscription.try_next().unwrap().is_none());
         client.stop();
     }
 
@@ -1171,6 +1638,7 @@ mod tests {
             n += 1;
             let second = n > 5;
             Ok(ObservationFrame {
+                    original: None,
                 rgb: vec![
                     if second { 220 } else { 30 };
                     OBSERVATION_WIDTH * OBSERVATION_HEIGHT * 3
@@ -1309,6 +1777,7 @@ mod tests {
             audio: None,
             cycle_id: "window".into(),
             selection: Value::Null,
+            snapshots: mpsc::sync_channel(1).0,
         };
         let mut sub = client.subscribe();
         for seq in 1..=2 {
@@ -1320,6 +1789,10 @@ mod tests {
         }
         let state = sub.try_next().unwrap().unwrap();
         assert_eq!(state.header["kind"], "state");
+        assert!(sub.try_next().unwrap().is_none());
+        shared.update(|state| state["sequence"] = json!(4));
+        shared.update(|state| state["sequence"] = json!(5));
+        assert_eq!(sub.try_next().unwrap().unwrap().header["state"]["sequence"], 5);
         assert!(sub.try_next().unwrap().is_none());
         shared.acknowledge(1, 0).unwrap();
         assert_eq!(sub.try_next().unwrap().unwrap().header["sequence"], 3);
@@ -1357,6 +1830,7 @@ mod tests {
         let client = ObservationClient::start_with_capture(&root, "current", move || {
             sequence += 1;
             Ok(ObservationFrame {
+                    original: None,
                 rgb: vec![80; OBSERVATION_WIDTH * OBSERVATION_HEIGHT * 3],
                 captured_at: 1700000000. + sequence as f64 / 12.,
                 device_time_us: sequence * 83333,
@@ -1365,7 +1839,7 @@ mod tests {
             })
         })
         .unwrap();
-        manager.state.lock().unwrap().active = Some(("current".into(), client));
+        manager.state.lock().unwrap().active.insert("current".into(), client);
         assert!(manager
             .execute(
                 &root,

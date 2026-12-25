@@ -20,7 +20,10 @@ def start_compaction(runtime, source_turn_id, *, force=False, through_seq=None):
             or (manager.task is not None and not manager.task.done())):
         return False
     through = manager.items[-1].sequence if through_seq is None else through_seq
-    # 最新当前轮次的输入还可能接收播报/精修，不跨越这一未闭合事务。
+    # 保护尚未冻结的多个来源和在途请求，不让压缩跨越未处理事实。
+    for source in set(getattr(runtime, "_input_changes", {})) | set(getattr(runtime, "_frozen_inputs", {}) if getattr(runtime, "active_request", None) else {}):
+        if source in manager.input_sequences:
+            through = min(through, manager.input_sequences[source] - 1)
     if source_turn_id not in getattr(runtime, "_closed_model_turns", set()):
         sequence = manager.input_sequences.get(source_turn_id)
         if sequence is not None:
@@ -41,6 +44,8 @@ def start_compaction(runtime, source_turn_id, *, force=False, through_seq=None):
                     if (not isinstance(result, dict) or set(result) != {"interaction_summary", "observation_summary"}
                             or any(not isinstance(value, str) for value in result.values())):
                         raise ValueError("摘要分片返回结构无效")
+                    if not any(value.strip() for value in result.values()):
+                        raise ValueError("摘要分片同时为空，保留原历史及已有摘要")
                     break
                 except Exception as exc:
                     if not getattr(exc, "retryable", False) or attempt == 2:
@@ -98,13 +103,10 @@ async def compact_session_context(runtime, *, manual, pending_transfers):
     if not manager.items:
         return "empty"
     through = manager.items[-1].sequence
-    live_turn = runtime.active_request_source_turn_id or (
-        runtime.last_turn_id if not runtime.input_scope_closed else None)
-    if live_turn and live_turn not in runtime._closed_model_turns:
-        first = manager.input_sequences.get(live_turn)
-        if first is not None:
-            end = bisect_right(manager.items, first - 1, key=lambda item: item.sequence)
-            through = manager.items[end - 1].sequence if end else 0
+    live_turn = runtime.active_request_source_turn_id
+    for source in set(getattr(runtime, "_input_changes", {})) | {live_turn}:
+        if source in manager.input_sequences:
+            through = min(through, manager.input_sequences[source] - 1)
     if through <= manager.through_seq:
         return "empty"
     if not callable(getattr(runtime.provider, "summarize_context", None)):

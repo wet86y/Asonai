@@ -5,12 +5,12 @@ import pytest
 
 from voice_terminal.devices.media_protocol import MediaFrame, MediaProtocolError
 from voice_terminal.devices.pcm_stream import PcmInputStream
-from voice_terminal.devices.registry import DeviceRegistry
+from voice_terminal.devices.manager import Devices
 from voice_terminal.devices.remote_capture import RemoteAudioCapture, RemoteAudioCaptureError
 
 
 def _capture(*, on_audio_frame=None, restartable=False):
-    registry = DeviceRegistry()
+    registry = Devices()
     registry.connect("device-remote", capabilities=("audio_stream",))
     lease = registry.prepare_switch("device-remote", registry.generation)
     assert registry.commit_switch(lease)
@@ -59,6 +59,8 @@ def test_remote_capture_matches_local_bound_and_preserves_overflow_gap():
     assert capture.diagnostics["blocks"] == capacity + 1
     assert capture.diagnostics["bytes"] == (capacity + 1) * 640
     assert capture.diagnostics["dropped_chunks"] == 1
+    assert capture.diagnostics["last_dropped_range"] == (0, 320)
+    assert capture.diagnostics["last_received_range"] == (capacity * 320, (capacity + 1) * 320)
     assert len(observed) == capacity + 1
     pending = [capture.read_pending_frame() for _ in range(capacity)]
     assert [frame.start_sample for frame in pending] == [sequence * 320 for sequence in range(1, capacity + 1)]

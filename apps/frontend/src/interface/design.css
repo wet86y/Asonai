@@ -634,11 +634,22 @@ time {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  width: 100%;
+  flex: 1;
+  min-width: 0;
   min-height: 34px;
   padding: 7px 10px;
   font-size: 10px;
 }
+.shadow-footer-controls { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.root-permission-switch { display: inline-flex; align-items: center; gap: 8px; flex: none; min-height: 34px; padding: 7px 0 7px 6px; border: 0; background: transparent; color: var(--muted); font: inherit; font-size: var(--font-caption); cursor: pointer; }
+.root-permission-switch:disabled { opacity: .5; cursor: default; }
+/* 为“完全权限 / 同步中”预留等宽文案槽，避免状态切换挤动左侧控制台按钮。 */
+.root-permission-switch span { flex: none; width: 4em; white-space: nowrap; text-align: center; }
+.root-permission-switch i { position: relative; display: block; flex: none; width: 30px; height: 18px; border: 1px solid var(--line-strong); border-radius: 12px; background: var(--line); }
+.root-permission-switch i::after { content: ''; position: absolute; top: 3px; left: 3px; width: 10px; height: 10px; border-radius: 50%; background: var(--muted); transition: transform .15s; }
+.root-permission-switch i.enabled { background: var(--mint); }
+.root-permission-switch i.enabled::after { transform: translateX(12px); background: var(--bg); }
+.root-permission-switch i.unknown::after { opacity: .3; }
 .console-button svg,
 .workbench-settings-button svg,
 .settings-back-button svg {
@@ -809,8 +820,8 @@ time {
 }
 .shadow-regions {
   display: grid;
-  /* 最新进展最多占约三行正文，其余空间均交给运行轨迹。 */
-  grid-template-rows: minmax(0, 1fr) minmax(82px, min(118px, 18dvh));
+  /* 轨迹与任务分别滚动，保留约 55% 高度展示任务与正式答复。 */
+  grid-template-rows: minmax(0, 9fr) minmax(0, 11fr);
   gap: var(--panel-gap);
   flex: 1;
   min-height: 0;
@@ -902,9 +913,10 @@ time {
 .trace-activity-time { display: block; margin-top: 6px; color: var(--subtle); }
 .trace-permission-content { width: 100%; min-width: 0; }
 .trace-permission-content .trace-current-text { margin-top: 10px; }
-.trace-permission-actions { display: flex; flex: none; gap: 8px; padding-top: 10px; }
-.trace-permission-actions button { flex: 1; min-width: 0; min-height: 34px; margin: 0; padding: 6px; }
-.trace-permission-actions .continuous-approval-button { border-color: #b2baff55; color: var(--accent); }
+.trace-permission-actions { display: flex; flex: none; flex-wrap: wrap; min-width: 0; gap: 8px; padding-top: 10px; }
+.trace-permission-actions [role="status"] { flex-basis: 100%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.trace-permission-actions button { flex: 1; min-width: 0; min-height: 34px; margin: 0; padding: 6px; white-space: nowrap; }
+.trace-permission-actions .continuous-approval-button { flex: 0 0 auto; min-width: max-content; border-color: #b2baff55; color: var(--accent); }
 .panel-resource-footer {
   display: flex;
   align-items: center;
@@ -954,7 +966,7 @@ time {
 }
 .voice-controls {
   display: grid;
-  grid-template-areas: 'action' 'reset' 'latency' 'mode';
+  grid-template-areas: 'action' 'reset' 'latency';
   gap: clamp(4px, 1dvh, 10px);
   position: relative;
   min-width: 0;
@@ -969,16 +981,39 @@ time {
   gap: 8px;
   white-space: nowrap;
 }
-.voice-session-options {
+.session-management {
   grid-area: reset;
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  position: relative;
+  justify-self: start;
+}
+.session-management summary {
+  display: inline-flex;
+  align-items: center;
   gap: 8px;
+  list-style: none;
+  cursor: pointer;
+}
+.session-management summary::-webkit-details-marker { display: none; }
+.session-management summary svg { width: 14px; fill: none; stroke: currentColor; stroke-width: 1.5; }
+.session-management[open] summary svg { transform: rotate(180deg); }
+.voice-session-options {
+  position: absolute;
+  inset: auto auto calc(100% + 6px) 0;
+  z-index: 4;
+  background: var(--panel);
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  padding: 6px;
+  min-width: 9em;
+  box-shadow: 0 8px 26px #0003;
+  display: grid;
+  gap: 4px;
 }
 .voice-session-options > .ghost-action {
   width: 100%;
-  padding: 4px 8px;
+  padding: 8px 12px;
 }
+.voice-session-options > .ghost-action:last-child { color: var(--danger, #d36b78); }
 .voice-session-options > .ghost-action:disabled {
   opacity: .5;
   cursor: not-allowed;
@@ -998,29 +1033,108 @@ time {
 @media (prefers-reduced-motion: reduce) {
   .voice-session-spinner { animation: none; }
 }
-.voice-controls > .mode-picker {
-  grid-area: mode;
+/* 三栏工作台保持运行态布局。总开关与收音状态各自呈现。 */
+.system-column .voice-focus {
+  grid-template-rows: minmax(0, 1fr) auto;
+  width: 100%;
 }
-.fixed-inference:not(.session-active) .voice-controls {
-  grid-template-areas: 'action' 'reset' 'latency';
+.system-column .voice-presentation {
+  grid-template-rows: minmax(48px, 300px) auto auto;
+  justify-items: center;
+  gap: clamp(8px, 2vh, 20px);
 }
-.session-active .voice-controls {
-  grid-template-columns: minmax(0, 1fr) 104px;
-  grid-template-areas: 'action latency';
-  gap: 10px;
+.workbench-orb {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr);
+  width: min(100%, 300px);
+  min-height: 0;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  border-radius: 44%;
+  cursor: pointer;
 }
-.voice-stop-button {
-  --button-hover-wash: #efa0b10b;
-  color: var(--text);
-  background: #ffffff06;
-  border-color: var(--line-strong);
+.workbench-orb .orb-stage { --orb-size: 143.08px; }
+.workbench-orb[aria-pressed=true] .orb-stage { filter: saturate(.48); opacity: .78; }
+.workbench-orb:disabled { cursor: default; filter: grayscale(.75); opacity: .55; }
+.dialogue-modes {
+  display: inline-flex;
+  gap: 3px;
+  padding: 3px;
+  border-radius: 12px;
+  background: #080d181f;
+  border: 1px solid var(--line);
 }
-.voice-stop-icon {
-  width: 8px;
-  height: 8px;
-  border-radius: 2px;
-  background: var(--danger);
-  flex: none;
+.dialogue-modes button {
+  font: inherit;
+  font-size: var(--font-body);
+  color: var(--subtle);
+  background: transparent;
+  border: 1px solid transparent;
+  padding: 7px clamp(9px, 1.1vw, 18px);
+  border-radius: 9px;
+  cursor: pointer;
+}
+.dialogue-modes button[aria-pressed=true] {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 23%, transparent);
+}
+.system-column .voice-controls {
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-areas: 'reset latency action';
+  gap: 8px;
+  align-items: center;
+}
+.voice-controls .ui-button.voice-session-action {
+  width: 38px;
+  min-height: 38px;
+  height: 38px;
+  padding: 0;
+  border-radius: 50%;
+  color: var(--danger, #ed7687);
+  background: color-mix(in srgb, currentColor 8%, transparent);
+  border: 1px solid color-mix(in srgb, currentColor 30%, transparent);
+  box-shadow: none;
+}
+.voice-controls .ui-button.power-on { color: #799ff7; }
+.voice-session-action svg, .floating-entry svg {
+  width: 19px;
+  height: 19px;
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-width: 1.8;
+}
+.voice-session-action .sr-only {
+  position: absolute;
+  clip-path: inset(50%);
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+}
+.voice-controls .session-management summary, .voice-heading-actions .floating-entry {
+  min-height: 36px;
+  padding: 6px 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  font-size: var(--font-body);
+}
+.workbench-orb:not(:disabled):hover .voice-orb { filter: brightness(1.08); }
+.workbench-orb:not(:disabled):active .orb-stage { transform: scale(.97); }
+.voice-controls .session-management summary:hover,
+.dialogue-modes button:not(:disabled):hover { color: var(--text); background-color: #95aafa14; }
+.dialogue-modes button:disabled { cursor: default; }
+.footer-mic.power-off i { background: var(--danger); }
+.footer-mic.silenced i { background: var(--subtle); }
+.system-column .voice-controls .metric-card {
+  border: none;
+  background: none;
+  flex-direction: row;
+  flex-wrap: wrap;
+  gap: 6px;
+  height: auto;
+  padding: 0;
 }
 .voice-mode-enter-active,
 .voice-mode-leave-active {
@@ -1427,6 +1541,15 @@ time {
   border-top: 1px solid var(--line);
   flex: none;
 }
+.conversation-switches {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  margin-top: 6px;
+}
+.conversation-switches button { padding-inline: 0; }
 .footer-mic {
   display: flex;
   align-items: center;

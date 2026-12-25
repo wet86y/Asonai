@@ -7,24 +7,24 @@ import pytest
 
 from voice_terminal.agent.episode import AgentEpisodeRuntime
 from voice_terminal.devices import materials
-from voice_terminal.devices.registry import DeviceRegistry
+from voice_terminal.devices.manager import Devices
 from voice_terminal.session.reference_materials import ReferenceMaterials
 
 
 def owner():
-    registry = DeviceRegistry()
-    registry.connect("local")
+    registry = Devices()
+    registry.connect("server")
     registry.connect("remote", capabilities=("desktop_materials", "desktop_control", "file_transfer", "screen_capture"))
-    lease = registry.prepare_switch("local", registry.generation)
+    lease = registry.prepare_switch("server", registry.generation)
     assert registry.commit_switch(lease)
-    scope = materials.DeviceMaterials(SimpleNamespace(device_registry=registry, _local_desktop_transport=object(),
+    scope = materials.DeviceMaterials(SimpleNamespace(devices=registry, _local_desktop_transport=object(),
         history=SimpleNamespace(screen_capture=SimpleNamespace(config=SimpleNamespace(enabled=True),
             generation=1, available_for=lambda device: True))), ReferenceMaterials())
     scope.start("voice")
     return scope
 
 
-def args(section="processes", device="local", **values):
+def args(section="processes", device="server", **values):
     return dict(source="device", id=device, section=section, offset=0, limit=10, **values)
 
 
@@ -45,7 +45,7 @@ async def test_explicit_read_works_while_passive_off_and_cold_timeout_keeps_refr
         return {"captured_at": 11, "items": [{"pid": 12}]}
     monkeypatch.setattr(materials, "sample", sample)
     try:
-        assert {row["id"] for row in store.directory} == {"local", "remote"}
+        assert {row["id"] for row in store.directory} == {"server", "remote"}
         assert not store.pending and store._tick is None
         read = asyncio.create_task(store.read(args(device="remote")))
         await started.wait()
@@ -61,7 +61,7 @@ async def test_explicit_read_works_while_passive_off_and_cold_timeout_keeps_refr
         await task
         ready, _ = store.ready(args(device="remote"))
         assert ready["captured_at"] == 11 and ready["items"] == [{"pid": 12}]
-        assert store._tick is None and store.runtime.device_registry.active.device_id == "local"
+        assert store._tick is None and store.runtime.devices.active.device_id == "server"
     finally:
         store.close()
 
@@ -114,7 +114,7 @@ async def test_disable_discards_inflight_automatic_updates_but_keeps_explicit_re
         tasks = [t for t, _ in store.pending.values()]
         await asyncio.sleep(0)
         assert {s for s, p in calls if p} == {"cursor", "processes"}
-        assert set(store.targets) == {"local"}
+        assert set(store.targets) == {"server"}
         store.configure(False)
         release.set()
         await asyncio.gather(*tasks)
@@ -146,8 +146,8 @@ async def test_pages_remain_on_first_revision_and_reconnect_discards_old_materia
         continuation = {**query, "revision": first["revision"], "offset": first["next_offset"]}
         assert store.ready(continuation)[0]["items"] == [12, 13]
         assert not any(key[2] == first["revision"] for key in store.pages)
-        old = store.runtime.device_registry.connection("remote")
-        store.runtime.device_registry.disconnect("remote", old.connection_generation)
+        old = store.runtime.devices.connection("remote")
+        store.runtime.devices.disconnect("remote", old.connection_generation)
         store.sync()
         with pytest.raises(ValueError):
             store.ready(query)
@@ -160,7 +160,7 @@ async def test_pages_remain_on_first_revision_and_reconnect_discards_old_materia
 async def test_reconnect_starts_a_new_sample_before_the_retired_executor_replies(monkeypatch):
     store = owner()
     device = "remote"
-    registry = store.runtime.device_registry
+    registry = store.runtime.devices
     original = registry.connection(device)
     started, release = asyncio.Event(), asyncio.Event()
 
@@ -208,7 +208,7 @@ async def test_voice_freezes_at_dispatch_and_late_write_does_not_wake_twice(monk
         episode._wake.assert_called_once_with("RESEARCH_CARD_READY", turn_id="turn")
         AgentEpisodeRuntime._freeze_device_read(episode)
         assert episode.ledger.commit_tool.call_args.args[0].result["status"] == "preparing"
-        t = store.pending["local", "processes"][0]
+        t = store.pending["server", "processes"][0]
         release.set()
         await t
         AgentEpisodeRuntime._freeze_device_read(episode)
@@ -225,10 +225,11 @@ async def test_clipboard_is_session_scoped_bounded_and_consecutive_duplicates_co
     try:
         rows = [{"text": str(i), "captured_at": i} for i in range(24)]
         rows.extend([{"text": "23", "captured_at": 24}, {"text": "22", "captured_at": 25}])
-        store._publish("local", "clipboard", {"captured_at": 25, "items": rows})
+        store._publish("server", "clipboard", {"captured_at": 25, "items": rows})
         result, _ = store.ready({**args("clipboard"), "limit": 20})
         assert [r["text"] for r in result["items"]] == ["22"] + [str(i) for i in range(23, 4, -1)]
         store.start("next")
+        store.select("server")
         assert store.ready(args("clipboard"))[0]["status"] == "preparing"
     finally:
         store.close()
@@ -263,7 +264,7 @@ async def test_frozen_cursor_is_one_image_on_first_dispatchable_voice_heartbeat(
                  monitor_bounds=[-1280, 0, 0, 720], content_rect=[0, 0, 1280, 720], image_point=[1270, 120])
     old = _prepare("cursor", jpeg.getvalue(), facts, "a" * 32)
     old["screen_generation"] = 1
-    store._publish("local", "cursor", old)
+    store._publish("server", "cursor", old)
     release = asyncio.Event()
     async def fresh(*a, **kw):
         await release.wait()
@@ -279,7 +280,7 @@ async def test_frozen_cursor_is_one_image_on_first_dispatchable_voice_heartbeat(
         assert len(images) == 1 and images[0]["attachment_id"] == "a" * 32 + "-cursor"
         assert provider.assembly >= 0
         await _finish_blocking_request(runtime, provider)
-        job = store.pending["local", "cursor"][0]
+        job = store.pending["server", "cursor"][0]
         release.set()
         await job
         await runtime._on_heartbeat(.8)
@@ -291,9 +292,8 @@ async def test_frozen_cursor_is_one_image_on_first_dispatchable_voice_heartbeat(
         await runtime.end("test")
 
 
-@pytest.mark.skipif(__import__("sys").platform != "win32", reason="isolated Windows clipboard station")
-@pytest.mark.asyncio
-async def test_native_passive_clipboard_captures_changes_between_reads_and_stop_retires_scope(tmp_path):
+async def _native_passive_clipboard_scenario(tmp_path):
+    """在非交互窗口站执行真实采集、独立占用及清理，使用本轮合成标记。"""
     import json
     import os
     from pathlib import Path
@@ -304,8 +304,9 @@ async def test_native_passive_clipboard_captures_changes_between_reads_and_stop_
     marker = "VoxLock-material-" + uuid4().hex
     proc = await asyncio.create_subprocess_exec("powershell.exe", "-NoProfile", "-NonInteractive", "-STA",
         "-ExecutionPolicy", "Bypass", "-File", str(plugin / "test/fixtures/computer-local-clipboard.ps1"),
-        stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, creationflags=subprocess.CREATE_NO_WINDOW,
-        env={**os.environ, "VOXLOCK_FIXTURE_DEVICE_HELPER": str(plugin / "native/win32/device-helper.ps1"),
+        stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+        creationflags=subprocess.CREATE_NO_WINDOW,
+        env={**os.environ, "VOXLOCK_FIXTURE_DEVICE_HELPER": str(plugin.parents[2] / ".local/build/tools/dsh-cua/win-x64/dsh-cua-windows.exe"),
              "VOXLOCK_FIXTURE_CLIPBOARD": marker,
              "VOXLOCK_FIXTURE_CLIPBOARD_VARIANTS": json.dumps([marker+"-A", marker+"-B"]),
              "VOXLOCK_FIXTURE_CONTENTION_DIR": str(tmp_path)})
@@ -316,7 +317,8 @@ async def test_native_passive_clipboard_captures_changes_between_reads_and_stop_
         raw = json.dumps(dict(protocol_version=1, request_id=f"test-{count}", op=op, args=arguments)).encode()
         proc.stdin.write(len(raw).to_bytes(4, "big") + raw)
         await proc.stdin.drain()
-        size = int.from_bytes(await asyncio.wait_for(proc.stdout.readexactly(4), 15), "big")
+        # 首次启动包括跨进程互斥等待；后续请求仍保持原有有界等待。
+        size = int.from_bytes(await asyncio.wait_for(proc.stdout.readexactly(4), 45 if count == 1 else 15), "big")
         assert 0 < size < 65536
         return json.loads(await proc.stdout.readexactly(size))
     query = dict(section="clipboard", scope="test:1", watch=True)
@@ -332,10 +334,54 @@ async def test_native_passive_clipboard_captures_changes_between_reads_and_stop_
         sample = await send("material.metadata", **query)
         assert sample["ok"], sample.get("error")
         assert [item["text"] for item in sample["result"]["items"]][-3:] == [marker+"-A", marker+"-B", marker]
+        # 原生短暂占用必须回报读取失败；释放后原订阅和辅助进程继续可用。
+        request, held = tmp_path / "hold-clipboard", tmp_path / "clipboard-held"
+        async def wait_for_holder(active):
+            deadline = asyncio.get_running_loop().time() + 4
+            while held.exists() != active:
+                assert asyncio.get_running_loop().time() < deadline, "未观察到预期的测试剪贴板占用状态"
+                await asyncio.sleep(.025)
+        request.write_text("hold", encoding="utf-8")
+        try:
+            await wait_for_holder(True)
+            busy = await send("material.metadata", **query)
+            assert not busy["ok"] and busy["error"]["code"] == "HELPER_ERROR", busy
+            assert "剪贴板" in busy["error"]["message"], busy
+            assert (await send("health"))["ok"]
+        finally:
+            request.unlink(missing_ok=True)
+        await wait_for_holder(False)
+        for text in (marker+"-A", marker+"-B"):
+            assert (await send("clipboard", action="set", text=text))["ok"]
+            await asyncio.sleep(.04)
+        recovered = await send("material.metadata", **query)
+        assert recovered["ok"], recovered.get("error")
+        assert [item["text"] for item in recovered["result"]["items"]][-2:] == [marker+"-A", marker+"-B"]
         assert (await send("material.metadata", section="stop", scope="test:1"))["ok"]
         assert not (await send("material.metadata", **query))["ok"]
         direct = await send("material.metadata", section="clipboard", scope="test:2", watch=False)
-        assert [item["text"] for item in direct["result"]["items"]] == [marker]
+        assert [item["text"] for item in direct["result"]["items"]] == [marker+"-B"]
     finally:
         proc.stdin.close()
-        await asyncio.wait_for(proc.wait(), 15)
+        code = await asyncio.wait_for(proc.wait(), 15)
+        diagnostic = (await proc.stderr.read()).decode("utf-8", errors="replace")
+        assert code == 0, diagnostic
+
+
+@pytest.mark.skipif(__import__("sys").platform != "win32", reason="需要 Windows（操作系统）非交互窗口站")
+@pytest.mark.asyncio
+async def test_native_passive_clipboard_captures_changes_between_reads_and_stop_retires_scope(tmp_path):
+    await _native_passive_clipboard_scenario(tmp_path)
+
+
+@pytest.mark.skipif(__import__("sys").platform != "win32", reason="需要 Windows（操作系统）非交互窗口站")
+@pytest.mark.asyncio
+async def test_native_clipboard_fixtures_keep_concurrent_runs_separate(tmp_path):
+    paths = [tmp_path / name for name in ("first", "second")]
+    for path in paths:
+        path.mkdir()
+    # 两轮都完成收尾后再报告失败，防止先失败的一轮让另一轮采集滞留。
+    results = await asyncio.gather(*(_native_passive_clipboard_scenario(path) for path in paths), return_exceptions=True)
+    for result in results:
+        if isinstance(result, BaseException):
+            raise result

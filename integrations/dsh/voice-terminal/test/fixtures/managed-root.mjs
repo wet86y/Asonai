@@ -21,9 +21,10 @@ export function managedRootProbe(llm) {
   const id = 'dsh-managed-root-probe'
   const slow = Promise.withResolvers(), independent = Promise.withResolvers()
   const summary = Promise.withResolvers(), summarizing = Promise.withResolvers(), ack = Promise.withResolvers()
-  const cancelled = Promise.withResolvers(), failedSummary = Promise.withResolvers()
+  const cancelling = Promise.withResolvers(), cancelled = Promise.withResolvers(), failedSummary = Promise.withResolvers()
   const idleStarted = Promise.withResolvers(), releaseIdle = Promise.withResolvers()
   const killStarted = Promise.withResolvers(), releaseKill = Promise.withResolvers(), killDelivered = Promise.withResolvers()
+  const consumedResults = new Set()
   let phase = 'tools', steps = 0, slowCalls = 0, summaries = 0, lastSummaryInput = ''
   const slowCallId = llm.ToolCallId(randomUUID())
   const killTargetCall = llm.ToolCallId(randomUUID())
@@ -59,9 +60,8 @@ export function managedRootProbe(llm) {
         steps++
         yield* call('voice_slow_probe', {}, 0, slowCallId)
         yield* call('voice_independent_probe', {}, 1)
-      } else if (phase === 'tools' && steps++ === 1) {
-        yield* call('voice_slow_probe', {}, 0, slowCallId)
       } else if (phase === 'tools') {
+        steps++
         tools = false
         yield* text('等待已有作业。')
       } else if (phase === 'start-kill') {
@@ -87,18 +87,27 @@ export function managedRootProbe(llm) {
       yield { type: 'finish', reason: { kind: tools ? 'tool-calls' : 'stop' } }
     },
     receipt(body) {
+      if (body.source === 'background_result') {
+        assert.equal(body.host_driven, true)
+        if (body.consumed === true) consumedResults.add(body.request_id)
+      }
       if (body.event?.text === '根会话验收 done') ack.resolve()
       if (body.event?.text === '根会话验收 killed') killDelivered.resolve()
     },
     async verify(ctx, api, prefix, envelope, defineTool) {
-      const request = extra => ({ ...envelope(), voice_session_id: 'voice-managed-root-probe', dsh_session_id: id, ...extra })
+      let voiceSessionId = 'voice-managed-root-probe', epoch = 1
+      const request = extra => ({ ...envelope(), voice_session_id: voiceSessionId, epoch, dsh_session_id: id, ...extra })
       assert.equal((await api(prefix + 'session.open', request())).result, 'accepted')
+      assert.equal((await api(prefix + 'session.reset', request({ target_voice_session_id: 'voice-managed-after-reset', target_epoch: 2 }))).result, 'accepted')
+      voiceSessionId = 'voice-managed-after-reset'; epoch = 2
       const agent = ctx.agents.get(id)
+      assert.equal(agent.session.surface.nodes.length, 0, '首次推理前重置不得抢占官方系统头')
       const register = (name, execute) => agent.ctx.tools.register(defineTool({ name, description: name, parameters: {},
         output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }] }, execute }))
       register('voice_slow_probe', async () => { slowCalls++; await slow.promise; return '原作业的真实结果' })
       register('voice_independent_probe', async () => { independent.resolve(); return '独立操作已执行' })
       register('voice_cancel_probe', (_args, exec) => new Promise((_, reject) => {
+        cancelling.resolve()
         exec.signal.addEventListener('abort', () => { cancelled.resolve(); reject(exec.signal.reason) }, { once: true })
       }))
       register('voice_kill_probe', async (_args, exec) => {
@@ -114,29 +123,46 @@ export function managedRootProbe(llm) {
       const inject = value => agent.inject({ role: 'user', source: { kind: 'user' }, id: llm.MessageId(randomUUID()),
         content: [{ type: 'text', text: value }] })
       const results = () => agent.session.snapshotEvents().filter(event => event.type === 'tool/result')
+      // 后台工具的原消息直接驱动根；记录回调仅确认原件已消费，不触发第二次推理。
+      const backgroundWake = async () => {
+        const before = consumedResults.size
+        await reached((async()=>{while(consumedResults.size===before)await tick()})(), '后台工具原结果未直接续接')
+        await agent.whenIdle()
+        assert.ok([...consumedResults].every(messageId=>agent.session.snapshotEvents().filter(event=>event.type==='user/message'&&String(event.data.id)===messageId).length===1))
+      }
       try {
-        await wake()
+        const first = wake()
         await reached(independent.promise, '慢工具挂起期间没有执行独立工具')
+        assert.equal(await ctx.sessions.flush(agent.session), true)
+        const cold = await ctx.sessionPersistence.open(agent.session.id, 'read')
+        try { assert.ok((await cold.read(0)).events.some(event => event.type === 'agent/inbox/spliced'
+          && event.data.inserted.some(message => message.source.voice_session_boundary))) }
+        finally { await cold.close() }
         const pending = results().find(event => event.data.message.content.some(block => block.text?.includes('"status":"running"')))
         assert.ok(pending, '慢调用已交回作业编号，独立操作和当前轮次能够先结束')
         const handle = JSON.parse(pending.data.message.content[0].text)
         assert.equal(ctx.jobs.get(handle.job_id, agent.id).status, 'running')
         assert.equal(slowCalls, 1)
+        await first
+        assert.equal(agent.status,'idle')
         phase = 'done'
         slow.resolve()
-        await reached(ack.promise, '慢工具未恢复到原激活并交付结果')
+        await backgroundWake()
+        await reached(ack.promise, '原任务结果未直接续接')
         await agent.whenIdle()
         assert.equal(ctx.jobs.get(handle.job_id, agent.id).status, 'completed')
         assert.equal(slowCalls, 1)
 
         phase = 'start-kill'
-        await wake()
+        const killing = wake()
         await reached(killStarted.promise, '模型请求取消后未通知原工具')
         const target = ctx.jobs.list(agent.id).find(job => job.label === 'voice_kill_probe')
         assert.equal(target.status, 'stopping')
+        await killing
         phase = 'killed'
         releaseKill.resolve()
-        await reached(killDelivered.promise, '原工具异步取消后未恢复激活并交付终态').catch(error => {
+        await backgroundWake()
+        await reached(killDelivered.promise, '原工具异步取消后未交付终态').catch(error => {
           const jobs = ctx.jobs.list(agent.id).map(({ label, status, detail }) => ({ label, status, detail }))
           throw new Error(error.message + ' ' + JSON.stringify(jobs), { cause: error })
         })
@@ -177,24 +203,36 @@ export function managedRootProbe(llm) {
         await wake()
         await reached(failedSummary.promise, '未覆盖摘要失败路径')
         phase = 'cancel'
-        await wake()
+        const cancellingRun = wake()
+        await reached(cancelling.promise, '取消探针未开始')
         assert.equal(agent.session.snapshotEvents().filter(event => event.type === 'compaction/summary').length, 1)
         assert.match(JSON.stringify(agent.session.deriveMessages()), /失败时应保留的尾段/u)
+        await reached((async () => {
+          while (!results().some(item => item.data.message.content.some(part => part.text?.includes('voice_cancel_probe')))) await tick()
+        })(), '取消前应先交回真实后台作业编号')
         const running = ctx.jobs.list(agent.id).find(job => job.label === 'voice_cancel_probe' && job.status === 'running')
         assert.ok(running)
+        const settled = Promise.withResolvers()
+        const unsubscribe = ctx.jobs.events.subscribe({owners:'all'}, event=>{
+          if(event.type==='settled'&&event.job.id===running.id)settled.resolve(event.job.status)
+        })
         await api(prefix + 'session.cancel', request())
+        await cancellingRun
         await reached(cancelled.promise, '取消未传给原作业')
-        assert.equal((await ctx.jobs.wait(running.id, 5000, agent.id)).status, 'killed')
+        try { assert.equal(await reached(settled.promise,'原作业取消未实际结算'), 'killed') }
+        finally { unsubscribe() }
         const compressed = () => agent.session.snapshotEvents().filter(event => event.type === 'compaction/summary').length
         const baseline = compressed(), attempts = summaries
         phase = 'idle-low'
         await wake()
+        assert.equal(ctx.tokenMeter.contextPressure(agent.session).pressureTokens, 183_500)
         const low = await api(prefix + 'session.compact', request({ mode: 'idle' }))
         assert.deepEqual(low.outcomes, { root: 'dispatched', monitor: 'inactive' })
         await tick()
         assert.equal(summaries, attempts)
         phase = 'idle-high'
         await wake()
+        assert.equal(ctx.tokenMeter.contextPressure(agent.session).pressureTokens, 183_501)
         await api(prefix + 'session.compact', request({ mode: 'idle' }))
         await reached(idleStarted.promise, '共同静默未按根会话自己的 35% 门槛分发')
         phase = 'during-idle'

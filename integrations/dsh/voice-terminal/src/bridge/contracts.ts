@@ -6,7 +6,6 @@ import type { CallbackScope } from '../shared/callback.js'
 import type { AttachmentStore, ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import type { LeadingSignatureFilter } from '../shared/signature-filter.js'
 import type { ActivityOutbox } from './activity-outbox.js'
-import type { ApprovalJobs, ApprovalOutcome } from './approval-jobs.js'
 import type { VoiceToolJobs } from './tool-jobs.js'
 import type { SessionCompactionSettings } from '../shared/compaction.js'
 export interface Config {
@@ -38,6 +37,7 @@ export interface RetiredBinding {
 }
 export interface ObserverRecord { trace_revision: number; type: string; data: Json }
 export interface PendingContext {
+  admittedThrough?: number // 已正式调度的修订水位，后到的被动材料不打断等待。
   messageId: string
   update: 'snapshot' | 'delta'
   fromRevision: number
@@ -54,15 +54,22 @@ export type RuntimeActivity =
   | { stream: 'thinking'; phase: 'delta'; /** item_id（思考块标识）。 */ item_id: string; /** delta（思考文本增量）：保留空白，最多 2000 字符。 */ delta: string }
   | { stream: 'thinking'; phase: 'completed'; /** item_id（已结束思考块标识）。 */ item_id: string }
   | { stream: 'tool' | 'output'; phase: 'started' | 'delta' | 'completed' | 'failed'; /** item_id（调用或作业标识）。 */ item_id: string; /** tool_name（工具或作业名称）。 */ tool_name: string; /** tool_status（执行状态）。 */ tool_status: 'running' | 'completed' | 'failed'; /** text（参数、结果或作业详情）。 */ text?: string; /** delta（输出增量）。 */ delta?: string }
-  | { stream: 'approval'; phase: 'started' | 'completed' | 'failed'; /** item_id（权限卡片标识）。 */ item_id: string; /** approval_id（待决权限标识）。 */ approval_id: string; /** tool_name（待授权工具）。 */ tool_name: string; /** text（请求内容）。 */ text: string; voice_eligible?: boolean }
 
 export interface Binding {
+  cooperation?: import('../device-control/cooperation.js').Cooperation | undefined // 同屏任务的临时现场。
+  audioAvailable?: boolean // audioAvailable（当前双路精修是否可用）。
+  checklists?: import('./checklists.js').VoiceChecklists
+  observationReceipts?: Map<string,string> // 按观察代理分别保存最近步骤回执，避免并发相互清除。
+  screenWorkers?: Map<string,import('./screen-worker.js').ScreenWorker> // 根直属观察代理，独立请求水位。
+  openingWorkers?: Set<string> // 并发创建名额，避免重复注册。
   transferFile?: NonNullable<import('../device-control/types.js').DeviceToolBinding['transferFile']>
+  validateFileTarget?: NonNullable<import('../device-control/types.js').DeviceToolBinding['validateFileTarget']>
+  isServer?: (deviceId: string) => boolean // isServer（设备层服务端判定）。
   executionAgent?: NonNullable<import('../device-control/types.js').DeviceToolBinding['executionAgent']>
   executionTarget?: NonNullable<import('../device-control/types.js').DeviceToolBinding['executionTarget']>
   resolveExecutionDevice?: NonNullable<import('../device-control/types.js').DeviceToolBinding['resolveExecutionDevice']>
-  fileWriteNeedsApproval?: NonNullable<import('../device-control/types.js').DeviceToolBinding['fileWriteNeedsApproval']>
-  authorization?: import('./runtime-authorization.js').RuntimeAuthorization
+  useProgramDevice?: NonNullable<import('../device-control/types.js').DeviceToolBinding['useProgramDevice']>
+  fileWriteOutsideWorkspace?: NonNullable<import('../device-control/types.js').DeviceToolBinding['fileWriteOutsideWorkspace']>
   execution?: import('./execution-context.js').ExecutionContexts
   routedExecution?: import('./device-execution.js').DeviceExecution
   resumeForInput?: () => Promise<void>
@@ -81,27 +88,38 @@ export interface Binding {
   contextOperation?: Promise<void> | undefined
   /** toolArguments（参数缓存）：仅用于权限卡片显示，不改变工具行为。 */
   toolArguments?: Map<string, string>
-  /** pendingApprovals（待决权限）：取消或切换运行时必须结算。 */
-  pendingApprovals?: Map<string, { activationId: string; deviceId?: string; category?: import('../shared/execution.js').AuthorizationCategory;
-    settle: (outcome: ApprovalOutcome, leaseToken?: number) => boolean }>
-  approvalReceipts?: Map<string, { activationId: string; outcome: ApprovalOutcome }>
-  approvalJobs?: ApprovalJobs
+  resetComputerProgram?: () => void | Promise<void> // 真实撤销或退役时清理程序环境。
+  releaseHeldInputs?: () => Promise<void> // 仅松开原实例的持续输入。
+  readonly executionId?: string | undefined // 根会话和控制撤销代次共同确定的执行作用域。
+  stepOwner?: { execution: string; evaluation?: string | undefined; sequence: number } | undefined // 决策归属及宿主持久步骤序号。
+  programToolNames?: Set<string> // programToolNames（本会话成功装配的扩展程序工具名称）。
+  releaseProgramInputs?: () => Promise<void> // 原设备实例输入清理端口。
+  selectProgramDevice?: (device: string) => Promise<void> // 电脑对象设备选择端口。
   toolJobs?: VoiceToolJobs
+  pendingResults?: Set<string> // 已结算但仍在投递的普通工作。
+  paused?: boolean // paused（批次等待，仍保留原激活）
   compaction?: SessionCompactionSettings
   nativeJobs?: Map<string, () => void>
-  voiceApprovalBatches?: boolean
   voiceSessionId: string
   dshSessionId: string
   epoch: number
+  programCleanup?: { state: 'pending' | 'released' | 'unknown' } // 电脑清理回执，与暂停受理分开
+  pauseRevision?: number // 总开关关闭代次，跨暂停的派发不能借重新开启生效。
+  assistantPaused?: boolean // 总开关暂停，与等待工具结果分离
   controlGeneration?: number // 本控制作用域的撤销水位；旧任务不能在取消后重新入队。
   revision: number
   state: 'active' | 'resetting' | 'retired'
   /** archiveStart（本轮起始水位）：同一 DSH 会话按上下文边界分段导出。 */
   archiveStart?: number | undefined
   activationId?: string | undefined
-  /** activationOrigin（激活来源）：区分语音请求与已领取的定时任务。 */
-  activationOrigin?: 'voice' | 'schedule' | undefined
+  closingEvaluation?: string | undefined // 已自然结束、正式确认仍在途的评估。
+  predecessor?: string | undefined // 新步骤开始前已完成的上一评估，仅用于交接。
+  /** activationOrigin（评估来源）：正式调度或宿主自主续步，兼容旧定时回调。 */
+  activationOrigin?: 'voice' | 'schedule' | 'host' | undefined
   protocolRecoveryAttempted: boolean
+  /** continuous（长期根评估）：允许自然结束，独立任务自行结算。 */
+  continuous?: boolean | undefined
+  rootMaterials?: import('./root-materials.js').RootMaterials | undefined
   protocolRecoveryPending: boolean
   contextDigest?: string | undefined
   handle: AgentHandle | undefined
@@ -113,6 +131,7 @@ export interface Binding {
   runtimeReopening?: boolean | undefined
   /** Callback scope（回调生命周期）：组件卸载时取消后台网络任务。 */
   callbacks?: CallbackScope | undefined
+  wakeScope?: string // 唤醒去重记录所属的宿主绑定实例，仅用于交付对账。
   requests: Map<string, StoredRequest>
   records: ObserverRecord[]
   traceRevision: number
@@ -145,9 +164,15 @@ export interface Binding {
   /** pendingToolActivations（工具激活映射）：工具结果仍绑定工具开始时的运行。 */
   pendingToolActivations: Map<string, string>
   pendingContext?: PendingContext | undefined
+  /** 已离开队列、尚未成为持久用户消息的材料。 */
+  claimedContexts?: Map<string, PendingContext> | undefined
+  /** 被拒绝或丢弃的材料，下一次正式交付时补送。 */
+  discardedContexts?: Map<string, PendingContext> | undefined
+  /** 专供交流确认的持久用户消息身份，不含工具结果。 */
+  userContextFrames?: Map<string, string> | undefined
   /** 排队消息标识到上下文版本的映射，用于记录实际领取水位。 */
   queuedMessages?: Map<string, number> | undefined
-  /** DSH 已领取的最新版本。 */
+  /** DSH 已持久写入的最新正式消息版本。 */
   claimedRevision?: number | undefined
   /** Runtime reminder interval（运行提醒间隔），ms: 0 or less = disabled (no periodic advisory; the managed one-time system prompt carries the only time-budget guidance), > 0 = advisory every N ms. */
   reminderIntervalMs: number

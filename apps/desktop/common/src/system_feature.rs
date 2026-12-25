@@ -1735,14 +1735,21 @@ try {
     # Windows PowerShell 5.1 使用 .NET Framework（系统运行库），不提供静态 HashData（摘要计算）。
     $sha256 = [Security.Cryptography.SHA256]::Create()
     try { $beforeHash = [Convert]::ToBase64String($sha256.ComputeHash($oldBytes)) } finally { $sha256.Dispose() }
-    $prefix = 'VoiceTerminal:'
     $owned = @($rows | Where-Object { $_.EndsWith(" $marker", [StringComparison]::Ordinal) })
     $otherRows = @($rows | Where-Object { -not $_.EndsWith(" $marker", [StringComparison]::Ordinal) })
-    if ($action -eq 'add' -and $owned.Count -eq 1 -and [string]::Equals([string]$owned[0], $line, [StringComparison]::Ordinal)) {
-        Write-Output 'VoiceTerminalAuthorizedKeyUpdated'; exit 0
-    }
     if ($action -eq 'add') {
-        if ($otherRows | Where-Object { $_.IndexOf($publicKey, [StringComparison]::Ordinal) -ge 0 }) { throw '该公钥已在非本程序授权行中出现；为避免通用 SSH 权限，未登记。' }
+        # 只匹配算法和公钥数据字段。带引号的强制命令可以包含空格、转义引号及反斜线。
+        $keyFields = $publicKey -split '\s+', 3
+        $keyPattern = '^\s*(?!#)(?:(?:[^\s"\\]|\\.|"(?:[^"\\]|\\.)*")+\s+)?' +
+            [regex]::Escape($keyFields[0]) + '\s+' + [regex]::Escape($keyFields[1]) + '(?:\s|$)'
+        $duplicates = @($otherRows | Where-Object { -not $_.TrimStart().StartsWith('#') -and $_ -cmatch $keyPattern })
+        if ($duplicates | Where-Object { $_ -notmatch '\sVoiceTerminal:\S+:\S+\s*$' }) {
+            throw '该公钥已在其他 SSH 授权行中登记；请使用独立的配对密钥。'
+        }
+        if ($duplicates.Count) { throw '该客户端公钥已由其他设备或工作区登记。请在客户端更新后，使用目标服务端的独立密钥配对。' }
+        if ($owned.Count -eq 1 -and [string]::Equals([string]$owned[0], $line, [StringComparison]::Ordinal)) {
+            Write-Output 'VoiceTerminalAuthorizedKeyUpdated'; exit 0
+        }
         $rows = @($otherRows + $line)
     } elseif ($action -eq 'remove') {
         if ($owned | Where-Object { -not $_.EndsWith(" $publicKey $marker", [StringComparison]::Ordinal) }) {
@@ -3024,7 +3031,7 @@ function icacls.exe {{ $global:LASTEXITCODE=0 }}
         let parent = temp.join("中文 空格账户");
         std::fs::create_dir_all(&parent).unwrap();
         let target = parent.join("authorized_keys");
-        let original = "# 保留其他用户配置\nssh-ed25519 OTHER unrelated\n";
+        let original = "# 已停用的公钥 ssh-ed25519 TEST\nssh-ed25519 OTHER unrelated\n";
         let sid = current_user_sid().unwrap();
         let target_b64 =
             base64::engine::general_purpose::STANDARD.encode(target.to_string_lossy().as_bytes());
@@ -3075,6 +3082,19 @@ function icacls.exe {{ $global:LASTEXITCODE=0 }}
 "#,
                     acl_owner = if admin { "S-1-5-32-544" } else { sid.as_str() }
                 );
+                if index == 0 {
+                    for (conflict, reason) in [
+                        ("restrict,command=\"other bridge\" ssh-ed25519 TEST VoiceTerminal:other:device", "其他设备或工作区"),
+                        ("ssh-ed25519\tTEST other-user", "其他 SSH 授权行"),
+                    ] {
+                        let contents = format!("{original}{conflict}\n");
+                        std::fs::write(&target, &contents).unwrap();
+                        let error = run_powershell(&(setup.clone() + &script), std::time::Duration::from_secs(10)).unwrap_err();
+                        assert!(error.contains(reason), "{error}");
+                        assert_eq!(std::fs::read_to_string(&target).unwrap(), contents);
+                    }
+                    std::fs::write(&target, original).unwrap();
+                }
                 if action == "remove" {
                     let original_bytes = std::fs::read(&target).unwrap();
                     let mismatched = script.replace(

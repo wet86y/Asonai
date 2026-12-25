@@ -12,7 +12,7 @@ export interface AuxiliaryRequest {
   operation: string // operation（固定原生操作名称）。
   arguments: Record<string, Json> // arguments（已校验的原生参数）。
   basedOn?: string // basedOn（控件读取使用的观察编号）。
-  approval: boolean // approval（是否沿用一次性操作审批）。
+  mutating: boolean // mutating（是否修改设备状态）。
 }
 
 /** AuxiliaryRunner（辅助执行入口）：复用根代理绑定、设备代次及任务台账。 */
@@ -42,7 +42,7 @@ function integer(value: unknown, label: string, maximum: number, minimum = 1): n
 
 /** installAuxiliaryTools（注册辅助工具）：只读查询直接执行；写入和管理遵循宿主 DSH 权限策略。 */
 export function installAuxiliaryTools(register: (tool: ToolDefinition) => void, run: AuxiliaryRunner): void {
-  const device = { type: 'string' as const, description: 'device_id（设备编号）：明确选择执行设备；local（本机）指核心主机。', required: true as const }
+  const device = { type: 'string' as const, description: 'device_id（设备编号）：明确选择执行设备；server（服务端引用）选择当前服务端。', required: true as const }
   const output = { schema: { type: 'object' as const, additionalProperties: true as const },
     render: (_args: unknown, value: Record<string, Json>) => [{ type: 'text' as const, text: JSON.stringify(value) }] }
 
@@ -63,7 +63,7 @@ export function installAuxiliaryTools(register: (tool: ToolDefinition) => void, 
           input.offset = integer((row.offset as number ?? 0) + 1, 'offset（起始条目）', 2147483647) - 1
           input.limit = integer(row.limit ?? 100, 'limit（条目上限）', 200)
         }
-        return run({ deviceId: row.device_id as string, operation: item.operation, arguments: input, approval: false }, item.name, exec)
+        return run({ deviceId: row.device_id as string, operation: item.operation, arguments: input, mutating: false }, item.name, exec)
       } }))
   }
 
@@ -85,12 +85,12 @@ export function installAuxiliaryTools(register: (tool: ToolDefinition) => void, 
         const elementId = text(row.element_id, 'element_id（控件编号）', 1024)
         const maximum = integer(row[limit] ?? (table ? 500 : 20000), `${limit}（读取上限）`, table ? 2000 : 20000)
         return run({ deviceId: row.device_id as string, basedOn, operation: table ? 'readTable' : 'readText',
-          arguments: { elementId, [table ? 'maxCells' : 'maxLength']: maximum }, approval: false }, name, exec)
+          arguments: { elementId, [table ? 'maxCells' : 'maxLength']: maximum }, mutating: false }, name, exec)
       },
     }))
   }
 
-  register(defineTool({ name: 'device_clipboard', description: '读取或替换明确设备的文本剪贴板；读取直接执行。替换在 DSH danger-full-access（危险全权限）模式下直接执行，其他权限模式需本次审批；不会自动粘贴。',
+  register(defineTool({ name: 'device_clipboard', description: '读取或替换明确设备的文本剪贴板；读取直接执行。替换使用当前进程身份直接执行；不会自动粘贴。',
     parameters: { device_id: device,
       action: { type: 'string', enum: ['get', 'set'], description: 'action（操作）：get（读取）或 set（替换）。', required: true },
       text: { type: 'string', description: 'text（替换正文）：仅 set（替换）使用，最多 20000 字符，可为空；读取超出上限会标记截断。' },
@@ -100,11 +100,11 @@ export function installAuxiliaryTools(register: (tool: ToolDefinition) => void, 
       if (!['get', 'set'].includes(String(row.action)) || row.action === 'get' && 'text' in row) throw new Error('剪贴板操作或字段无效。')
       const input: Record<string, Json> = { action: row.action as string }
       if (row.action === 'set') input.text = text(row.text, 'text（剪贴板正文）', 20000, true)
-      return run({ deviceId: row.device_id as string, operation: 'clipboard', arguments: input, approval: row.action === 'set' }, 'device_clipboard', exec)
+      return run({ deviceId: row.device_id as string, operation: 'clipboard', arguments: input, mutating: row.action === 'set' }, 'device_clipboard', exec)
     },
   }))
 
-  register(defineTool({ name: 'device_process', description: '查询指定设备进程，或按明确进程编号终止进程；查询直接执行。终止在 DSH danger-full-access（危险全权限）模式下直接执行，其他权限模式需本次审批并保留原任务回执。',
+  register(defineTool({ name: 'device_process', description: '查询指定设备进程，或按明确进程编号终止进程；查询直接执行。终止使用当前进程身份直接执行并保留原任务回执。',
     parameters: { device_id: device,
       action: { type: 'string', enum: ['list', 'kill'], description: 'action（操作）：list（查询）或 kill（终止）。', required: true },
       pid: { type: 'integer', description: 'pid（进程编号）：kill（终止）时必填，来自进程清单。' },
@@ -123,12 +123,12 @@ export function installAuxiliaryTools(register: (tool: ToolDefinition) => void, 
         input.offset = integer((row.offset as number ?? 0) + 1, 'offset（起始条目）', 2147483647) - 1
         input.limit = integer(row.limit ?? 100, 'limit（条目上限）', 200)
       }
-      return run({ deviceId: row.device_id as string, operation: 'process', arguments: input, approval: row.action === 'kill' }, 'device_process', exec)
+      return run({ deviceId: row.device_id as string, operation: 'process', arguments: input, mutating: row.action === 'kill' }, 'device_process', exec)
     },
   }))
 
   register(defineTool({ name: 'device_audio',
-    description: '调整指定电脑的扬声器音量、静音，或打开 Windows 声音设置；这些操作无需单独审批。面板内点击仍按窗口控制授权。设备和当前音量从 research_cards 的 audio_outputs 分项读取。',
+    description: '调整指定电脑的扬声器音量、静音，或打开 Windows 声音设置；设备和当前音量从 device_materials（设备资料）的 audio_outputs 分项读取。',
     parameters: { device_id: device,
       action: { type: 'string', required: true, enum: ['set_volume', 'adjust_volume', 'set_mute', 'open_sound_settings'],
         description: '设置音量、相对调节、设置静音，或打开系统播放面板。用窗口观察和控制选中扬声器并点击“设为默认值”，再读 audio_outputs 确认 console 默认端点。' },
@@ -159,7 +159,7 @@ export function installAuxiliaryTools(register: (tool: ToolDefinition) => void, 
         default: throw new Error('未知的设备音频操作。')
       }
       if (value.endpoint_id !== undefined) input.endpoint_id = text(value.endpoint_id, '播放端点编号', 1024)
-      return run({ deviceId: value.device_id, operation: 'audio', arguments: input, approval: false }, 'device_audio', exec)
+      return run({ deviceId: value.device_id, operation: 'audio', arguments: input, mutating: false }, 'device_audio', exec)
     },
   }))
 
@@ -170,7 +170,7 @@ export function installAuxiliaryTools(register: (tool: ToolDefinition) => void, 
     }, output,
     async execute(value, exec: ToolRunContext) {
       const row = args(value, ['title', 'message'], ['title', 'message'])
-      return run({ deviceId: row.device_id as string, operation: 'notify', approval: false,
+      return run({ deviceId: row.device_id as string, operation: 'notify', mutating: false,
         arguments: { title: text(row.title, 'title（通知标题）', 120), message: text(row.message, 'message（通知正文）', 2000),
           appId: NOTIFICATION_APP_ID } }, 'device_notify', exec)
     },

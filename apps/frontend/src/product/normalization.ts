@@ -9,7 +9,13 @@ const SHADOW_REASONING_LEVELS = ['off', 'low', 'medium', 'high', 'max']
 export const MAX_WAKE_KEYWORDS = 5
 
 function normalizeObservation(_value: unknown): NonNullable<ProductSettingsSnapshot['screen_observation']> {
-  return { enabled: true, memory_window_seconds: 600, memory_limit_mib: 50, archive_limit_mib: 1024 }
+  const source = isRecord(_value) ? _value : {}
+  return { enabled: true, memory_window_seconds: 600, memory_limit_mib: 50, archive_limit_mib: 1024,
+    max_targets: typeof source.max_targets === 'number' && Number.isInteger(source.max_targets) && source.max_targets >= 1 && source.max_targets <= 8 ? source.max_targets : 4,
+    model_strategy: source.model_strategy === 'auto' || source.model_strategy === 'dedicated' ? source.model_strategy : 'inherit',
+    reasoning_effort: source.reasoning_effort === 'low' || source.reasoning_effort === 'medium' || source.reasoning_effort === 'high' ? source.reasoning_effort : 'auto',
+    model_candidates: Array.isArray(source.model_candidates) ? source.model_candidates.filter(x => x === 'minimax' || x === 'deepseek') : [],
+  }
 }
 
 export const DEFAULT_SETTINGS: ProductSettingsSnapshot = {

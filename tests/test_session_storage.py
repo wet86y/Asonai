@@ -121,11 +121,13 @@ def test_input_preparation_keeps_arrivals_and_existing_compaction_owner(monkeypa
         ledger.model_context_messages()
         manager = ledger._model_generation
         ledger.commit_semantic_event("ready", {"text": "启动前资料"})
+        ledger.session_state["voice_actions"] = {"sequence": 1, "open": {}}
         entered, release = Event(), Event()
         project = SessionLedger.model_context_messages
 
         def delayed(source):
             if source is not ledger:
+                assert source.session_state["voice_actions"]["open"] is not ledger.session_state["voice_actions"]["open"]
                 entered.set()
                 assert release.wait(5)
             return project(source)
@@ -220,7 +222,15 @@ def test_disk_history_matches_memory_with_eviction_refinement_delivery_and_reset
         assert disk.journal.cache_size <= 256
         for ledger in (memory, disk):
             ledger.update_input_refinement("0", "迟到精修", details={"history_content": "禁止改写"})
-            ledger.project_shadow_current_turn("active", "当前未结算输入")
+            before = ledger.shadow_context_snapshot()
+            ledger.update_input_refinement("active", "当前未结算输入")
+            assert ledger.shadow_context_snapshot() == before
+            ledger.commit_input("active", "当前已结算完整输入", details={"refined_text": "当前已结算精修"})
+            frame = ledger.shadow_context_snapshot().frames[-1]
+            assert frame.kind == "user_input"
+            assert frame.content["turn_id"] == "active"
+            assert frame.content["transcript"] == "当前已结算完整输入"
+            assert frame.content["transcript_updates"][-1]["text"] == "当前已结算精修"
         assert disk.context_messages("") == memory.context_messages("")
         assert disk.shadow_context_snapshot() == memory.shadow_context_snapshot()
         assert disk.shadow_context_update(20, epoch=1) == memory.shadow_context_update(20, epoch=1)
@@ -329,41 +339,35 @@ def test_semantic_identity_preparation_survives_cold_restore_and_reset(tmp_path,
         batch = {'request_id': 'batch', 'cycle_id': 'cycle', 'assets': []}
         source = {'asset_id': 'asset', 'from': 1., 'to': 2.}
         assert ledger.commit_screen_observation(batch)
-        assert ledger.commit_observation_note('note', '观察发现', 'cycle', [source], '')
-        ledger.commit_semantic_event('查询', {'query_id': 'old-content-query'})
-        ledger.commit_semantic_event('查询', {}, metadata={'query_id': 'old-metadata-query'})
+        finding = dict(instance="a", worker_id="agent", task_id="1", revision=1, finding_id="note",
+                       text="观察发现", ranges=[source])
+        assert ledger.publish_diary(finding) == 1
+        transfers = [{"id": "one", "text": "原话"}, {"id": "two", "text": "另一条原话"}]
+        ledger.stage_pending_transfers(transfers)
         assert ledger.close_storage()
         restored = SessionLedger()
         restored.attach_storage(tmp_path, cache_bytes=0, resume=True)
         try:
-            calls = []
-
-            async def control(*_args, **_kwargs):
-                calls.append('control')
-                return {'state': 'ready'}
-
-            restored.screen_observation = SimpleNamespace(control=control)
-            runtime = SimpleNamespace(ledger=restored, closed=False, input_scope_closed=False,
-                episode_id='session', _wake=lambda _kind: None)
-            action = SimpleNamespace(name='screen_companion', arguments={'operation': 'status'})
             with monkeypatch.context() as guard:
                 guard.setattr(restored.journal, 'read', lambda *_args: pytest.fail('实时去重不得冷读台账'))
                 assert not restored.commit_screen_observation(batch)
-                assert not restored.commit_observation_note('retry', '观察发现', 'cycle', [source], '')
-                assert not restored.commit_observation_note('note', '不同的文字', 'cycle', [source], '')
-                assert restored.has_observation_query('old-content-query')
-                assert restored.has_observation_query('old-metadata-query')
+                assert restored.publish_diary(finding) == 1
+                assert restored.publish_diary(dict(finding, text="不同的文字")) == 1
+                count = len(restored.entries)
+                restored.stage_pending_transfers(transfers)
+                assert len(restored.entries) == count
+                assert restored.diary_slots()[0]["unread"] == 1
                 assert restored.commit_screen_observation({**batch, 'request_id': 'new-batch'})
-                assert restored.commit_observation_note('correction', '更正发现', 'cycle', [source], '')
+                assert restored.publish_diary(dict(finding, finding_id="correction", text="更正发现")) == 2
                 late = {**source, 'audio_transcripts': [{'text': '迟到字幕'}]}
-                assert restored.commit_observation_note('late', '观察发现', 'cycle', [late], '')
-                for _ in range(2):
-                    await ScreenInputMixin._execute_observation_query(runtime, ('session', 'query'), action)
-                assert calls == ['control']
+                assert restored.publish_diary(dict(finding, finding_id="late", ranges=[late])) == 3
+                assert not hasattr(ScreenInputMixin, '_execute_observation_query')
+                assert not hasattr(restored, 'has_observation_query')
                 restored.reset()
                 assert restored.commit_screen_observation(batch)
-                assert restored.commit_observation_note('note', '观察发现', 'cycle', [source], '')
-                assert not restored.has_observation_query('old-content-query')
+                assert restored.publish_diary(dict(finding, text="不同的文字")) == 1
+                restored.stage_pending_transfers(transfers)
+                assert len(restored.entries) == 3
         finally:
             assert restored.close_storage()
 
@@ -381,7 +385,7 @@ def test_checkpoint_encoding_is_background_and_each_commit_prepares_one_state(tm
         states = []
 
         def delayed(value):
-            if isinstance(value, dict) and value.get('schema_version') == 1:
+            if isinstance(value, dict) and value.get('schema_version') == 2:
                 assert get_ident() != loop_thread
                 entered.set()
                 assert release.wait(5)

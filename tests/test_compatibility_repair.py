@@ -193,6 +193,16 @@ def test_repair_migrates_legacy_tts_selection_without_recreating_voice_libraries
     assert repair(program, data)["archived_items"] == 0
 
 
+def test_maintenance_preserves_fixed_references_in_registry_with_utf8_signature(tmp_path):
+    program, data = workspace(tmp_path)
+    registry = data / "config/model-registry.json"
+    references = {"deepseek": "credential-language", "minimax": "credential-speech"}
+    registry.write_text(json.dumps({"schema_version": 2, "fixed_credentials": references}), encoding="utf-8-sig")
+    repair(program, data)
+    assert json.loads(registry.read_text(encoding="utf-8-sig"))["fixed_credentials"] == references
+    assert not list((data / "archives").rglob("model-registry.json"))
+
+
 def test_incompatible_model_registry_and_bad_environment_are_archived(tmp_path):
     program, data = workspace(tmp_path)
     registry = data / "config/model-registry.json"

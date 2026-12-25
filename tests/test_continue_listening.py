@@ -134,7 +134,7 @@ async def test_duplicate_action_and_tool_disabled_are_rejected():
 
 
 @pytest.mark.asyncio
-async def test_refill_waits_for_all_sources_to_be_consumed():
+async def test_refill_is_independent_of_passive_sources():
     runtime = runtime_for()
     mailbox = runtime.ledger.secondary_mailbox
     mailbox.publish(source="other", kind="state", payload={"value": 1})
@@ -142,10 +142,10 @@ async def test_refill_waits_for_all_sources_to_be_consumed():
     captured = runtime._secondary_snapshot()
     latest = mailbox.publish(source="other", kind="state", payload={"value": 2})
     runtime._consume_secondary(captured, prompt_kind="normal")
-    assert runtime.listening.snapshot() == {"remaining": 2, "pending": False}
-    assert set(runtime._secondary_snapshot()) == {latest["id"]}
-    runtime._consume_secondary(runtime._secondary_snapshot(), prompt_kind="normal")
     assert runtime.listening.snapshot() == {"remaining": 1, "pending": True}
+    assert latest["id"] in runtime._secondary_snapshot()
+    runtime._consume_secondary(runtime._secondary_snapshot(), prompt_kind="normal")
+    assert runtime.listening.snapshot() == {"remaining": 0, "pending": True}
 
 
 @pytest.mark.asyncio
@@ -179,13 +179,16 @@ async def test_four_second_dispatch_normal_consumption_and_frozen_context():
 
 
 @pytest.mark.asyncio
-async def test_arbitrary_source_alone_dispatches_without_shadow():
+async def test_arbitrary_source_only_consumed_with_wake():
     provider = CapturingProvider()
     runtime = runtime_for(provider)
     runtime.scheduler.start_heartbeat(0.0)
     runtime.scheduler.arm(0.0, turn_id="turn-a")
     runtime.ledger.secondary_mailbox.publish(source="new-producer", kind="custom", payload={"value": 7})
     await runtime._on_heartbeat(4.0)
+    assert not provider.calls
+    runtime.pending.add("USER_INPUT_FINALIZED")
+    await runtime._on_heartbeat(4.4)
     await wait_for_calls(provider, 1)
     assert request_snapshot(provider.messages[-1])["runtime"]["secondary_items"] == [
         {"source": "new-producer", "kind": "custom", "payload": {"value": 7}}]
@@ -288,7 +291,7 @@ async def test_late_failure_recovery_cannot_inherit_reopened_input_scope(failure
                 if attempt == 1 and failure == "transport":
                     raise DeepSeekTransportError("timeout", received_content=False)
                 count = 0 if attempt == 1 else 3
-                yield {"type": "content", "text": '{"speak":{"state":"wait","emotion":"calm","text":""},"actions":[{"name":"continue_listening","arguments":{"count":' + str(count) + '}}]}'}
+                yield {"type": "content", "text": '{"speak":{"state":"wait","controls":[],"text":""},"actions":[{"name":"continue_listening","arguments":{"count":' + str(count) + '}}]}'}
                 yield {"type": "finish", "reason": "stop"}
             return stream()
     provider = FailingProvider()
@@ -300,6 +303,7 @@ async def test_late_failure_recovery_cannot_inherit_reopened_input_scope(failure
     old_scope = runtime.listening.scope
     runtime.close_input_scope()
     runtime.open_input_scope()
+    assert runtime.listening.scope != old_scope
     task = runtime.active_request
     provider.release.set()
     if failure == "transport":
@@ -307,18 +311,32 @@ async def test_late_failure_recovery_cannot_inherit_reopened_input_scope(failure
             await task
     else:
         await task
-        assert runtime.recovery_queue[0].listening_context["scope"] == old_scope
+        # 输入归属更换后，旧协议错误不再入纠正队列，也不能借新输入启动续作。
+        assert not runtime.recovery_queue
+        assert not runtime.heartbeat_recovery_queue
     await runtime._finish_active_request(task)
     provider.release.clear()
     if failure == "protocol":
-        assert await runtime._start_recovery()
+        assert not await runtime._start_recovery()
+        await runtime._on_heartbeat(0.4)
+        assert provider.calls == 1
+        assert runtime.active_request is None
     else:
+        # 传输重试仍使用旧请求的冻结材料，其动作不能进入重开的输入范围。
         runtime.backoff_until = 0
         await runtime._on_heartbeat(0.4)
-    await wait_for_calls(provider, 2)
-    await _finish_blocking_request(runtime, provider)
+        await wait_for_calls(provider, 2)
+        await _finish_blocking_request(runtime, provider)
     assert runtime.listening.snapshot() == {"remaining": 0, "pending": False}
     assert not runtime._secondary_snapshot()
+
+    # 拒绝旧请求不影响当前输入：新请求可正常提交持续倾听动作。
+    calls = provider.calls
+    assert await runtime._start_dispatch({"USER_INPUT_FINALIZED"})
+    await wait_for_calls(provider, calls + 1)
+    assert runtime._listening_by_identity[runtime.active_request_identity]["scope"] == runtime.listening.scope
+    await _finish_blocking_request(runtime, provider)
+    assert runtime.listening.snapshot() == {"remaining": 2, "pending": True}
 
 
 @pytest.mark.asyncio
@@ -393,10 +411,18 @@ async def test_final_dispatch_suspends_refill_and_settlement_clears_plan():
     await request(runtime, 3)
     await runtime._on_heartbeat(30.0)
     await wait_for_calls(provider, 1)
+    assert runtime.active_dispatch_context["prompt_kind"] == "secondary_mailbox" and runtime.scheduler.final_pending
+    await _finish_blocking_request(runtime, provider)
+    for n in (2, 3):
+        await runtime._on_heartbeat(24.0 + n * 4.0)
+        await wait_for_calls(provider, n)
+        await _finish_blocking_request(runtime, provider)
+    await runtime._on_heartbeat(36.4)
+    await wait_for_calls(provider, 4)
     assert runtime.active_dispatch_context["prompt_kind"] == "final_silence"
     assert not runtime.listening.enabled
     assert not runtime._secondary_snapshot()
-    assert runtime.listening.remaining == 2
+    assert runtime.listening.remaining == 0
     await _finish_blocking_request(runtime, provider)
     assert runtime.listening.snapshot() == {"remaining": 0, "pending": False}
     assert 'actions必须为[]' in ''.join(FINAL_SILENCE_PROMPT.split())
@@ -421,7 +447,7 @@ async def test_legacy_merged_entry_strips_known_fillers_but_rejects_unknown_fiel
     runtime.registry = VoiceShadowRegistry(available=True)
     normalized = runtime._normalize_schema_envelope(DecisionEnvelope(
         SpeechDecision("wait", "calm", ""), (Action("request_shadow", {"request": True, "count": 2}),)))
-    assert normalized.actions[0].arguments == {"request": True}
+    assert normalized.actions[0].arguments == {}
     unknown = runtime._normalize_schema_envelope(DecisionEnvelope(
         SpeechDecision("wait", "calm", ""), (Action("continue_listening", {"count": 1, "duration": 10}),)))
     with pytest.raises(ProtocolError, match="duration"):
@@ -508,3 +534,65 @@ async def test_speech_and_followup_request_are_independent(state, with_request):
     assert handle.text == ("还有想补充的吗？" if state == "speak" else "")
     assert runtime.listening.snapshot() == {
         "remaining": 1 if with_request else 0, "pending": with_request}
+
+
+@pytest.mark.asyncio
+async def test_listening_time_uses_recent_input_not_heartbeat_origin():
+    provider = CapturingProvider()
+    runtime = runtime_for(provider)
+    runtime.scheduler.start_heartbeat(0)
+    runtime.scheduler.arm(3601, wall_time=1780003601, turn_id="turn-a")
+    await request(runtime, 1)
+    await runtime._on_heartbeat(3604)
+    await wait_for_calls(provider, 1)
+    from voice_terminal.session.event_time import event_time
+    assert runtime.active_dispatch_context["silence_elapsed_ms"] == 3000
+    messages = str(provider.messages[-1])
+    assert '"当前静默时长毫秒": 3000' in messages
+    assert event_time(1780003601) in messages
+    await _finish_blocking_request(runtime, provider)
+
+
+def test_listening_does_not_invent_user_time_or_include_playback_in_silence():
+    scheduler = runtime_for().scheduler
+    scheduler.start_heartbeat(0)
+    candidate = scheduler.listening_candidate(now=300)
+    assert candidate["silence_elapsed_ms"] is None and candidate["user_event_wall_time"] is None
+    generation = scheduler.defer(301, wall_time=1780000301, turn_id="turn-a")
+    assert scheduler.activate_deferred(305, wall_time=1780000305, turn_id="turn-a",
+                                       generation=generation, anchor_source="tts_playback_completed")
+    candidate = scheduler.listening_candidate(now=308)
+    assert candidate["user_event_wall_time"] == 1780000301
+    assert candidate["silence_elapsed_ms"] == 3000
+
+
+@pytest.mark.asyncio
+async def test_mailbox_index_replacement_restore_and_snapshot_do_not_copy_contents(monkeypatch):
+    runtime = runtime_for()
+    box = runtime.ledger.secondary_mailbox
+    a, b = box.new_scope(), box.new_scope()
+    def publish(scope, wake):
+        return box.publish(source="tasks", kind="agent_checklist", payload={"revision": 1},
+                           scope=scope, coalesce_key="one", metadata={"wake": wake})
+    publish(a, True)
+    old = box.snapshot()
+    publish(a, False)
+    assert not box.has_wake(a) and not box.wake_pending() and not box.restore(old)
+    publish(b, True)
+    assert box.has_wake(b) and box.pending_sources() == ["tasks"]
+    captured = box.snapshot()
+    box.consume(captured)
+    assert not box.has_scope(a) and not box.wake_pending() and not box.pending_sources()
+    assert len(box.restore(captured)) == 2 and box.has_wake(b)
+    assert box.invalidate(b) == 1 and not box.wake_pending() and box.has_scope(a)
+    for index in range(1000):
+        box.publish(source="acoustic", kind="acoustic_observation", payload={"sequence": index})
+    monkeypatch.setattr(box, "snapshot", lambda: pytest.fail("诊断和空闲节拍不得复制信箱正文"))
+    runtime.scheduler.start_heartbeat(0)
+    for time in (0.4, 4, 8, 12):
+        await runtime._on_heartbeat(time)
+    info = runtime.snapshot(include_history=False)["secondary_mailbox"]
+    assert info["pending_count"] == 1001 and info["pending_sources"] == ["acoustic", "tasks"]
+    assert runtime.provider.calls == 0
+    box.clear()
+    assert not box and not box.has_scope(a) and not box.pending_sources()

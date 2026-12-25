@@ -18,7 +18,8 @@ class AudioFrame:
     audio_processing: AudioProcessingStatus | None = None  # audio_processing（远端设备对同帧 PCM 的处理健康快照）。
     processing_identity: AudioProcessingIdentity | None = None  # processing_identity（设备、连接、执行器、交互代次及媒体流编号）。
     discontinuity_before: bool = False  # discontinuity_before（帧前需要重新建立识别连续性）。
-    adc_at: float | None = None  # First local ADC sample on the same clock as rendered reference blocks.
+    adc_at: float | None = None  # adc_at（本机首个采样时刻）。
+    device_time_us: int | None = None  # device_time_us（远端采集源单调微秒）。
 
     @property
     def end_sample(self) -> int:

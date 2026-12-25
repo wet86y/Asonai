@@ -73,6 +73,13 @@ class _PipeMailbox:
         self._condition = threading.Condition()
         self._closed = False
         self.dropped = 0
+        self.last_dropped_frame_range: tuple[int, int] | None = None  # 进程间帧队列最近丢弃的采样范围。
+
+    def _record_drop(self, message: dict) -> None:
+        self.dropped += 1
+        if message.get("type") == "frame":
+            start_sample = message["sample"]
+            self.last_dropped_frame_range = (start_sample, start_sample + len(message["pcm"]) // 2)
 
     def submit(self, message: dict, *, audio: bool = False) -> bool:
         with self._condition:
@@ -82,10 +89,11 @@ class _PipeMailbox:
                 for index, item in enumerate(self._queue):
                     if item[0]:
                         del self._queue[index]
-                        self.dropped += 1
+                        self._record_drop(item[1])
                         break
                 else:
-                    self.dropped += int(audio)
+                    if audio:
+                        self._record_drop(message)
                     return False
             was_empty = not self._queue
             self._queue.append((audio, message))
@@ -146,6 +154,8 @@ class _CaptureSession:
         self.bytes = 0
         self.dropped = 0
         self.last_drop_at: float | None = None
+        self.last_dropped_range: tuple[int, int] | None = None  # 控制器采集队列最近丢弃的采样范围。
+        self.last_received_range: tuple[int, int] | None = None  # 控制器采集队列最近收到的采样范围。
         self.last_received_at: float | None = None
         self.next_sample: int | None = None
         self.child_diagnostics: dict = {}
@@ -205,10 +215,13 @@ class _CaptureSession:
             if len(self.frames) == _TAP_FRAMES:
                 self.dropped += 1
                 self.last_drop_at = time.monotonic()
+                dropped = self.frames[0]
+                self.last_dropped_range = (dropped.start_sample, dropped.end_sample)
             self.frames.append(frame)
             self.blocks += 1
             self.bytes += len(pcm)
             self.last_received_at = time.monotonic()
+            self.last_received_range = (frame.start_sample, frame.end_sample)
             self.next_sample = frame.end_sample
         if was_empty:
             self.notify()
@@ -399,6 +412,9 @@ class ProcessAudioCapture:
                 "dropped_chunks": session.dropped + session.child_diagnostics.get("tap_dropped_chunks", 0),
                 "last_drop_at": session.last_drop_at, "last_error": session.error,
                 "last_received_at": session.last_received_at, "next_sample": session.next_sample,
+                "last_received_range": session.last_received_range,
+                "last_dropped_range": session.last_dropped_range,
+                "last_delivered_end_sample": self._last_delivered_end,
                 **session.child_diagnostics,
             }
 
@@ -595,6 +611,7 @@ async def _run_input(config: dict, commands: Iterator[dict], output: _PipeMailbo
                 next_report = now + 1.0
                 output.submit({"type": "diagnostics", "data": {
                     "device_capture": capture.diagnostics, "tap_dropped_chunks": output.dropped,
+                    "tap_last_dropped_range": output.last_dropped_frame_range,
                     "render_reference_dropped_chunks": inbound.dropped, "asr_source": source.diagnostics,
                 }}, audio=True)
 

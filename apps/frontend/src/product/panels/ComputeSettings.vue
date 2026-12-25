@@ -151,12 +151,22 @@ function facts(component?: ApplicationComponent) {
     ...(component?.cpu_percent == null ? [] : [{ label: '处理器占用', value: component.cpu_percent.toFixed(1) + '%' }]),
   ]
 }
+// capabilityCards（能力与原组件卡片的对应关系），状态和恢复共用同一映射。
+const capabilityCards = new Map([
+  ['smart_turn', 'analysis'], ['paraformer', 'asr'], ['campplus', 'speaker'], ['kws', 'kws'],
+  ['deepseek', 'llm'], ['minimax', 'tts'], ['tts-aniflive', 'tts'], ['dsh', 'dsh'],
+])
+const loadingStates = new Set(['STARTING', 'LOADING', 'WAITING', 'CONNECTING', 'RETRYING'])
+const pendingCapabilities = computed(() => new Map((application.snapshot.value?.unavailable_capabilities ?? [])
+  .filter(row => !['READY', 'RUNNING', 'STREAMING', 'CONNECTED', 'DISABLED'].includes(row.state))
+  .map(row => [row.id, row])))
 const rows = computed<LocalComponentRow[]>(() => {
   const models = computeModelRows.map<LocalComponentRow>(item => {
     const status = computeStatus.value?.models?.[item.id]
     const switchOperation = computeSwitchOperation(item.id)
     const switching = Boolean(switchOperation)
     const owner = componentFor(owners[item.id])
+    const pending = pendingCapabilities.value.get(capabilityCards.get(item.id) ?? '')
     const resource = status?.resource_status
     const managed = managedResource(modelResourceIds[item.id])
     const sharedEstimate = ['kws', 'voice_vad', 'smart_turn', 'emotion'].includes(item.id)
@@ -171,12 +181,13 @@ const rows = computed<LocalComponentRow[]>(() => {
       (['blocked', 'stopped'].includes(owner?.state ?? '') || (owner?.state === 'failed' && owner.pid == null))
     // busy（正在重试）先覆盖旧故障；宿主加载状态优先于启动期间的临时健康检查结果。
     const ownerLoading = ['waiting', 'starting', 'stopping'].includes(owner?.state ?? '')
-    const disabled = !busy && !ownerUnavailable && (owner?.state === 'disabled' || (!ownerLoading && application.snapshot.value?.startup_complete !== false && status?.service === 'DISABLED'))
+    const disabled = !busy && !ownerUnavailable && (owner?.state === 'disabled' || (!pending && !ownerLoading && application.snapshot.value?.startup_complete !== false && status?.service === 'DISABLED'))
     const awaitingStartup = application.snapshot.value?.startup_complete === false && !availableModelServices.has(status?.service ?? '')
-    const loading = switching || busy || (!ownerUnavailable && !disabled && (ownerLoading || awaitingStartup || (!owner && !status) || status?.service === 'STARTING'))
+    const loading = switching || busy || (!ownerUnavailable && !disabled && (ownerLoading || awaitingStartup
+      || (pending ? loadingStates.has(pending.state) : (!owner && !status) || status?.service === 'STARTING')))
     // 模型详情接口尚未开放时，以宿主已通过的工作进程健康检查呈现就绪状态。
     const updateRequired = managed?.updateAvailable === true
-    const available = !updateRequired && !loading && !ownerUnavailable && !disabled && (status ? availableModelServices.has(status.service) : ['ready', 'external'].includes(owner?.state ?? ''))
+    const available = !pending && !updateRequired && !loading && !ownerUnavailable && !disabled && (status ? availableModelServices.has(status.service) : ['ready', 'external'].includes(owner?.state ?? ''))
     const ownerError = ownerUnavailable ? owner?.error || status?.runtime_error || (owner?.state === 'blocked' ? '组件依赖不可用，请检查所属进程。' : owner?.state === 'stopped' ? '组件进程已退出。' : '组件运行异常，请查看日志并重试。') : undefined
     const gpuAvailable = available && !refreshing.value && status?.gpu_available === true
     const category: LocalComponentCategory = ['paraformer', 'smart_turn', 'voice_vad'].includes(item.id) ? 'speech' : 'extensions'
@@ -188,8 +199,8 @@ const rows = computed<LocalComponentRow[]>(() => {
       fastMode: item.id === 'paraformer' ? enhancement('asr_fast_mode', '快速模式') : undefined,
       enhancement: item.id === 'paraformer' ? enhancement('dual_pass', '双路精修') : item.id === 'emotion' ? enhancement('emotion', '情绪背景') : undefined,
       state: updateRequired ? 'failed' : switching ? 'loading' : available ? 'ready' : disabled ? 'disabled' : loading ? 'loading' : 'failed',
-      status: updateRequired ? '需更新' : switching ? '切换中' : loading ? owner?.state === 'stopping' ? '退出中' : '启动中' : ownerUnavailable ? '不可用' : disabled ? '已停用' : !status && available ? '运行中' : serviceLabel(status?.service),
-      available, retryable: !updateRequired && !available && !loading && !disabled && Boolean(owner?.retry_allowed), busy: loading,
+      status: updateRequired ? '需更新' : switching ? '切换中' : loading ? owner?.state === 'stopping' ? '退出中' : '启动中' : disabled ? '已停用' : ownerUnavailable || pending ? '不可用' : !status && available ? '运行中' : serviceLabel(status?.service),
+      available, retryable: !updateRequired && !available && !loading && !disabled && Boolean(owner?.retry_allowed || pending?.retry), busy: loading,
       runtime: status?.runtime || '未提供',
       location: deviceLabel(status?.device),
       residentMemory: countedHere ? formatComponentMemory(metrics?.memory_rss_bytes ?? legacyResource?.rss_bytes) : undefined,
@@ -200,9 +211,11 @@ const rows = computed<LocalComponentRow[]>(() => {
         privateCommit: countedHere ? metrics?.memory_private_commit_bytes ?? legacyResource?.private_commit_bytes ?? undefined : undefined,
         vram: countedHere ? measuredVram : undefined,
       },
-      description: updateRequired ? '此模型需更新并通过校验后才能启动语音服务。' : switching && switchOperation ? operationPhaseLabel(switchOperation) : loading ? busy && !owner?.retrying ? '正在重新启动组件' : owner?.phase || '等待组件启动' : item.detail, error: updateRequired ? '此模型需更新并通过校验后才能启动语音服务。' : !available && !loading && !disabled ? ownerError || status?.runtime_error || status?.load_error || owner?.error : undefined,
+      description: updateRequired ? '此模型需更新并通过校验后才能启动语音服务。' : switching && switchOperation ? operationPhaseLabel(switchOperation) : loading ? busy && !owner?.retrying ? '正在重新启动组件' : pending?.phase || owner?.phase || '等待组件启动' : item.detail,
+      error: updateRequired ? '此模型需更新并通过校验后才能启动语音服务。' : !available && !loading && !disabled ? ownerError || status?.runtime_error || status?.load_error || pending?.error || owner?.error : undefined,
       note: sharedEstimate ? countedHere ? analysisModel ? '包含模型加载增量及共享分析进程余量；共享内存按已加载模型均分，显存计入报告 GPU（图形处理器）的模型。' : '加载与预热的内存增量估算，已从所属进程扣除；共享运行库与后续缓存仍计入进程余量。' : '尚无加载增量采样，资源暂计入所属进程。' : '所属进程当前余量；已扣除单列模型的加载增量估算，显存仍按进程计量。',
       facts: [
+        ...(pending?.blocking ? [{ label: '语音门禁', value: '未就绪时暂不能开始会话' }] : []),
         ...(item.id === 'paraformer' && computeStatus.value?.auxiliary?.dual_pass?.load_error ? [{ label: '离线精修错误', value: computeStatus.value.auxiliary.dual_pass.load_error }] : []),
         ...(item.id === 'emotion' ? [{ label: '情绪模型加载增量', value: formatComponentMemory(status?.resource_footprint?.rss_bytes) || "未采样" }] : []),
         ...(resource?.pid == null ? [] : [{ label: '进程标识', value: String(resource.pid) }]),
@@ -230,10 +243,11 @@ const rows = computed<LocalComponentRow[]>(() => {
   const acoustic = computeStatus.value?.auxiliary?.acoustic_events
   const acousticMetrics = resources.value.get('acoustic_events')
   const acousticOwner = componentFor('analysis')
-  const acousticLoading = Boolean(acousticOwner?.retrying || ['waiting', 'starting', 'stopping'].includes(acousticOwner?.state ?? '') || !acoustic && application.snapshot.value?.startup_complete === false)
+  const acousticLoading = Boolean(acousticOwner?.retrying || retrying.value.has('analysis') || ['waiting', 'starting', 'stopping'].includes(acousticOwner?.state ?? '') || !acoustic && application.snapshot.value?.startup_complete === false)
   models.push({ id: 'yamnet', name: 'YAMNet（声学事件）', category: 'extensions',
     state: acousticLoading ? 'loading' : acoustic?.service === 'READY' ? 'ready' : acoustic?.service === 'DISABLED' ? 'disabled' : 'failed',
     status: acousticLoading ? '启动中' : serviceLabel(acoustic?.service), available: !acousticLoading && acoustic?.service === 'READY',
+    retryable: !acousticLoading && !['READY', 'DISABLED'].includes(acoustic?.service ?? '') && acousticOwner?.retry_allowed,
     runtime: acoustic?.runtime || 'ONNX Runtime（推理引擎）', location: 'CPU（中央处理器）',
     description: '每秒更新声学信箱；连续相同事件组合延长时间，普通请求和四秒检查均可消费。',
     enhancement: enhancement('acoustic_events', '声学事件'), resource: managedResource('yamnet'),
@@ -325,7 +339,7 @@ const rows = computed<LocalComponentRow[]>(() => {
     })
   }
   const ttsResource = props.resourceController?.resources.value.find(row => row.resource_id === 'tts')
-  const capability = application.snapshot.value?.unavailable_capabilities?.find(row => row.id === 'tts')
+  const capability = pendingCapabilities.value.get('tts')
   const ttsLoading = Boolean(tts.status.value?.pending_selection || tts.status.value?.load_state === 'loading'
     || application.snapshot.value?.startup_complete === false && !application.snapshot.value?.startup_skipped
     || capability && ['STARTING', 'LOADING', 'WAITING', 'CONNECTING', 'RETRYING'].includes(capability.state))
@@ -389,28 +403,30 @@ const rows = computed<LocalComponentRow[]>(() => {
     error: minimaxSelected && ttsFailed ? capability?.error || tts.status.value?.error || undefined : undefined,
     facts: [], provider: providerSettings('minimax'),
   })
-  const startupLoading = application.snapshot.value?.startup_complete === false
+  const inferenceFailure = pendingCapabilities.value.get('llm')
+  const startupLoading = application.snapshot.value?.startup_complete === false || loadingStates.has(inferenceFailure?.state ?? '')
+  const inferenceReady = !inferenceFailure && providerConfigured.value[inferenceDraft.value]
   components.push({
     id: 'deepseek', name: '主语音推理（在线接口）', category: 'inference',
-    state: startupLoading || providerLoading.value ? 'loading' : providerConfigured.value[inferenceDraft.value] ? 'ready' : 'failed',
-    status: startupLoading ? '启动中' : providerLoading.value ? '读取配置中' : providerConfigured.value[inferenceDraft.value] ? '已配置' : '待配置',
-    available: providerConfigured.value[inferenceDraft.value], busy: startupLoading || providerLoading.value,
+    state: startupLoading || providerLoading.value ? 'loading' : inferenceReady ? 'ready' : 'failed',
+    status: startupLoading ? '启动中' : providerLoading.value ? '读取配置中' : inferenceFailure ? '不可用' : inferenceReady ? '已配置' : '待配置',
+    available: inferenceReady, busy: startupLoading || providerLoading.value, retryable: !startupLoading && Boolean(inferenceFailure?.retry),
     runtime: '', location: '在线服务',
     description: startupLoading ? '正在加载组件' : '选择主语音模型并填写对应密钥；MiniMax 与在线语音合成共用同一密钥。',
-    facts: [{ label: '实际模型', value: voice.inference.value?.model || '正在读取' }], provider: providerSettings(inferenceDraft.value),
+    facts: [{ label: '实际模型', value: voice.inference.value?.model || '正在读取' },
+      ...(inferenceFailure?.blocking ? [{ label: '语音门禁', value: '未就绪时暂不能开始会话' }] : [])], provider: providerSettings(inferenceDraft.value),
       inference: { value: inferenceDraft.value, current: voice.inference.value?.model || '正在读取', pending: voice.inference.value?.pending_backend, disabled: inferenceSaving.value, change: value => { inferenceDraft.value = value }, save: saveInference },
-      error: inferenceError.value || undefined,
+      error: inferenceError.value || (!startupLoading && inferenceFailure?.error) || undefined,
       note: voice.inference.value?.dsh_sync_pending ? 'MiniMax 后台凭据同步待处理，将自动重试。' : undefined,
   })
-  // 能力行：模型行未覆盖的能力（音频、合成、主模型等）单独呈现，并可只恢复该能力。
-  const coveredCapabilities = new Set(['asr', 'kws', 'speaker', 'tts'])
-  for (const capability of application.snapshot.value?.unavailable_capabilities ?? []) {
+  const coveredCapabilities = new Set(capabilityCards.values())
+  for (const capability of pendingCapabilities.value.values()) {
     if (coveredCapabilities.has(capability.id)) continue
     const loading = ['STARTING', 'LOADING', 'WAITING', 'CONNECTING', 'RETRYING'].includes(capability.state)
     const ready = ['READY', 'RUNNING', 'STREAMING', 'CONNECTED'].includes(capability.state)
     const disabled = capability.state === 'DISABLED'
     components.push({
-      id: `capability:${capability.id}`, name: capability.label,
+      id: `capability:${capability.id}`, name: capability.label, category: 'voice-server',
       state: disabled ? 'disabled' : ready ? 'ready' : loading ? 'loading' : 'failed',
       status: disabled ? '已停用' : ready ? serviceLabel(capability.state) : loading ? '启动中' : '不可用',
       available: ready, retryable: !loading && !ready && !disabled && Boolean(capability.retry),
@@ -437,8 +453,7 @@ const model = computed<LocalComponentsModel>(() => {
       residentMemory: undefined, privateMemory: undefined, vram: undefined, resourceBytes: undefined,
     })) : []
   const failed = !waitingRemote && rows.value.some(row => row.state === 'failed' && (row.category === 'tts' ? !usableTts
-    : row.id.startsWith('capability:') ? row.facts.some(fact => fact.label === '语音门禁')
-      : row.resource?.required === true))
+    : row.facts.some(fact => fact.label === '语音门禁') || row.id === 'voice-system' || row.resource?.required === true))
   const loading = rows.value.some(row => row.state === 'loading')
   // 总显存取自受管进程的去重计数，不把整卡占用当作应用占用。
   const gpu = hardware?.gpu
@@ -516,19 +531,21 @@ async function refresh() {
   finally { refreshing.value = false }
 }
 async function retry(id: string) {
-  if (id === 'tts') { await application.retryCapability('tts'); await tts.refresh(true); return }
+  if (id === 'tts' || capabilityCards.get(id) === 'tts') { await application.retryCapability('tts'); await tts.refresh(true); return }
   if (id === 'voice-system') {
     const component = ['setup', 'web', 'voice', 'desktop'].map(componentFor).find(row => row?.retry_allowed)
     if (component) await retry(component.id)
     return
   }
   // 能力行只恢复该能力，不重启语音服务进程；其余行沿用所属进程的恢复路径。
-  if (id.startsWith('capability:')) {
-    await application.retryCapability(id.slice('capability:'.length))
+  const capability = pendingCapabilities.value.get(capabilityCards.get(id) ?? '')
+  const process = owners[id as ProductLocalModelId]
+  if (id.startsWith('capability:') || capability?.retry && !(process && process !== 'voice' && componentFor(process)?.retry_allowed)) {
+    await application.retryCapability(capability?.retry || id.slice('capability:'.length))
     await Promise.allSettled([application.refresh(), refreshComputeStatus(true)])
     return
   }
-  const owner = id === 'hotwords' ? 'voice' : id === 'punctuation' ? 'asr' : owners[id as ProductLocalModelId] ?? id
+  const owner = id === 'hotwords' ? 'voice' : id === 'punctuation' ? 'asr' : id === 'yamnet' ? 'analysis' : process ?? id
   if (retrying.value.has(owner)) return
   retrying.value.add(owner)
   try { await application.retry(owner); await refreshComputeStatus() }

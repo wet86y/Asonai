@@ -145,7 +145,8 @@ def test_transient_summary_failure_has_bounded_retry_with_same_material():
     asyncio.run(scenario())
 
 
-def test_chunk_failure_keeps_whole_old_generation_and_originals():
+@pytest.mark.parametrize('empty_chunk', [False, True])
+def test_chunk_failure_keeps_whole_old_generation_and_originals(empty_chunk):
     async def scenario():
         from voice_terminal.session.context_compaction import summary_chunks
         class Provider:
@@ -155,6 +156,8 @@ def test_chunk_failure_keeps_whole_old_generation_and_originals():
                 if self.calls == 1:
                     return {'interaction_summary': '第一片完整摘要', 'observation_summary': ''}
                 assert '第一片完整摘要' in str(messages)
+                if empty_chunk:
+                    return {'interaction_summary': '  ', 'observation_summary': ''}
                 raise RuntimeError('合成第二片接口失败')
         ledger = SessionLedger()
         ledger.commit_input('closed', '完整原文' * 30)
@@ -166,7 +169,8 @@ def test_chunk_failure_keeps_whole_old_generation_and_originals():
             assert start_compaction(runtime, 'closed')
             await ledger._model_generation.task
         manager = ledger._model_generation
-        assert runtime.provider.calls == 2 and manager.last_error == 'RuntimeError'
+        assert runtime.provider.calls == 2
+        assert manager.last_error == ('ValueError: 摘要分片同时为空，保留原历史及已有摘要' if empty_chunk else 'RuntimeError')
         assert manager.pending_result is None and manager.epoch == 1
         assert ledger.model_context_messages() == before
         assert ''.join(row['text'] for row in manager.original_items()) == '完整原文' * 30

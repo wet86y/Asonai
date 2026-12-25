@@ -12,13 +12,6 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from .kws.keywords import generate_keywords, validate_keywords_file, write_raw_keywords
-
-
-KWS_ARCHIVE_URL = (
-    "https://github.com/k2-fsa/sherpa-onnx/releases/download/"
-    "kws-models/sherpa-onnx-kws-zipformer-zh-en-3M-2025-12-20.tar.bz2"
-)
 PARAFORMER_MODEL_ID = "iic/speech_paraformer-large_asr_nat-zh-cn-16k-common-vocab8404-online"
 VAD_MODEL_ID = "iic/speech_fsmn_vad_zh-cn-16k-common-pytorch"
 
@@ -50,46 +43,6 @@ def _safe_extract(archive: Path, destination: Path) -> None:
             if root not in target.parents and target != root:
                 raise RuntimeError(f"模型压缩包包含越界路径：{member.name}")
         tar.extractall(destination)
-
-
-def _install_kws(model_dir: Path) -> dict[str, Any]:
-    target = model_dir / "kws" / "sherpa-onnx-kws-zipformer-zh-en-3M"
-    archive = model_dir / "cache" / "sherpa" / "kws-model.tar.bz2"
-    required = ["tokens.txt"]
-    if target.is_dir() and all((target / name).is_file() for name in required) and list(target.glob("encoder*.onnx")):
-        archive_sha = _sha256(archive) if archive.is_file() else None
-    else:
-        if target.exists():
-            raise RuntimeError(f"KWS 模型目录不完整，请人工移走后重试：{target}")
-        archive_sha = _download_atomic(KWS_ARCHIVE_URL, archive)
-        with tempfile.TemporaryDirectory(prefix="voice-terminal-kws-", dir=model_dir / "cache") as temporary_name:
-            temporary = Path(temporary_name)
-            _safe_extract(archive, temporary)
-            roots = [path for path in temporary.rglob("tokens.txt") if path.is_file()]
-            if not roots:
-                raise RuntimeError("KWS 压缩包中未找到 tokens.txt")
-            extracted_root = roots[0].parent
-            target.parent.mkdir(parents=True, exist_ok=True)
-            extracted_root.rename(target)
-
-    raw_path = target / "keywords_raw.txt"
-    output_path = target / "keywords.txt"
-    write_raw_keywords(raw_path, "hei claw", "HEI_CLAW")
-    generate_keywords(
-        model_dir=target,
-        raw_path=raw_path,
-        output_path=output_path,
-        keyword="hei claw",
-        label="HEI_CLAW",
-    )
-    return {
-        "name": "sherpa-onnx-kws-zipformer-zh-en-3M-2025-12-20",
-        "kind": "kws",
-        "source": KWS_ARCHIVE_URL,
-        "path": str(target),
-        "archive_sha256": archive_sha,
-        "files": _file_manifest(target),
-    }
 
 
 def _install_modelscope(model_dir: Path, model_id: str, target: Path, name: str, kind: str) -> dict[str, Any]:
@@ -181,15 +134,6 @@ def validate_models(
     require_speaker: bool = True,
 ) -> list[str]:
     errors: list[str] = []
-    kws = model_dir / "kws" / "sherpa-onnx-kws-zipformer-zh-en-3M"
-    if (
-        not kws.is_dir()
-        or not (kws / "tokens.txt").is_file()
-        or not list(kws.glob("encoder*.onnx"))
-        or not list(kws.glob("decoder*.onnx"))
-        or not list(kws.glob("joiner*.onnx"))
-    ):
-        errors.append(f"KWS 模型不完整：{kws}")
     if not _is_funasr_model_complete(model_dir / "funasr" / "paraformer-zh-streaming"):
         errors.append(f"Paraformer 模型不完整：{model_dir / 'funasr' / 'paraformer-zh-streaming'}")
     if not _is_funasr_model_complete(model_dir / "funasr" / "fsmn-vad"):
@@ -199,16 +143,6 @@ def validate_models(
             "CAM++ 模型不完整："
             f"{model_dir / 'speaker' / 'campplus-zh-cn-common'}"
         )
-    keywords = kws / "keywords.txt"
-    if not keywords.is_file():
-        errors.append(f"KWS 关键词文件不存在：{keywords}")
-    elif keyword_label is not None:
-        try:
-            validate_keywords_file(keywords, keyword_label)
-        except (OSError, UnicodeError, ValueError) as exc:
-            errors.append(str(exc))
-    elif not any(line.strip() for line in keywords.read_text(encoding="utf-8", errors="ignore").splitlines()):
-        errors.append(f"KWS 关键词文件为空：{keywords}")
     return errors
 
 
@@ -234,7 +168,7 @@ def main() -> int:
     args = parser.parse_args()
     model_dir = args.model_dir.resolve()
     model_dir.mkdir(parents=True, exist_ok=True)
-    for name in ("kws", "funasr", "cache", "manifests"):
+    for name in ("funasr", "cache", "manifests"):
         (model_dir / name).mkdir(parents=True, exist_ok=True)
 
     if args.offline:
@@ -247,7 +181,6 @@ def main() -> int:
         return 0
 
     entries = [
-        _install_kws(model_dir),
         _install_modelscope(
             model_dir,
             PARAFORMER_MODEL_ID,

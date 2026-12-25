@@ -2,22 +2,25 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import test from 'node:test'
 import { AttachmentBody } from '../../../../../.local/build/dsh/bundles/voice-terminal-test/lib/shared/attachment-transport.js'
-import { installScreenCaptureTool } from '../../../../../.local/build/dsh/bundles/voice-terminal-test/lib/device-control/screenshot.js'
+import { createScreenCapture } from '../../../../../.local/build/dsh/bundles/voice-terminal-test/lib/device-control/screenshot.js'
 
 test('截图工具固定指定设备并拒绝空根代理身份', async () => {
   const tools = new Map(), calls = []
   const agent = { id: 'root' }
   const binding = { handle: { agent }, state: 'active', activationId: 'a', dshSessionId: 'd', voiceSessionId: 'v',
+    resolveExecutionDevice: (_exec, device) => ({deviceId:device==='server'?'host-real':device,connectionGeneration:7,executorGeneration:8}),
     epoch: 1, revision: 2, activationReady: Promise.resolve(), callbacks: { async receiveAttachment(path, value) {
       calls.push({ path, value }); throw new Error('测试回调结束')
     } } }
-  installScreenCaptureTool({ tools: { register(tool) { tools.set(tool.name, tool) } } }, binding, () => { throw Error('全局截图无需解析窗口') }, (...args) => binding.callbacks.receiveAttachment(...args))
-  const tool = tools.get('capture_screen'), signal = new AbortController().signal
-  await assert.rejects(tool.execute({ device_id: 'local' }, { agent, signal }), /测试回调结束/)
-  assert.equal(calls[0].value.device_id, 'local')
-  await assert.rejects(tool.execute({ device_id: ' ' }, { agent, signal }), /设备编号无效/)
+  const capture = createScreenCapture({}, binding, () => { throw Error('全局截图无需解析窗口') }, (...args) => binding.callbacks.receiveAttachment(...args))
+  const signal = new AbortController().signal
+  await assert.rejects(capture({ device_id: 'server' }, { agent, signal }), /测试回调结束/)
+  assert.equal(calls[0].value.device_id, 'host-real')
+  assert.equal(calls[0].value.connection_generation,7)
+  assert.equal(calls[0].value.executor_generation,8)
+  await assert.rejects(capture({ device_id: ' ' }, { agent, signal }), /设备编号无效/)
   binding.handle = undefined
-  await assert.rejects(tool.execute({}, { signal }), /根代理/)
+  await assert.rejects(capture({}, { signal }), /根代理/)
   assert.equal(calls.length, 1)
 })
 
@@ -35,6 +38,7 @@ test('截图工具按清单读取分段到达的原始双图，入库后返回�
   const prefix = Buffer.alloc(4)
   prefix.writeUInt32BE(manifest.length)
   const binding = { handle: { agent }, state: 'active', activationId: 'a', dshSessionId: 'd', voiceSessionId: 'v',
+    resolveExecutionDevice: (_exec, device) => ({deviceId:device,connectionGeneration:7,executorGeneration:8}),
     epoch: 1, revision: 2, activationReady: Promise.resolve(), callbacks: {
       async receiveAttachment(path, payload, consume, signal) {
         calls.push({ path, payload })
@@ -55,10 +59,9 @@ test('截图工具按清单读取分段到达的原始双图，入库后返回�
       return items.map(item => ({ attachmentId: `sha256:${createHash('sha256').update(item.data).digest('hex')}`,
         mediaType: item.mediaType, name: item.name, bytes: item.data.length, width: 1024, height: 768 }))
     } } }
-  installScreenCaptureTool({ tools: { register(tool) { tools.set(tool.name, tool) } } }, binding, () => { throw Error('全局截图无需解析窗口') }, (...args) => binding.callbacks.receiveAttachment(...args))
-  const tool = tools.get('capture_screen')
+  const capture = createScreenCapture({}, binding, () => { throw Error('全局截图无需解析窗口') }, (...args) => binding.callbacks.receiveAttachment(...args))
   const signal = new AbortController().signal
-  const result = await tool.execute({ device_id: 'remote' }, { agent, signal })
+  const result = await capture({ device_id: 'remote' }, { agent, signal })
   assert.deepEqual(writes, [images])
   assert.equal(result.capture.capture_id, captureId)
   assert.deepEqual(result.visual_frames[0].content.parts.slice(1).map(part => part.role), ['global', 'local'])

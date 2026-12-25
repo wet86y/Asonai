@@ -7,6 +7,13 @@ from dataclasses import dataclass
 from threading import Event, Lock, Thread
 from uuid import uuid4
 
+@dataclass(frozen=True)
+class RootRequest:
+    """根委派在纠正和传输重试中沿用最初的会话代次与请求编号。"""
+    epoch: int  # 会话代次
+    request_id: str  # 原请求编号
+
+
 @dataclass
 class RecoverySignal:
     """One model-correctable protocol failure.
@@ -36,6 +43,15 @@ class RecoverySignal:
     queued_at_monotonic: float = 0.0
     response_scope: str | None = None  # response_scope（原请求诊断归属），不进入模型协议。
     shadow_observation: dict | None = None  # 原请求冻结的 DSH 临时进度；不进入历史或恢复提示正文。
+    interaction_view: object | None = None  # 当前请求实际冻结的短号和目标
+    proposal_target: dict | None = None  # 原语音请求实际展示的可答询问。
+    logical_request_id: str | None = None  # logical_request_id（原逻辑请求）：纠正与传输重试共用预算。
+    retained_speech_id: str | None = None  # retained_speech_id（已受理语音）：续作不得重播或修改。
+    actions_locked: bool = False  # actions_locked（禁止重交动作）：执行边界之后的结果须查询原请求。
+    root_request: RootRequest | None = None  # 根委派的原始身份。
+    heartbeat_deferred: bool = False  # heartbeat_deferred（心跳后处理）：最后一次主动处理机会。
+    heartbeat_after: float = 0.0  # heartbeat_after（最早心跳水位）：旧脉冲不能触发新纠正。
+    input_owner: tuple | None = None  # input_owner（冻结输入归属）：新发言或精修使旧续作失效。
 
     def __post_init__(self):
         if not self.occurred_at:

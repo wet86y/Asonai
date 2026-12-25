@@ -4,17 +4,18 @@ from __future__ import annotations
 import asyncio
 import time
 from collections import OrderedDict
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 from pathlib import PurePosixPath, PureWindowsPath
 
+from .desktop_cua import CUA_CAPABILITY, PROGRAM_REQUEST_BYTES, NATIVE_DEVICE_OPERATIONS, is_program_readiness_query
 from .router import (
-    DeviceOutcomeUnknown, DeviceRequest, DeviceResponse, DeviceRouter, DeviceUnavailable, _snapshot_json,
+    DeviceOutcomeUnknown, DeviceRequest, DeviceResponse, DeviceRouter, DeviceUnavailable, _snapshot_json, cancelled_batch,
 )
-from .registry import DeviceConnection
+from .manager import DeviceConnection
 
 REMOTE_DESKTOP_CAPABILITY = "desktop_control"  # 远端桌面控制能力编号。
-REMOTE_CAPABILITIES = frozenset({"audio_stream", "client_tts", "desktop_control", "desktop_materials", "file_transfer", "screen_capture", "terminal_control", "execution_v1"})  # 版本化执行能力不与旧 terminal_control 混用。
+REMOTE_CAPABILITIES = frozenset({CUA_CAPABILITY, "speaker_capture", "audio_stream", "client_tts", "desktop_control", "desktop_materials", "file_transfer", "screen_capture", "execution_v1", "desktop_identity_v1", "window_preview_v2"})  # 包含只读桌面身份查询
 MAX_REMOTE_SESSION_TASKS = 32  # 单个设备会话有界排队任务数。
 MAX_REMOTE_SESSION_PENDING = 64  # 单个设备会话最大在途请求数。
 REMOTE_SESSION_IDLE_SECONDS = 90.0  # 最后一次客户端回执或轮询后的空闲失效时限。
@@ -53,6 +54,11 @@ class RemoteDeviceTask:
     operation: str  # operation（设备操作编号）。
     arguments: Any  # arguments（已冻结的 JSON 参数）。
 
+    @property
+    def readiness(self) -> bool:
+        """readiness（就绪探测）与普通动作分别计数，票据仍绑定原连接。"""
+        return is_program_readiness_query(self.operation, self.arguments)
+
     def payload(self) -> dict[str, Any]:
         """payload（线缆任务）：提供原生客户端所需的目标与代次字段。"""
         return {
@@ -83,6 +89,8 @@ class RemoteDeviceTask:
 class _PendingRemoteTask:
     task: RemoteDeviceTask
     future: asyncio.Future[DeviceResponse]
+    stop_requested: bool = False  # 已认领批次的中止请求。只随原连接轮询，原回执到达后移除。
+    last_stop: float = 0.0  # 上次交付中止信号的单调时间。
     claimed: bool = False  # claimed（设备客户端已领取；超时后仍可查询晚到回执）。
 
 
@@ -146,12 +154,14 @@ class RemoteDeviceSessionHub:
 
     async def open(self, device_id: str, capabilities: list[str], workspaces: list[dict[str, Any]] | None = None) -> DeviceConnection:
         """open（登记远端客户端）：只有通过上游身份认证的网关路由可调用。"""
-        if not isinstance(device_id, str) or not device_id or device_id == "local" or device_id != device_id.strip():
+        if not isinstance(device_id, str) or not device_id or self.router.registry.is_server(device_id) or device_id in {"server", "local"} or device_id != device_id.strip():
             raise ValueError("远端设备编号无效。")
         if (not isinstance(capabilities, list) or not capabilities or len(capabilities) > 16
                 or any(not isinstance(value, str) for value in capabilities)
                 or len(set(capabilities)) != len(capabilities)
-                or any(value not in REMOTE_CAPABILITIES for value in capabilities)):
+                or any(value not in REMOTE_CAPABILITIES for value in capabilities)
+                or (CUA_CAPABILITY in capabilities or "desktop_identity_v1" in capabilities or "window_preview_v2" in capabilities)
+                and REMOTE_DESKTOP_CAPABILITY not in capabilities):
             raise ValueError("远端设备能力不在固定受管能力清单中。")
         registered = workspaces or []
         if (not isinstance(registered, list) or len(registered) > 16
@@ -190,11 +200,12 @@ class RemoteDeviceSessionHub:
             self.router.register_task_queryer(device_id, lambda task_id, device=device_id: self.query_completed(device, task_id))
             return connection
 
-    async def close(self, device_id: str, connection_generation: int) -> bool:
+    async def close(self, device_id: str, connection_generation: int, executor_generation: int | None = None) -> bool:
         """close（断开远端连接）：只允许对应代次关闭连接。"""
         async with self._lock:
             session = self._sessions.get(device_id)
-            if session is None or session.connection.connection_generation != connection_generation:
+            if (session is None or session.connection.connection_generation != connection_generation
+                    or executor_generation is not None and session.connection.executor_generation != executor_generation):
                 return False
             await self._retire_locked(session, "远端客户端已断开，任务结果未知。")
             self._sessions.pop(device_id, None)
@@ -221,7 +232,7 @@ class RemoteDeviceSessionHub:
 
     async def poll(self, device_id: str, connection_generation: int, executor_generation: int,
                    wait_ms: int = 1000) -> RemoteDeviceTask | None:
-        """poll（轮询普通任务）：按原入队顺序领取，各任务独立完成。"""
+        """poll（领取设备任务）：普通动作优先于辅助探测，同类沿用原顺序。"""
         if type(wait_ms) is not int or not 0 <= wait_ms <= 5000:
             raise ValueError("设备任务轮询等待范围必须为 0 至 5000 毫秒。")
         session = self._get_session(device_id, connection_generation, executor_generation)
@@ -229,8 +240,15 @@ class RemoteDeviceSessionHub:
             session.last_seen = time.monotonic()
             deadline = session.last_seen + wait_ms / 1000
             while not session.closed:
+                # 控制信号不占任务或回执槽，不产生新任务。保留原身份，丢包后最多每秒再通知一次。
+                now = time.monotonic()
+                for pending in session.pending.values():
+                    if pending.stop_requested and (not pending.last_stop or now - pending.last_stop >= 1):
+                        pending.last_stop = now
+                        return replace(pending.task, operation="desktop.cancel", arguments={})
                 if session.queue:
-                    task = session.queue.pop(0)
+                    index = next((i for i, item in enumerate(session.queue) if not item.readiness), 0)
+                    task = session.queue.pop(index)
                     session.pending[task.task_id].claimed = True
                     session.last_seen = time.monotonic()
                     return task
@@ -261,13 +279,21 @@ class RemoteDeviceSessionHub:
             raise ValueError("设备任务回执字段无效。")
         result = _snapshot_json(result)
         session = self._get_session(device_id, connection_generation, executor_generation)
+        uncertain = not succeeded and isinstance(result, dict) and result.get("code") == "DESKTOP_OUTCOME_UNKNOWN"
+        original = session.pending.get(task_id)
+        batch = original is not None and original.task.operation == "desktop.execute" and not original.task.readiness
+        # 在任何完成缓存及客户端确认之前持久化批次。失败时保留待收存状态，允许重交同一回执。
+        if batch:
+            if not original.claimed or original.task.sequence != sequence or original.task.core_session_id != core_session_id:
+                raise DeviceUnavailable("批次回执与原任务不匹配。")
+            await self.router.store_batch_receipt(task_id, device_id, core_session_id, succeeded, result)
         async with self._lock:
             if self._sessions.get(device_id) is not session or session.closed:
                 raise DeviceUnavailable("设备会话已变化，迟到回执不予结算。")
             pending = session.pending.get(task_id)
             if pending is None:
                 previous = session.completed.get(task_id)
-                if previous == (sequence, succeeded, result):
+                if core_session_id == self.router.run_id and previous == (sequence, succeeded, result):
                     session.last_seen = time.monotonic()
                     return "already_completed"
                 raise DeviceUnavailable("设备回执不属于当前在途任务。")
@@ -287,13 +313,17 @@ class RemoteDeviceSessionHub:
                 executor_generation=task.executor_generation,
                 succeeded=succeeded,
                 result=result,
+                recorded=batch,
             )
             if pending.future.done():
                 previous = session.completed.get(task_id)
-                if previous == (sequence, succeeded, result):
+                if core_session_id == self.router.run_id and previous == (sequence, succeeded, result):
                     return "already_completed"
                 raise DeviceUnavailable("原任务已结算，拒绝冲突回执。")
-            pending.future.set_result(response)
+            if uncertain and not batch:
+                pending.future.set_exception(DeviceOutcomeUnknown("桌面操作结果未知，不可重放。"))
+            else:
+                pending.future.set_result(response)
             session.pending.pop(task_id, None)
             session.completed[task_id] = (sequence, succeeded, result)
             session.completed.move_to_end(task_id)
@@ -311,7 +341,7 @@ class RemoteDeviceSessionHub:
 
         # A timed-out router caller no longer awaits this future. Persist its
         # late receipt immediately so a process restart does not erase a known result.
-        if task.operation != "desktop.material":
+        if not batch and not uncertain and task.operation not in {"cua.visual", "cua.watch", "desktop.material", "audio.record", "audio.record.stop"}:
             await self.router.resolve_unknown_from_receipt(
                 request_id=original_request_id, device_id=device_id, succeeded=succeeded, result=result)
         return "accepted"
@@ -324,9 +354,9 @@ class RemoteDeviceSessionHub:
         task = pending.task if pending is not None else None
         if (task is None or not pending.claimed or pending.future.done()
                 or task.sequence != completion["sequence"] or task.core_session_id != completion["core_session_id"]
-                or task.operation not in {"screen.capture_file", "desktop.material", "file.sftp.upload", "file.sftp.download"}
+                or task.operation not in {"audio.record", "screen.capture_file", "desktop.material", "file.sftp.upload", "file.sftp.download", "desktop.execute"}
                 or not isinstance(task.arguments, dict) or task.arguments.get("transfer_id") != transfer_id
-                or completion["succeeded"] is not True):
+                or completion["succeeded"] is not True and task.operation != "desktop.execute"):
             raise DeviceUnavailable("材料交付没有匹配已领取的原任务。")
         return task
 
@@ -340,6 +370,8 @@ class RemoteDeviceSessionHub:
             completed = self._completed.get(device_id, {}).get(task_id)
             if completed is not None:
                 connection_generation, executor_generation, sequence, succeeded, result = completed
+                if not succeeded and isinstance(result, dict) and result.get("code") == "DESKTOP_OUTCOME_UNKNOWN":
+                    return {"status": "unknown"}
                 return {
                     "status": "completed", "connection_generation": connection_generation,
                     "executor_generation": executor_generation, "sequence": sequence,
@@ -355,6 +387,20 @@ class RemoteDeviceSessionHub:
                 }
             return {"status": "unknown"}
 
+    async def _cancel_batch(self, request: DeviceRequest) -> None:
+        async with self._lock:
+            session = self._get_session(request.device_id, request.connection_generation, request.executor_generation)
+            pending = session.pending.get(request.task_id)
+            if (not pending or pending.future.done() or pending.task.operation != "desktop.execute"
+                    or pending.task.core_session_id != request.core_session_id):
+                return
+            if pending.claimed:
+                pending.stop_requested = True
+                session.ready.notify_all()
+            else:
+                session.queue.remove(pending.task)
+                pending.future.set_result(cancelled_batch(request))
+
     async def _dispatch(self, request: DeviceRequest) -> DeviceResponse:
         session = self._get_session(
             request.device_id, request.connection_generation, request.executor_generation,
@@ -362,9 +408,15 @@ class RemoteDeviceSessionHub:
         async with self._lock:
             if self._sessions.get(request.device_id) is not session or session.closed:
                 raise DeviceUnavailable("设备会话已断开。")
-            if len(session.pending) >= MAX_REMOTE_SESSION_PENDING:
+            if request.operation in NATIVE_DEVICE_OPERATIONS and CUA_CAPABILITY not in session.connection.capabilities:
+                raise DeviceUnavailable("目标客户端未登记原生电脑操控能力，操作未派发。")
+            if request.operation == "desktop.identity" and (
+                    "desktop_identity_v1" not in session.connection.capabilities or request.arguments != {}):
+                raise DeviceUnavailable("身份查询要求客户端已登记能力且参数为空。")
+            readiness = is_program_readiness_query(request.operation, request.arguments)
+            if sum(p.task.readiness == readiness for p in session.pending.values()) >= MAX_REMOTE_SESSION_PENDING:
                 raise DeviceUnavailable("远端设备在途任务已达上限。")
-            if len(session.queue) >= MAX_REMOTE_SESSION_TASKS:
+            if sum(item.readiness == readiness for item in session.queue) >= MAX_REMOTE_SESSION_TASKS:
                 raise DeviceUnavailable("远端设备任务队列已满。")
             if request.task_id in session.pending:
                 raise DeviceUnavailable("远端设备任务编号正在使用。")
@@ -378,12 +430,13 @@ class RemoteDeviceSessionHub:
                 executor_generation=request.executor_generation,
                 sequence=session.sequence,
                 operation=request.operation,
-                arguments=_snapshot_json(request.arguments),
+                arguments=_snapshot_json(request.arguments, maximum_bytes=PROGRAM_REQUEST_BYTES
+                                         if request.operation == "desktop.execute" else 256 * 1024),
             )
             try:
                 # This small bounded SQLite write must finish before the task becomes visible;
                 # offloading it here can consume the caller's short admission timeout.
-                if task.operation != "desktop.material":
+                if task.operation not in {"cua.visual", "cua.watch", "desktop.material", "audio.record", "audio.record.stop"}:
                     self.router.journal.bind_remote_identity(
                         request_id=task.task_id,
                         device_id=task.device_id,
@@ -395,7 +448,10 @@ class RemoteDeviceSessionHub:
             except Exception as exc:
                 raise DeviceUnavailable("远端任务代次未能持久绑定；任务未进入设备队列。") from exc
             future: asyncio.Future[DeviceResponse] = asyncio.get_running_loop().create_future()
-            session.queue.append(task)
+            if task.operation == "audio.record.stop":
+                session.queue.insert(0, task)  # 停录控制优先领取，不排在录音或文件传输后面。
+            else:
+                session.queue.append(task)
             session.pending[task.task_id] = _PendingRemoteTask(task, future)
             session.last_seen = time.monotonic()
             session.ready.notify_all()
@@ -405,14 +461,23 @@ class RemoteDeviceSessionHub:
             async with self._lock:
                 current = session.pending.get(task.task_id)
                 if current is not None and current.future is future:
-                    if current.claimed:
+                    if future.done() and not future.cancelled():
+                        return future.result()
+                    if current.claimed and task.readiness:
+                        # 只读探测没有待核实的副作用。调用方已离开时释放名额，迟到回执不能恢复旧等待。
+                        session.pending.pop(task.task_id, None)
+                        future.cancel()
+                    elif current.claimed:
                         # The remote side may have performed a side effect. Keep the original
                         # request ID queryable until its late receipt or the session retires.
                         future.add_done_callback(_consume_future_exception)
                     else:
                         future.cancel()
                         session.pending.pop(task.task_id, None)
-                        session.queue.remove(current.task)
+                        if current.task in session.queue:
+                            session.queue.remove(current.task)
+                        if task.operation == "desktop.execute":
+                            return cancelled_batch(request)
             raise
         finally:
             async with self._lock:
@@ -436,7 +501,10 @@ class RemoteDeviceSessionHub:
         session.queue.clear()
         for pending in tuple(session.pending.values()):
             if not pending.future.done():
-                pending.future.set_exception(DeviceOutcomeUnknown(message))
+                if pending.task.operation == "desktop.execute" and not pending.claimed:
+                    pending.future.set_result(cancelled_batch(pending.task))
+                else:
+                    pending.future.set_exception(DeviceOutcomeUnknown(message))
         session.pending.clear()
         session.ready.notify_all()
 
@@ -460,6 +528,13 @@ class _RemoteDeviceTransport:
                 or request.executor_generation != self.connection.executor_generation):
             raise DeviceOutcomeUnknown("设备任务与远端会话代次不匹配。")
         return await self.hub._dispatch(request)
+
+    async def cancel_batch(self, request: DeviceRequest) -> None:
+        if (request.device_id != self.device_id or request.operation != "desktop.execute"
+                or request.connection_generation != self.connection.connection_generation
+                or request.executor_generation != self.connection.executor_generation):
+            raise DeviceUnavailable("中止请求与原设备会话不匹配。")
+        await self.hub._cancel_batch(request)
 
     async def query_completed(self, request_id: str) -> dict[str, Any]:
         """query_completed（查询同设备原请求）：只读取会话回执缓存。"""

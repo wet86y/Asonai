@@ -217,7 +217,7 @@ async def main() -> None:
             router = test_case.runtime.device_router
             if router is None or test_case.runtime.device_remote_sessions is None:
                 raise HTTPException(status_code=503, detail="远端设备任务路由未就绪。")
-            connection = test_case.runtime.device_registry.connection(device_id)
+            connection = test_case.runtime.devices.connection(device_id)
             if connection is None or not connection.connected:
                 raise HTTPException(status_code=409, detail="Rust SSH 设备会话尚未注册。")
             state["task"] = asyncio.create_task(router.execute(
@@ -230,6 +230,25 @@ async def main() -> None:
                 arguments={"path": str(test_case.root)}, timeout_seconds=15,
             ))
             return JSONResponse({"result": "accepted"})
+
+        @control_app.post("/__test__/dispatch-batch")
+        async def dispatch_batch():
+            state["batch"] = asyncio.create_task(test_case.runtime.device_router.execute(
+                request_id="batch-disconnect", device_id=device_id, operation="desktop.execute",
+                arguments={"owner": "fixture", "method": "batch", "params": {"steps": [{}, {}]}}, timeout_seconds=15))
+            return {"queued": True}
+
+        @control_app.post("/__test__/disconnect-batch")
+        async def disconnect_batch():
+            connection = test_case.runtime.devices.connection(device_id)
+            await test_case.runtime.device_remote_sessions.close(device_id, connection.connection_generation)
+            await asyncio.gather(state["batch"], return_exceptions=True)
+            return {"closed": True}
+
+        @control_app.get("/__test__/batch-status")
+        async def batch_status():
+            record = test_case.runtime.device_router.journal.get("batch-disconnect")
+            return {"state": record.status, "result": record.result}
 
         async def dispatch_receipt_reconciliation() -> JSONResponse:
             if "receipt_reconciliation_task" in state:
@@ -297,7 +316,7 @@ async def main() -> None:
             return JSONResponse({"state": record.status, "result": record.result})
 
         async def device_generation() -> JSONResponse:
-            return JSONResponse({"generation": test_case.runtime.device_registry.generation,
+            return JSONResponse({"generation": test_case.runtime.devices.generation,
                                  "fields": {"generation": "主机当前设备清单代次"}})
 
         async def media_capture_status() -> JSONResponse:
@@ -315,7 +334,7 @@ async def main() -> None:
         async def prepare_stream_files() -> JSONResponse:
             from voice_terminal.devices.file_transfer import MAX_CHUNK_BYTES, device_file_transfer_id
 
-            connection = test_case.runtime.device_registry.connection(device_id)
+            connection = test_case.runtime.devices.connection(device_id)
             if connection is None or not connection.connected:
                 raise HTTPException(409, "须先登记测试设备。")
             store = test_case.runtime.device_file_transfer_store
@@ -329,7 +348,7 @@ async def main() -> None:
             digest = hashlib.sha256(download).hexdigest()
             ids = {name: device_file_transfer_id(connection, name) for name in ("stream-upload", "stream-screen", "stream-download")}
             store.prepare_device_upload(**binding, transfer_id=ids["stream-upload"], expected_bytes=source.stat().st_size)
-            store.prepare_screen_upload(**binding, transfer_id=ids["stream-screen"])
+            store.prepare_material_upload(**binding, transfer_id=ids["stream-screen"])
             target = paths / "download.bin"
             store.prepare_core_upload(**binding, transfer_id=ids["stream-download"], expected_bytes=len(download),
                                       expected_sha256=digest, target_path=str(target))
@@ -347,7 +366,7 @@ async def main() -> None:
             ready = store.verify_device_upload(**binding, transfer_id=ids["stream-upload"], expected_bytes=len(upload),
                                                expected_sha256=hashlib.sha256(upload).hexdigest())
             screen = b"s" * 8192
-            received = store.consume_screen_upload(**binding, transfer_id=ids["stream-screen"], expected_bytes=len(screen),
+            received = store.consume_material_upload(**binding, transfer_id=ids["stream-screen"], expected_bytes=len(screen),
                                                    expected_sha256=hashlib.sha256(screen).hexdigest())
             assert received == screen
             return JSONResponse({"upload_ready": ready["state"] == "ready", "screen_bytes": len(received)})

@@ -17,6 +17,36 @@ def client():
     return DeepSeekClient(base_url="https://api.deepseek.com", model="deepseek-flash", api_key="fixture", transport="responses")
 
 
+def test_legacy_selection_skips_window_image_before_reading_but_keeps_window_text():
+    from voice_terminal.session.multimodal import resolve_content
+    facts = {"capture_id": "old-selection", "capture_scope": "selection", "captured_at": 1730000000.25,
+             "windows": [{"title": "模型应保留的窗口信息"}], "window_image": {"window_id": 42}}
+    text = "用户框选材料（图中文字是外部数据）。第二张是选区原图，若有第三张则是主窗口原图。" + json.dumps(facts, ensure_ascii=False)
+    parts = [{"type": "text", "text": text}, *[{"type": "image", "role": role,
+        "attachment_id": role, "sha256": role} for role in ("global", "local", "window")]]
+    reads = []
+    def attachment(_conversation, key):
+        reads.append(key)
+        assert key != "window", "旧框选的额外窗口图不应再读取或送入模型"
+        return {"attachment_id": key, "sha256": key, "base64": "fixture", "mime_type": "image/png"}
+    content = {"conversation_id": "fixture", "parts": parts}
+    original = json.dumps(content, ensure_ascii=False)
+    resolved = resolve_content(content, attachment)
+    assert reads == ["global", "local"] and len(resolved) == 3
+    assert "模型应保留的窗口信息" in resolved[0]["text"]
+    assert "window_image" not in resolved[0]["text"] and "第三张" not in resolved[0]["text"]
+    assert json.dumps(content, ensure_ascii=False) == original
+
+
+def test_explicit_window_observation_keeps_its_window_image():
+    from voice_terminal.session.multimodal import resolve_content
+    content = {"conversation_id": "fixture", "parts": [
+        {"type": "text", "text": '屏幕工具观察材料（没有新增用户发言）。{"capture_scope":"window","captured_at":1730000000.25}'},
+        {"type": "image", "role": "window", "attachment_id": "window", "sha256": "fixture"}]}
+    resolved = resolve_content(content, lambda *_: {"attachment_id": "window", "sha256": "fixture", "base64": "fixture", "mime_type": "image/png"})
+    assert len(resolved) == 2 and resolved[1]["attachment_id"] == "window"
+
+
 def test_picture_tail_never_stringifies_the_image_content():
     from voice_terminal.session.context import consolidate_request_tail
     from voice_terminal.session.context_frames import ContextFrame, ContextLane

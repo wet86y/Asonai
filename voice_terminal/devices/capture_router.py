@@ -19,10 +19,11 @@ class SelectableCapturePort:
     The caller must select a new port only after the interaction lease is granted.
     """
 
-    def __init__(self, local_port: CapturePort) -> None:
+    def __init__(self, local_port: CapturePort, *, server_id: str = "server") -> None:
+        self._server_id = server_id  # _server_id（服务程序稳定编号）。
         self._local_port: CapturePort | None = local_port  # _local_port（显式切回本机时使用的采集端口）。
         self._active_port: CapturePort | None = local_port  # _active_port（当前控制器实际读取的端口）。
-        self._active_device_id: str | None = "local"  # _active_device_id（当前交互采集设备编号）。
+        self._active_device_id: str | None = self._server_id  # _active_device_id（当前交互采集设备编号）。
         self._running = False  # _running（路由是否已启动）。
         self._generation = 0  # _generation（端口选择代次，拒绝旧端口迟到帧）。
         self._changed = asyncio.Event()  # _changed（唤醒等待旧端口帧的读取者）。
@@ -75,7 +76,7 @@ class SelectableCapturePort:
         if self._running:
             raise RuntimeError("本地采集器只能在语音采集停止时重建。")
         self._local_port = port
-        if self._active_device_id == "local":
+        if self._active_device_id == self._server_id:
             self._active_port = port
             self._notify_changed()
 
@@ -83,7 +84,7 @@ class SelectableCapturePort:
         """select（显式切换采集目标）：先停旧端口，再启动新端口，不自动回退。"""
         if not isinstance(device_id, str) or not device_id or device_id != device_id.strip():
             raise ValueError("交互设备编号无效。")
-        if (device_id == "local") != (port is self._local_port):
+        if (device_id == self._server_id) != (port is self._local_port):
             raise ValueError("采集端口和设备编号不匹配。")
         if port is not None and not self._is_capture_port(port):
             raise TypeError("目标设备不符合采集端口契约。")
@@ -123,7 +124,7 @@ class SelectableCapturePort:
         """select_local（显式切回本机）：不由远端断线自动触发。"""
         if self._local_port is None:
             raise CaptureRouteUnavailable("本机采集设备尚未就绪。")
-        await self.select("local", self._local_port)
+        await self.select(self._server_id, self._local_port)
 
     async def clear_if_selected(self, device_id: str, port: CapturePort) -> bool:
         """clear_if_selected（清除指定远端流）：迟到断线不能清除新流。"""

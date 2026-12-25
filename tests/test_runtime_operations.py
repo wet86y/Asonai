@@ -15,6 +15,11 @@ from voice_terminal.core.state import RuntimeState
 class Runtime:
     def __init__(self, listening=True):
         self.state = SimpleNamespace(listening=listening, state=SimpleNamespace(value="IDLE"))
+        from voice_terminal.devices.manager import Devices
+        self.devices = Devices(listening=lambda:self.state.listening)
+        self.devices.connect("server")
+        self.devices.commit_switch(self.devices.select("server",self.devices.generation))
+        self._bind_playback = lambda key, device: self.devices.bind(device)
         self._session_lock = asyncio.Lock()
         self.stopped = asyncio.Event()
         self.controller = SimpleNamespace(stop_listening=self.stop, _active_input=False,
@@ -306,6 +311,11 @@ async def test_native_capture_releases_microphone_before_resuming(tmp_path, monk
     class SpeakerRuntime(Runtime, SpeakerRuntimeMixin):
         pass
     runtime = SpeakerRuntime()
+    from voice_terminal.devices.manager import Devices
+    runtime.devices = Devices(listening=lambda:runtime.state.listening)
+    runtime.devices.connect("server")
+    runtime.devices.commit_switch(runtime.devices.select("server",runtime.devices.generation))
+    runtime._local_audio = lambda: None
     runtime._speaker_enrollment = {}
     runtime.audio_processor = None
     runtime.config = SimpleNamespace(audio=SimpleNamespace(sample_rate=16000, channels=1, input_device=None))

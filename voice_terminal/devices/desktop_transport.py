@@ -2,9 +2,12 @@
 from __future__ import annotations
 
 import asyncio
+from time import monotonic
+from uuid import uuid4
 from collections.abc import Awaitable, Callable
 from typing import Any
 
+from .desktop_cua import PROGRAM_TIMEOUT_MS
 from .file_transfer import DeviceFileTransferError, DeviceFileTransferStore, device_file_transfer_id
 from .router import DeviceOutcomeUnknown, DeviceRequest, DeviceResponse, DeviceUnavailable
 
@@ -14,16 +17,61 @@ HelperRequest = Callable[[str, str, dict[str, Any], int, int, int], Awaitable[di
 class LocalDesktopHelperTransport:
     """LocalDesktopHelperTransport（本机桌面传输）：不读取凭据或回退到其他设备。"""
 
-    def __init__(self, send: HelperRequest, *, device_id: str = "local", timeout_ms: int = 30_000,
+    def __init__(self, send: HelperRequest, *, device_id: str = "server", timeout_ms: int | None = None,
                  file_store: DeviceFileTransferStore | None = None) -> None:
         if not callable(send) or not isinstance(device_id, str) or not device_id or device_id != device_id.strip():
             raise ValueError("本机桌面传输入口或设备编号无效。")
-        if type(timeout_ms) is not int or not 1 <= timeout_ms <= 600_000:
+        if timeout_ms is not None and (type(timeout_ms) is not int or not 1 <= timeout_ms <= 600_000):
             raise ValueError("本机桌面操作时限必须为 1 至 600000 毫秒。")
         self._send = send
         self._file_store = file_store
         self.device_id = device_id
-        self.timeout_ms = timeout_ms
+        self.timeout_ms = timeout_ms or 30_000
+        self.program_timeout_ms = timeout_ms or PROGRAM_TIMEOUT_MS
+        self._cua_probe: asyncio.Task[bool] | None = None
+        self._cua_target: tuple[int, int] | None = None
+        self._cua_until = 0.0
+        self._cua_ready = False
+
+    def cua_ready(self, connection: Any) -> bool:
+        """cua_ready（电脑操控可用）：只发布当前设备和执行器代次通过健康检查的能力。"""
+        return (connection.device_id == self.device_id and connection.connected and self._cua_ready
+                and self._cua_target == (connection.connection_generation, connection.executor_generation)
+                and monotonic() < self._cua_until)
+
+    def probe_cua(self, connection: Any) -> asyncio.Task[bool] | None:
+        """probe_cua（后台就绪探测）：不阻塞媒体、普通桌面能力及设备页面。"""
+        if not connection or not connection.connected or connection.device_id != self.device_id:
+            return None
+        key = (connection.connection_generation, connection.executor_generation)
+        if self._cua_target == key and self._cua_probe is not None:
+            # 同代成功结果提前五秒刷新。沿用旧证据只到原到期时刻，失败立即撤销。
+            refresh_at = self._cua_until - (5 if self._cua_ready else 0)
+            if not self._cua_probe.done() or monotonic() < refresh_at:
+                return self._cua_probe
+        else:
+            self._cua_target, self._cua_ready, self._cua_until = key, False, 0.0
+
+        async def probe() -> bool:
+            request_id = uuid4().hex
+            try:
+                reply = await self._send(request_id, "cua.health", {}, self.timeout_ms, *key)
+                data = reply.get("result")
+                generation = data.get("generation") if isinstance(data, dict) else None
+                ready = (type(reply.get("protocol_version")) is int and reply["protocol_version"] == 1
+                         and reply.get("request_id") == request_id and reply.get("ok") is True
+                         and reply.get("outcome_unknown", False) is False and isinstance(data, dict)
+                         and type(data.get("version")) is int and data["version"] == 1
+                         and isinstance(generation, str) and 0 < len(generation) <= 128 and "\0" not in generation)
+            except Exception:
+                ready = False
+            if self._cua_probe is asyncio.current_task():
+                self._cua_ready = ready
+                self._cua_until = monotonic() + (30 if ready else 5)
+            return ready
+
+        self._cua_probe = asyncio.create_task(probe())
+        return self._cua_probe
 
     @staticmethod
     def _response(request: DeviceRequest, *, succeeded: bool, result: Any) -> DeviceResponse:
@@ -41,61 +89,31 @@ class LocalDesktopHelperTransport:
     async def _send_step(self, request: DeviceRequest, request_id: str, operation: str,
                          arguments: dict[str, Any]) -> dict[str, Any]:
         try:
-            response = await self._send(request_id, operation, arguments, self.timeout_ms,
+            timeout = self.program_timeout_ms if operation == "desktop.execute" else self.timeout_ms
+            response = await self._send(request_id, operation, arguments, timeout,
                                         request.connection_generation, request.executor_generation)
         except asyncio.CancelledError:
             raise
         except Exception as exc:
             raise DeviceOutcomeUnknown("本机桌面操作未能取得回执，结果未知。") from exc
         if (not isinstance(response, dict)
-                or response.get("protocol_version") != 1
+                or type(response.get("protocol_version")) is not int or response["protocol_version"] != 1
                 or response.get("request_id") != request_id
                 or type(response.get("ok")) is not bool):
             raise DeviceOutcomeUnknown("本机桌面回执与原任务编号不匹配，结果未知。")
+        if response.get("outcome_unknown") is True:
+            if (operation == "desktop.execute" and not response["ok"] and isinstance(response.get("error"), dict)
+                    and response["error"].get("code") == "DESKTOP_OUTCOME_UNKNOWN"
+                    and isinstance(response["error"].get("generation"), str)):
+                return response  # 保留原生代次和未知证据，由统一台账持久化，不重派。
+            raise DeviceOutcomeUnknown("桌面执行已派发但结果未知，请查询原任务，不要重做。")
         return response
 
-    async def _execute_batch(self, request: DeviceRequest) -> DeviceResponse:
-        steps = request.arguments.get("steps")
-        window_id = request.arguments.get("window_id")
-        continue_on_error = request.arguments.get("continue_on_error", False)
-        if (not isinstance(steps, list) or not 1 <= len(steps) <= 32
-                or type(window_id) is not int or window_id <= 0 or type(continue_on_error) is not bool
-                or len(request.task_id) > 120):
-            raise DeviceUnavailable("本机批量动作参数无效。")
-        completed: list[dict[str, Any]] = []
-        for index, step in enumerate(steps):
-            if not isinstance(step, dict) or step.get("kind") not in {"click", "type"}:
-                raise DeviceUnavailable("本机批量动作包含不支持的步骤。")
-            helper_request: dict[str, Any] = {"windowId": window_id}
-            helper_operation = step["kind"]
-            if helper_operation == "click":
-                for key in ("elementId", "x", "y", "button", "selectionMode"):
-                    if key in step:
-                        helper_request[key] = step[key]
-                by_element = "elementId" in helper_request
-                by_coordinates = "x" in helper_request and "y" in helper_request
-                if by_element == by_coordinates:
-                    raise DeviceUnavailable("批量点击必须指定 elementId（界面元素）或坐标 x/y。")
-            else:
-                if not isinstance(step.get("elementId"), str) or not isinstance(step.get("text"), str):
-                    raise DeviceUnavailable("批量输入必须指定 elementId（界面元素）和文本。")
-                helper_request.update(elementId=step["elementId"], text=step["text"], rollback=True)
-            helper_arguments = {"request": helper_request, "focusFallback": False}
-            helper_id = f"{request.task_id}:{index + 1}"
-            helper_response = await self._send_step(request, helper_id, helper_operation, helper_arguments)
-            if helper_response["ok"]:
-                completed.append({"index": index, "ok": True, "result": helper_response.get("result")})
-            else:
-                completed.append({"index": index, "ok": False, "error": helper_response.get("error")})
-                if not continue_on_error:
-                    break
-        succeeded = all(item["ok"] for item in completed) and len(completed) == len(steps)
-        return self._response(request, succeeded=succeeded, result={
-            "completed_steps": completed,
-            "completed_count": sum(item["ok"] for item in completed),
-            "total_steps": len(steps),
-            "continued_after_failure": continue_on_error,
-        })
+    async def cancel_batch(self, request: DeviceRequest) -> None:
+        if request.operation != "desktop.execute" or request.device_id != self.device_id:
+            raise DeviceUnavailable("只能中止本设备原批次。")
+        await self._send(uuid4().hex, "desktop.cancel", {"task_id": request.task_id}, 1500,
+                         request.connection_generation, request.executor_generation)
 
     async def execute(self, request: DeviceRequest) -> DeviceResponse:
         """execute（执行）：使用原任务编号，迟到、畸形及断线结果均不重发。"""
@@ -105,7 +123,7 @@ class LocalDesktopHelperTransport:
             raise DeviceUnavailable("本机桌面操作参数必须是对象。")
         if request.operation == "file.write":
             args = request.arguments
-            if (self._file_store is None or request.device_id != "local"
+            if (self._file_store is None or request.device_id != self.device_id
                     or set(args) != {"transfer_id", "path", "bytes", "sha256"}
                     or args["transfer_id"] != device_file_transfer_id(request, request.request_id)):
                 raise DeviceUnavailable("缺少与本机原任务匹配的文件票据。")
@@ -117,8 +135,6 @@ class LocalDesktopHelperTransport:
             except DeviceFileTransferError as exc:
                 return self._response(request, succeeded=False, result={"error": str(exc)})
             return self._response(request, succeeded=True, result=result)
-        if request.operation == "multi_action":
-            return await self._execute_batch(request)
         response = await self._send_step(request, request.task_id, request.operation, request.arguments)
         return self._response(request, succeeded=response["ok"],
                               result=response.get("result") if response["ok"] else response.get("error"))

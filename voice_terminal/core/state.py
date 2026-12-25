@@ -31,6 +31,7 @@ SERVICE_LABELS = {
     "audio": "音频设备", "kws": "KWS（关键词唤醒）", "asr": "ASR（语音识别）",
     "llm": "LLM（大语言模型）", "tts": "TTS（语音合成）", "speaker": "声纹工作进程",
     "dsh": "DSH（代理执行宿主）", "shadow_agent": "影子代理", "web_search": "网络搜索",
+    "analysis": "SmartTurn（语音结束判断）",
 }
 
 
@@ -40,7 +41,12 @@ class RuntimeState:
     listening: bool = False
     audio_generation: int = 0  # audio_generation（音频轮代）：状态变化后拒绝旧音量帧。
     wake_always_on: bool = False
+    smart_turn_required: bool = False  # smart_turn_required（已启用语音结束判断，未就绪时阻止监听）。
     input_owner: str = "none"
+    assistant_enabled: bool = True  # 总开关，与临时暂停收音分离
+    dialogue_mode: str = "continuous"  # 连续对话或按次唤醒
+    silenced: bool = False  # 静默期间继续转写
+
     response_latency: ResponseLatency = field(default_factory=ResponseLatency, init=False, repr=False, compare=False)
     agent: dict[str, Any] = field(default_factory=dict)
     services: dict[str, str] = field(
@@ -48,6 +54,7 @@ class RuntimeState:
             "audio": "OFFLINE",
             "kws": "OFFLINE",
             "asr": "OFFLINE",
+            "analysis": "OFFLINE",
             "speaker": "OFFLINE",
             "llm": "OFFLINE",
             "tts": "OFFLINE",
@@ -128,7 +135,8 @@ class RuntimeState:
     @property
     def blocking_unavailable(self) -> tuple[str, ...]:
         """blocking_unavailable（阻塞能力缺口）：未就绪的阻塞能力与唤醒能力。"""
-        return tuple(name for name in (*BLOCKING_SERVICES, KEYWORD_SERVICE)
+        required = (*BLOCKING_SERVICES, KEYWORD_SERVICE, *(("analysis",) if self.smart_turn_required else ()))
+        return tuple(name for name in required
                      if self._service_unavailable(name))
 
     @property
@@ -207,6 +215,9 @@ class RuntimeState:
             "can_start": self.can_start,
             "can_start_reason": self.can_start_reason,
             "wake_always_on": self.wake_always_on,
+            "assistant_enabled": self.assistant_enabled,
+            "dialogue_mode": self.dialogue_mode,
+            "silenced": self.silenced,
             "input_owner": self.input_owner,
             "response_latency": self.response_latency.snapshot if self.listening and self.input_owner == "asr" else None,
             "services": dict(self.services),

@@ -57,8 +57,10 @@ def bundle_speaker_seed(program: Path) -> dict:
             'fields': {'revision': '声纹升级规则版本', 'from_model': '要卸载的旧声纹模型',
                        'to_model': '升级目标模型', 'delete_legacy_profiles': '升级成功后删除旧声纹档案'}}
 
-def assemble(desktop: Path, build: str = '') -> Path:
-    cache = ROOT / '.local/build/program-package'
+def assemble(desktop: Path, build: str = '', *, candidate: bool = False) -> Path:
+    cache = ROOT / ('.local/build/dsh/rc3/program-package' if candidate else '.local/build/program-package')
+    if cache.resolve() != cache:
+        raise ValueError('程序包构建目录不能经过链接。')
     cache.mkdir(parents=True, exist_ok=True)
     stage = cache / 'payload'
     if stage.exists():
@@ -120,5 +122,6 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--desktop', type=Path, default=ROOT / '.local/build/desktop/product/release', help='desktop（统一正式宿主构建目录）')
     parser.add_argument('--build', default='', help='build（构建编号，缺省按固定文件摘要生成）')
+    parser.add_argument('--candidate', action='store_true', help='只组装升级验证候选，保留稳定组合的程序包')
     args = parser.parse_args()
-    assemble(args.desktop, args.build)
+    assemble(args.desktop, args.build, candidate=args.candidate)

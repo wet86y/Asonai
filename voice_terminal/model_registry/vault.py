@@ -68,7 +68,12 @@ class WindowsCredentialVault:
         self._require_backend().set_password(self.service_name, reference, secret)
 
     def get(self, reference: str) -> str | None:
-        return self._require_backend().get_password(self.service_name, reference)
+        backend = self._require_backend()
+        try:
+            return backend.get_password(self.service_name, reference)
+        except Exception:
+            # 系统后端异常可能含凭据目标名，不向上层传递原始内容。
+            raise CredentialVaultUnavailable("无法读取本机系统凭据。") from None
 
     def delete(self, reference: str) -> None:
         backend = self._require_backend()

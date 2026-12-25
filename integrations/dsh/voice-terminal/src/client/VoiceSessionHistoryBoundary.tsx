@@ -1,7 +1,7 @@
 /** 在原生会话页挂接显示边界，复用其数据、分组、样式锚点和全部渲染器。 */
 import { useEffect, useRef } from 'react'
 import type { Context } from '@deepseek-ai/cordis'
-import type { InjectFace, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+import type { InjectFace, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type {} from '../shared/voice-session-boundary.js'
 import { voiceSessionBoundarySource, voiceSessionVisibility } from './voice-session-view.js'
 

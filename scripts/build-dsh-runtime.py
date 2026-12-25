@@ -122,7 +122,7 @@ def collect_office_engine(output: Path, cache: Path) -> None:
 
 def main():
     parser = argparse.ArgumentParser(description="构建 DSH（代理执行宿主）生产运行目录")
-    parser.add_argument("--source", type=Path, default=ROOT / ".local/build/dsh/source")
+    parser.add_argument("--source", type=Path, default=ROOT / ".local/build/dsh/rc3/source")
     parser.add_argument("--node", type=Path, required=True, help="明确的 Node.js（脚本运行环境）可执行文件")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--pnpm", type=Path, help="明确的 pnpm（依赖构建工具）入口文件；仅构建机需要")

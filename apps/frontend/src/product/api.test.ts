@@ -2,14 +2,28 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { apiBaseUrl, productApi } from './api'
 
+import { remoteConnectionSnapshot, type RemoteConnectionSnapshot } from './remote-client-runtime'
+import type { ShallowRef } from 'vue'
+vi.mock('./remote-client-runtime', async () => ({
+  remoteConnectionSnapshot:(await import('vue')).shallowRef(null), invalidateRemoteConnection:vi.fn(),
+  refreshRemoteConnection:vi.fn(),ensureRemoteClientRuntime:vi.fn(),
+}))
+function project(host = 'server-a') {
+  ;(remoteConnectionSnapshot as ShallowRef<RemoteConnectionSnapshot | null>).value = {
+    local:{runtime:{mode:'remote'},device_config:{mode:'remote',paired_host:{host_id:host}}},sshConnected:true,
+    management:{session_generation:5,body:{native_instance_id:'native-fixture'}},
+    task:{core_session_id:'core-fixture',connection_generation:12,executor_generation:12,state:'running'},
+  } as unknown as RemoteConnectionSnapshot
+}
 afterEach(() => {
+  ;(remoteConnectionSnapshot as ShallowRef<RemoteConnectionSnapshot | null>).value=null
   Reflect.deleteProperty(window, '__VOICE_APPLICATION__')
   Reflect.deleteProperty(window, '__TAURI_INTERNALS__')
   vi.unstubAllGlobals()
 })
 
 function expectRemoteRequest(args: Record<string, unknown> | undefined, operation: string, argumentsValue: Record<string, unknown>) {
-  expect(args).toEqual({ operation, arguments: argumentsValue, request_id: expect.stringMatching(/^[0-9a-f]{32}$/) })
+  expect(args).toEqual({ operation, arguments: argumentsValue, expected_host_id: 'server-a', expected_core_session_id:'core-fixture', expected_connection_generation:12, expected_executor_generation:12, expected_management_generation:null, expected_native_instance_id:null, request_id: expect.stringMatching(/^[0-9a-f]{32}$/) })
 }
 
 describe('Product API（产品接口）地址', () => {
@@ -52,7 +66,7 @@ describe('Product API（产品接口）地址', () => {
       request_id: requestId, target_host_id: 'server-a',
       session_kind: operation === 'management.status' ? 'management' : 'task',
       session_generation: operation === 'management.status' ? 5 : taskGeneration,
-      ...(operation === 'management.status' ? {} : { connection_generation: taskGeneration }),
+      ...(operation === 'management.status' ? {} : { connection_generation: taskGeneration, executor_generation:12, core_session_id:'core-fixture' }),
       operation, status: 200, body, fields: {},
     })
     const responseFor = (args: Record<string, unknown> | undefined, operation: string, body: Record<string, unknown>, taskGeneration = 12) =>
@@ -114,6 +128,7 @@ describe('Product API（产品接口）地址', () => {
       }
       throw new Error(`Unexpected native command: ${command}`)
     })
+    project('server-a')
     Object.defineProperty(window, '__TAURI_INTERNALS__', { configurable: true, value: { invoke } })
     const localFetch = vi.fn()
     vi.stubGlobal('fetch', localFetch)
@@ -135,14 +150,14 @@ describe('Product API（产品接口）地址', () => {
     await expect(productApi.stopSpeakerCapture('enrollment-1', 'capture-1', true))
       .resolves.toMatchObject({ stopped: true })
     await expect(productApi.savePersona({ name: '跨代草稿' }))
-      .rejects.toThrow('服务端连接代次已切换')
+      .rejects.toThrow('原主机或运行代次')
     await expect(productApi.saveSpeaker({ enabled: true }))
-      .rejects.toThrow('服务端连接代次已切换')
+      .rejects.toThrow('原主机或运行代次')
     await expect(productApi.scanAnifLiveImport('local', 'C:/client/models'))
       .rejects.toMatchObject({ status: 501, code: 'REMOTE_FILE_TRANSFER_REQUIRED' })
     expect(invoke.mock.calls.filter(([command]) => command === 'device_ssh_management_request')
       .map(([, args]) => args?.operation)).toEqual([
-        'management.status', 'settings.silence.save', 'wake_task.update', 'wake_task.create',
+        'settings.silence.save', 'wake_task.update', 'wake_task.create',
         'product.compute_status.refresh', 'tts.voices.read', 'tts.voices.update', 'hotwords.import',
         'speaker.enrollment.capture_stop', 'settings.persona.save', 'settings.speaker.save',
       ])
@@ -166,12 +181,13 @@ describe('Product API（产品接口）地址', () => {
         return {
           request_id: String(args?.request_id ?? ''), target_host_id: 'snapshot-server',
           session_kind: task ? 'task' : 'management', session_generation: task ? 12 : 5,
-          ...(task ? { connection_generation: 12 } : {}), operation, status: 200,
+          ...(task ? { connection_generation: 12, executor_generation:12, core_session_id:'core-fixture' } : {}), operation, status: 200,
           body: operation === 'management.status' ? { core_state: 'ready' } : { runtime: { can_start: true } }, fields: {},
         }
       }
       throw new Error(`Unexpected native command: ${command}`)
     })
+    project('snapshot-server')
     Object.defineProperty(window, '__TAURI_INTERNALS__', { configurable: true, value: { invoke } })
     const localFetch = vi.fn()
     vi.stubGlobal('fetch', localFetch)
@@ -192,7 +208,7 @@ describe('Product API（产品接口）地址', () => {
     vi.stubGlobal('fetch', localFetch)
 
     await expect(productApi.snapshot()).rejects.toMatchObject({ code: 'REMOTE_TARGET_UNAVAILABLE' })
-    expect(invoke).toHaveBeenCalledWith('device_config_status', undefined)
+    expect(invoke).not.toHaveBeenCalled()
     expect(localFetch).not.toHaveBeenCalled()
   })
 
@@ -225,6 +241,7 @@ describe('Product API（产品接口）地址', () => {
       }
       throw new Error(`Unexpected native command: ${command}`)
     })
+    project('server-a')
     Object.defineProperty(window, '__TAURI_INTERNALS__', { configurable: true, value: { invoke } })
     const localFetch = vi.fn()
     vi.stubGlobal('fetch', localFetch)
@@ -233,7 +250,7 @@ describe('Product API（产品接口）地址', () => {
       status: 501, code: 'REMOTE_OPERATION_UNAVAILABLE',
     })
     expect(localFetch).not.toHaveBeenCalled()
-    expect(invoke.mock.calls.map(([command]) => command)).toEqual(['device_config_status'])
+    expect(invoke).not.toHaveBeenCalled()
   })
 
   it('远程 DSH 权限答复映射到固定操作，并校验参数与回执主机代次', async () => {
@@ -256,6 +273,7 @@ describe('Product API（产品接口）地址', () => {
         if (args?.operation === 'approval.decide') {
           expect(args).toEqual({
             operation: 'approval.decide',
+            expected_host_id: 'dsh-server', expected_core_session_id:'core-fixture', expected_connection_generation:12, expected_executor_generation:12, expected_management_generation:null, expected_native_instance_id:null,
             arguments: {
               approval_id: 'approval-1',
               decision: expect.stringMatching(/^(allowed-once|allowed-until-silence|rejected)$/),
@@ -265,13 +283,18 @@ describe('Product API（产品接口）地址', () => {
           })
           return {
             request_id: String(args.request_id), target_host_id: wrongTarget ? 'another-server' : 'dsh-server',
-            session_kind: 'task', session_generation: 12, connection_generation: 12,
+            session_kind: 'task', session_generation: 12, connection_generation: 12, executor_generation:12, core_session_id:'core-fixture',
             operation: 'approval.decide', status: 200, body: { result: 'accepted' }, fields: {},
           }
+        }
+        if (args?.operation === 'dsh.permissions.set') {
+          expect(args.arguments).toEqual({ voice_session_id:'voice', dsh_session_id:'root', epoch:1, expected_revision:2, request_id:'permission-change', preset:'danger-full-access' })
+          return { request_id:String(args.request_id), target_host_id:'dsh-server', session_kind:'task', session_generation:12, connection_generation:12, executor_generation:12, core_session_id:'core-fixture', operation:'dsh.permissions.set', status:200, body:{result:'accepted'}, fields:{} }
         }
       }
       throw new Error(`Unexpected native command: ${command}`)
     })
+    project('dsh-server')
     Object.defineProperty(window, '__TAURI_INTERNALS__', { configurable: true, value: { invoke } })
     const localFetch = vi.fn()
     vi.stubGlobal('fetch', localFetch)
@@ -281,6 +304,10 @@ describe('Product API（产品接口）地址', () => {
     })).resolves.toEqual({ result: 'accepted' })
     const operationCalls = invoke.mock.calls.filter(([command, args]) => command === 'device_ssh_management_request'
       && (args as Record<string, unknown> | undefined)?.operation === 'approval.decide').length
+    await expect(productApi.setDshPermissions({ voice_session_id:'voice', dsh_session_id:'root', epoch:1, expected_revision:2, request_id:'permission-change', preset:'danger-full-access' })).resolves.toEqual({result:'accepted'})
+    const unchangedOperationCalls = invoke.mock.calls.filter(([command, args]) => command === 'device_ssh_management_request'
+      && (args as Record<string, unknown> | undefined)?.operation === 'approval.decide').length
+    expect(unchangedOperationCalls).toBe(operationCalls)
     await expect(productApi.decideDshApproval({
       approval_id: 'approval-1', decision: 'rejected', run_seq: -1,
     })).rejects.toMatchObject({ status: 400 })
@@ -290,7 +317,7 @@ describe('Product API（产品接口）地址', () => {
     wrongTarget = true
     await expect(productApi.decideDshApproval({
       approval_id: 'approval-1', decision: 'rejected', run_seq: 3,
-    })).rejects.toThrow('服务端连接代次已切换')
+    })).rejects.toThrow('原主机或运行代次')
     expect(localFetch).not.toHaveBeenCalled()
   })
 

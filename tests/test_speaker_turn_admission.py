@@ -9,7 +9,6 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 
 from voice_terminal.config import SpeakerConfig
-from voice_terminal.asr.hotwords import HotwordService
 from voice_terminal.controller.episode_controller import EpisodeController
 from voice_terminal.controller.turn_workspace import AudioFrame, TurnWorkspace
 from voice_terminal.controller.transcript_segmenter import TranscriptSegmenter
@@ -361,11 +360,11 @@ async def test_repeated_owner_observation_does_not_replace_hotword_text_with_unc
     c._active_input = True
     ws.raw_partial = "请让克劳得检查。"
     c.speaker_policy.set_turn_text("a", ws.raw_partial)
+    from voice_terminal.asr.hotwords import HotwordService
     c.hotwords = HotwordService()
     request.addfinalizer(c.hotwords.close)
-    c.hotwords.correct = AsyncMock(return_value={
-        "text": "请让Claude检查。", "raw_text": ws.raw_partial, "matches": [], "status": "ready",
-    })
+    c.hotwords.correct = AsyncMock(return_value={"raw_text": ws.raw_partial, "text": "请让Claude检查。",
+                                                "matches": [], "status": "ready"})
     await c._ensure_first_speaker_decision(ws)
     assert c.state.current["partial_text"] == "请让Claude检查。"
     count = c._publish.await_count

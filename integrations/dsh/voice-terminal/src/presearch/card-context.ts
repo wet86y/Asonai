@@ -7,7 +7,7 @@ import { INPUT_MARKER } from './adapter.js'
 
 /** 仅排列本轮待提交批次；必需运行提醒保留，版本化研究问题位于用户材料末尾。 */
 export function orderResearchMessages(messages: UserMessage[]): UserMessage[] {
-  const input = messages.findLast(message => message.source.kind === 'plugin:voice-terminal-presearch'
+  const input = messages.findLast(message => ['plugin:voice-terminal-presearch', 'plugin:voice-agent-task'].includes(message.source.kind)
     && message.content.some(block => block.type === 'text' && block.text.startsWith(INPUT_MARKER)))
   if (!input || messages.at(-1) === input) return messages
   return [...messages.filter(message => message !== input), input]
@@ -50,7 +50,7 @@ export function cardCompactionRange(session: Session, after: number | undefined,
   const input = nodes.findLastIndex((seq, index) => {
     if (index < task) return false
     const event = session.eventAt(seq)
-    return event?.type === 'user/message' && event.data.source.kind === 'plugin:voice-terminal-presearch'
+    return event?.type === 'user/message' && ['plugin:voice-terminal-presearch', 'plugin:voice-agent-task'].includes(event.data.source.kind)
       && event.data.content.some(block => block.type === 'text' && block.text.startsWith(INPUT_MARKER))
   })
   if (input < task) return undefined

@@ -9,7 +9,7 @@ logger = logging.getLogger(__name__)
 
 LISTENING_ACTION = {
     "name": "continue_listening",
-    "description": "当你希望在当前对话中继续留意用户的后续反馈时，可以请求后续评估机会。后续评估时，可以继续等待，也可以结合话题自然回应或询问。count（注入次数）为本次新增的1、2或3次二等信箱注入。标记可能随普通请求提前消费，不对应固定时长或发声次数。调用本工具与本次是否开口分别决定。",
+    "description": "按需预约后续评估，可与等待或播报并用。count（新增次数）为1至3。runtime.listening_request（倾听状态）中，remaining（待补次数）最多4次，pending（已发机会）另计1次。本次收到的 listening_check（倾听标记）随请求消费。普通请求可提前领取，否则按预约到期。",
     "parameters": {"type": "object", "properties": {
         "count": {"type": "integer", "enum": [1, 2, 3], "description": "本次新增注入次数，整数1、2或3"},
     }, "required": ["count"], "additionalProperties": False},
@@ -51,7 +51,7 @@ class ListeningRequests:
 
     def refill(self, *, first: bool = False) -> bool:
         if (not self.enabled or not self.remaining or not self.mailbox.scope_valid(self.scope)
-                or self.snapshot()["pending"] or (not first and self.mailbox)):
+                or self.snapshot()["pending"]):
             return False
         self.mailbox.publish(source="main_llm", kind="listening_check", payload={},
                              scope=self.scope, coalesce_key="active")

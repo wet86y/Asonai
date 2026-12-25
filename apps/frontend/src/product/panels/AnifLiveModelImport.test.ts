@@ -8,11 +8,18 @@ import type { ResourceJob } from '../desktop-port'
 import { nativeDeviceApi } from '../native-device-api'
 import type { RemoteManagementOperation, RemoteManagementResponse } from '../native-device-api'
 import AnifLiveModelImport from './AnifLiveModelImport.vue'
+import { projectDevices } from '../../testing/device-fixtures'
+import { invalidateRemoteConnection } from '../remote-client-runtime'
+
+vi.mock('../api', async importOriginal => {
+  const actual = await importOriginal<typeof import('../api')>()
+  return { ...actual, createProductApi: () => actual.productApi }
+})
 
 const state = vi.hoisted(() => ({ host: undefined as unknown }))
 vi.mock('../application-host', () => ({ useApplicationHost: () => state.host }))
-beforeEach(() => { vi.useFakeTimers(); vi.restoreAllMocks() })
-afterEach(() => { vi.useRealTimers() })
+beforeEach(() => { vi.useFakeTimers(); vi.restoreAllMocks(); projectDevices({hostId:'server-a',remote:true}) })
+afterEach(() => { vi.useRealTimers(); invalidateRemoteConnection(); delete window.__VOICE_APPLICATION__ })
 
 function remoteResponse(operation: RemoteManagementOperation, body: unknown, status = 200): RemoteManagementResponse {
   return { request_id: 'remote-request', target_host_id: 'server-a', session_kind: 'management',
@@ -94,7 +101,7 @@ it('远程待补参考通过客户端原生选择器上传，再沿用服务端�
   expect(importButton).toBeDefined()
   await importButton!.trigger('click')
   await flushPromises()
-  expect(importAsset).toHaveBeenCalledWith('aniflive', 'asset')
+  expect(importAsset).toHaveBeenCalledWith('aniflive', 'asset', expect.objectContaining({host_id:'server-a',core_session_id:'core-fixture'}))
   expect(upload).not.toHaveBeenCalled()
 
   await wrapper.findAll('button').find(button => button.text() === '按现有音色库流程识别转写')!.trigger('click')
@@ -147,7 +154,7 @@ it('取消远程参考文件选择时保留待补状态且不启动转写', asyn
   await importButton!.trigger('click')
   await flushPromises()
 
-  expect(importAsset).toHaveBeenCalledWith('aniflive', 'asset')
+  expect(importAsset).toHaveBeenCalledWith('aniflive', 'asset', expect.objectContaining({host_id:'server-a'}))
   expect(transcribe).not.toHaveBeenCalled()
   expect(wrapper.text()).toContain('从客户端导入参考录音')
   expect(wrapper.text()).not.toContain('用户取消文件选择')
@@ -190,7 +197,7 @@ it('服务端 Python 任务接口失败时保留已读到的 ResourceManager 进
   const wrapper = mount(AnifLiveModelImport, { props: { open: true } })
   await flushPromises()
 
-  expect(remote).toHaveBeenCalledWith('resource.jobs', {})
+  expect(remote).toHaveBeenCalledWith('resource.jobs', {}, undefined, expect.objectContaining({host_id:'server-a',purpose:'management'}))
   expect(wrapper.text()).toContain('构建推理引擎')
   expect(wrapper.text()).toContain('服务端 Python 核心暂不可用')
   expect(wrapper.get('[role="progressbar"]').attributes('aria-valuenow')).toBe('60')
@@ -252,8 +259,8 @@ it('远程公开仓库导入使用服务端框架任务和后台转换调度，�
   await flushPromises()
   await wrapper.findAll('button').find(button => button.text() === '确认下载并转换')!.trigger('click')
   await flushPromises()
-  expect(remote).toHaveBeenCalledWith('resource.inventory', {})
-  expect(remote).toHaveBeenCalledWith('resource.install.start', { resource_id: 'tts-aniflive-runtime' })
+  expect(remote).toHaveBeenCalledWith('resource.inventory', {}, undefined, expect.objectContaining({host_id:'server-a',purpose:'management'}))
+  expect(remote).toHaveBeenCalledWith('resource.install.start', { resource_id: 'tts-aniflive-runtime' }, undefined, expect.objectContaining({host_id:'server-a',purpose:'management'}))
   expect(start).not.toHaveBeenCalled()
   await vi.advanceTimersByTimeAsync(1000)
   await flushPromises()
@@ -322,7 +329,7 @@ it('远程失败任务的明确重试只启动服务端资源任务', async () =
   await wrapper.findAll('button').find(button => button.text() === '继续导入')!.trigger('click')
   await flushPromises()
 
-  expect(remote).toHaveBeenCalledWith('resource.job.start', { kind: 'aniflive_import', task_id: taskId })
+  expect(remote).toHaveBeenCalledWith('resource.job.start', { kind: 'aniflive_import', task_id: taskId }, undefined, expect.objectContaining({host_id:'server-a',purpose:'management'}))
   expect(local.startAnifLiveImport).not.toHaveBeenCalled()
   wrapper.unmount()
 })
@@ -367,6 +374,8 @@ it('多份同类权重等待明确选择，每个选单只包含对应角色', a
 })
 
 it('构建暂停业务期间从原生快照恢复实际进度，恢复后才读取参考登记结果', async () => {
+  projectDevices({ remote: false })
+  window.__VOICE_APPLICATION__!.business_ready = false
   const recovery = ref({ suspended: true })
   state.host = { recovery }
   const taskId = 'a'.repeat(32)
@@ -374,7 +383,7 @@ it('构建暂停业务期间从原生快照恢复实际进度，恢复后才读�
   const snapshots = vi.fn(async () => [{ job_id: `aniflive-import-${taskId}`, resource_id: 'tts-aniflive-import',
     state: nativeState, phase: '构建推理引擎：已完成 3 / 9', completed_bytes: 9, total_bytes: 15 }])
   vi.spyOn(bridge, 'desktopPort').mockReturnValue({ available: true, resourceJobSnapshots: snapshots } as never)
-  const pending = vi.spyOn(productApi, 'pendingAnifLiveImports')
+  const pending = vi.spyOn(productApi, 'pendingAnifLiveImports').mockResolvedValue({ jobs: [] })
   const get = vi.spyOn(productApi, 'getAnifLiveImport').mockResolvedValue({ task_id: taskId, model_id: 'test-model',
     name: '测试模型', status: 'complete', phase: '参考登记完成', progress: 100,
     reference_registration: { ready: 2, pending: 0, voice_id: 'voice', revision: 1 } })
@@ -385,8 +394,9 @@ it('构建暂停业务期间从原生快照恢复实际进度，恢复后才读�
   expect(wrapper.get('[role="progressbar"]').attributes('aria-valuenow')).toBe('60')
   expect(wrapper.text()).toContain('构建推理引擎：已完成 3 / 9')
   await vi.advanceTimersByTimeAsync(2200)
+  expect(snapshots.mock.calls.length).toBeGreaterThan(1)
   expect(get).not.toHaveBeenCalled()
-  nativeState = 'complete'; recovery.value.suspended = false
+  nativeState = 'complete'; window.__VOICE_APPLICATION__!.business_ready = true; recovery.value.suspended = false
   await vi.advanceTimersByTimeAsync(1100)
   await flushPromises()
   expect(wrapper.emitted('completed')?.[0]?.[0]).toMatchObject({ model_id: 'test-model', task_id: taskId })
@@ -419,3 +429,30 @@ it('原生任务等待参考登记时读取业务接口并完成交接，不持�
   expect(wrapper.emitted('completed')?.[0]?.[0]).toMatchObject({ model_id: 'test-model' })
   wrapper.unmount()
 })
+
+
+it('暂停前的业务结果晚到后继续原生轮询，恢复空列表仍按原任务编号查询且不重提转换', async () => {
+  projectDevices({remote:false});
+  const recovery=ref({suspended:false}); state.host={recovery};
+  const taskId='c'.repeat(32); let paused=false;
+  const snapshots=vi.fn(async()=>[{job_id:'aniflive-import-'+taskId,resource_id:'tts-aniflive-import',state:paused?'running':'complete',phase:paused?'转换进度推进':'正在登记音色参考'}]);
+  const start=vi.fn();
+  vi.spyOn(bridge,'desktopPort').mockReturnValue({available:true,resourceJobSnapshots:snapshots,startAnifLiveImport:start} as never);
+  vi.spyOn(productApi,'pendingAnifLiveImports').mockResolvedValueOnce({jobs:[{task_id:taskId,status:'converting'}]} as never).mockResolvedValue({jobs:[]});
+  let release!:(value:Awaited<ReturnType<typeof productApi.getAnifLiveImport>>)=>void;
+  const get=vi.spyOn(productApi,'getAnifLiveImport').mockImplementationOnce(()=>new Promise(resolve=>{release=resolve;}))
+    .mockResolvedValue({task_id:taskId,model_id:'test-model',status:'complete',phase:'已完成'});
+  const wrapper=mount(AnifLiveModelImport,{props:{open:true}}); await flushPromises();
+  expect(get).toHaveBeenCalledOnce();
+  paused=true; recovery.value.suspended=true; window.__VOICE_APPLICATION__!.business_ready=false;
+  await flushPromises();
+  release({task_id:taskId,status:'converting',phase:'旧业务回执'}); await flushPromises();
+  await vi.advanceTimersByTimeAsync(2200);
+  expect(snapshots.mock.calls.length).toBeGreaterThan(2);
+  paused=false; window.__VOICE_APPLICATION__!.business_ready=true;
+  window.__VOICE_APPLICATION__!.voice_endpoint_identity='new-local-core'; recovery.value.suspended=false;
+  await vi.advanceTimersByTimeAsync(1100); await flushPromises();
+  expect(get.mock.calls.map(call=>call[0])).toEqual([taskId,taskId]);
+  expect(wrapper.emitted('completed')?.[0]?.[0]).toMatchObject({task_id:taskId,model_id:'test-model'});
+  expect(start).not.toHaveBeenCalled(); wrapper.unmount();
+});

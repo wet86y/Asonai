@@ -3,15 +3,20 @@ use crate::{
     device_audio::endpoint_id_from_device,
     wasapi_capture::{
         drain_capture_packets, parse_mix_format, CaptureFrame, CapturePacketTiming,
-        Pcm16CaptureConverter,
+        Pcm16CaptureConverter, FRAME_SAMPLES, TARGET_RATE,
     },
 };
 use std::{
+    collections::VecDeque,
     ffi::c_void,
     mem::{size_of, ManuallyDrop},
     ptr,
-    sync::{mpsc, Arc},
-    time::Duration,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        mpsc, Arc, Mutex, OnceLock, TryLockError,
+    },
+    thread::{self, JoinHandle},
+    time::{Duration, Instant},
 };
 use windows::Win32::{
     Foundation::HANDLE as ComHandle,
@@ -324,98 +329,220 @@ impl Drop for PlaybackLoopback {
 
 struct MixFormat(*mut WAVEFORMATEX);
 
-/// Background endpoint capture. The microphone reads a ready window with
-/// try_lock; opening, event waits, reconnects and conversion stay off its path.
+/// 端点打开、事件等待、重连和采样转换由回采线程执行。
 pub(crate) struct SystemReference {
-    state: Arc<std::sync::Mutex<SystemReferenceBuffer>>,
-    running: Arc<std::sync::atomic::AtomicBool>,
-    thread: Option<std::thread::JoinHandle<()>>,
+    state: Arc<Mutex<SystemReferenceBuffer>>,
+    running: Arc<AtomicBool>,
+    thread: Option<JoinHandle<()>>,
 }
 
-#[derive(Default)]
+pub(crate) struct SystemReferenceRead {
+    pub generation: Option<u64>, // generation（读取时确认的参考代次）。
+    pub samples: Result<[i16; FRAME_SAMPLES], ReferenceUnavailable>, // samples（完整窗口或未提供参考的原因）。
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum ReferenceUnavailable {
+    LockContended,           // LockContended（回采共享锁正被占用）。
+    NotArrived,              // NotArrived（请求的采样尚未到达）。
+    Expired,                 // Expired（请求窗口早于所保留的采样）。
+    Discontinuous,           // Discontinuous（请求窗口跨过采样断点）。
+    DeviceChanged,           // DeviceChanged（播放端点切换导致窗口失效或暂不可用）。
+    CaptureFailed(Arc<str>), // CaptureFailed（系统回采失败及具体错误）。
+    InvalidTimestamp,        // InvalidTimestamp（设备时钟无法定位请求窗口）。
+}
+
+const REFERENCE_HISTORY_FRAMES: usize = 26; // REFERENCE_HISTORY_FRAMES（回采历史最多保留的 20 毫秒帧数）。
+
 struct SystemReferenceBuffer {
-    frames: std::collections::VecDeque<CaptureFrame>,
+    frames: VecDeque<Arc<CaptureFrame>>,
     generation: u64,
-    error: Option<String>,
+    retirement: Arc<OnceLock<ReferenceUnavailable>>, // retirement（已取出的窗口可在锁外检查该代是否被撤销）。
+    boundary: Option<ReferenceUnavailable>, // boundary（回采历史开头的断点或播放端点切换原因）。
+}
+
+impl Default for SystemReferenceBuffer {
+    fn default() -> Self {
+        Self {
+            frames: VecDeque::with_capacity(REFERENCE_HISTORY_FRAMES),
+            generation: 0,
+            retirement: Arc::new(OnceLock::new()),
+            boundary: None,
+        }
+    }
+}
+
+struct ReferenceWindow {
+    first: Arc<CaptureFrame>,
+    offset: usize,
+    following: Option<Arc<CaptureFrame>>,
+    retirement: Arc<OnceLock<ReferenceUnavailable>>,
+}
+
+impl ReferenceWindow {
+    fn into_samples(self) -> Result<[i16; FRAME_SAMPLES], ReferenceUnavailable> {
+        let mut samples = [0; FRAME_SAMPLES];
+        let (first, second) = samples.split_at_mut(FRAME_SAMPLES - self.offset);
+        first.copy_from_slice(&self.first.pcm[self.offset..]);
+        if let Some(following) = &self.following {
+            second.copy_from_slice(&following.pcm[..self.offset]);
+        }
+        match self.retirement.get() {
+            Some(reason) => Err(reason.clone()),
+            None => Ok(samples),
+        }
+    }
 }
 
 impl SystemReferenceBuffer {
-    fn push(&mut self, frame: CaptureFrame) {
-        if frame.discontinuity_before || self.frames.back().is_some_and(|last|
-            frame.start_sample != last.start_sample + last.pcm.len() as u64) {
-            self.retire(None);
+    fn push(&mut self, frame: Arc<CaptureFrame>) -> Option<Arc<CaptureFrame>> {
+        if frame.pcm.len() != FRAME_SAMPLES {
+            self.retire(ReferenceUnavailable::Discontinuous);
+            return Some(frame);
         }
-        if self.frames.len() == 26 { self.frames.pop_front(); }
+        if self.frames.back().is_some_and(|last| {
+            frame.discontinuity_before
+                || last.start_sample.checked_add(FRAME_SAMPLES as u64) != Some(frame.start_sample)
+        }) || (self.boundary.is_none() && frame.discontinuity_before)
+        {
+            self.retire(ReferenceUnavailable::Discontinuous);
+        }
+        let evicted = if self.frames.len() == REFERENCE_HISTORY_FRAMES {
+            self.boundary = None;
+            self.frames.pop_front()
+        } else {
+            None
+        };
+        if matches!(self.boundary, Some(ReferenceUnavailable::CaptureFailed(_))) {
+            self.boundary = None;
+        }
         self.frames.push_back(frame);
-        self.error = None;
+        evicted
     }
 
-    fn read(&self, at_us: u64) -> Option<[i16; 320]> {
-        let anchor = self.frames.back()?;
-        if at_us == 0 || anchor.device_time_us == 0 { return None; }
-        // Map the complete window once using the current device-clock anchor.
-        // Adjacent PCM is indexed by samples, never by independently jittering QPCs.
-        let delta = (i128::from(at_us) - i128::from(anchor.device_time_us)) * 16_000;
-        let start = i128::from(anchor.start_sample)
-            + (delta + delta.signum() * 500_000) / 1_000_000;
-        let mut result = [0; 320];
-        let mut cursor = 0;
-        for frame in &self.frames {
-            let first = start + cursor as i128 - i128::from(frame.start_sample);
-            if first < 0 { return None; }
-            let first = first as usize;
-            if first >= frame.pcm.len() { continue; }
-            let count = (320 - cursor).min(frame.pcm.len() - first);
-            result[cursor..cursor + count].copy_from_slice(&frame.pcm[first..first + count]);
-            cursor += count;
-            if cursor == 320 { return Some(result); }
+    fn window(&self, at_us: u64) -> Result<ReferenceWindow, ReferenceUnavailable> {
+        let (Some(oldest), Some(anchor)) = (self.frames.front(), self.frames.back()) else {
+            return Err(self
+                .boundary
+                .clone()
+                .unwrap_or(ReferenceUnavailable::NotArrived));
+        };
+        if at_us == 0 || anchor.device_time_us == 0 {
+            return Err(ReferenceUnavailable::InvalidTimestamp);
         }
-        None
+        // 只用最新设备时钟作一次映射，相邻帧按连续采样编号索引。
+        let delta =
+            (i128::from(at_us) - i128::from(anchor.device_time_us)) * i128::from(TARGET_RATE);
+        let from_oldest = i128::from(anchor.start_sample) - i128::from(oldest.start_sample)
+            + (delta + delta.signum() * 500_000) / 1_000_000;
+        if from_oldest < 0 {
+            return Err(self
+                .boundary
+                .clone()
+                .unwrap_or(ReferenceUnavailable::Expired));
+        }
+        if from_oldest + FRAME_SAMPLES as i128 > (self.frames.len() * FRAME_SAMPLES) as i128 {
+            return Err(ReferenceUnavailable::NotArrived);
+        }
+        let from_oldest = from_oldest as usize;
+        let frame_index = from_oldest / FRAME_SAMPLES;
+        let offset = from_oldest % FRAME_SAMPLES;
+        Ok(ReferenceWindow {
+            first: Arc::clone(&self.frames[frame_index]),
+            offset,
+            following: (offset > 0).then(|| Arc::clone(&self.frames[frame_index + 1])),
+            retirement: Arc::clone(&self.retirement),
+        })
     }
 
-    fn retire(&mut self, error: Option<String>) {
+    fn retire(&mut self, reason: ReferenceUnavailable) {
+        let _ = self.retirement.set(reason.clone());
         self.frames.clear();
         self.generation += 1;
-        self.error = error;
+        self.retirement = Arc::new(OnceLock::new());
+        self.boundary = Some(reason);
     }
 }
 
 impl SystemReference {
     pub(crate) fn start() -> Result<Self, String> {
-        use std::sync::atomic::{AtomicBool, Ordering};
-        let state = Arc::new(std::sync::Mutex::new(SystemReferenceBuffer::default()));
+        let state = Arc::new(Mutex::new(SystemReferenceBuffer::default()));
         let running = Arc::new(AtomicBool::new(true));
         let (shared, active) = (state.clone(), running.clone());
-        let thread = std::thread::Builder::new().name("system-aec-reference".into()).spawn(move || {
-            while active.load(Ordering::Acquire) {
-                let result = (|| {
-                    let mut stream = PlaybackLoopback::open_system()?;
-                    let mut next_endpoint_check = std::time::Instant::now() + Duration::from_millis(500);
-                    while active.load(Ordering::Acquire) {
-                        stream.poll(|frame| {
-                            if let Ok(mut state) = shared.lock() { state.push(frame); }
-                            Ok(())
-                        })?;
-                        if std::time::Instant::now() >= next_endpoint_check {
-                            next_endpoint_check = std::time::Instant::now() + Duration::from_millis(500);
-                            if stream.default_endpoint_changed()? { break; }
+        let thread = thread::Builder::new()
+            .name("system-aec-reference".into())
+            .spawn(move || {
+                while active.load(Ordering::Acquire) {
+                    match PlaybackLoopback::open_system() {
+                        Ok(mut stream) => {
+                            let retire = match Self::capture(&mut stream, &shared, &active) {
+                                Ok(true) => ReferenceUnavailable::DeviceChanged,
+                                Ok(false) => break,
+                                Err(error) => ReferenceUnavailable::CaptureFailed(error.into()),
+                            };
+                            // 在可能缓慢的驱动停止前撤销上一代参考。
+                            if let Ok(mut state) = shared.lock() {
+                                state.retire(retire);
+                            }
+                        }
+                        Err(error) => {
+                            if let Ok(mut state) = shared.lock() {
+                                state.retire(ReferenceUnavailable::CaptureFailed(error.into()));
+                            }
                         }
                     }
-                    Ok::<(), String>(())
-                })();
-                if let Ok(mut state) = shared.lock() {
-                    state.retire(result.err());
+                    if active.load(Ordering::Acquire) {
+                        thread::park_timeout(Duration::from_millis(500));
+                    }
                 }
-                // Reopening is a background recovery, never a microphone gate.
-                if active.load(Ordering::Acquire) { std::thread::park_timeout(Duration::from_millis(500)); }
-            }
-        }).map_err(|error| format!("无法启动系统回声参考：{error}"))?;
-        Ok(Self { state, running, thread: Some(thread) })
+            })
+            .map_err(|error| format!("无法启动系统回声参考：{error}"))?;
+        Ok(Self {
+            state,
+            running,
+            thread: Some(thread),
+        })
     }
 
-    pub(crate) fn read(&self, at_us: u64) -> Option<(u64, Option<[i16; 320]>, Option<String>)> {
-        let state = self.state.try_lock().ok()?;
-        Some((state.generation, state.read(at_us), state.error.clone()))
+    fn capture(
+        stream: &mut PlaybackLoopback,
+        shared: &Mutex<SystemReferenceBuffer>,
+        active: &AtomicBool,
+    ) -> Result<bool, String> {
+        let mut next_endpoint_check = Instant::now() + Duration::from_millis(500);
+        while active.load(Ordering::Acquire) {
+            if Instant::now() >= next_endpoint_check {
+                next_endpoint_check = Instant::now() + Duration::from_millis(500);
+                if stream.default_endpoint_changed()? {
+                    return Ok(true);
+                }
+            }
+            stream.poll(|frame| {
+                let frame = Arc::new(frame);
+                let evicted = shared.lock().map(|mut state| state.push(frame));
+                drop(evicted); // 在释放共享锁后回收被淘汰的帧。
+                Ok(())
+            })?;
+        }
+        Ok(false)
+    }
+
+    pub(crate) fn read(&self, at_us: u64) -> SystemReferenceRead {
+        let (generation, window) = match self.state.try_lock() {
+            Ok(state) => (Some(state.generation), state.window(at_us)),
+            Err(TryLockError::WouldBlock) => (None, Err(ReferenceUnavailable::LockContended)),
+            Err(TryLockError::Poisoned(_)) => (
+                None,
+                Err(ReferenceUnavailable::CaptureFailed(Arc::from(
+                    "系统回采共享状态不可用",
+                ))),
+            ),
+        };
+        // 采样复制和撤销检查都在锁外执行。
+        SystemReferenceRead {
+            generation,
+            samples: window.and_then(ReferenceWindow::into_samples),
+        }
     }
 }
 
@@ -451,22 +578,49 @@ impl Drop for MixFormat {
 mod tests {
     use super::*;
 
-    fn reference_frame(start_sample: u64, at_us: u64, value: i16, gap: bool) -> CaptureFrame {
-        CaptureFrame { sequence: start_sample / 320, start_sample, device_time_us: at_us,
-            discontinuity_before: gap, pcm: vec![value; 320] }
+    fn reference_frame(start_sample: u64, at_us: u64, value: i16, gap: bool) -> Arc<CaptureFrame> {
+        Arc::new(CaptureFrame {
+            sequence: start_sample / 320,
+            start_sample,
+            device_time_us: at_us,
+            discontinuity_before: gap,
+            pcm: vec![value; 320],
+        })
+    }
+
+    fn reference_with_state(state: Arc<Mutex<SystemReferenceBuffer>>) -> SystemReference {
+        SystemReference {
+            state,
+            running: Arc::new(AtomicBool::new(true)),
+            thread: None,
+        }
+    }
+
+    fn read(
+        buffer: &SystemReferenceBuffer,
+        at_us: u64,
+    ) -> Result<[i16; FRAME_SAMPLES], ReferenceUnavailable> {
+        buffer.window(at_us).and_then(ReferenceWindow::into_samples)
     }
 
     #[test]
     fn system_reference_reads_only_complete_timestamped_windows() {
         let mut buffer = SystemReferenceBuffer::default();
         buffer.push(reference_frame(0, 1_000_000, 100, false));
-        assert!(buffer.read(1_010_000).is_none());
+        assert_eq!(
+            read(&buffer, 1_010_000),
+            Err(ReferenceUnavailable::NotArrived)
+        );
         buffer.push(reference_frame(320, 1_020_000, 200, false));
-        let samples = buffer.read(1_010_000).unwrap();
+        let samples = read(&buffer, 1_010_000).unwrap();
         assert!(samples[..160].iter().all(|value| *value == 100));
         assert!(samples[160..].iter().all(|value| *value == 200));
-        assert!(buffer.read(990_000).is_none());
-        assert!(buffer.read(1_040_000).is_none());
+        assert_eq!(read(&buffer, 990_000), Err(ReferenceUnavailable::Expired));
+        assert_eq!(
+            read(&buffer, 1_040_000),
+            Err(ReferenceUnavailable::NotArrived)
+        );
+        assert_eq!(read(&buffer, 1_020_000), Ok([200; 320]));
     }
 
     #[test]
@@ -474,12 +628,18 @@ mod tests {
         let mut buffer = SystemReferenceBuffer::default();
         buffer.push(reference_frame(0, 1_000_000, 100, false));
         buffer.push(reference_frame(640, 1_040_000, 200, false));
-        assert!(buffer.read(1_010_000).is_none());
+        assert_eq!(
+            read(&buffer, 1_010_000),
+            Err(ReferenceUnavailable::Discontinuous)
+        );
         assert_eq!(buffer.generation, 1);
         buffer.push(reference_frame(0, 2_000_000, 300, true));
         assert_eq!(buffer.generation, 2);
-        assert!(buffer.read(1_000_000).is_none());
-        assert_eq!(buffer.read(2_000_000), Some([300; 320]));
+        assert_eq!(
+            read(&buffer, 1_000_000),
+            Err(ReferenceUnavailable::Discontinuous)
+        );
+        assert_eq!(read(&buffer, 2_000_000), Ok([300; 320]));
     }
 
     #[test]
@@ -487,27 +647,121 @@ mod tests {
         let mut buffer = SystemReferenceBuffer::default();
         for i in 0..60_u64 {
             let jitter = [0, 150, 50, 200][i as usize % 4];
-            buffer.push(reference_frame(i * 320, 1_000_000 + i * 20_000 + jitter, 100, false));
+            buffer.push(reference_frame(
+                i * 320,
+                1_000_000 + i * 20_000 + jitter,
+                100,
+                false,
+            ));
             if i > 1 {
-                assert_eq!(buffer.read(1_000_000 + i * 20_000 - 10_000), Some([100; 320]));
+                assert_eq!(
+                    read(&buffer, 1_000_000 + i * 20_000 - 10_000),
+                    Ok([100; 320])
+                );
             }
         }
         assert_eq!(buffer.generation, 0);
-        assert!(buffer.read(0).is_none());
+        assert_eq!(
+            read(&buffer, 0),
+            Err(ReferenceUnavailable::InvalidTimestamp)
+        );
     }
 
     #[test]
     fn system_reference_failure_retires_audio_and_is_in_the_frame_snapshot() {
-        let state = Arc::new(std::sync::Mutex::new(SystemReferenceBuffer::default()));
-        state.lock().unwrap().push(reference_frame(0, 1_000_000, 100, false));
-        state.lock().unwrap().retire(Some("output_endpoint_unavailable".into()));
-        let reference = SystemReference {
-            state, running: Arc::new(std::sync::atomic::AtomicBool::new(true)), thread: None,
-        };
-        let (generation, pcm, error) = reference.read(1_000_000).unwrap();
-        assert_eq!(generation, 1);
-        assert!(pcm.is_none());
-        assert_eq!(error.as_deref(), Some("output_endpoint_unavailable"));
+        let state = Arc::new(Mutex::new(SystemReferenceBuffer::default()));
+        state
+            .lock()
+            .unwrap()
+            .push(reference_frame(0, 1_000_000, 100, false));
+        let reason = ReferenceUnavailable::CaptureFailed("输出端点不可用".into());
+        state.lock().unwrap().retire(reason.clone());
+        let reference = reference_with_state(Arc::clone(&state));
+        let read = reference.read(1_000_000);
+        assert_eq!(read.generation, Some(1));
+        assert_eq!(read.samples, Err(reason));
+        state
+            .lock()
+            .unwrap()
+            .push(reference_frame(0, 1_100_000, 200, false));
+        assert_eq!(reference.read(1_100_000).samples, Ok([200; 320]));
+        assert_eq!(
+            reference.read(1_000_000).samples,
+            Err(ReferenceUnavailable::Expired)
+        );
+    }
+
+    #[test]
+    fn system_reference_never_waits_for_occupied_state_or_unpublished_audio() {
+        let state = Arc::new(Mutex::new(SystemReferenceBuffer::default()));
+        let reference = reference_with_state(Arc::clone(&state));
+        assert_eq!(
+            reference.read(1_000_000).samples,
+            Err(ReferenceUnavailable::NotArrived)
+        );
+        let guard = state.lock().unwrap();
+        let (result, completed) = mpsc::channel();
+        let reader = thread::spawn(move || result.send(reference.read(1_000_000)).unwrap());
+        let result = completed.recv_timeout(Duration::from_millis(250));
+        drop(guard);
+        reader.join().unwrap();
+        let result = result.expect("麦克风读取等待了占用的回采共享锁");
+        assert_eq!(result.generation, None);
+        assert_eq!(result.samples, Err(ReferenceUnavailable::LockContended));
+    }
+
+    #[test]
+    fn system_reference_rejects_a_window_retracted_after_the_lock_is_released() {
+        let state = Mutex::new(SystemReferenceBuffer::default());
+        state
+            .lock()
+            .unwrap()
+            .push(reference_frame(0, 1_000_000, 100, false));
+        let window = state.lock().unwrap().window(1_000_000).unwrap();
+        state
+            .lock()
+            .unwrap()
+            .retire(ReferenceUnavailable::DeviceChanged);
+        assert_eq!(
+            window.into_samples(),
+            Err(ReferenceUnavailable::DeviceChanged)
+        );
+        assert_eq!(
+            read(&state.lock().unwrap(), 1_000_000),
+            Err(ReferenceUnavailable::DeviceChanged)
+        );
+        state
+            .lock()
+            .unwrap()
+            .push(reference_frame(0, 1_100_000, 200, true));
+        assert_eq!(state.lock().unwrap().generation, 1);
+        assert_eq!(
+            read(&state.lock().unwrap(), 1_090_000),
+            Err(ReferenceUnavailable::DeviceChanged)
+        );
+        assert_eq!(read(&state.lock().unwrap(), 1_100_000), Ok([200; 320]));
+    }
+
+    #[test]
+    fn system_reference_does_not_read_evicted_history_or_treat_a_partial_frame_as_silence() {
+        let mut buffer = SystemReferenceBuffer::default();
+        for index in 0..=REFERENCE_HISTORY_FRAMES as u64 {
+            buffer.push(reference_frame(
+                index * 320,
+                1_000_000 + index * 20_000,
+                100,
+                false,
+            ));
+        }
+        assert_eq!(read(&buffer, 1_010_000), Err(ReferenceUnavailable::Expired));
+        assert_eq!(read(&buffer, 1_020_000), Ok([100; 320]));
+        let mut partial = reference_frame(27 * 320, 1_540_000, 0, false);
+        Arc::get_mut(&mut partial).unwrap().pcm.truncate(319);
+        buffer.push(partial);
+        assert_eq!(
+            read(&buffer, 1_530_000),
+            Err(ReferenceUnavailable::Discontinuous)
+        );
     }
 
     #[test]

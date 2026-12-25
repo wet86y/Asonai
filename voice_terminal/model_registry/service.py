@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import logging
 import os
 import tempfile
 import urllib.error
@@ -17,6 +18,8 @@ from ..config import AppConfig
 from .vault import CredentialVault, CredentialVaultUnavailable
 
 ModelApplyCallback = Callable[[dict[str, Any]], Awaitable[dict[str, Any]]]
+logger = logging.getLogger(__name__)
+_FIXED_ENVIRONMENTS = {"deepseek": "DEEPSEEK_API_KEY", "minimax": "MINIMAX_API_KEY"}  # 固定服务与进程密钥变量。
 
 MODEL_CAPABILITIES = {
     "llm", "tts", "local_kws", "local_asr", "local_vad",
@@ -118,7 +121,8 @@ class ModelRegistryService:
         if not self.registry_path.is_file():
             return self._empty()
         try:
-            value = json.loads(self.registry_path.read_text(encoding="utf-8"))
+            # 与原生安装器一致，兼容带字节顺序标记的旧文件，避免把有效凭据引用归档清空。
+            value = json.loads(self.registry_path.read_text(encoding="utf-8-sig"))
         except (OSError, json.JSONDecodeError) as exc:
             raise ModelRegistryError(f"模型注册表无法读取：{type(exc).__name__}。") from exc
         if not isinstance(value, dict) or value.get("schema_version") not in {1, REGISTRY_SCHEMA_VERSION}:
@@ -376,10 +380,10 @@ class ModelRegistryService:
             if not self.vault.available:
                 raise CredentialVaultUnavailable("本机凭据存储不可用。")
             secret = self.vault.get(str(reference))
-            if not secret:
+            if not secret or not secret.strip() or "\0" in secret:
                 raise ModelRegistryError("已保存的接口密钥不可用，请重新填写。")
             return secret
-        environment = "DEEPSEEK_API_KEY" if provider == "deepseek" else "MINIMAX_API_KEY"
+        environment = _FIXED_ENVIRONMENTS[provider]
         if self.config.api_key(environment):
             return None  # 现有环境密钥继续由应用宿主加载。
         # 仅沿用旧分配中相同供应商的凭据，不恢复旧模型分配。
@@ -394,7 +398,7 @@ class ModelRegistryService:
 
     def _fixed_credentials_snapshot(self, registry: Mapping[str, Any]) -> dict[str, Any]:
         states = {}
-        for provider, environment in (("deepseek", "DEEPSEEK_API_KEY"), ("minimax", "MINIMAX_API_KEY")):
+        for provider, environment in _FIXED_ENVIRONMENTS.items():
             try:
                 configured = bool(self._fixed_secret(registry, provider) or self.config.api_key(environment))
             except (CredentialVaultUnavailable, ModelRegistryError):
@@ -406,13 +410,21 @@ class ModelRegistryService:
         async with self._lock:
             return self._fixed_credentials_snapshot(self._load())
 
-    async def runtime_fixed_credentials(self) -> dict[str, str]:
-        """runtime_fixed_credentials（启动凭据）：只供本机进程加载，不返回前端。"""
+    async def runtime_fixed_credentials(self, *, only_environment: str | None = None) -> dict[str, str]:
+        """进程内凭据更新。未托管时保留环境，托管引用失效时用空值阻止误用其他账号。"""
         async with self._lock:
             registry = self._load()
             credentials = {}
-            for provider, environment in (("deepseek", "DEEPSEEK_API_KEY"), ("minimax", "MINIMAX_API_KEY")):
-                secret = self._fixed_secret(registry, provider)
+            for provider, environment in _FIXED_ENVIRONMENTS.items():
+                if only_environment is not None and environment != only_environment:
+                    continue
+                try:
+                    secret = self._fixed_secret(registry, provider)
+                except (CredentialVaultUnavailable, ModelRegistryError) as exc:
+                    # 仅隔离当前供应方。注册表本身不可读仍由调用方按整体故障处理。
+                    logger.warning("无法恢复 %s 的接口密钥（%s），请在该服务的设置中重新保存。", provider, type(exc).__name__)
+                    credentials[environment] = ""
+                    continue
                 if secret:
                     credentials[environment] = secret
             return credentials
@@ -530,6 +542,8 @@ class ModelRegistryService:
                     reference = _stable_id("credential", f"{self.registry_path.resolve()}/fixed/{provider}/{os.urandom(16).hex()}")
                     staged[provider] = reference
                     self.vault.put(reference, secret)
+                    if self.vault.get(reference) != secret:
+                        raise ModelRegistryError("新接口密钥无法从系统凭据库读回，已保留原配置。")
                 registry["fixed_credentials"] = {**previous, **staged}
                 self._write(registry)
             except Exception:
@@ -1040,7 +1054,7 @@ class ModelRegistryService:
         models = {item["id"]: item for item in registry["models"] if isinstance(item, dict) and item.get("id")}
         profiles = {item["id"]: item for item in registry["tts_profiles"] if isinstance(item, dict) and item.get("id")}
         hidden = set(registry["hidden_model_ids"])
-        for key in ("voice_llm_model_id", "status_llm_model_id"):
+        for key in ("voice_llm_model_id",):
             entry = models.get(target[key])
             if (
                 entry is None
@@ -1068,7 +1082,7 @@ class ModelRegistryService:
             else None
         )
         role_settings: dict[str, dict[str, Any]] = {}
-        for role in ("voice", "status"):
+        for role in ("voice",):
             selected = models[target[f"{role}_llm_model_id"]]
             allowed = [
                 value for value in SUPPORTED_REASONING_EFFORTS
@@ -1131,10 +1145,6 @@ class ModelRegistryService:
                 **runtime_entry(models[target["voice_llm_model_id"]]),
                 "settings": role_settings["voice"],
             },
-            "status": {
-                **runtime_entry(models[target["status_llm_model_id"]]),
-                "settings": role_settings["status"],
-            },
             "tts": {**runtime_entry(tts_model), "profile": deepcopy(tts_profile)},
         }
         return runtime_payload, target, role_settings
@@ -1154,7 +1164,7 @@ class ModelRegistryService:
                 return None
             required = (
                 "voice_llm_model_id",
-                "status_llm_model_id", "tts_profile_id",
+                "tts_profile_id",
             )
             if any(not assignments.get(key) for key in required):
                 return None
@@ -1177,7 +1187,7 @@ class ModelRegistryService:
             if not confirmed:
                 return {
                     "requires_confirmation": True,
-                    "impact": ["当前语音会话", "活动 TTS 播报", "主 LLM", "Shadow Agent", "状态汇报模型", "TTS"],
+                    "impact": ["当前语音会话", "活动 TTS 播报", "主 LLM", "Shadow Agent", "TTS"],
                     "message": "应用模型分配会中止当前聆听或播报，并立即重启受影响服务。",
                 }
             if self.apply_callback is None:

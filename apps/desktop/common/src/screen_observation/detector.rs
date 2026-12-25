@@ -14,7 +14,7 @@ struct Entry {
 
 pub struct Selected {
     pub frame: Frame,      // frame（已确认的原始帧）。
-    pub via: &'static str, // via（保留原因：起始、切点、积分或兜底）。
+    pub via: &'static str, // via（保留原因：起始、切点、积分、兜底、局部变化或专注色变化）。
 }
 
 pub struct Detector {
@@ -110,7 +110,7 @@ impl Detector {
         let r = &entry.score;
         let base = entry.prev.unwrap_or(0.).max(next.unwrap_or(0.)).max(1.);
         let spike = next.is_none() || (s > 2.5 * base && r.mc >= 20.);
-        let step = s >= 12. && s >= 80. && s - base >= 12. && s >= 1.5 * base;
+        let step = s >= 7. && s >= 80. && s - base >= 12. && s >= 1.5 * base;
         let mc_cut = s >= 6. && r.mc >= 60.;
         let isolated = next.is_some()
             && next_mc.is_none_or(|v| v < 60.)
@@ -118,7 +118,7 @@ impl Detector {
             && r.mc_box >= 20.
             && r.mc_fill >= 0.2
             && s >= 6.
-            && s < 12.
+            && s < 7.
             && s > 3. * base;
         let fg_motion = s < 60.
             && !isolated
@@ -152,7 +152,7 @@ impl Detector {
         if entry.frame.t - self.last_cut >= 0.4
             && !fg_motion
             && !future_fg
-            && (mc_cut || (s >= 12. && (spike || step)) || isolated)
+            && (mc_cut || (s >= 7. && (spike || step)) || isolated)
         {
             Decision::Cut
         } else {
@@ -206,7 +206,7 @@ impl Detector {
                     Some("mark")
                 } else {
                     let floor = if self.gap_ewma > 0. {
-                        (2. * self.gap_ewma).clamp(2., 20.)
+                        (1.2 * self.gap_ewma).clamp(2., 20.)
                     } else {
                         20.
                     };

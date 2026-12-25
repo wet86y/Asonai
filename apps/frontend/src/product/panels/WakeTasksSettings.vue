@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import { useProductContext } from "../product-context";
+import ObservationSettings from './ObservationSettings.vue'
 import SettingsPageHeader from '../../interface/SettingsPageHeader.vue';
 import WakeTaskSchedule from '../../interface/WakeTaskSchedule.vue';
 import WakeTaskTabs from '../../interface/WakeTaskTabs.vue';
@@ -160,5 +161,6 @@ function formatRepeat(value: string) {
     <div v-else class="pool-empty">
       {{ taskView === 'archived' ? '还没有已归档任务。' : '还没有待执行任务。点击“添加”创建任务。' }}
     </div>
+    <ObservationSettings />
   </div>
 </template>

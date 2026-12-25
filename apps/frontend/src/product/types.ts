@@ -185,7 +185,25 @@ export interface SettingsSyncState {
   instance_id: string // instance_id（服务端设置存储实例编号）。
   revision: number // revision（该实例已成功保存的设置修订）。
 }
-export interface ScreenObservationSettings {
+export interface ObservationPolicy {
+  max_targets: number // 并行目标上限
+  model_strategy: 'inherit' | 'dedicated' | 'auto' // 跟随、指定或候选内自动选择
+  model_candidates: ('minimax' | 'deepseek')[] // 获准使用的模型顺序
+  reasoning_effort: 'auto' | 'low' | 'medium' | 'high' // 推理强度
+}
+export interface ObservationTask {
+  task_id?: string // 目标编号
+  device_id?: string // 采集设备
+  state: string // 当前状态
+  requested?: boolean // 仍在委派中
+  capture_audio?: boolean // 程序音
+  capture_images?: boolean // 屏幕图片
+  capture_structure?: boolean // 控件结构
+  structure?: { subscribed?:boolean, reliable?:boolean, error?:string|null } // 订阅与校准状态
+  observer?: { model_block?:string|null, error?:string|null } // 观察模型的受阻信息
+  error?: string|null // 最近的采集错误
+}
+export interface ScreenObservationSettings extends Partial<ObservationPolicy> {
   enabled: boolean // enabled（模型使用持续观察的授权）。
   memory_window_seconds?: number // memory_window_seconds（近期成品驻留秒数）。
   memory_limit_mib?: number // memory_limit_mib（拼图和字幕内存上限）。
@@ -385,7 +403,9 @@ export interface WakeTask {
 
 export interface ProductSnapshot {
   /** screen_observation（持续观察状态）：周期内确认、接收和消费水位彼此独立。 */
-  screen_observation?: {
+  screen_observation?: ObservationTask & {
+    task_id?: string // 默认目标编号
+    tasks?: ObservationTask[] // 追加目标
     window?: { window_id: number; process_id: number; class_name: string } // 窗口句柄、进程编号及类名。
     state: string // state（运行、暂停或停止）。
     enabled?: boolean // enabled（设置授予的功能使用权限）。

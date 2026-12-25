@@ -2,6 +2,7 @@ import asyncio
 from collections import deque
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 import pytest
 
 from voice_terminal.controller.options import InputOptions
@@ -61,7 +62,10 @@ def test_legacy_candidate_configuration_still_loads_without_delaying_vad_end():
         raise AssertionError("non-positive TTS hold fallback must be rejected")
 
 
-def test_vad_end_starts_one_check_without_candidate_wait_and_hard_silence_recovers():
+@pytest.mark.parametrize("during_playback,missing,smart", [
+    (False, False, True), (True, False, True), (True, True, True), (True, True, False),
+])
+def test_vad_end_starts_one_check_without_candidate_wait_and_hard_silence_recovers(during_playback, missing, smart):
     async def scenario():
         class Analysis:
             def __init__(self):
@@ -92,8 +96,9 @@ def test_vad_end_starts_one_check_without_candidate_wait_and_hard_silence_recove
             SimpleNamespace(speech_started=False, speech_ended=False, speech_end_sample=None,
                             speech_start_sample=None, is_speech=False),
         ]
-        controller = object.__new__(RealtimeController)
-        controller.options = InputOptions(smart_turn=True, candidate_ms=5000)
+        from voice_terminal.controller.episode_controller import EpisodeController
+        controller = object.__new__(EpisodeController if during_playback else RealtimeController)
+        controller.options = InputOptions(smart_turn=smart, candidate_ms=5000)
         controller.barge_in_gate = BargeInGate()
         controller.analysis = Analysis()
         controller.workspace = TurnWorkspace("turn-a", started_at=1.0)
@@ -119,8 +124,21 @@ def test_vad_end_starts_one_check_without_candidate_wait_and_hard_silence_recove
         controller._start_tts_hold_fallback = lambda: hold_events.append("silence")
         controller._cancel_tts_hold_fallback = lambda: hold_events.append("speech")
         controller._queue_asr = lambda _chunk: None
-        controller._observe_activity = lambda activity, _frame: asyncio.sleep(0, result=activity)
-        controller._segment = lambda *_args, **_kwargs: asyncio.sleep(0)
+        if during_playback:
+            handle = SimpleNamespace(identity=("episode", "old-request"), turn_id="old-input", speech_id="old-speech",
+                                     workspace=SimpleNamespace(playback_started=True, generation=0))
+            controller.output = SimpleNamespace(active=True, handle=handle, playback_hold_active=False)
+            controller.player = None
+            controller.episode = SimpleNamespace(closed=False, speech_activity=AsyncMock(), log=AsyncMock())
+            controller._barge_trace_state = None
+            controller._playback_progress = lambda _handle: {"remaining_ms": 10_000}
+            # 已有输入的结束帧丢失保护，紧接着恢复。断句不能依赖下一次开口。
+            controller.audio_processor = SimpleNamespace(enabled=False, reference_window_missing=missing)
+            controller._barge_in_protected_available = lambda: not missing or len(activities) not in (4, 2)
+            controller._near_voice_activity = lambda: True
+        else:
+            controller._observe_activity = lambda activity, _frame: asyncio.sleep(0, result=activity)
+        controller._segment = AsyncMock()
         controller._detail = lambda *_args, **_kwargs: asyncio.sleep(0)
         controller._track = lambda _task: None
         freezes = []
@@ -131,6 +149,11 @@ def test_vad_end_starts_one_check_without_candidate_wait_and_hard_silence_recove
 
         controller._freeze = freeze
         await controller.handle_frame(AudioFrame(b"\0\0" * 3200, 0, 1.2))
+        controller._segment.assert_awaited_once()
+        if not smart:
+            assert freezes == ["vad_end"]
+            assert not controller.analysis.calls
+            return
         await asyncio.wait_for(controller.analysis.started.wait(), 1)
         assert len(controller.analysis.calls) == 1  # 200 ms pause, below old 500 ms gate.
 
@@ -147,6 +170,7 @@ def test_vad_end_starts_one_check_without_candidate_wait_and_hard_silence_recove
         assert freezes == []  # 999 ms silence must not close the input.
         await controller.handle_frame(AudioFrame(b"\0\0" * 16, 19504, 2.22))
         assert freezes == ["hard_silence"]
+        assert controller._segment.await_count == 2
         assert hold_events == ["silence", "speech", "silence"]
 
     asyncio.run(scenario())

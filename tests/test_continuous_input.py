@@ -80,6 +80,35 @@ async def flush_results(value):
 
 
 @pytest.mark.asyncio
+async def test_transcript_store_receives_only_observed_current_source_without_conversation(tmp_path):
+    import time
+    from voice_terminal.session.transcripts import TranscriptStore
+
+    value, _, events = controller()
+    value._observe_activity = AsyncMock(return_value=None)
+    session = value.conversation.conversation_id
+    store = value.transcript_store = TranscriptStore(tmp_path / "transcript.db", session)
+    try:
+        value._revoke_asr_stream()
+        value._grant_asr_stream()
+        assert list(value._asr_queue._queue)[-1]["type"] == "stream.observe"
+        message = {"type": "asr.transcript", "stream_id": value._asr_stream["stream_id"],
+                   "segments": [{"audio_start_sample": 0, "audio_end_sample": 320, "text_delta": "旁人发言"}]}
+        await value._on_asr_result(message)
+        assert not store.read(session, 0, 10**13, limit=10)
+        await value.handle_frame(AudioFrame(bytes(640), 0, time.monotonic()))
+        await asyncio.gather(*(t for t in value._background if t.get_name() == "transcript-write"))
+        value._revoke_asr_stream()
+        await value._on_asr_result(message)
+        rows = store.read(session, 0, 10**13, limit=10)
+        assert [entry.text for _, entry in rows] == ["旁人发言"]
+        assert value.workspace is None and not value.episode.inputs
+        assert not any(e.type.startswith("transcript.") for e in events)
+    finally:
+        await value.episode.stop()
+
+
+@pytest.mark.asyncio
 async def test_open_claims_previously_received_audio_without_resending_preroll():
     value, capture, events = controller()
     value._observe_activity = AsyncMock(return_value=None)
@@ -398,6 +427,8 @@ async def test_repeated_same_turn_resumes_release_old_recognition_claims():
     ("嗯 嗯。", 12.0, 0, True), ("嗯、嗯。", 12.01, 0, False),
     ("哦。", 11.0, -1, False), ("停", 20.0, 0, True), ("不", 20.0, 0, True),
     ("好", 20.0, 0, True), ("嗯，不知道呢。", 20.0, 0, True),
+    ("嗯嗯嗯", 20.0, 0, False), ("啊啊", 20.0, 0, False), ("哦哦", 20.0, 0, False),
+    ("嗯嗯嗯嗯", 20.0, 0, True), ("嗯啊", 20.0, 0, True), ("呃", 20.0, 0, True),
 ])
 async def test_short_reply_uses_capture_onset_for_all_transcript_events(text, onset, activation, allowed):
     value, _, events = controller()
@@ -405,7 +436,7 @@ async def test_short_reply_uses_capture_onset_for_all_transcript_events(text, on
         value.output.short_reply_anchor = (activation, 10.0)
         await value._new_turn(AudioFrame(bytes(640), 0, onset + .02))
         ws = value.workspace
-        value.output.short_reply_anchor = None  # The final and refinement can arrive after another playback.
+        value.output.short_reply_anchor = None  # 定稿和精修可能在下一段播报后才到达。
         ws.segments = [{"text": text}]
         ws.final_text = ws.paraformer_final = text
         value.episode.pending.add("SCREEN_OBSERVATION_READY")

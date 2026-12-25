@@ -2,7 +2,8 @@ import { computed, ref, watch } from 'vue'
 import { locateNativeInvoker } from '../runtime/desktop-preflight'
 import { startupWasSkipped, rememberStartupSkip } from '../runtime/startup-choice'
 import { desktopPort } from './desktop-port'
-import { remoteConnectionSnapshot, refreshRemoteConnection, stopRemoteVoiceForwarder, type RemoteConnectionSnapshot } from './remote-client-runtime'
+import { remoteConnectionSnapshot, refreshRemoteConnection, stopRemoteVoiceForwarder, RemoteConnectionCancelled, remoteTaskReady, type RemoteConnectionSnapshot } from './remote-client-runtime'
+import { voiceEndpointIdentity, type ServiceIdentitySource } from './service-identity'
 import type { RuntimeOperation } from '../runtime/runtime-operations'
 
 /** DesktopRecovery（原生恢复快照）：独立于可能离线的网页宿主。 */
@@ -65,6 +66,8 @@ export interface ApplicationCapability {
 }
 
 export interface ApplicationSnapshot {
+  endpoints?: ServiceIdentitySource['endpoints'] // endpoints（各组件实际端点及启动身份）。
+  voice_endpoint_identity?: string // voice_endpoint_identity（远程任务完整身份，独立于语音转发代次）。
   runtime_operations?: import('../runtime/runtime-operations').RuntimeOperation[] // 运行操作快照，重启期间由宿主持有。
   /** resource_processes（同次采样的去重进程）：component_id（所属组件），其余为进程资源指标。 */
   resource_processes?: Array<Pick<ApplicationComponent, 'pid' | 'created_at' | 'memory_rss_bytes' | 'memory_private_commit_bytes' | 'gpu_dedicated_bytes'> & { component_id: string }>
@@ -230,6 +233,7 @@ function clearHostConfiguration() {
   configuration.host_id = null
   configuration.management_connected = false
   configuration.remote_business_ready = false
+  delete configuration.voice_endpoint_identity
   delete configuration.endpoint_revision
   configuration.business_ready = false
 }
@@ -264,6 +268,7 @@ function apply(value: ApplicationSnapshot) {
     window.__VOICE_APPLICATION__.host_id = value.host_id ?? null
     window.__VOICE_APPLICATION__.management_connected = value.management_connected === true
     window.__VOICE_APPLICATION__.remote_business_ready = value.remote_business_ready === true
+    window.__VOICE_APPLICATION__.voice_endpoint_identity = voiceEndpointIdentity(value)
     if (value.endpoint_revision === undefined) delete window.__VOICE_APPLICATION__.endpoint_revision
     else window.__VOICE_APPLICATION__.endpoint_revision = value.endpoint_revision
     window.__VOICE_APPLICATION__.business_ready = applicationApiReady(value)
@@ -280,14 +285,6 @@ function apply(value: ApplicationSnapshot) {
   error.value = ''
 }
 
-async function remoteApplicationSnapshot(): Promise<ApplicationSnapshot | null> {
-  if (!locateNativeInvoker()) {
-    if (remoteModeSelected()) throw new Error('远程模式缺少原生管理通道，已取消本机宿主请求。')
-    return null
-  }
-  return projectRemoteApplicationSnapshot(await refreshRemoteConnection())
-}
-
 /** 远端界面只映射监督快照；读取和定时恢复均由连接监督维护。 */
 function projectRemoteApplicationSnapshot(value: RemoteConnectionSnapshot): ApplicationSnapshot | null {
   const local = value.local
@@ -302,9 +299,9 @@ function projectRemoteApplicationSnapshot(value: RemoteConnectionSnapshot): Appl
   const remoteCoreState = managementBody.core_state === 'ready' || managementBody.core_state === 'starting'
     ? managementBody.core_state : 'unavailable'
   const taskGeneration = value.taskGeneration
-  const taskReady = taskGeneration !== undefined
-  const remoteBusinessReady = taskReady && managementConnected
-  const corePhase: 'ready' | 'starting' | 'failed' = taskReady ? 'ready' : !managementConnected
+  const taskReady = remoteTaskReady(value.task, local.runtime.device_id)
+  const remoteBusinessReady = taskReady && managementConnected && remoteCoreState === 'ready'
+  const corePhase: 'ready' | 'starting' | 'failed' = remoteBusinessReady ? 'ready' : !managementConnected
     || remoteCoreState !== 'unavailable' ? 'starting' : 'failed'
   const coreAvailable = corePhase === 'ready'
   if (remoteApplicationStartedAt === null) remoteApplicationStartedAt = Date.now() / 1000
@@ -317,6 +314,8 @@ function projectRemoteApplicationSnapshot(value: RemoteConnectionSnapshot): Appl
     instance_id: hostId ?? `remote-${local.runtime.device_id ?? 'unpaired'}`,
     revision: value.revision,
     endpoint_revision: taskGeneration,
+    voice_endpoint_identity: JSON.stringify([hostId, value.task?.core_session_id ?? null,
+      value.task?.connection_generation ?? null, value.task?.executor_generation ?? null]),
     remote_mode: true,
     remote_connection_state: !hostId ? 'unpaired' : local.device_config?.reconnect_suspended_reason ? 'paused'
       : managementConnected ? 'connected' : 'connecting',
@@ -353,25 +352,30 @@ function refresh(): Promise<void> {
   if (sessionInvalid.value || recovery.value?.suspended) return Promise.resolve()
   if (refreshRequest) return refreshRequest
   const generation = hostGeneration
+  let connection = remoteConnectionSnapshot.value
+  const current = () => generation === hostGeneration && connection === remoteConnectionSnapshot.value
   const request = (async () => {
     try {
-      const remote = await remoteApplicationSnapshot()
-      if (generation !== hostGeneration) return
+      if (locateNativeInvoker()) connection = await refreshRemoteConnection()
+      else if (remoteModeSelected()) throw new Error('远程模式缺少原生管理通道，已取消本机宿主请求。')
+      if (!current()) return
+      const remote = connection ? projectRemoteApplicationSnapshot(connection) : null
       if (remote) {
         apply(remote)
         return
       }
       const response = await fetch('/api/v1/application/snapshot', { cache: 'no-store' })
-      if (generation !== hostGeneration) return
+      if (!current()) return
       if (isSessionInvalidStatus(response.status)) {
         invalidateSession()
         return
       }
       if (!response.ok) throw new Error(`应用状态连接不可用（HTTP ${response.status}），正在重试。`)
       const value = await response.json() as ApplicationSnapshot
-      if (generation === hostGeneration) apply(value)
+      if (current()) apply(value)
     } catch (reason) {
-      if (generation === hostGeneration && !sessionInvalid.value) error.value = reason instanceof Error ? reason.message : '应用状态连接中断'
+      if (reason instanceof RemoteConnectionCancelled) return
+      if (current() && !sessionInvalid.value) error.value = reason instanceof Error ? reason.message : '应用状态连接中断'
     }
   })()
   const tracked = request.finally(() => {
@@ -496,7 +500,15 @@ async function start() {
   started = true
   const version = ++lifecycle
   unlistenRemoteSnapshot = watch(remoteConnectionSnapshot, value => {
-    if (!value || !started || version !== lifecycle || sessionInvalid.value || recovery.value?.suspended) return
+    if (!started || version !== lifecycle || sessionInvalid.value || recovery.value?.suspended) return
+    if (!value) {
+      closeEvents()
+      if (snapshot.value?.remote_mode) {
+        apply({ ...snapshot.value, host_id: null, remote_business_ready: false,
+          voice_api_url: '', voice_ws_url: '', endpoint_revision: (snapshot.value.endpoint_revision ?? 0) + 1 })
+      }
+      return
+    }
     const remote = projectRemoteApplicationSnapshot(value)
     if (remote) { closeEvents(); apply(remote) }
     else if (remoteModeSelected()) void refresh().then(subscribe)
@@ -514,8 +526,10 @@ async function start() {
   if (!started || version !== lifecycle || sessionInvalid.value) return
   subscribe()
   fallback = setInterval(() => {
+    // 启动期即使推送连接仍显示在线，也定期确认进度，避免静默漏收后永久挡住业务与框选。
+    // 完成启动后恢复原有策略，仅在推送断开时补读。
     if (started && !sessionInvalid.value && snapshot.value?.state !== 'stopped'
-      && !remoteModeSelected() && !connected.value) void refresh()
+      && !remoteModeSelected() && (!connected.value || !snapshot.value?.startup_complete)) void refresh()
   }, 2000)
 }
 
@@ -536,6 +550,7 @@ function applyRecovery(value: DesktopRecovery) {
   if (configuration) {
     configuration.voice_api_url = ''; configuration.voice_ws_url = ''; configuration.business_ready = false
     delete configuration.endpoint_revision
+    delete configuration.voice_endpoint_identity
   }
   if (value.suspended) {
     // __VOICE_DESKTOP_RECOVERY__（计划内开发服务重启）：Vite（界面开发工具）仅重连，不刷新整个页面。

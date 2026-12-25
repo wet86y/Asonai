@@ -2,12 +2,12 @@
 import type { Context } from '../shared/services.js'
 import { installComputerTools } from './computer-tools.js'
 import type { DeviceAttachmentCallback, DeviceToolBinding, DeviceToolCallback, ReadDeviceMaterials } from './types.js'
-import type { SubmitApprovalJob } from '../shared/approval-job.js'
+import type { SubmitDeviceOperation } from '../shared/device-operation.js'
 
 /** DeviceControlService（设备控制服务）：加载行只提供当前桥接的根代理入口。 */
 export interface DeviceControlService {
   installAgentTools(agentCtx: Context, binding: DeviceToolBinding, callback: DeviceToolCallback,
-    receiveAttachment: DeviceAttachmentCallback, submitApproval: SubmitApprovalJob): ReadDeviceMaterials
+    receiveAttachment: DeviceAttachmentCallback, submitOperation: SubmitDeviceOperation, register?: (tool: import("@deepseek-ai/dsh-tools").ToolDefinition) => void): ReadDeviceMaterials
 }
 
 declare module '@deepseek-ai/cordis' {

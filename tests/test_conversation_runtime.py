@@ -58,7 +58,7 @@ def test_context_projection_keeps_identical_text_for_a_new_turn() -> None:
     user_messages = [message for message in messages if message.get("role") == "user"]
     assert len(user_messages) == 2
     assert user_messages[0]["context_lane"] == ContextLane.HISTORY
-    assert user_messages[0]["content"].startswith("【交流历史，记录1】[")
+    assert user_messages[0]["content"].startswith("【记录1】[")
     assert user_messages[0]["content"].endswith(" 重复文本")
     assert "asr_final" not in user_messages[0]["content"]
     assert user_messages[1] == {"role": "user", "content": "重复文本", "context_lane": ContextLane.REQUEST_TAIL,

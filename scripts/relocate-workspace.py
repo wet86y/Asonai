@@ -39,10 +39,13 @@ JSON_FILES = (
     "data/config/model-registry.json",
     "data/config/wake-tasks.json",
     "data/config/continuity-handoff.json",
+    "data/history/session-v3/continuity-handoff.json",
     "data/config/continuity-state.json",
+    "data/history/session-v3/continuity-state.json",
     "data/dsh/storages/voice-terminal-wake-tasks.json",
-    "data/dsh/session-mappings.json",
+    "data/dsh/session-mappings-v3.json",
     "data/history/pending-transfer.json",
+    "data/history/session-v3/pending-transfer.json",
 )
 
 

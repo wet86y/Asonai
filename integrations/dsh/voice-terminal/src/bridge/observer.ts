@@ -25,12 +25,18 @@ export function exportSessionPage(binding: Pick<Binding, 'handle' | 'exportSnaps
 }
 
 
+// 新版投影绑定会话数据服务。未装载数据服务的对象不初始化、不读取历史。
+export function telemetrySnapshot(session: import('@deepseek-ai/dsh-session').Session, projections?: Context['sessionProjections']) {
+  if (!projections || typeof session.readonlyView !== 'function') return
+  return projections.getProjections(session, ['contextPressure', 'tokenUsage'])
+}
+
 /** readSessionTelemetry（会话用量）：仅导出插件获得的上下文词元和供应商缓存计数。 */
 export function readSessionTelemetry(binding: Pick<Binding, 'handle' | 'compaction'>, projections?: Context['sessionProjections']): Record<string, Json> {
   const session = binding.handle!.agent.session
   const count = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
-  // cachedSnapshot 不补扫日志或读取上下文正文；仅映射 DSH 已维护的标量投影。
-  const values = projections?.cachedSnapshot(session, ['contextPressure', 'tokenUsage'])?.values
+  // 只请求宿主维护的标量投影，不读取上下文正文。
+  const values = telemetrySnapshot(session, projections)?.values
   const pressure = values?.contextPressure
   const usage = values?.tokenUsage
   const telemetry: Record<string, Json> = {}

@@ -8,7 +8,7 @@ import { projectRoot } from './project-root.mjs'
 const repoRoot = projectRoot(import.meta.url)
 const bridgeDir = resolve(process.argv[2] ?? resolve(repoRoot, 'integrations/dsh/voice-terminal'))
 const artifactDir = resolve(process.argv[3] ?? resolve(repoRoot, '.local/build/dsh/bundles/voice-terminal'))
-const sourceDir = resolve(process.argv[4] ?? resolve(repoRoot, '.local/build/dsh/source'))
+const sourceDir = resolve(process.argv[4] ?? resolve(repoRoot, '.local/build/dsh/rc3/source'))
 const clientRoot = resolve(sourceDir, 'packages/client')
 
 function assertContained(parent, target) {
@@ -35,6 +35,7 @@ try {
   for (const name of ['version', 'generated-prompt']) {
     await copyFile(resolve(artifactDir, `lib/shared/${name}.js`), resolve(stageRoot, `src/shared/${name}.ts`))
   }
+  for(const name of ['bridge/app-cast-state','hybrid/computer-bootstrap','device-control/official-computer-operations'])await copyFile(resolve(artifactDir,`lib/${name}.js`),resolve(stageRoot,`src/${name}.ts`))
   await writeFile(resolve(stageRoot, 'tsdown.config.ts'), [
     "import { clientBundle } from '../tsdown.client.ts'",
     "export default clientBundle(import.meta.dirname, ['src/bridge/plugin.ts'], { hostPhase: true })",

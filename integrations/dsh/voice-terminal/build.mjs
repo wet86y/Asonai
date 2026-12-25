@@ -5,11 +5,12 @@ import { createRequire } from 'node:module'
 import { dirname, isAbsolute, relative, resolve, sep } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { presetTools } from '../../../config/dsh/compatibility.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 import { projectRoot } from '../../../scripts/project-root.mjs'
 const repo = projectRoot(import.meta.url)
-const sourceRoot = resolve(repo, '.local/build/dsh/source')
+const sourceRoot = resolve(repo, '.local/build/dsh/rc3/source')
 const outputRoot = resolve(process.argv[2] ?? resolve(repo, '.local/build/dsh/bundles/voice-terminal'))
 const runtimeBundles = resolve(repo, '.local/build/dsh/bundles')
 const rel = relative(runtimeBundles, outputRoot)
@@ -53,17 +54,38 @@ const hostLock = JSON.parse((await readFile(resolve(repo, 'config/dsh/runtime.lo
 const sourcePackage = JSON.parse(await readFile(resolve(sourceRoot, 'package.json'), 'utf8'))
 const hostRequire = createRequire(resolve(sourceRoot, 'packages/session/session-projection/package.json'))
 const hostZod = JSON.parse(await readFile(hostRequire.resolve('zod/package.json'), 'utf8'))
+// 电脑对象和参数校验器内联到程序初始化器，随统一包保留两项许可证。
+await mkdir(outputRoot, { recursive: true })
+await copyFile(resolve(sourceRoot, 'LICENSE'), resolve(outputRoot, 'dsh-cua-MIT.txt'))
+await copyFile(resolve(dirname(hostRequire.resolve('zod/package.json')), 'LICENSE'), resolve(outputRoot, 'zod-MIT.txt'))
 const pluginPeers = Object.entries(manifest.peerDependencies)
 if (sourcePackage.version !== hostLock.version
   || pluginPeers.some(([name, version]) => name.startsWith('@deepseek-ai/dsh-') && version !== hostLock.version)
   || manifest.engines?.dsh !== hostLock.version
-  || manifest.peerDependencies['@deepseek-ai/cordis'] !== '~4.1.0'
-  || manifest.dependencies['@deepseek-ai/schemastery'] !== '~3.19.0'
+  || manifest.peerDependencies['@deepseek-ai/cordis'] !== '~4.2.1'
+  || manifest.dependencies['@deepseek-ai/schemastery'] !== '~3.20.1'
   || manifest.dependencies.zod !== hostZod.version
-  || manifest.devDependencies['@deepseek-ai/cordis-plugin-loader'] !== '~1.1.0') {
+  || manifest.devDependencies['@deepseek-ai/cordis-plugin-loader'] !== '~1.2.1') {
   throw new Error('插件源码、兼容范围或 DSH（代理宿主）依赖尚未同步至目标版本')
 }
 await compile(resolve(here, 'src'))
+const { buildOfficialComputerOperations } = await import('./official-computer-operations.mjs')
+await writeFile(resolve(outputRoot, 'lib/device-control/official-computer-operations.js'), await buildOfficialComputerOperations())
+const { buildAppCastState } = await import('./app-cast-state.mjs')
+await writeFile(resolve(outputRoot, 'lib/bridge/app-cast-state.js'), await buildAppCastState())
+const { buildComputerBootstrap } = await import('./computer-bootstrap.mjs')
+await writeFile(resolve(outputRoot, 'lib/hybrid/computer-bootstrap.js'),
+  `export const computerBootstrap = ${JSON.stringify(await buildComputerBootstrap())}\n`)
+// 固定版本的可信执行进程适配：在真正 globals（全局对象）上删除私有工具，绝不拼入用户源码。
+const runtimeTarget = resolve(outputRoot, 'lib/hybrid/official-runtime')
+await mkdir(runtimeTarget, { recursive:true })
+const {computerRuntimeFiles}=await import('./computer-runtime-adapter.mjs')
+for(const [name,source] of Object.entries(await computerRuntimeFiles()))await writeFile(resolve(runtimeTarget,name),source)
+const runtimeEntry = resolve(outputRoot, 'lib/hybrid/runtime.js')
+const runtimeText=await readFile(runtimeEntry,'utf8')
+if(runtimeText.split("'@deepseek-ai/dsh-ptc-runtime-node'").length!==2)throw Error('电脑程序运行器入口变化。')
+await writeFile(runtimeEntry,runtimeText.replace("'@deepseek-ai/dsh-ptc-runtime-node'","'./official-runtime/index.js'"))
+
 // 宿主的公开源码子路径含 TypeScript；发布包在安装时直接加载 JS。
 const { build: bundleRegion } = await import('esbuild')
 await bundleRegion({ entryPoints: [resolve(sourceRoot, 'packages/compaction/compaction-basic/src/region.ts')],
@@ -73,9 +95,10 @@ await bundleRegion({ entryPoints: [resolve(sourceRoot, 'packages/compaction/comp
   banner: { js: '/*!\n' + (await readFile(resolve(sourceRoot, 'LICENSE'), 'utf8')).trim() + '\n*/' } })
 await rm(resolve(outputRoot, 'dsh-compatibility.json'), { force: true })
 
-const prompt = `${await readFile(resolve(repo, 'config/shadow_agent/instructions.md'), 'utf8')}\n\n${await readFile(resolve(repo, 'config/dsh/shadow-agent.rules.md'), 'utf8')}`
-await writeFile(resolve(outputRoot, 'lib/shared/generated-prompt.js'), `export const GENERATED_SHADOW_PROMPT = ${JSON.stringify(prompt)}\n`)
+const { managedPrompts } = await import('./managed-prompts.mjs')
+await writeFile(resolve(outputRoot, 'lib/shared/generated-prompt.js'), await managedPrompts())
 await writeFile(resolve(outputRoot, 'lib/shared/version.js'), `export const BUNDLE_VERSION = ${JSON.stringify(manifest.version)}\n`)
+await writeFile(resolve(outputRoot, 'lib/shared/preset-tools.js'), `export const presetTools = ${JSON.stringify(presetTools)}\n`)
 const metadata = await readFile(resolve(here, 'preset/shadow-agent/preset.yml'), 'utf8')
 const yamlField = field => {
   const value = metadata.match(new RegExp(`^${field}:\\s*(.+?)\\s*$`, 'mu'))?.[1]
@@ -90,11 +113,10 @@ if (/tools\.restrict|exact safe tool surface/u.test(composition)) throw new Erro
 const presetPatch = `- insert:\n    - id: preset-shadow-agent\n      name: '@deepseek-ai/dsh-agent-preset'\n      config:\n        id: shadow-agent\n        name: ${yamlField('name')}\n        description: ${yamlField('description')}\n        order: 5\n        plugins:\n${composition.split(/\r?\n/u).map(line => `          ${line}`).join('\n')}\n`
 await writeFile(resolve(outputRoot, 'cordis.patch.yml'), `${(await readFile(resolve(here, 'host.patch.yml'), 'utf8')).trimEnd()}\n${presetPatch}`)
 for (const file of ['package.json', 'README.md', 'components.json']) await copyFile(resolve(here, file), resolve(outputRoot, file))
+await copyFile(resolve(repo, 'licenses/dsh-tool-jobs-MIT.txt'), resolve(outputRoot, 'dsh-tool-jobs-MIT.txt'))
 // 上游观察代码为 MIT（宽松开源许可证）派生，功能包必须携带原始版权和许可。
 await copyFile(resolve(repo, 'licenses/dsh-windows-remote-ssh-MIT.txt'), resolve(outputRoot, 'dsh-windows-remote-ssh-MIT.txt'))
-const deviceNative = resolve(outputRoot, 'native/win32') // deviceNative（设备辅助进程打包目录）。
-await mkdir(deviceNative, { recursive: true })
-await copyFile(resolve(here, 'native/win32/device-helper.ps1'), resolve(deviceNative, 'device-helper.ps1'))
+await copyFile(resolve(repo, 'licenses/dsh-subagent-MIT.txt'), resolve(outputRoot, 'dsh-subagent-MIT.txt'))
 for (const language of ['en', 'zh-CN']) {
   const target = resolve(outputRoot, `lib/wake-tasks/locale/${language}.json`)
   await mkdir(dirname(target), { recursive: true })
@@ -125,10 +147,11 @@ if (process.argv.includes('--test')) {
   }
   const entrypointCheck = spawnSync(process.execPath, ['--input-type=module', '-e', [
     "import { readFile } from 'node:fs/promises'",
-    "for (const specifier of ['@voice-terminal/dsh-plugin', '@voice-terminal/dsh-plugin/device-control', '@voice-terminal/dsh-plugin/wake-tasks', '@voice-terminal/dsh-plugin/presearch']) {",
+    "for (const specifier of ['@voice-terminal/dsh-plugin/job-controls', '@voice-terminal/dsh-plugin', '@voice-terminal/dsh-plugin/device-control', '@voice-terminal/dsh-plugin/wake-tasks', '@voice-terminal/dsh-plugin/presearch', '@voice-terminal/dsh-plugin/checklist-policy']) {",
     '  const plugin = await import(specifier)',
     "  if (typeof plugin.apply !== 'function') throw new Error(`${specifier} has no plugin apply export`)",
     '}',
+    "if (typeof (await import('@voice-terminal/dsh-plugin/subagents')).default !== 'function') throw new Error('missing maintained subagent service')",
     "for (const language of ['en', 'zh-CN']) {",
     '  const url = new URL(import.meta.resolve(`@voice-terminal/dsh-plugin/wake-tasks/locale/${language}.json`))',
     "  const resource = JSON.parse(await readFile(url, 'utf8'))",
@@ -149,7 +172,9 @@ await writeFile(resolve(outputRoot, 'dsh-compatibility.json'), JSON.stringify({
   plugin_version: manifest.version,
   package_exports: {
     bridge: manifest.exports['.'],
+    subagents: manifest.exports['./subagents'],
     compaction: manifest.exports['./compaction'],
+    checklist_policy: manifest.exports['./checklist-policy'],
     device_control: manifest.exports['./device-control'],
     wake_tasks: manifest.exports['./wake-tasks'],
     presearch: manifest.exports['./presearch'],
@@ -160,7 +185,7 @@ await writeFile(resolve(outputRoot, 'dsh-compatibility.json'), JSON.stringify({
   fields: {
     schema: '适配记录格式', dsh_version: '已适配宿主版本', bridge_protocol: '桥接协议', adapter: '运行适配器',
     package_name: '功能包名称', plugin_version: '项目插件版本', package_exports: '必须可解析的入口与子路径元数据',
-    bridge: '桥接入口导出目标', compaction: '受管会话节点压缩入口', device_control: '设备控制入口导出目标', wake_tasks: '唤醒任务入口导出目标', wake_tasks_locale_en: '唤醒任务英文元数据导出目标',
+    bridge: '桥接入口导出目标', subagents: '统一子代理服务导出目标', compaction: '受管会话节点压缩入口', checklist_policy: '语音预设独立清单工具策略', device_control: '设备控制入口导出目标', wake_tasks: '唤醒任务入口导出目标', wake_tasks_locale_en: '唤醒任务英文元数据导出目标',
     wake_tasks_locale_zh_cn: '唤醒任务简体中文元数据导出目标', peer_dependencies: '插件要求的宿主包版本',
   },
 }, null, 2) + '\n')

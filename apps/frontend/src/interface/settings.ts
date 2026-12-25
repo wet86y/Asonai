@@ -11,9 +11,10 @@ export const settingsSections = [
 ] as const;
 export type SettingsSection = (typeof settingsSections)[number]["id"];
 
-/** desktopSettingsSections（桌面管理分区）：仅正式管理界面提供设备连接设置。 */
+/** desktopSettingsSections（桌面设置分区）包含本机快捷键和设备连接。 */
 export const desktopSettingsSections = [
   ...settingsSections,
+  { id: "shortcuts", label: "快捷键", hint: "录制组合键与连按", description: "配置工作台和悬浮模式的框选快捷键", icon: "⌨" },
   { id: "devices", label: "设备连接", hint: "选择本地运行或远程配对", description: "选择本地运行或远程配对", icon: "⌘" },
 ] as const;
 export type DesktopSettingsSection = (typeof desktopSettingsSections)[number]["id"];

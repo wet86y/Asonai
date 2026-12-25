@@ -9,6 +9,7 @@ from collections.abc import AsyncIterator, Mapping, Sequence
 from typing import Any
 from uuid import uuid4
 
+from ..agent.decision_schema import ACTION_SHAPE_GUIDANCE
 from ..session.context_frames import ContextFrame, ContextLane
 from .. import request_audit
 
@@ -156,10 +157,9 @@ class DeepSeekClient:
         self.protocol_recovery_limit = max(0, protocol_recovery_limit)
         self.transport_retry_limit = max(0, transport_retry_limit)
         self.supports_decision_schema = True
-        from urllib.parse import urlsplit
-        from ..inference import MODEL_CAPABILITIES
-        self.capabilities = MODEL_CAPABILITIES.get(self.model, {})
-        self.supports_images = bool(self.capabilities.get("images")) and (provider == "minimax" or urlsplit(self.base_url).hostname == "api.deepseek.com")
+        from ..inference import model_capabilities
+        self.capabilities = model_capabilities(provider, model, self.base_url)
+        self.supports_images = bool(self.capabilities.get("images"))
         self._client = None
         self._observation_files = None
         self._observation_file_root = None
@@ -203,8 +203,7 @@ class DeepSeekClient:
         frozen_messages, frozen_schema = deepcopy(messages), deepcopy(schema)
         version = self._body_encoder.version
         model, maximum = self.model, self.max_output_tokens
-        effort = self.capabilities.get("forced_effort") or (
-            self.reasoning_effort if self.thinking != "disabled" else "off")
+        effort = self.reasoning_effort if self.thinking != "disabled" else "off"
         previous = self._encoding_preparation
         if previous is not None and not previous.done():
             previous.cancel()
@@ -300,6 +299,8 @@ class DeepSeekClient:
         from pathlib import Path
         import hashlib
         self._observation_file_root = Path(root)
+        if self.capabilities.get("images") != "files":
+            return
         scope = self._image_scope_key()
         expected = self._observation_file_root / ("cloud-files-" + hashlib.sha256(scope.encode()).hexdigest() + ".json")
         if existing is not None and existing.scope == scope and existing.path == expected:
@@ -314,6 +315,11 @@ class DeepSeekClient:
 
     def _observation_store(self):
         from ..screen_observation.files import CycleFiles
+        if self.capabilities.get("images") == "inline":
+            from ..screen_observation.inline_cycles import InlineCycles
+            if self._observation_files is None:
+                self._observation_files = InlineCycles(self._image_scope_key())
+            return self._observation_files
         if self._observation_file_root is None:
             raise DeepSeekError("尚未配置周期附件回收目录")
         scope = self._image_scope_key()
@@ -349,8 +355,8 @@ class DeepSeekClient:
         store.upload, store.delete = upload, delete
 
     def begin_observation_cycle(self, cycle_id):
-        if not self.supports_images or self.capabilities.get("images") != "files":
-            raise DeepSeekError("当前模型不支持官方图片附件观察")
+        if not self.supports_images:
+            raise DeepSeekError("当前模型不支持图片附件观察")
         self._observation_store().start_cycle(cycle_id)
 
     def retire_observation_cycle(self, cycle_id):
@@ -500,6 +506,10 @@ class DeepSeekClient:
             for original in frame["content"]:
                 part = dict(original)
                 if part.get("type") == "image":
+                    if self.capabilities.get("images") == "inline":
+                        if "data" not in part:
+                            raise DeepSeekError("内联图片缺少原件，拒绝复用其他供应方的文件标识")
+                        part.pop("file_id", None)
                     cycle = part.get("observation_cycle")
                     if cycle:
                         if request is None:
@@ -510,7 +520,8 @@ class DeepSeekClient:
                     if "data" in part:
                         key = self._image_key(part)
                         source = self._image_sources.get(key)
-                        if (cycle, key) in self._image_seen and source and source["expires_at"] > time.time():
+                        if (self.capabilities.get("images") == "files" and
+                                (cycle, key) in self._image_seen and source and source["expires_at"] > time.time()):
                             part["file_id"] = source["file_id"]
                             part.pop("data")
                         self._image_seen.add((cycle, key))
@@ -525,7 +536,7 @@ class DeepSeekClient:
             if scope == self._image_scope and "cycle_id" not in value}}
 
     def restore_image_transport(self, snapshot):
-        if self._image_sources or not isinstance(snapshot, dict):
+        if self.capabilities.get("images") != "files" or self._image_sources or not isinstance(snapshot, dict):
             return
         if snapshot.get("scope") != self.image_transport_snapshot()["scope"]:
             return
@@ -616,21 +627,21 @@ class DeepSeekClient:
         """Normalize official Responses and legacy relay cache accounting."""
 
         normalized = dict(usage)
-        if isinstance(usage.get("input_tokens"), int):
-            normalized["prompt_tokens"] = usage["input_tokens"]
-        if isinstance(usage.get("output_tokens"), int):
-            normalized["completion_tokens"] = usage["output_tokens"]
-        details = usage.get("input_tokens_details")
-        cached = details.get("cached_tokens") if isinstance(details, Mapping) else None
-        if not isinstance(cached, int):
-            cached = usage.get("prompt_cache_hit_tokens")
-        if isinstance(cached, int):
-            normalized["cached_tokens"] = cached
-        missed = usage.get("prompt_cache_miss_tokens")
-        if isinstance(missed, int):
-            normalized["cache_miss_tokens"] = missed
-        elif isinstance(normalized.get("prompt_tokens"), int) and isinstance(cached, int):
-            normalized["cache_miss_tokens"] = max(0, normalized["prompt_tokens"] - cached)
+        official = request_audit.normalize_usage(usage)
+        # 实际尝试审计直接读取原始回执；兼容事件不能复活已经淘汰的矛盾别名。
+        for key in ('input_tokens', 'prompt_tokens', 'cached_tokens', 'cache_miss_tokens',
+                    'prompt_cache_hit_tokens', 'prompt_cache_miss_tokens', 'output_tokens',
+                    'completion_tokens', 'reasoning_tokens', 'total_tokens', 'input_tokens_details',
+                    'prompt_tokens_details', 'output_tokens_details', 'completion_tokens_details'):
+            normalized.pop(key, None)
+        normalized.update({key: value for key, value in official.items()
+                           if key != 'derived_fields' and value is not None})
+        for key, source in (("prompt_tokens", "input_tokens"), ("completion_tokens", "output_tokens"),
+                            ("cached_tokens", "cached_tokens"), ("cache_miss_tokens", "cache_miss_tokens")):
+            if official[source] is not None:
+                normalized[key] = official[source]
+            else:
+                normalized.pop(key, None)
         return normalized
 
     @staticmethod
@@ -660,9 +671,10 @@ class DeepSeekClient:
             if lane not in {ContextLane.SUMMARY, ContextLane.HISTORY, ContextLane.REQUEST_TAIL}:
                 raise ValueError("unsupported model context lane")
             input_items.append(DeepSeekClient._responses_input(message))
-        compatibility = ('输出一个完整 JSON（结构化决策）：speak（语音决策）与 actions（动作列表）。'
-            'wait（等待）时 text（文本）必须为空字符串。动作包装为 {"name":"动作名称","arguments":{自身参数}}；'
-            '可包含多个不同动作，request_shadow（后台请求）每份输出最多一次。每个动作只填写自身参数，禁止跨工具占位。'
+        compatibility = ('输出一个完整 JSON（结构化决策），按下方结构填写全部必填字段。'
+            'wait（等待）时 text（文本）必须为空字符串。'
+            f'{ACTION_SHAPE_GUIDANCE}'
+            '可组合不同动作，读取不同资料可多次，其余每种最多一次。禁止跨工具占位。'
             '\nJSON Schema（结构定义）：\n' + (_schema_json if _schema_json is not None else
                 json.dumps(schema, ensure_ascii=False, separators=(",", ":"))))
         if not voice_protocol:
@@ -761,8 +773,6 @@ class DeepSeekClient:
         schema_name: str = "voice_decision_v06",
         reasoning_effort: str | None = None,
     ) -> AsyncIterator[dict]:
-        # 所有入口统一执行能力策略，包括静默、唤醒和恢复请求。
-        reasoning_effort = self.capabilities.get("forced_effort") or reasoning_effort
         if not self.api_key:
             raise DeepSeekError(f"未配置 {self.api_key_env}")
         try:
@@ -918,11 +928,12 @@ class DeepSeekClient:
             voice_protocol=voice_protocol, _schema_json=self._request_schema_json(schema) if voice_protocol else None,
         )
         from .request_limits import validate_body, validate_images
-        validate_images(messages)
+        validate_images(messages, policy=self.capabilities.get("capacity", "deepseek"))
         encoded_body = validate_body(payload, encoder=self._body_encoder)
         terminal = False
         streamed_parts: list[str] = []
         completed_text: str | None = None
+        completed_parts: dict[tuple[int, int], str] = {}  # completed_parts（已结束文本块）：保持多块次序并检查重复终态。
         stream_metrics: dict[str, Any] = {
             "sse_event_count": 0,
             "sse_malformed_count": 0,
@@ -1038,7 +1049,13 @@ class DeepSeekClient:
                     elif kind == "response.output_text.done":
                         text = event.get("text")
                         if isinstance(text, str):
-                            completed_text = text
+                            key = (event.get("output_index", 0), event.get("content_index", 0))
+                            if any(type(index) is not int or index < 0 for index in key):
+                                raise DeepSeekResponseTerminalError(kind, reason="invalid_text_index")
+                            if key in completed_parts and completed_parts[key] != text:
+                                raise DeepSeekResponseTerminalError(kind, reason="conflicting_text_done")
+                            completed_parts[key] = text
+                            completed_text = "".join(completed_parts[index] for index in sorted(completed_parts))
                     elif kind == "response.reasoning_text.delta":
                         delta = event.get("delta")
                         if isinstance(delta, str) and delta:
@@ -1053,9 +1070,11 @@ class DeepSeekClient:
                                 "response.completed", status=str(status),
                                 reason="invalid_completed_status",
                             )
-                        authoritative = completed_text
-                        if authoritative is None:
-                            authoritative = response_text(result)
+                        final_text = response_text(result)
+                        if final_text is not None and completed_text is not None and final_text != completed_text:
+                            raise DeepSeekResponseTerminalError(
+                                "response.completed", status="completed", reason="completed_text_mismatch")
+                        authoritative = final_text if final_text is not None else completed_text
                         streamed = "".join(streamed_parts)
                         logger.info(
                             "deepseek.responses_completed effort=%s streamed_chars=%d authoritative_chars=%s match=%s",

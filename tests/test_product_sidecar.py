@@ -67,6 +67,23 @@ class ProductSidecarTests(unittest.TestCase):
         self.assertTrue(projection.user_input_required)
         self.assertEqual(projection.phase, "waiting")
 
+    def test_approval_snapshot_can_recover_missing_and_late_cards(self):
+        projection = ShadowProductProjection()
+        item = dict(run_seq=1, item_id="approval-a", approval_id="a", text="操作", stream="approval", phase="started")
+        live = dict(available=True, active=True, pending_approval_ids=["a"], pending_approvals=[item])
+        assert projection.snapshot(live)["activities"][0]["phase"] == "started"
+        restored = ShadowProductProjection()
+        restored.snapshot(live)
+        settled = dict(live, pending_approvals=[], pending_approval_ids=[], approval_outcomes={
+            "a": {"run_seq":1, "decision":"allowed-until-silence"}})
+        card = restored.snapshot(settled)["activities"][0]
+        assert card["phase"] == "completed" and card["decision"] == "allowed-until-silence"
+        assert projection.snapshot(dict(live, pending_approval_ids=[], pending_approvals=[]))["activities"][0]["phase"] != "started"
+        projection.update_activities([dict(item, phase="completed")])
+        assert projection.snapshot()["activities"][0]["phase"] == "completed"
+        projection.update_activities([item])
+        assert projection.snapshot()["activities"][0]["phase"] == "completed"
+
     def test_runtime_snapshot_clears_stale_approvals_and_tracks_live_jobs(self) -> None:
         projection = ShadowProductProjection()
         projection.update_activities([
@@ -256,7 +273,7 @@ class ProductSidecarTests(unittest.TestCase):
         }), encoding="utf-8")
         self.assertFalse(self.store().snapshot()["speaker"]["owner_only_barge_in"])
 
-    def test_kws_compile_replaces_files_only_after_validation(self) -> None:
+    def test_wake_settings_validate_atomically_and_preserve_legacy_files(self) -> None:
         kws_dir = self.config.kws_dir
         kws_dir.mkdir(parents=True)
         keywords_file = self.config.kws_keywords_file
@@ -268,49 +285,29 @@ class ProductSidecarTests(unittest.TestCase):
         old_keywords = keywords_file.read_text(encoding="utf-8")
         old_raw = raw_file.read_text(encoding="utf-8")
 
-        def fake_generate(*, raw_path, output_path, entries, **_kwargs):
-            raw_path.write_text(
-                "".join(f"{keyword} @{label}\n" for keyword, label in entries), encoding="utf-8",
-            )
-            output_path.write_text(
-                "".join(f"phones @{label}\n" for _keyword, label in entries), encoding="utf-8",
-            )
-
-        with patch("voice_terminal.kws.keywords.generate_keywords_for", fake_generate), \
-             patch("voice_terminal.kws.detector.discover_model_paths", return_value=object()):
-            result = asyncio.run(store.save_wake({
-                "enabled": True,
-                "keyword": "new claw",
-                "sensitivity": 75,
-            }))
+        with patch("voice_terminal.kws.keywords.generate_keywords_for", side_effect=AssertionError("不可运行旧引擎")):
+            result = asyncio.run(store.save_wake({"enabled":True,"keyword":"new claw","sensitivity":75}))
         self.assertEqual(result["wake"]["keyword"], "new claw")
         self.assertEqual(result["wake"]["keywords"], ["new claw"])
-        self.assertIn("@NEW_CLAW", keywords_file.read_text(encoding="utf-8"))
-        self.assertIn("@NEW_CLAW", raw_file.read_text(encoding="utf-8"))
-        self.assertNotEqual(old_keywords, keywords_file.read_text(encoding="utf-8"))
-        self.assertNotEqual(old_raw, raw_file.read_text(encoding="utf-8"))
+        self.assertEqual("NEW_CLAW", result["wake"]["keyword_label"])
+        self.assertEqual(result["wake"], self.store().settings_only()["wake"])
+        self.assertEqual(old_keywords, keywords_file.read_text(encoding="utf-8"))
+        self.assertEqual(old_raw, raw_file.read_text(encoding="utf-8"))
 
-        # A text2token/dictionary failure occurs before settings mutation and
-        # before either live keyword file is replaced.
         failing = self.store()
         previous = failing.settings_only()["wake"]
         previous_keywords = keywords_file.read_text(encoding="utf-8")
         previous_raw = raw_file.read_text(encoding="utf-8")
-        with patch("voice_terminal.kws.keywords.generate_keywords_for", side_effect=RuntimeError("dictionary unsupported")), \
-             patch("voice_terminal.kws.detector.discover_model_paths", return_value=object()):
-            with self.assertRaises(ProductSettingsError):
-                asyncio.run(failing.save_wake({
-                    "enabled": False,
-                    "keyword": "another claw",
-                    "sensitivity": 40,
-                }))
+        with self.assertRaises(ProductSettingsError):
+            asyncio.run(failing.save_wake({"enabled":False, "keyword":"，。", "sensitivity":40}))
+        self.assertEqual(previous, self.store().settings_only()["wake"])
         self.assertEqual(failing.settings_only()["wake"], previous)
         self.assertEqual(keywords_file.read_text(encoding="utf-8"), previous_keywords)
         self.assertEqual(raw_file.read_text(encoding="utf-8"), previous_raw)
         self.assertEqual(old_settings["keyword"], "hei claw")
 
-    def test_multiple_wake_phrases_compile_into_one_label_set(self) -> None:
-        """Up to five spellings of one wake word share the managed file."""
+    def test_multiple_wake_phrases_share_one_text_matcher(self) -> None:
+        from voice_terminal.asr.wake_match import TranscriptWake
 
         kws_dir = self.config.kws_dir
         kws_dir.mkdir(parents=True)
@@ -318,30 +315,18 @@ class ProductSidecarTests(unittest.TestCase):
         raw_file = keywords_file.parent / "keywords_raw.txt"
         store = self.store()
 
-        def fake_generate(*, raw_path, output_path, entries, **_kwargs):
-            raw_path.write_text(
-                "".join(f"{keyword} @{label}\n" for keyword, label in entries), encoding="utf-8",
-            )
-            output_path.write_text(
-                "".join(f"phones @{label}\n" for _keyword, label in entries), encoding="utf-8",
-            )
-
-        with patch("voice_terminal.kws.keywords.generate_keywords_for", fake_generate), \
-             patch("voice_terminal.kws.detector.discover_model_paths", return_value=object()):
-            result = asyncio.run(store.save_wake({
-                "enabled": True,
-                "keywords": ["七三", "你好七三", "七三同学"],
-                "sensitivity": 99,
-            }))
+        result = asyncio.run(store.save_wake({
+            "enabled": True, "keywords": ["七三", "你好七三", "七三同学"], "sensitivity": 99}))
 
         self.assertEqual(result["wake"]["keywords"], ["七三", "你好七三", "七三同学"])
         self.assertEqual(result["wake"]["keyword"], "七三")
         self.assertEqual(result["wake"]["keyword_label"], "七三")
-        compiled = keywords_file.read_text(encoding="utf-8")
-        for label in ("@七三", "@你好七三", "@七三同学"):
-            self.assertIn(label, compiled)
-        self.assertEqual(len(compiled.strip().splitlines()), 3)
-        self.assertEqual(len(raw_file.read_text(encoding="utf-8").strip().splitlines()), 3)
+        matcher = TranscriptWake(result["wake"]["keywords"])
+        for label in ("七三", "你好七三", "七三同学"):
+            matcher.reset()
+            self.assertEqual(matcher.accept(label).keyword, label)
+        self.assertFalse(keywords_file.exists())
+        self.assertFalse(raw_file.exists())
 
         effective = store.effective_config().wake
         self.assertEqual(effective.keywords, ("七三", "你好七三", "七三同学"))
@@ -411,33 +396,22 @@ class ProductSidecarTests(unittest.TestCase):
         with self.assertRaises(ProductSettingsError):
             store.save_persona({**payload, "user": "x" * (MAX_PERSONA_DOCUMENT_BYTES + 1)})
 
-    def test_chinese_wake_keyword_is_compiled_and_persisted(self) -> None:
+    def test_chinese_wake_keyword_matches_and_persists_without_model(self) -> None:
+        from voice_terminal.asr.wake_match import TranscriptWake
         kws_dir = self.config.kws_dir
         kws_dir.mkdir(parents=True)
         store = self.store()
 
-        def fake_generate(*, raw_path, output_path, entries, **_kwargs):
-            raw_path.write_text(
-                "".join(f"嘿 小爪 @{label}\n" for _keyword, label in entries), encoding="utf-8",
-            )
-            output_path.write_text(
-                "".join(f"h ei @{label}\n" for _keyword, label in entries), encoding="utf-8",
-            )
-
-        with patch("voice_terminal.kws.keywords.generate_keywords_for", fake_generate), \
-             patch("voice_terminal.kws.detector.discover_model_paths", return_value=object()):
-            result = asyncio.run(store.save_wake({
-                "enabled": True,
-                "keyword": "嘿，小爪",
-                "sensitivity": 70,
-            }))
+        result = asyncio.run(store.save_wake({"enabled": True, "keyword": "嘿，小爪", "sensitivity": 70}))
 
         self.assertEqual(result["wake"]["keyword"], "嘿 小爪")
         self.assertEqual(result["wake"]["keyword_label"], "嘿_小爪")
         self.assertEqual(result["wake"]["keywords"], ["嘿 小爪"])
         self.assertNotIn("always_on", result["wake"])
         self.assertAlmostEqual(store.effective_config().wake.threshold, 0.30)
-        self.assertIn("@嘿_小爪", (kws_dir / "keywords.txt").read_text(encoding="utf-8"))
+        self.assertFalse((kws_dir / "keywords.txt").exists())
+        matcher = TranscriptWake(self.store().effective_config().wake.keywords)
+        self.assertEqual(matcher.accept("嘿，小爪").keyword, "嘿 小爪")
 
     def test_shadow_projection_is_bounded_safe_and_does_not_fabricate_telemetry(self) -> None:
         projection = ShadowProductProjection()
@@ -493,14 +467,14 @@ class ProductSidecarTests(unittest.TestCase):
         for seconds, final_window in expected.items():
             scheduler = AgentDecisionScheduler(AgentOptions(final_silence_ms=seconds * 1000))
             self.assertEqual(scheduler.FINAL_WINDOW, final_window)
-            self.assertEqual(scheduler.secondary_interval_windows, 10)
+            self.assertEqual(scheduler.listening_interval_windows, 10)
             scheduler.arm(0.0, turn_id="turn-a")
             scheduler.advance(4.0)
-            self.assertTrue(scheduler.secondary_due(0))
+            self.assertTrue(scheduler.listening_due(0))
             self.assertIsNone(scheduler.forced_due(now=4.0))
             scheduler.advance(final_window * scheduler.interval)
             self.assertEqual(scheduler.forced_due(now=final_window * scheduler.interval)["prompt_kind"], "final_silence")
-            self.assertIsNone(scheduler.secondary_candidate(now=final_window * scheduler.interval))
+            self.assertEqual(scheduler.listening_candidate(now=final_window * scheduler.interval)["prompt_kind"], "secondary_mailbox")
         self.assertEqual(AgentDecisionScheduler(AgentOptions()).FINAL_WINDOW, 75)
 
 

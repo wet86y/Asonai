@@ -10,6 +10,7 @@
 | 改动范围 | 默认验证 | 扩大范围的条件 |
 | --- | --- | --- |
 | 仅文档、注释与链接 | 文档内链、标题锚点及 `git diff --check`；核对修改的命令与实现 | 改到可执行配置、生成输入或运行时提示词时，按对应行为验证 |
+| 语音预设统一上下文管理 | 按[连续步骤验收](../architecture/context-reuse.md#连续步骤验收)核对长期历史、请求副本及台账 | 改动交接、确认或恢复时，补测跨代理即时引导、迟到确认、压缩重建及结算重领 |
 | 单页文案、局部样式与布局 | 在受影响页面检查实际渲染、长内容及窄窗口；行为有变化时运行对应组件测试 | 改到共享样式、弹窗或设计变量时覆盖其代表性使用处；不因此执行后端全量 |
 | 前端组件、状态与交互 | 对应组件和直接调用方测试；修改 Vue 或 TypeScript 逻辑时做前端类型检查 | 改到入口、导入、静态资源或打包配置时做 `frontend:build`；修改服务契约时补对应服务测试 |
 | 后端业务 | 对应测试文件或用例，必要时覆盖直接调用方和异常边界 | 共享调度、会话或跨模块契约变化时扩大到相关集成测试；依赖与公共基础设施变化再评估全量 |
@@ -19,7 +20,9 @@
 
 相关检查通过且没有新的改动、失败或未解决风险时停止验证。不要为了增加测试数量反复执行同一范围。遇到无关的既有失败，记录证据与影响；只有出现共享原因或受影响边界不明时才继续扩大。报告说明已执行、未执行或受环境阻断的范围，不能把定向通过写成全量通过。
 
-主语音的等待与性能修订还遵循[实时链路开发手册](../development/realtime-voice.md)：按实际影响选择输入启动、KWS切换、慢生产者、快照归属及本机／局域网用例，避免新增验证步骤占住实时业务。测量分别记录检查点等待、装配、实际供应商调用和后台结算；普通模式与代理调试模式的数据分开，停止监听及组件启动区间注明。少量满足目标的样本不作为全负载时限保证，源码回归也不代替相应成品验收。无法绕开的主链阻塞需在实施前确认，不能用事后通过测试代替用户确认。
+主语音的等待与性能修订还遵循[实时链路开发手册](../development/realtime-voice.md)：按实际影响选择输入启动、转写唤醒与静默切换、慢生产者、快照归属及本机／局域网用例，避免新增验证步骤占住实时业务。测量分别记录检查点等待、装配、实际供应商调用和后台结算；普通模式与代理调试模式的数据分开，停止监听及组件启动区间注明。少量满足目标的样本不作为全负载时限保证，源码回归也不代替相应成品验收。无法绕开的主链阻塞需在实施前确认，不能用事后通过测试代替用户确认。
+
+本仓库已移除实时输入并发测试中与实际使用不符的近端人声标记暂停场景。历史测试报告保留执行时的原始计数。日常性能和稳定性结论以实际用户交互及相应负载为依据；人为堆叠的超长待办、强制交错请求和快照挤出场景仅作实验记录。
 
 ## 命令范围与定向示例
 
@@ -39,6 +42,10 @@ npm run desktop:test:native -- -Package voice-desktop-common -Lib -Filter device
 真实弹窗布局检查 `npm run frontend:check-layout` 同样从正式组件源码按需加载，不生成夹具发布包。Rust 源码测试仍需按变更增量编译测试目标；原生行为、真实插件安装包、加载器组合及发布内容的验收按实际影响单独选择，不能用源码用例通过替代。`npm run dev` 使用源码前端和 Python，但真实 DSH 宿主仍消费已有插件包；修改 DSH TypeScript 后，不能仅凭启动开发模式就认定新插件代码已生效。
 
 局部布局可使用 `npm run frontend:check-layout -- --scene=history --viewport=390x600 --screenshots=failures`；`--list` 列出现有场景，场景与视口均可重复选择。默认保留全部布局及截图；定向结果明确记录范围，不能当作全部页面通过。原有动画等待与布局断言保留，报告分别记录检查、收尾及包含收尾的总耗时。
+
+运行 `npm run frontend:check-layout -- --scene=progress`（后台任务进展布局检查），默认在 1200×680 和 960×540 两种窗口下分别检查执行中与答复后的工作台。核对两张卡片的高度比例、正文横向溢出、并列的控制台入口与完全权限开关，以及子代理分组。宽度小于 960 像素时后台协作栏隐藏，不能用该尺寸代替默认检查。
+
+网页端在 `integrations/dsh/voice-terminal`（后台代理插件目录）运行 `npm run test:package`（插件安装包验收）。其中的浏览器组件测试使用构建后的插件和模拟插槽，覆盖空清单、摘要、等待、受阻及提交失败。真实会话联调时还需确认宿主已加载本次插件包。
 
 主流式快速模式的组件页布局使用 `npm run frontend:check-layout -- --scene=components --viewport=1200x900 --viewport=390x600`，复用正式控件及内存中的样例设置，检查开关状态、说明和窄屏折行，不连接真实模型或修改产品设置。并行验收已有浏览器占用时，可通过 `VOICE_TERMINAL_LAYOUT_PROFILE`（本轮独立渲染缓存目录）指定另一任务目录；只回收本轮已结束的隔离缓存，保留截图及报告。
 
@@ -83,7 +90,71 @@ DSH 并行任务可用 `VOICE_TEST_REPORT` 指定各自结果文件，建议使�
 
 `scripts/test-native-observation.ps1` 默认仅执行常规原生及运行时契约；`-Reference`、`-Stress`、`-LegacyCapture` 和 `-RealCapture` 分别选择 JavaScript 对照、压力、旧采集和实屏。`-Ffmpeg` 也会显式选择旧采集；压力不再随普通契约默认执行。测试沿现有正式 Cargo 源配置和唯一目标缓存运行，所选范围写入本轮报告。
 
-`npm --prefix integrations/dsh/voice-terminal run test:computer:local -- --scenario table` 可选择真实本机夹具场景，`--list` 列出稳定编号；`--benchmark` 显式执行七轮取帧采样。默认完整功能范围仍保留全部工具覆盖断言，定向范围只报告实际执行项。插件直接加载源码，原生夹具仍由 Cargo 按变更构建；准备、模块加载、夹具启动与业务耗时分别记录，不将构建时间算成业务延迟。
+`npm --prefix integrations/dsh/voice-terminal run test:computer:local -- --scenario table` 可选择真实本机夹具场景，`--list` 列出稳定编号；`--benchmark` 显式执行七轮取帧采样以及逐步和批次对照。默认完整功能范围仍保留全部工具覆盖断言，定向范围只报告实际执行项。插件直接加载源码，原生夹具仍由 Cargo 按变更构建；准备、模块加载、夹具启动与业务耗时分别记录，不将构建时间算成业务延迟。
+
+### 工作台图片查看器验收
+
+操作方式和历史范围见[工作台图片查看](../guides/screen-input.md#工作台图片查看)。图片查看器的组件、工作台接入和共享取图生命周期使用以下定向入口：
+
+```powershell
+# 图片手势、气泡接入、弹窗焦点、产品页面与演示页回归。
+npm run test --workspace @voice-terminal/frontend -- src/interface/CaptureImages.test.ts src/interface/CaptureImageViewer.test.ts src/product/ProductConversation.test.ts src/interface/ConversationMessage.test.ts src/interface/UiDialog.test.ts src/product/ProductApp.test.ts src/ui-demo/preview.test.ts
+# 使用正式组件及内置图片，检查桌面、窄屏和矮窗口，不连接真实语音业务。
+npm run frontend:check-layout -- --scene=image --viewport=1200x900 --viewport=390x600 --viewport=800x360
+```
+
+组件回归应覆盖：从任一缩略图按稳定附件标识定位；跨消息切图、同会话去重和其他会话隔离；追加、重排及等价描述更新保留当前图片与缩放；识别稿临时替换气泡后查看器继续工作；当前图片被移除时关闭。取图回归还应检查缩略图与查看器共享引用、失败重试和重连只发送一次新请求，以及关闭一方不取消另一方仍在等待的图片。
+
+真实浏览器场景检查顶部操作栏已移除，两侧箭头在三种视口内完整可见；非中心点滚轮缩放保持原图片像素的屏幕位置，画布外页面不随滚轮滚动；左键拖动跟随指针，移出画布后松手停止；点击至最后一张后立即按左方向键仍能切回；退出后焦点回到缩略图。报告和截图保存在 `.local/cache/reports/frontend-dialog-layout/`（本机图片布局验收目录），按选择范围解读，不能视为全页面或真实设备采集验收。
+
+修改 Vue（界面组件）或 TypeScript（带类型的前端语言）逻辑时执行 `npm run typecheck`（前端类型检查）。需要确认打包时执行 `npm run frontend:build`（前端类型检查与生产构建），不必紧接着重复同一类型检查；该命令只生成界面产物，不替换已安装的桌面程序。
+
+### 主动框选与截屏验收
+
+在仓库根目录按改动范围选择下列命令。工作台、快捷键设置页及悬浮模式都应能使用已注册的框选快捷键，录制期间暂停旧绑定，保存、取消或离开录制后等待真实注册结果。快捷键回归覆盖双击与真实松键、长按去重、普通组合键误触、退出取消及录制后恢复绑定。语音回归覆盖同轮附件、独立图片请求跳过心跳等待、过期材料和根代理收图。
+
+```powershell
+# 录制、恢复注册、启动补读与工作台图片展示
+npm --workspace @voice-terminal/frontend run test -- src/product/panels/ShortcutSettings.test.ts src/product/selection-binding.test.ts src/product/application-host-startup.test.ts src/product/ProductApp.test.ts src/product/ProductConversation.test.ts
+# 原生按键匹配、系统注册及选区手势
+npm run desktop:test:native -- -Package voice-terminal-desktop -Filter region_selection
+# 主动输入的松手边界、连续短按、停听重开、已有发言关联与迟到精修
+.\.local\runtimes\python\python.exe -B -X utf8 scripts/test-backend.py tests/test_active_shortcut.py tests/test_text_selection.py
+# 本机与认证远端的选图、截图双图、窗口上下文及历史图片读取
+.\.local\runtimes\python\python.exe -B -X utf8 scripts/test-backend.py tests/test_region_selection.py tests/test_remote_region_selection.py tests/test_multimodal_context.py
+# 按需截屏或持续采集传输有变动时另选对应回归
+.\.local\runtimes\python\python.exe -B -X utf8 scripts/test-backend.py tests/test_screen_capture.py tests/test_observation_transport.py
+# 后台公开说明与模型专用窗口文字、请求重试及恢复
+npm --prefix integrations/dsh/voice-terminal run test:source -- test/bridge/images.test.mjs test/bridge/root-materials.test.mjs test/bridge/context-merge.test.mjs test/bridge/read-context.test.mjs
+```
+
+直接选中图片应只交付一张原图。核对无损压缩、共享内存、认证文件传输和兼容分片路径。长正文及图片分片在末片前无需逐片查询持久历史，来源信息随末片提交。按住期间的语音与材料应按手势合并，具体验收见[松手边界与异常恢复](desktop-acceptance.md#松手边界与异常恢复)。
+
+鼠标拖选截图必须精确交付全局标注图和选区原图两张附件，关联窗口文字同时进入主语音与后台模型上下文，前台会话及新代理注入正文不含窗口字段。旧版第三张窗口图经核验后丢弃，历史读取不混入额外整窗图，独立指定窗口观察仍保留自己的图片。模型请求冻结窗口命中及缺失，迟到窗口资料不改变原请求重试；已知帧的恢复不重新收纳图片，冲突快照在登记窗口关联前拒绝。
+
+采集实现或运行依赖有变动时，在已解锁的 Windows（操作系统）交互桌面执行实屏检查。动态夹具在遮罩下面变色，验证拖动过程中画面继续更新。窗口裁剪用例核对双图数量、窗口文本、选区像素及遮挡排除，共享内存用例核对原生客户端与受管解释器之间的读取回执。真实手势夹具会短暂移动指针、双击 F8（功能键）并在第二次按住时于自建窗口拖动，结束后恢复指针与前台；实屏用例须串行执行。
+
+```powershell
+# 核对受管解释器的固定依赖和依赖关系
+& .\.local\runtimes\python\python.exe -I -B -X utf8 scripts/runtime_dependencies.py
+# RUST_TEST_THREADS（测试线程数）：避免多个实屏夹具争用桌面
+$selectionTestThreads = $env:RUST_TEST_THREADS
+$env:RUST_TEST_THREADS = '1'
+try {
+  # 验证实时遮罩、鼠标点击拖选和跨进程图片交付
+  npm run desktop:test:native -- -Package voice-terminal-desktop -Filter region_selection -Ignored
+  if ($LASTEXITCODE) { throw '框选输入及材料交付回归失败' }
+  # 用优化构建验证双图、窗口文字、选区位置与遮挡排除
+  npm run desktop:test:native -- -Package voice-desktop-common -Lib -Release -Filter region_selection_real_window_and_exact_crop -Ignored
+  if ($LASTEXITCODE) { throw '框选双图及窗口文字回归失败' }
+} finally { $env:RUST_TEST_THREADS = $selectionTestThreads }
+# 验证整屏桌面复制和 GDI（图形设备接口）回退
+.\scripts\test-native-observation.ps1 -RealCapture
+```
+
+验证构建产物时，从正式客户端的 `--screen-capture`（单次截屏）入口解码全局 JPEG（有损图像）和选区 PNG（无损图像），核对裁剪尺寸。通过 `--screen-observation-worker`（持续观察进程）采集交替变色的测试窗口，确认收到两种颜色、代表帧的采集时间递增，且暂停后可以恢复并停止。验收记录保存在 `.local/reports/`。如果窗口裁剪进程以 `0xC0000005`（访问异常）退出，保留首次退出记录，分别记录通常条件与构建负载下的复测结果。
+
+实际手势还应确认：快捷键保持按下时，空点击不退出，松开左键保留选区，再次拖动替换；鼠标捕获转移或抬起消息漏投时，选区冻结在首次观察到的抬起点，后续移动不会拉大选区。最后松快捷键只提交一次，取消或切换窗口后不提交旧选区。新启动时，即使进度推送连接在线但漏收事件，也应完成启动补读并自动启用业务和框选。
 
 ### 模拟恢复与固定夹具
 
@@ -97,7 +168,7 @@ DSH 并行任务可用 `VOICE_TEST_REPORT` 指定各自结果文件，建议使�
 
 ## 手动隔离验收
 
-手动验收脚本使用源码仓库同级的 `测试` 目录作为隔离根目录。DSH 手动测试仍通过 `VOICE_DSH_TEST_ROOT` 选取其中的工作区。直接构造带验收配置的原生工作区定位器时，通过 `VOICE_QUALIFICATION_ROOT` 指定隔离根目录的绝对路径。
+DSH（代理宿主）安装、取消与恢复专项只允许使用本仓库 `.local/tmp/`（隔离临时目录）的直属子目录。通过 `VOICE_DSH_TEST_ROOT`（宿主验收工作区）指定独立的 `dsh-npm-*`（安装测试）或 `dsh-npm-retry-*`（中断重试测试）目录。原生工作区定位器另用 `VOICE_QUALIFICATION_ROOT`（验收根目录）指定仓库内隔离位置。
 
 产品 SSH 验收辅助程序在编译时读取 `VOICE_ACCEPTANCE_HOST`、`VOICE_ACCEPTANCE_USER`、`VOICE_ACCEPTANCE_FINGERPRINT` 和 `VOICE_ACCEPTANCE_CLEANUP_ROOT`。在本机 Git 忽略的配置（如 `.local/config/device-ssh-acceptance.ps1`）中登记这四项，构建 `device-product-ssh-check` 示例前加载。固定目标相关命令在缺少配置时退出；配置过的验收辅助程序含本机目标信息，仅用于获准的验收环境。
 
@@ -126,20 +197,48 @@ git diff --check
 | 桌面原生路径与启用组合 | `scripts/test-native.ps1`（原生测试入口），按测试名称使用 `-Filter` 筛选，复用受管工具链、特性与缓存 |
 | 资源下载、复制、摘要与首次安装启动 | `apps/frontend/src/management/ManagementApp.test.ts`（管理页状态回归）；原生资源与宿主测试按实际修改选择。隔离下载验收的 `qualification`（隔离验收特性）及构建组合见[同包交付流程](../development/desktop-pipeline.md) |
 | ASR（自动语音识别）分块、连续来源与最终刷新 | `tests/test_asr_worker.py`、`tests/test_asr_worker_protocol.py`、`tests/test_asr_continuous_worker.py`、`tests/test_continuous_input.py` |
+| 程序音与主流式识别隔离 | `tests/test_observation_audio.py` 验证旧请求无法借用主路、用户精修优先和单片串行。`tests/test_observation_audio_switch.py` 验证旧积压释放、纯音频任务结束、混合任务按原选择恢复。结合 `tests/test_observation_api.py` 和代理插件源码测试核对工具参数、回执和模型实际收到的材料。 |
 | 独立采集、远端媒体与输入连续性 | `tests/test_audio_input_process.py`、`tests/test_remote_media_process.py`、`tests/test_realtime_input_concurrency.py`；按影响补原设备媒体、声纹、程序音及 KWS 用例 |
 | 屏幕抓取、图片预处理与多模态上下文 | `tests/test_screen_capture.py`、`tests/test_multimodal_context.py`；需要 Pillow（Python 图片处理库），已列入 `apps/server/requirements.txt`（服务依赖清单）并固定在运行锁中 |
 | Bridge 2.0（第二版桥接协议）、二等信箱与 DSH（代理执行宿主）事件 | `tests/test_dsh_bridge.py`、`tests/test_bridge_v2_information.py`、`tests/test_secondary_mailbox.py`、`tests/test_scheduler_staircase.py`、`tests/test_durable_shadow_mailbox.py` |
-| 后台代理、上下文与台账 | `tests/test_shadow_agent.py`、`tests/test_session_ledger.py`、`tests/test_conversation_runtime.py`。真实 DSH 加载器使用 `integrations/dsh/voice-terminal/test/loader-composition.test.mjs` 验证根会话工具作业，以及根、监控和卡片按各自预算压缩。辅助模型传输使用 `tests/test_auxiliary_responses.py` |
+| 根信箱、双向投递与材料省略 | [可控时钟与交流降级](../../tests/test_root_scheduler.py)、[提醒、引导、重置与模拟设备变化](../../tests/test_root_delivery.py)、[实际模型请求的材料投影](../../integrations/dsh/voice-terminal/test/bridge/root-materials.test.mjs)；[根运行验收口径](../architecture/root-agent-runtime.md#验证入口) |
+| 后台代理、上下文与台账 | `tests/test_shadow_agent.py`、`tests/test_session_ledger.py`、`tests/test_conversation_runtime.py`。真实 DSH 加载器使用 `integrations/dsh/voice-terminal/test/loader-composition.test.mjs` 验证根会话工具作业，以及根和卡片按各自预算压缩。辅助模型传输使用 `tests/test_auxiliary_responses.py` |
 | TTS（语音合成）、语音准入与分段发送 | `tests/test_minimax_tts.py`、`tests/test_speech_admission.py`、`tests/test_sentence_scheduling.py` |
 | 声纹身份识别 | `tests/test_speaker.py`、`tests/test_speaker_backend_selection.py`、`tests/test_campplus_engine.py` |
-| KWS（关键词唤醒）、输入所有权与静默窗口 | `tests/test_kws_always_on.py`、`tests/test_scheduler_staircase.py`、`tests/test_kws_wake_window.py` |
+| 转写唤醒、对话准入与续办 | `tests/test_assistant_dialogue.py`、`tests/test_transcript_wake.py`、`tests/test_transcript_store.py`、`tests/test_continuous_input.py` |
+| 静默调度与旧版唤醒兼容 | `tests/test_scheduler_staircase.py`、`tests/test_kws_always_on.py`、`tests/test_kws_wake_window.py` |
 | Product UI（产品界面）与空输入展示 | `apps/frontend/src/product/useProductAdapter.test.ts`、`apps/frontend/src/conversation-log.test.ts`，按受影响组件选择；界面检查见[UI 验收与维护](../development/ui-standards.md#验收与后续维护) |
 | 组件内存、进程显存与设备环境 | `tests/test_gpu_environment.py`、`tests/test_runtime_resources.py`、`tests/test_application_host.py`、`tests/test_product_api.py`、`apps/frontend/src/product/ProductApp.test.ts` |
 | 唤醒任务归档删除与旧任务迁移 | `tests/test_wake_task_api.py`、`integrations/dsh/voice-terminal/test/wake-tasks/task-service.test.mjs`、`apps/frontend/src/product/ProductApp.test.ts` |
+| [根与子代理统一调度](../architecture/agent-dispatch.md) | 在插件目录运行 `node test-source.mjs test/dispatch.test.mjs test/dispatch-delegate.test.mjs test/dispatch-observer.test.mjs test/dispatch-research.test.mjs test/bridge/job-continuation.test.mjs`（目录、三类适配和真实宿主交互回归）。检查短编号归属、共享代理单停、重送去重、撤销隔离、提交期追加、同卡续研、正文和配置分项回执。再用完整包验收核对实际模型请求中的四个入口、旧提示退役和子角色通信。 |
+| 根代理委派屏幕观察 | 运行 `.\.local\runtimes\python\python.exe -B -X utf8 scripts/test-backend.py tests/test_observation_delegation.py tests/test_observation_api.py tests/test_screen_companion_action.py`（委派、接口与主语音职责回归），检查剧变唤醒、积压消费、时间回看、改派和停止后的旧结果隔离。插件侧运行 `npm --prefix integrations/dsh/voice-terminal run test:package`（完整包验收），检查真实宿主中的父子关系、只读权限、低推理强度、模型跟随和检查点。现场连续采集与真实模型推理另行验收。[委派回归用例](../../tests/test_observation_delegation.py) |
 | DSH 统一插件、组件依赖与加载生命周期 | `npm --prefix integrations/dsh/voice-terminal run test:package`、`tests/test_dsh_profile.py`、`tests/test_dsh_setup_backup.py`；维护要求见[DSH 插件维护手册](../guides/dsh-plugin-maintenance.md) |
 | 快速／深度模式与策略归档 | `tests/test_reasoning_modes.py`、`tests/test_reasoning_policy.py`、`apps/frontend/src/composables/useVoiceTerminal.test.ts`、`apps/frontend/src/ui-demo/UiDemoApp.test.ts` |
 
 ## DSH 插件专项回归
+
+### 插件兼容性验收
+
+从[兼容性核对与登记](../guides/dsh-plugin-maintenance.md#兼容性核对与登记)确定受影响规则，按下表选测。命令从仓库根目录执行，使用仓库内依赖和独立夹具。
+
+| 变更 | 验收重点 |
+| --- | --- |
+| 清单、工具名、配置继承 | 运行 `npm --prefix integrations/dsh/voice-terminal run test:source -- test/compatibility.test.mjs`（规则与装配源码测试）。验证显式设置优先、原配置保留、相近社区包名不被误判。 |
+| 预设默认值、配置保存、启动准备 | 运行 `.\.local\runtimes\python\python.exe -B -X utf8 scripts/test-backend.py tests/test_dsh_preset.py tests/test_dsh_profile.py tests/test_dsh_runtime.py`（后端预设、配置档和运行时测试）。确认修改普通默认预设后语音仍显式选择影子预设。 |
+| 共享服务、工具或后台入口 | 用下方真实宿主验收对照绑定语音、普通预设和未绑定影子预设。检查实际调用、提示词、任务触发、取消、恢复及交付次数。部分冲突须能保存设置且不影响普通预设。 |
+| 隐藏、替换或全局禁用 | 同时检查插件列表、详情、市场和推荐、代理直接操作、手写补丁和嵌套配置。验证启动及热重载都保持隔离，拒绝操作不改写用户选择。界面改动另做实际页面验收。 |
+| 宿主升级 | 核对目录差异、模块版本、适配位置与加载顺序。补测新增入口和旧配置迁移，记录未覆盖的平台或可选插件。 |
+
+涉及安装版宿主时，在独立的 PowerShell（命令行环境）会话中指定本仓库已安装的固定版本。未指定时，源码宿主测试不能证明安装版加载适配已生效。
+
+```powershell
+$env:VOICE_DSH_TEST_RUNTIME = (Resolve-Path -LiteralPath '.local/runtimes/dsh').Path
+npm --prefix integrations/dsh/voice-terminal run test:package
+```
+
+`VOICE_DSH_TEST_RUNTIME`（验收宿主目录）只用于本次测试进程。上述命令构建独立插件测试包。电脑控制用例只验证注册、技能和配置热切换，真实设备操作仍按对应现场验收执行。
+
+### 按组件选择回归
 
 修改插件时，按受影响的桥接、预设、调研卡片或唤醒任务选择相关源码测试。默认入口沿用既有断言，将原测试包的模块导入解析到当前 `src`，提示与版本直接读取当前配置及包清单，不读取旧插件编译模块或执行构建；正式构建入口保持原有检查。下列命令是各子域的候选入口，不因同属插件而全部执行；涉及宿主加载或插件组合时使用完整包测试：
 
@@ -154,7 +253,13 @@ npm --prefix integrations/dsh/voice-terminal run test:package
 
 修改执行审批时，覆盖[执行审批验收](#执行审批验收)中受改动影响的路径。
 
-修改独立预搜索时，按改动覆盖固定低强度、同卡继续／升级／重试、回收后会话恢复、已有卡片操作权限、合并提交与来源归档或搜索到期后断网收尾。修改后端契约时验证权威快照、语音读取入口和业务拒绝状态码传递。真实官方检索与语音现场按实际影响分别验收，记录使用的供应方及环境。
+修改 PowerShell（脚本引擎）版本提醒时，运行以下专项源码测试，覆盖首次声明、版本及程序路径变化、恢复去重、未知状态、代理工具可见性、并发取消和卸载清理。测试包含真实宿主会话及持久上下文追加，版本探测使用独立夹具；真实解释器查询及远端设备执行仍按实际影响单独验收。运行机制见[版本提醒说明](../guides/dsh-plugin-maintenance.md#powershell脚本引擎版本提醒)。
+
+```powershell
+npm --prefix integrations/dsh/voice-terminal test -- test/bridge/powershell-context.test.mjs
+```
+
+修改研究服务时，按改动覆盖旧监控关闭配置的升级、已有卡片及旧父会话迁移、研究成功后根自主开题、五项并发与同卡执行器释放、固定低强度、同卡继续／升级／重试、回收后会话恢复、已有卡片操作权限、合并提交与来源归档或搜索到期后断网收尾。修改后端契约时验证权威快照、语音读取入口和业务拒绝状态码传递。真实官方检索与语音现场按实际影响分别验收，记录使用的供应方及环境。
 
 修改安装、配置迁移或摘要规则时，另运行隔离安装检查：
 
@@ -170,23 +275,191 @@ npm --prefix integrations/dsh/voice-terminal run test:package
 
 ## 统一设备执行验收
 
-按[统一设备执行合同](../architecture/device-execution.md)选择执行上下文、原生后端、分类授权和文档路由的定向测试。插件源码入口覆盖 `execution-context.test.mjs`、`category-authorization.test.mjs` 和受影响工具测试；后端覆盖 `test_device_remote_session.py`、`test_device_router.py`、`test_product_api.py`、`test_dsh_approvals.py`；原生使用 `scripts/test-native.ps1 -Package voice-desktop-common -Lib -Filter execution_`。共享布局变化同时编译受影响的桌面与安装器验收目标，复用原增量目录。
+并用场景另见[配对端并用验收](#配对端并用验收)。
+
+### 配对端并用验收
+
+完整程序和配对端都应登记 `desktop_cua_v8`（第八版电脑控制能力）。用独立测试窗口准备固定按钮、可滚动列表、输入框和本地提交计数器。只使用测试文字，关闭对外发送。每项分别记录原任务回执与窗口实际效果，现场日志和截图留在本仓库的 `.local`（本机资源目录）。
+
+| 操作 | 验收依据 |
+| --- | --- |
+| 在另一窗口连续移动鼠标、横向和纵向滚动超过 2200 毫秒，再用触控板惯性滚动 | 后台按钮仍能操作，不触发 `USER_ACTIVE`（用户主动操作拦截），不撤销交接或重复审批 |
+| 让侧栏时间变化，分别点击固定按钮和滚出原位置的列表项 | 固定按钮仍可点击，移动的目标需要重新定位，原位置的新对象不得被误点 |
+| 关闭测试窗口的控件树支持，保留截图授权，再撤销截图授权 | 有可靠画面时可定位，缺少必要证据时暂停对应动作，不绕过采集设置 |
+| 用户修改待写入的测试框，随后在真实输入期间主动按键或拖动 | 分别记录焦点、指针及文本变化。近期输入不触发空闲等待。用户明确要求停止时核对已派发步骤和未执行尾部 |
+| 模拟普通动作超过 4 秒仍未返回，随后让原调用结束 | 结果未知时查询原任务并读回测试计数器，不重放动作，不补发第二份终态回执 |
+| 在隔离窗口中分别验证每次按住 5 秒的单击、双击 | 动作预算分别为 9 秒和 14 秒，核对按下和释放次数，确认未被普通动作的 4 秒时限截断 |
+| 关闭完全权限，模拟通知失败、进度未更新，连续选择应用超过 40 次 | 后续调用仍能执行，无交接询问、权限卡片或审批等待 |
+| 提交后模拟回执丢失，查询原任务并读取本地计数器 | 已产生的效果只出现一次，不能依据作业结束宣称提交成功 |
+| 将旧版客户端接入测试环境 | 不向旧端降级派发，不转往其他设备。单独记录连接、语音和音频是否可用 |
+
+自动化夹具与真人并用分开验收。合成输入事件只能验证事件分类，本机窗口测试无法证明配对端的真实键鼠竞争或主语音播报效果。
+
+### 统一设备执行回归入口
+
+按[统一设备执行合同](../architecture/device-execution.md)选择执行上下文、原生后端、手动权限和文档路由的定向测试。插件源码入口覆盖 `execution-context.test.mjs`、`category-authorization.test.mjs` 和受影响工具测试；后端覆盖 `test_device_remote_session.py`、`test_device_router.py`、`test_product_api.py`、`test_dsh_approvals.py`；原生使用 `scripts/test-native.ps1 -Package voice-desktop-common -Lib -Filter execution_`。共享布局变化同时编译受影响的桌面与安装器验收目标，复用原增量目录。
+
+先用以下本地入口复核候选组合。设备被占用时只使用回环地址、临时凭据、独立管道和自有测试窗口。不要读取个人连接配置或向已登记的实际主机发出探测。
+
+| 范围 | 验收方法与判据 |
+| --- | --- |
+| 独立执行主机 | 从插件目录运行 `npm test -- test/bridge/execution-hosts.test.mjs test/bridge/execution-host-approval.test.mjs`（主机执行及审批测试）。用隔离工作区检查同名资料、版本冲突、命令冻结、撤销与换代。无沙箱时缺少普通身份、显式扩权或理由须在派发前拒绝。受限命令失败不得降级。 |
+| 桌面原生组件 | 运行 `tests/test_device_cua.py`（原生组件与就绪测试）和 `test/bridge/computer-tools.test.mjs`（插件桌面工具测试）。按[随包交付要求](../development/desktop-pipeline.md#电脑操控组件随包交付)比较完整程序与轻客户端的落盘文件，完成自检并核对旧代次引用失效。 |
+| 输入与观察 | 按[本机桌面夹具入口](../guides/device-window-control.md#验证)检查完整及增量观察、独立读回、待批继续观察、拒绝时零派发和原任务查询。系统粘贴缺少任一必要授权时，剪贴板和目标窗口均不得改变。首次冷启动、预热和连续采样分别记录。 |
+| 现场复核 | 真实输入法提交、抢占焦点、持键中断释放、跨机媒体、独立主机的实际部署和受限进程沙箱分别验收。模拟回执或本机管道不能代替现场结果。 |
 
 真实双机使用 `device-execution-check` 无界面辅助程序及 `device-execution-probe.mjs`，复用正式认证、任务、文件通道、原生分发器和 DSH Loader。现场主机、临时凭据及路径留在 Git 外；可通过 `VOICE_EXECUTION_ACCEPTANCE` 指定隔离现场配置，`VOICE_EXECUTION_DOCUMENTS` 指定由 `execution-documents.py` 生成的测试材料。远程正在使用时，不启动桌面交互、通知、真实输入或音频，不替换正式程序。辅助程序采用普通交互账户令牌与有界专用线程栈，结束后回收自建任务、隧道、临时凭据和材料。
 
-覆盖可信初始设备、持续拦截、单次覆盖不改变默认、同作用域重连、实际目录替换、子代理独立继承、读写与搜索、参数自动传输、普通命令与取消真实终态、Office 缓存授权及临时产物交付。断线结果未知按原请求查询，不重放。分类授权分别核对跨工具、跨设备、窗口失效、撤销、排队作业及核心重启。界面验收包含共享按钮、类别和设备、租约投影与逐项撤销。
+桌面兼容专项复用同一验收程序。只在独立工作区使用一次性主机指纹和客户端凭据，验证完毕回收测试连接资料。测试辅助程序必须在已登录的普通用户交互会话中运行。针对远端桌面的两种模式都只登记桌面合同，不能用来运行通用命令或操作真实应用。
+
+| 测试模式 | 行为和判据 |
+| --- | --- |
+| `desktop`（新版桌面端） | 依次传入隔离验收目录、临时连接文件、回环端口和已校验轻客户端的 `app`（程序本体目录）。原生健康检查就绪后才请求能力协商。只放行固定的无匹配应用查询，按原请求编号复查结果。 |
+| `legacy-desktop`（旧能力集合） | 使用相同的前三个参数，只声明原有桌面能力。新请求应在台账受理前拒绝，不能产生一条执行结果未知的记录。 |
+
+服务端省略 `desktop_cua_version`（电脑操控能力版本）或版本不匹配时，请求原生能力的新版客户端应拒绝建立租约并提示同步升级。重新建立连接时记录新代次，并确认原编号查询不会引发重复动作。兼容模式只复现协议差异，旧版成品互连应单列。按测试目的主动关闭服务端会话后，旧轮询可能返回 409（会话已失效），不得将其描述为正常退出。
+
+
+覆盖可信初始设备、持续拦截、单次覆盖不改变默认、同作用域重连、实际目录替换、子代理独立继承、读写与搜索、参数自动传输、普通命令与取消真实终态、Office 缓存授权及临时产物交付。断线结果未知按原请求查询，不重放。分别核对跨工具、跨设备、窗口失效、取消、排队作业及核心重启后的实际权限。
+
+新版桌面夹具使用正式设备回执日志。测试断线恢复时，在同一轮独占目录复用未结算的回执和临时身份，确认断线前任务先显示未知，重连按原编号补交后只结算一次。不要在不同验收轮次混用目录。
+
+物理双屏使用 [双屏专用窗体](../../tests/fixtures/DualDisplay.cs)。使用微软桌面运行库 4.8 的 64 位编译器生成窗口程序，引用系统窗体、绘图和网页扩展程序集。将程序放到独立验收目录，轻客户端解压到同目录的 `client`（客户端子目录），核对归档和程序摘要。仅在空闲、已解锁的普通交互会话启动，设定外部超时。逐屏核对窗口物理落点、中文写入读回和选区标记，检查 `dual.jsonl`（逐项结论）及退出码。只保留位置、缩放和命中计数，不保存画面。两屏缩放相同时单列差异缩放未验证。
 
 现场测量单列文件传输及文档往返耗时、搜索的客户端进程 CPU／I/O、包体和增量编译。进程测量包含同进程后台业务，不能解释为工具独占开销；未测项标为未验证。报告、截图、性能数据及中间材料遵循 Git 外保留规则，不能把单元测试代替真实双机闭环或实体语音验收。
 
+### 电脑控制与统一观察的验收边界
+
+截至 2026 年 12 月 13 日，[电脑控制](../guides/device-window-control.md)和[持续观察](../architecture/screen-observation-principles.md)已接入统一设备执行层。完整程序和轻客户端须同步升级。更改桌面操作或角色时，先更新[桌面合同来源](../../scripts/desktop_contract.py)，同步生成三端清单，再运行跨语言一致性检查和宿主入口回归。历史故障样本独立维护，新增动作还需提供有效参数与目标。
+
+| 验收范围 | 本轮已验证 | 仍需单独验证 |
+|---|---|---|
+| 本机执行 | 正式插件加载、批次操作、局部观察、结构订阅和中文读回 | 本机夹具模拟了审批答复、音量写回、清单及历史索引 |
+| 真实双机 | 通过认证链路下发固定应用查询，回执入账前断线，客户端重启后按原号补交一次，未重放操作 | 正式界面六位码配对、覆盖安装、真实模型驱动远端操作 |
+| 物理双屏 | 在远端本机独立运行轻客户端工作进程，验证上下错位双屏的窗口定位、后台中文写入和选区采集 | 两屏均为 125% 缩放，异缩放跨屏拖动待测 |
+| 持续观察 | 本机验证三通道的七种非空组合及四目标并行，画面状态与修订号在同一把锁内采样 | 真实双机多目标与真人语音并行、长时间运行，音频独立推送仍可能带来相同状态 |
+
+复测时分别记录模型请求、设备批次和含复核的往返次数。逐步执行与合批执行使用相同任务，审批等待单列。与旧版本比较时还需固定设备、模型和授权方式。原始记录见 `.local/reports/desktop-control-20261213/field-audit.md`（本机专项验收索引）。
+
+## 根代理混合运行与电脑程序验收
+
+根预设使用原生业务工具与电脑程序共存的装配，接口和生命周期见[根代理混合运行](../architecture/root-agent-hybrid-runtime.md)。源码入口为 `npm --prefix integrations/dsh/voice-terminal test`（插件源码回归），功能包入口为 `npm --prefix integrations/dsh/voice-terminal run test:package`（独立插件包和真实加载器组合验收）。变更私有派发、审批或清理时，重点覆盖 `hybrid.test.mjs`（持续运行和真实宿主）、`computer-program.test.mjs`（官方方法适配）、`official-computer-api.test.mjs`（官方对象、失效代次及根入口隔离）、`test_device_cua.py`（设备接口）和 `test_device_task_journal.py`（任务受理、持久取消及原任务对账）。
+
+现行电脑能力为 `desktop_cua_v8`（第八版原生电脑控制能力），预览为 `window_preview_v2`（第二版窗口预览协议）。验收须核对根程序没有旧整套观察／读取／控制／应用入口及 `tools`（低阶工具空间），所有新动作统一走 `desktop.execute`（统一桌面执行）。`test_desktop_result.py`（大结果还原）及 `test_device_business_channels.py`（签名业务通道）覆盖大正文、实际执行证明、单次消费和原任务对账；材料失败不得丢失已执行前缀或阻断持有输入释放。旧协议只允许读取历史回执，不能为历史夹具重新开放执行。
+
+历史专项夹具 `computer-local-run.mjs`（本机控制场景）和 `privilege_fixture.rs`（权限专项）仍含退役协议，不能用作第八版正向验收；使用前须迁移至官方对象及统一执行入口。自动化、真实独立窗口捕获和正式产品现场分别记录，当前证据及未验证范围保存在 `.local/reports/desktop-unification-20261216`（统一桌面维护证据目录）。
+
+真实系统验证须另获现场授权。使用独立窗口，普通身份遇到明确的高权限目标拒绝时，检查根代理经主语音信箱提醒一次。用户在目标电脑手动设置管理员启动并重启后，重新获取应用与窗口对象，核对操作与读回。已是管理员仍失败时返回具体原因。结果未知时只查询原任务。
+
+文件接口隔离测试不能代替完整的任意代码隔离验证。桌面产品、真实双机、语音和系统授权的现场结果单独记录。
+
+### 电脑程序自适应等待验收
+
+在仓库根目录运行下列命令。先验证[三种等待方式](../architecture/root-agent-hybrid-runtime.md#选择等待方式)的语义，再比较耗时。设备端必须使用与本次源码对应的原生组件，旧组件没有就绪票号时应沿用原计时。
+
+```powershell
+# 解析、计时、真实宿主装配和模型收到的操作指南
+npm --prefix integrations/dsh/voice-terminal test -- --test-concurrency=1 test/bridge/adaptive-parser.test.mjs test/bridge/adaptive-waits.test.mjs test/bridge/hybrid.test.mjs test/bridge/official-computer-api.test.mjs
+# 隐藏窗口、设备协议、注销清理与远端会话
+.\.local\runtimes\python\python.exe -B -X utf8 scripts/test-backend.py tests/test_program_readiness.py tests/test_device_cua.py tests/test_dsh_archive_fault.py tests/test_device_remote_session.py -q
+```
+
+- **执行顺序。** 在就绪、未就绪、旧设备、断线、迟到和设备换代场景下，确认后一动作只执行一次。原计时到期不等待监听清理，明确固定延时不被缩短。
+- **设备证据。** 隐藏窗口验证标题、位置、关闭和失效票号。不可激活窗体验证控件延迟出现、重名、替换及事件清理。真实浏览器、输入法和远端设备仍需在各自环境中核验。
+- **取消隔离。** 就绪查询断开后让同一程序的迟到回执到达，核对只丢弃查询反馈、后续输入恰好派发一次、原释放票号仍有效。普通动作真正取消时保留原清理。
+- **原生登记隔离。** 在独立桌面向探测管道只写半帧，普通输入完成后再补齐，核对旧票失效、新票可用、进程和代次保持不变。桌面公共库的 `readiness`（就绪专项）还应覆盖登记无回执、迟到帧、错误编号、代次不符和损坏帧。远端验证探测队列占满仍可领取普通操作，探测反馈信道占满仍可交付动作回执。
+- **回执与成本。** 核对模型请求次数、截图次数、内部就绪查询次数和父作业结算时间。首回执可能只表示作业进入后台，不能用它代替最终耗时。
+
+在交互会话中，可用 `VOICE_WAIT_LIVE`（独立窗体实测开关）验证实际刷新、控件出现、从只读转为可写、输入及读回。窗体和控制组件均在新建的私有桌面上运行，不切换用户桌面。分别通过批次查找和控件树定位输入框，核对每轮输入一次，并独立检查可用状态与完整值。计时区分两段就绪等待、定位耗时和最终读回耗时。先按当前组件锁构建本地原生组件，再在仓库根目录运行以下命令。
+
+```powershell
+$before = $env:VOICE_WAIT_LIVE
+try {
+    $env:VOICE_WAIT_LIVE = '1'
+    & .local/runtimes/python/python.exe -I -B -X utf8 scripts/test-backend.py tests/test_program_live_input.py -q -s --full-output
+} finally {
+    $env:VOICE_WAIT_LIVE = $before
+}
+```
+
+#### 刷新后输入的验收记录
+
+2026 年 12 月 19 日在本机私有桌面交替执行四组配对测试。每组使用同一窗体、相同的刷新和输入程序，分别关闭和启用等待改写。两组按类型和名称查找唯一输入框，两组读取控件树后向新焦点输入。窗体先创建只读输入框，随后允许写入。原脚本两处定时均为 500 毫秒。
+
+| 检查项 | 现场结果 |
+|---|---|
+| 输入正确性 | 8 次执行均由窗体确认只写入一次，值符合预期 |
+| 就绪与回退 | 优化组 8 段等待有 7 段提前结束，1 段因证据不足保留原计时，后续输入成功 |
+| 4 次程序累计耗时 | 原程序 8148 毫秒，启用改写后 5809 毫秒，减少 28.7% |
+
+计时包含脚本求值和原生操作，测试管道转交设备事件。模型推理、真实网站及实体双机网络未纳入计时。样本较少且本机同时存在编译负载，耗时作为本轮观察值，不作为回归门槛。复测时分别核对控件出现、输入就绪、最终值和实际写入次数。后台受理回执不能代替最终结果。
+
+#### 合成导航计时
+
+可选的五组配对计时使用 `VOICE_WAIT_BENCH`（等待基准测试开关）。以下命令只对本次测试开启该选项，退出时恢复原值。
+
+```powershell
+$previousWaitBench = $env:VOICE_WAIT_BENCH
+try {
+    $env:VOICE_WAIT_BENCH = '1'
+    npm --prefix integrations/dsh/voice-terminal test -- test/bridge/adaptive-waits.test.mjs
+} finally {
+    $env:VOICE_WAIT_BENCH = $previousWaitBench
+}
+```
+
+测试交替运行原程序和优化程序。模拟设备立即满足地址栏、输入和标题三个条件，保留截图前的 4500 毫秒等待，用空操作替代实际截图。比较每组总耗时和各段耗时，同时报告中位数与第 90 百分位。数据写入 `.local/reports/ptc-wait-benchmark.json`（本机配对样本），不提交原始记录。历史脚本的静态候选占比、实际运行中提前结束的比例和整条业务耗时分别统计。
+
+## 设备执行身份与权限验证
+
+分别核对本机和配对端普通、管理员及未知身份。以实际执行账户与原作业回执为准。旧临时授权不可恢复。双开关、权限不足提醒和任务中断验证见[手动权限验收](#执行审批验收)。
+
+## 动作询问验收
+
+运行 `npm run frontend:check-layout -- --scene=approval`（悬浮动作询问布局），在窄屏和低高度窗口下核对长文本、设备标识及「同意」「算了」两个按钮。每次点击都应携带原询问编号、原轮次与对应决定。这里确认的是尚未交办的动作意愿，不提供连续授权。
+
+- 按[前台输入与用户停止](../architecture/approvals.md#前台输入与用户停止)核对模型下一步选择。已交办任务优先使用后台控件和窗口消息，确需激活时说明影响并重新观察，不额外询问焦点意图。用户要求保持窗口或标签不变时遵守该范围。
+- 区分询问已提交与用户已同意。未答复时可继续独立工作，拒绝时放弃所问动作，同意只覆盖对应动作。真实窗口另行核对前台变化、标签和布局，记录测试夹具拦截次数。只读测试不能证明写入也不会抢焦点。
+- 运行 `.\.local\runtimes\python\python.exe -B -X utf8 scripts/test-backend.py tests/test_root_proposals.py`（动作询问专项）。检查根运行结束后仍能答复、界面与语音竞争只结算一次、用户提出修改时根能读到原话，以及会话重置后旧卡片失效。
+- 运行 `npm test`（前端和脚本回归），核对工作台与悬浮窗都显示「同意／算了」。根代理提出动作询问时，新待答卡可唤醒主语音；界面先答时应读到原问题和决定，语音自己答复时不重复投递决定。
+- 同批修订的静默摘要边界由插件整包验收覆盖：输入预算为 524,288 词元时，实际输入 183,500 词元跳过、183,501 词元进入准备。定时任务和观察步骤各自的超时由 [桥接测试](../../tests/test_dsh_bridge.py)覆盖。
+
 ## 执行审批验收
 
-按[执行审批与异步挂起](../architecture/approvals.md)核对双渠道共用结算、跨轮与部分审批、相反决定竞争、重复提交、拒绝、取消、到期和容量上限。真实加载器组合覆盖多笔待批、独立步骤继续、获批后恢复原操作，以及沙箱与审计。
+使用隔离模拟设备验证进入设备执行层的新应用、现有应用、粘贴、窗口激活和键鼠输入直接执行。设备层五类审批申请数、逐应用确认数、交接询问数、审批等待时间和强制通知依赖数均须为零。根代理在派发前提出的用户意图询问按[动作询问验收](#动作询问验收)单独核对。用户停止后中断后续步骤并释放持有输入。检查[运行链路变更规则](../architecture/approvals.md#运行链路变更规则)覆盖新增等待和拒绝条件，不得将开发同意变为运行时询问。
 
-涉及 DSH 执行权限或调用身份时，覆盖完全权限加禁止询问策略仍直接执行、受限权限按次审批、派发前撤回完全权限不执行、原调用重试不重复执行，以及同参数新调用重新执行。原生工具适配覆盖 `plugin_manager` 的一次性权限恢复；根代理和所属子代理的完全权限不能改变独立会话的审批结果。Voice 澄清不得挂在后台问答界面，定时普通消息和独立控制台不受 Voice 澄清守卫影响。
+沙箱明确拒绝时才提示开启完全权限。高权限目标拒绝普通身份时由根代理通过主语音信箱提醒用户在目标电脑设置管理员启动并重启。已是管理员或完全权限已生效时，不重复要求开启对应开关。验证普通官方预设保持原有授权交互。
 
-按改动覆盖 Windows 与 WSL2 下实际启用的工具路径。验证获批前目标保持原状、获批后恢复对应动作并留下审计、被拒绝时保持原内容。语音路径覆盖被打断的审批播报、提前答复与完整重播后的逐项结算。分别记录语音模拟和实体麦克风、扬声器现场。
+### 根权限两档与双向同步验收
 
-用例入口见[后端审批测试](../../tests/test_dsh_approvals.py)、[桥接请求生命周期测试](../../integrations/dsh/voice-terminal/test/bridge/request-lifecycle.test.mjs)、[原生工具审批测试](../../integrations/dsh/voice-terminal/test/bridge/native-approval-tools.test.mjs)、[根与子代理权限边界测试](../../integrations/dsh/voice-terminal/test/bridge/runtime-details.test.mjs)和[真实加载器夹具](../../integrations/dsh/voice-terminal/test/fixtures/loader-run.mjs)。
+权限含义以[两个独立的手动开关](../architecture/approvals.md#两个独立的手动开关)为准，用户入口见[控制台指南](../guides/dsh-console.md#切换根代理执行权限)。以下是可重复执行的检查范围，不代表当前正式安装已更新。使用独立工作区、测试绑定和本地模型替身，不修改真实会话或个人全局默认。
+
+| 场景 | 合格条件 |
+| --- | --- |
+| 全局默认与根恢复 | 新根按默认选择规整并固定三项持久事实；改变默认后恢复旧根不提权。历史自动审核在集成停用时也不能被误判为完全权限 |
+| 作用域 | 绑定语音根及独立语音预设根遵守两档；普通预设保留原权限；核查、观察、研究子代理仍只读，根切换不追改已有子代理 |
+| 空闲双向同步 | 工作台提交和 DSH 选择器、权限命令的修改最终一致；不要求激活编号，不通过启动模型或伪造运行轨迹同步 |
+| 修订、幂等与恢复 | 同编号重试只补保存或回放；过期修订不覆盖新选择；同修订不同值拒绝；超时先对账，缺失或错绑回执不能用旧缓存冒充成功 |
+| 认证与换绑 | 本机宿主来源校验、内部令牌及配对端固定操作均生效；额外字段和非法档位拒绝；旧主机、旧会话或旧代次响应不解锁新提交、不污染新页面 |
+| 执行与展示 | 降权后未派发操作重新核验，完全权限不改变管理员身份；提交中开关禁用且不乐观切换，未知状态不伪装为工作区修改 |
+| 开关布局稳定性 | 未知、开启、关闭、同步中及模拟成功／失败回执状态下，控制台按钮及其箭头、权限开关、文案槽和轨道的位置与尺寸不变，无横向挤出；同步期间再次点击不产生新请求 |
+
+按改动范围选择以下定向入口；涉及加载适配时，还需执行[真实宿主组合验收](#插件兼容性验收)，不能只以源码用例代替。
+
+```powershell
+# 规则、权限事件投影、会话写入与保存失败重试。
+npm --prefix integrations/dsh/voice-terminal test -- test/compatibility.test.mjs test/bridge/root-permissions.test.mjs test/bridge/request-lifecycle.test.mjs
+# 后端快照采纳、本机／配对认证及固定操作清单一致性。
+.\.local\runtimes\python\python.exe -B -X utf8 scripts/test-backend.py -q tests/test_dsh_bridge.py tests/test_product_api.py tests/test_product_sidecar.py tests/test_remote_operation_contract_parity.py
+# 开关、远程参数、实时修订、换根期间迟到响应与演示隔离。
+npm run test --workspace @voice-terminal/frontend -- src/root-permissions.test.ts src/product/ProductApp.test.ts src/product/api.test.ts src/composables/useVoiceTerminal.test.ts src/ui-demo/UiDemoApp.test.ts
+# 权限状态切换前后的真实渲染位置及尺寸，不连接业务权限接口。
+npm run frontend:check-layout -- --scene=permissions
+```
+
+`permissions`（权限开关稳定布局）场景复用正式工作台及共享样式，以隔离状态和点击回调模拟同步过程，默认检查 1440×900、1200×680、960×540 三种窗口，并逐项比较控件边界。文案固定占位规则见[按钮反馈契约](../development/ui-standards.md#按钮反馈契约)。可通过 `--viewport=840x540` 等参数补测窄窗口；小于 960 像素时只核对后台协作栏保持隐藏，不能代替可见状态下的尺寸检查。后台内容布局仍使用 `progress`（后台进展）场景，联合检查可传入 `--scene=permissions,progress`。
+
+渲染缓存被占用时，通过 `VOICE_TERMINAL_LAYOUT_PROFILE`（独立渲染缓存目录）指定本仓库内目录。报告和截图保存在 `.local/cache/reports/`，按[文档写入与保留](../development/documentation.md#写入与保留)记录实际范围。布局夹具不写入真实根权限；认证处理器及隔离加载组合的自动化通过，也不等于实际双机连通、真实语音或生产会话端到端验收。
 
 ## Bridge 2.0 协议回归
 
@@ -211,6 +484,18 @@ FunASR 收到显式结束标记时，若整段录音不足一个特征帧（当�
 单模型回放不替代整套应用并发、麦克风采集、实时打断及真实设备验收。
 
 在 Windows 上复测磁盘压力时，可用 WPR（Windows 性能记录器）同时采集 `File I/O activity` 和 `Disk I/O activity`。固定审计设置，在桌面空闲、持续监听或模型转换的同一场景中，对比优化前后各进程的读写次数、字节数及同期磁盘传输量。Windows 文件缓存可以直接满足读取请求并延后部分写入，因此应用读写量和实际磁盘传输量应分别报告。参见[微软文件缓存说明](https://learn.microsoft.com/en-us/windows/win32/fileio/file-caching)和 [WPR 内置录制配置](https://learn.microsoft.com/en-us/windows-hardware/test/wpt/built-in-recording-profiles)。
+
+## 声卡、应用回环与真人拾音
+
+分项验收时，分别记录输入来源、实际播放设备和结算结果。使用独立会话与固定测试语句。使用在线模型前确认测试范围，避免将房间背景语音、个人历史或截屏带入测试。
+
+| 项目 | 操作与判据 |
+| --- | --- |
+| 声卡收放音 | 使用与本体同一源码版本的 `device-worker-check`（设备进程诊断程序），通过 `--worker-executable`（指定已安装的桌面宿主）和 `--audio-smoke`（短时录放音检查）验证默认端点。核对采集帧序号、采样位置、预处理状态和实际播放时钟。短音测试无法确认播放期间的语音打断。 |
+| 指定应用回环 | 等识别和语句结束分析服务均就绪后开启一次监听。保持测试播放器的音频流连续，只回采该进程的输出。先问一个答案明确的问题，再请求较长播报，在播放中插入第二个问题。核对首答、原播报唯一的打断终态和新回答，确认监听始终开启，最后检查停止和正常退出。 |
+| 真人拾音 | 用默认麦克风实际说话、接话并在播放时插话，核对识别文本和播报效果。若启用声纹筛选，另测主人与非主人输入。单独记录扬声器经空气传回麦克风的结果，不能用应用回环推断真人拾音效果。 |
+
+首音耗时从用户最后发声算到实际开始播放，打断耗时从插话开始算到旧播报完成打断结算。应用回环使用测试声源提交时刻作为插话起点，另记回环缺口和播放回调异常。将识别漏字、回答是否正确和是否重复播报分别记录。
 
 ## 本机测试入口
 
@@ -265,70 +550,39 @@ npm run desktop:start
 2. 当前语音服务端点的 `/health`（健康检查）返回服务快照；端口由系统分配，从宿主端点表读取，不以独立后端调试的 8765 示例判断正式服务状态；
 3. ASR worker（自动语音识别工作进程）和 analysis worker（音频分析工作进程）使用本轮分配并登记的实际回环端口启动；8766、8767 仅是独立后端调试配置示例；
 4. WebSocket `subscribe` 可以获取 `runtime.snapshot`；
-5. 点击“开始语音会话”时，即使开启 KWS 也直接进入 ASR（自动语音识别）；静默最终检查完成后再交回 KWS（关键词唤醒）待机；
-6. 唤醒确认播完后麦克风仍归 ASR：窗口内接话不需要再喊唤醒词，静默窗口到期后由 `final_silence`
-   检查交回 `input_owner=kws`（日志依次出现 `SCHEDULER_FINAL_PENDING window_index=225`、
-   `prompt_kind=final_silence`（最终静默检查请求类型），且交接完成后调度器不再派发检查请求）；
-7. `session.stop` 停止输入但不误取消已经进入 TTS 的输出；
-8. `session.compact` 在已绑定的三端分别压缩，手动操作完成后解除启动互斥。静默压缩验证各端独立的 35% 门槛，以及准备期间对话继续、检查点发布后新输入保留。`session.clear` 单独验证归档与身份轮换。
+5. 首次启动默认开启，之后恢复上次手动选择。核对 `assistant_enabled`（用户总开关）、`listening`（实际收音）与 `silenced`（静默状态）。
+6. 手动进入静默后，`input_owner=asr`（主识别流持有输入）保持不变。当前回复继续，普通谈话只转写。点球退出静默不触发唤醒确认。
+7. `session.stop`（关闭助手）立即中断输入、播报和运行任务。重开保留原会话，迟到回执按原编号核对。
+8. `session.compact`（压缩会话）在聆听中可用，分别压缩主语音和根会话已闭合的历史。核对当前任务和有效转写仍保留。另测 `session.clear`（清除会话）终止旧任务、归档正式记录并删除现场转写。
 
 提前静默的现场验收：在 ASR（自动语音识别）活跃期明确要求影子代理调用
 `request_early_silence({})`（请求提前进入静默），确认工具先返回受理状态，随后日志出现
 `SCHEDULER_FINAL_PENDING`（最终检查待执行事件），其中 `reason=early_silence_request`（原因是提前静默请求），
 讲话或播报仍在进行时也应立即登记请求，且当前内容不得被取消；输入、模型处理和实际输出空闲后再执行
 `prompt_kind=final_silence`（静默前最终检查），检查及必要播报结束后才出现
-`input_owner=kws`（输入交给关键词唤醒）。新输入重置静默窗口时，请求应保留、在新窗口重新标记，最终检查只执行一次；
-已取消但残留在待播队列中的项目不得阻塞检查派发或 KWS（关键词唤醒）切换。停止或重置会话后旧请求不得恢复。
+`silenced=true`（静默已生效），主识别继续收音。新输入重置静默窗口时，请求保留并在新窗口重新标记，最终检查只执行一次。
+已取消的待播项目不应影响静默生效。关闭助手或清除会话后旧请求不得恢复。
 该场景须使用重建后的插件和新语音会话。
 
 `scripts/start.ps1`（无界面后端调试）不能作为桌面界面验收结果。
 
-## KWS（关键词唤醒）即时反馈验收
+## 流式转写唤醒验收
 
-唤醒命中后本地播放约 180 毫秒的下降双音，同时启动 LLM（大语言模型）唤醒确认请求、
-ASR（语音识别）后台连接检查及 TTS（语音合成）预热。准备期间最多缓存 8 秒连续音频，
-就绪后由原采集循环顺序回放；确认语播放等待提示音完成及缓存回放完成。
-用户抢先讲话时，过时的确认语沿用现有暂停和有效性检查。失败、停止、重置和设置切换清理准备任务。
+使用[持续识别与业务轮次](../architecture/continuous-asr.md)描述的主识别流，分别验证普通模式和快速模式。设专用唤醒词为「小七」，自定义指令关键词为「打开浏览器」。
 
-唤醒确认沿用 `kws_wake` 提示词（唤醒确认提示词）、协议校验及 `reasoning_effort=none`
-（不额外增加推理强度），不执行动作。调度候选立即唤醒现有串行调度循环，无需等下一次心跳；
-已有请求运行时保留候选，并在请求结束后重新检查派发许可和激活代次。用户开始讲话或唤醒准备
-失效后，旧候选及晚到结果会被丢弃。
+1. 静默时只说「打开浏览器」，应有转写，无对话或执行。说「小七，打开浏览器」时首次命中即开放窗口，后半句完整进入正式对话一次。
+2. 将「小」和「七」分布在相邻识别块，再让第一块补读晚于第二块。按采样顺序拼接，不能重复激活。另测静默边界前已有讲话与没有讲话两种情况。
+3. 单独喊名可触发 `kws_wake`（沿用的唤醒确认标识），不附加业务动作。单击球体只改变准入。静默期间普通发言不出现在模型请求中。
+4. 播报中分别送入纯回声、近端人声与混合窗口，包含采集帧晚到的情况。核对原始采集时间、有效转写及唤醒次数。不要把整段外放当成用户指令。
+5. 用同一批样本分别记录首次命中、重复命中、漏识和误唤醒。把发声到识别出词、文字到达至开窗、用户停口到回复首音三段时间分开。中文双字为主要样本，英文另列观察结果。
 
-ASR 连接、健康检查和输入边界重置在后台进行。准备期间采集循环继续运行并缓存音频，暂停向
-KWS 和尚未就绪的 ASR 提交新帧；服务就绪后按采样位置顺序回放缓存，再处理实时输入。检测到
-采样缺口、缓存超过 8 秒或 ASR 准备失败时，本次唤醒准备失败并恢复 KWS 待机，不拼接缺失音频。
-提示音播放失败只报告可恢复错误，LLM、ASR 和 TTS 任务仍继续。
-
-唤醒命中时按同一个 `source_id`（唤醒编号）启动 TTS 预热和确认语输出。预热只准备连接，不提交
-虚构文字或生成预热音频；支持预热的后端由确认语输出领取连接，未命中或失败时走正常合成回退。
-用户首句仍在 ASR 首次返回非空文字时启动用户回合的预热；若用户先开口，会清理尚未领取的唤醒
-预热，再准备用户回合。
-
-定向回归（唤醒并行准备与播放）：
+定向回归可在仓库根目录运行以下命令。
 
 ```powershell
-.\.local\runtimes\python\python.exe -B -X utf8 scripts/test-backend.py -q tests/test_kws_acceleration.py tests/test_kws_always_on.py tests/test_scheduler_staircase.py tests/test_player.py tests/test_tts_features.py
+.\.local\runtimes\python\python.exe -I -B -X utf8 scripts/test-backend.py -q tests/test_transcript_wake.py tests/test_transcript_store.py tests/test_assistant_dialogue.py tests/test_continuous_input.py tests/test_asr_continuous_worker.py
 ```
 
-现场需覆盖正常唤醒、唤醒后立即说指令、重复命中、识别服务暂时不可用和准备期间停止。
-
-播放器已启动时，提示音首帧目标为命中处理后 100 毫秒内。按 `source_id`（唤醒编号）关联
-`controller.wake_detected`（检测边界）、`controller.wake_cue_started`（提示音首帧）和
-`controller.wake_input_ready`（识别就绪及缓存回放完成），以及既有模型派发、预热与正式音频日志。
-`turn.latency`（回合延迟）中的新增字段均以毫秒表示：
-
-| 字段 | 中文说明 |
-| --- | --- |
-| `wake_to_cue_first_pcm_ms` | 命中处理到提示音首帧提交 |
-| `wake_to_llm_request_ms` | 命中处理到模型请求派发 |
-| `wake_to_asr_ready_ms` | 命中处理到识别服务及输入边界就绪 |
-| `wake_to_buffer_drained_ms` | 命中处理到准备音频回放完成 |
-| `wake_to_tts_prewarm_ms` | 命中处理到语音合成预热请求 |
-| `wake_to_confirmation_first_pcm_ms` | 命中处理到确认语首帧提交 |
-
-这些时间使用单调时钟；首帧提交表示播放器回调开始消费音频，实际听到提示音还受设备输出延迟影响。
-网络准备耗时和设备输出耗时分别核对，替身测试不作为真实设备延迟达标的证据。
+旧 KWS（独立关键词唤醒检测）的提示音、预热和交接用例仅用于兼容回归。离线比较可在有旧模型和依赖的隔离环境使用[唤醒对照脚本](../../scripts/compare_wake_paths.py)。当前工作台验收以实际转写、窗口与投递结果为准。
 
 ## 独立应用生命周期验收
 
@@ -398,13 +652,32 @@ npm run test --workspace @voice-terminal/frontend -- src/product/useProductAdapt
 
 界面中有空输入记录不代表已请求 LLM（大语言模型）。按 `turn_id`（轮次编号）关联识别结果、`LLM_DISPATCHED`（模型请求派发事件）和完整请求上下文，再核对触发来源与实际文本；同轮编号的非空分句、旁路事件或系统检查不能直接归因为空转写。
 
+### 独立语气词过滤验收
+
+[独立语气词与播后确认窗口](../architecture/continuous-asr.md#独立语气词与播后确认窗口)随上游提交 `c41cad08` 单独移植。首次本地定向回归共运行 167 项，全部通过。以下命令复查同一组测试文件。
+
+```powershell
+.\.local\runtimes\python\python.exe -B -X utf8 scripts/test-backend.py tests/test_continuous_input.py tests/test_speaker_turn_admission.py tests/test_client_tts_pipeline.py tests/test_client_tts_episode.py tests/test_audio_enhancements.py tests/test_speech_continuation_window.py tests/test_speech_continuation.py
+```
+
+自动化测试按采样时间检查边界。播完后恰好 2 秒开口仍在窗口内，2.01 秒开口已在窗口外。精修将“嗯。”改为“没有。”时，无论精修先到还是主稿先到，都应在原轮次交付有效正文。
+
+真人验收需另行使用包含该改动的程序，保持声纹策略不变，按轮次核对识别记录与主模型输入历史。
+
+| 场景 | 预期结果 |
+| --- | --- |
+| 系统静默超过两秒后单说“嗯嗯” | 保留识别记录，输出以 `filler_filtered`（独立语气词已过滤）结算，主模型历史无该轮输入 |
+| 已通过声纹验证的用户在播报结束约一秒后说“嗯” | 作为确认放行，即使定稿晚于窗口结束 |
+| 未通过声纹验证的用户在窗口内说“嗯” | 继续遵守声纹准入规则，确认窗口不授予权限 |
+| 窗口外说“嗯，继续”或“停” | 按普通语音输入处理，保留完整正文 |
+
 ## Bridge 2.0 信息观察
 
-`progress`（影子进度）更新产品活动视图，实质变化按有效激活及来源登记到二等信箱。普通请求会携带更新，否则每 4 秒在单一心跳中检查非空信箱。用户讲话、模型忙碌或退避时保留状态。`information`（影子信息）由绑定的 DSH 根代理通过 `publish_voice_information` 发布。最后到达的信息覆盖内存槽的旧值，并在普通调度安全点合并为一次 Voice（语音主模型）请求。请求审计快照完成后，两类快照均按本地版本确认消费。重试使用原逻辑请求的冻结快照，新版本留给后续请求。是否播报由语音主模型结合当前用户上下文、实际传达语音和当前队列判断。
+核对普通活动、正式提醒和模型引导三条路径。执行宿主的原始进度用于界面和按需读取。根调用 `publish_voice_information`（投递语音信息）时，`user_notice`（用户提醒）按事件分别持久投递，`model_guidance`（模型引导）随真实请求读取，同主题只合并未读版本。旧版 `information`（后台信息）仍沿单槽协议处理。提醒收件、主语音读取、实际播报和用户听达分别验收。
 
-现场检查 `SECONDARY_MAILBOX_ENQUEUED`（二等状态登记）、`SECONDARY_MAILBOX_CONSUMED`（二等版本消费）、`SECONDARY_MAILBOX_DISPATCHED`（二等评估派发）、`SHADOW_INFORMATION`（影子信息事件）、`SHADOW_INFORMATION_CONSUMED`（影子信息认领）与 `LLM_DISPATCHED`（模型请求派发）的数量和版本；确认进度不立即唤醒模型，重复正文不重新登记，普通请求消费后不会随后再触发二等请求。检查讲话和退避跳过后状态保留、暂停不补发、同一内容不从两个入口重复触发、最终检查优先且二等评估不重置静默期限。终态和激活失效应清理进度，每次激活仍只接受一个终态。
+现场对照 `SECONDARY_MAILBOX_CONSUMED`（信箱版本消费）、`SECONDARY_MAILBOX_DISPATCHED`（继续倾听到期派发）和 `LLM_DISPATCHED`（模型请求派发）。只投递普通更新时，跨多个旧窗口不增加请求。再主动申请倾听，核对普通请求可提前领取、重试不重复扣次、暂停不补发过期节拍、有效预约兑现后仅做一次最终静默检查。
 
-声学信箱另外验证无转写场景：激活会话并启动静默窗口后，不提供任何 ASR（语音识别）文本，只输入可识别环境声音，确认每秒入箱，在有效四秒检查点发起一次二等推理；关闭影子代理仍须成立。再验证普通请求提前消费、讲话或忙碌跳过、最终静默优先以及声音入箱不重置期限。声学观察应出现在 `runtime.secondary_items`（通用二等条目）的声学类型数据中，不伪装为影子进度；情绪单标签持续更新不增加请求次数。回归入口为 `tests/test_audio_enhancements.py`（音频增强契约测试）。
+声学信箱另外验证无转写场景：分别在尚无发言及已有静默窗口的会话中，不提供任何 ASR（语音识别）文本，只输入可识别环境声音，确认每秒入箱，跨过多个旧窗口不发起推理；关闭影子代理仍须成立。再验证普通请求提前消费、讲话或忙碌跳过、普通环境变化不干扰静默交接以及声音入箱不重置期限。声学观察应出现在 `runtime.secondary_items`（通用二等条目）的声学类型数据中，不伪装为影子进度；情绪单标签持续更新不增加请求次数。回归入口为 `tests/test_audio_enhancements.py`（音频增强契约测试）。
 
 协议结构与会话迁移要求见 [Bridge 2.0 可替换信息协议](../architecture/bridge-2.0-protocol.md)。现场端到端验收从 `SessionRuntime.start_listening()`（启动 Voice 输入会话）进入；若要验证真实模型推理，必须在启动服务后观察实际模型请求和语音端决策，不能将请求消息构造测试视为模型实测。
 
@@ -412,7 +685,8 @@ npm run test --workspace @voice-terminal/frontend -- src/product/useProductAdapt
 
 修改 Shadow（后台代理）的调度、会话或上下文边界时，选择受影响的行为确认：
 
-- 每个语音会话绑定一个持久的 DSH 根会话。相同修订号幂等，运行中的唤醒合并到最新修订号。
+- 语音服务就绪即建立或恢复一个持久 DSH 根会话，根可自然结束普通评估。相同修订号幂等，运行中的请求合并到最新修订号；显式任务按独立编号结算。
+- 根解除共享心跳。用可控时钟验证无事件零调用、合格交流合并、运行中切换根代理同步、忙闲交接和长暂停不补跑。直接事件认领降级交流后，旧版本不再触发，新版本继续保留。
 - 当前 dispatch 的原始用户输入进入 Shadow snapshot；后续 delta 无损且按 revision 连续；
 - 活跃期重复 `request_shadow` 不创建第二个 activation；下一个安全点前 inbox 只有一条合并上下文输入，
   且保留窗口内所有 frames；消息被 claim 后才开启下一合并窗口；
@@ -422,12 +696,12 @@ npm run test --workspace @voice-terminal/frontend -- src/product/useProductAdapt
 - 活跃期 context/wake 响应丢失时通过 `session.state` 和原 request ID 幂等恢复，不因已生效的请求发布
   假 `failed`；只有首次启动、明确拒绝或状态核对失败才记一次基础设施失败；
 - stale 工具不执行，stale final 不发布；
-- `progress`（影子进度）只登记二等信箱，`information`（影子信息）和终态走普通事件入口；工具 lifecycle（生命周期）不触发主推理，所有调度复用唯一 heartbeat（心跳）；
+- 现行宿主活动只更新界面与按需资料。兼容旧 `progress`（影子进度）时登记二等信箱，原 `information`（影子信息）保留单槽兼容行为；新根投递按 `delivery`（用途）分流。用户提醒按事件分别受理，停止监听后恢复交付；模型引导只进入二等信箱，同主题旧消费不能清除新版本。检查重放、并发和重置时一次动作只执行一次、一次提醒只接纳一次，因果回传不反复触发两个模型。所有调度复用唯一心跳；
 - 停止监听后仍保留根会话。重置时在同一持久会话切换上下文代次，关闭语音服务时结算当前执行并保留恢复映射。
 - 挂起一个慢工具，同批独立调用可以先完成。同一调用编号重试只执行一次。分别从模型和会话请求取消，核对原作业的最终状态和激活归属。
 - 用量低于阈值时保留原上下文，达到阈值并有闭合历史时启动后台摘要。摘要生成期间送入新消息，确认换入摘要后仍保留原文尾段和新消息，原始历史可导出。模拟摘要失败后继续处理下一轮。[真实 DSH 宿主夹具](../../integrations/dsh/voice-terminal/test/fixtures/managed-root.mjs)
-- 监控和冷恢复后的卡片分别达到研究预算的 80% 时，各自发布检查点。核对卡片摘要请求关闭工具，当前研究输入和托管签名可继续回放，失败回滚能区分本轮和既有历史。[研究会话夹具](../../integrations/dsh/voice-terminal/test/fixtures/research-compaction.mjs) · [研究合同用例](../../integrations/dsh/voice-terminal/test/presearch.test.mjs)
-- 卡片首次研究和同卡续研时，本轮研究问题位于必需运行提醒之后，已提交前缀及工具调用／回执配对保持不变。来源检查失败时区分未报告检索与有调用记录但无有效来源；请求失败保留供应商错误，格式不合法单独说明。核对正式任务和工作代理撤下草稿后的通知携带同一失败回执，旧卡片保留、失败新卡不发布占位，失败交接不追加模型调用。[研究合同用例](../../integrations/dsh/voice-terminal/test/presearch.test.mjs) · [发布与失败合同](../architecture/presearch-cards.md#固定低强度研究)
+- 根与冷恢复后的卡片分别达到各自预算的80%时，独立发布检查点。核对卡片摘要请求关闭工具，当前研究输入和托管签名可继续回放，失败回滚能区分本轮和既有历史。[研究会话夹具](../../integrations/dsh/voice-terminal/test/fixtures/research-compaction.mjs) · [研究合同用例](../../integrations/dsh/voice-terminal/test/presearch.test.mjs)
+- 卡片首次研究和同卡续研时，本轮研究问题位于必需运行提醒之后，已提交前缀及工具调用／回执配对保持不变。来源检查失败时区分未报告检索与有调用记录但无有效来源；请求失败保留供应商错误，格式不合法单独说明。核对正式任务和工作代理撤下草稿后的通知携带同一失败回执，旧卡片保留、失败新卡不发布占位，失败交接不追加模型调用。[研究合同用例](../../integrations/dsh/voice-terminal/test/presearch.test.mjs) · [研究思考模式与成果交付](../architecture/presearch-cards.md#研究思考模式与成果交付)
 
 真实 provider（模型供应商）验收应从 `SessionRuntime.start_listening()` 进入，可以替换 ASR/TTS 的边界输入，但不得直接调用私有方法冒充端到端结果。按改动选择查询中改口、补充筛选、clarification（澄清）、长期多步工具循环、stop（停止）后事件缓存和 reset（重置）隔离。
 
@@ -454,7 +728,7 @@ Product UI 的会话排序只信任服务端 `conversation.append` / `conversati
 - 相邻 Responses 请求的 `cached_tokens` 随稳定前缀增长；没有 usage 时标记不可观测；
 - thinking+tools 暂停/恢复不会产生孤立 `function_call_output`。
 
-修改监控上下文时，复用[研究合同用例](../../integrations/dsh/voice-terminal/test/presearch.test.mjs)、[根代理上下文合并用例](../../integrations/dsh/voice-terminal/test/bridge/context-merge.test.mjs)及受影响的 Loader（加载器）组合验收。核对每个监控会话和语音代次首次建立水位时提供完整事实，已有水位后的步骤只追加增量；压缩和冷恢复仍沿持久身份投影去重，拒绝的钩子不提前消费，新代次不借用旧水位。卡片目录与任务状态继续提供最新完整值，根代理和监控共用事实身份及修订规则。
+修改根上下文时，复用[研究合同用例](../../integrations/dsh/voice-terminal/test/presearch.test.mjs)、[根代理上下文合并用例](../../integrations/dsh/voice-terminal/test/bridge/context-merge.test.mjs)及受影响的 Loader（加载器）组合验收。核对根会话和语音代次首次建立水位时提供完整事实，已有水位后的步骤只追加增量；压缩和冷恢复仍沿持久身份投影去重，拒绝的钩子不提前消费，新代次不借用旧水位。卡片目录与任务状态在请求尾部提供最新版本。修改材料省略时比较模型实际收到的连续请求：本批 `omit_next`（下次省略）只影响已展示的可省略版本，稳定历史和工具配对保留，新版本再次可见，同一逻辑请求重试使用原冻结输入。[材料投影用例](../../integrations/dsh/voice-terminal/test/bridge/root-materials.test.mjs)
 
 修改主语音历史排列时，复用 `tests/test_context_generation.py` 和 `tests/test_context_cache_contract.py`，按影响补充压缩、存储及图片用例。检查交流、播报、回执与观察交替新增时的完整前缀，以及正式装配后的供应商请求正文；保留迟到事实的真实时间、观察排序、图片副本隔离和最终输出约束。已有就绪观察不因普通交流追加重新排序，不为验证增加运行时检查或请求等待。
 
@@ -472,11 +746,21 @@ Product UI 的会话排序只信任服务端 `conversation.append` / `conversati
 
 确认 flush/close、cancel/close 并发时不会出现 `NoneType` 内部异常；关闭后不存在继续运行的 provider receiver、后台任务或旧 playback key。
 
-修改播放打断、文本对齐或系统回环参考时，按影响选用 `tests/test_interruption_delivery.py`（采样段界、变速尾部、字幕包装、开口时钟和参考缺帧）、`tests/test_tts_features.py`（500 毫秒候选清零及 MiniMax 最终字幕）、`tests/test_aniflive_audio_session.py`、`tests/test_aniflive_tts.py` 和 `tests/test_device_audio_processing_metadata.py`。原生参考窗口使用 `desktop:test:native` 的 `-Filter system_reference`，前处理及原生音效归属使用 `-Filter native_audio_processing`；沿用现有入口，不另建验证链。自动化不代替[系统外放与打断现场验收](desktop-acceptance.md#现场检查清单)，真实供应商、麦克风／扬声器和多设备结果分别记录。
+修改播放打断、断句或系统回环参考时，可在仓库根目录运行以下隔离回归。测试使用模拟采样和临时目录，无需打开麦克风。
+
+```powershell
+.\.local\runtimes\python\python.exe -I -B -X utf8 scripts/test-backend.py -q tests/test_barge_continuity.py tests/test_endpoint_immediate.py tests/test_interruption_delivery.py tests/test_tts_features.py tests/test_device_audio_processing_metadata.py tests/test_speaker_production.py tests/test_v05_reliability.py
+```
+
+- 核对[播放期间的用户打断](../guides/tts-runtime.md#播放期间的用户打断)。在 100 轮模拟采集中交替注入每 120 毫秒缺失一个 20 毫秒参考帧、每 400 毫秒一次近端人声否定。每轮保留首帧，只确认一次打断。持续无保护时不得确认。
+- 让讲话结束帧恰好缺少保护。开启智能断句时立即发起一次判断，关闭时立即提交。切换播放事务或重新采集后，旧计时和旧声纹结果均不得沿用。
+- 原生参考窗口使用 `desktop:test:native`（桌面原生测试）的 `-Filter system_reference`（筛选系统参考用例），前处理和音效归属使用 `-Filter native_audio_processing`（筛选原生前处理用例）。修改合成服务时另跑 `tests/test_aniflive_audio_session.py`（音频会话）和 `tests/test_aniflive_tts.py`（语音合成）。
+
+模拟采样用于验证状态变化，无法判定真实设备缺帧的原因。按[系统外放与打断现场验收](desktop-acceptance.md#现场检查清单)分别记录真实供应商、麦克风与扬声器及多设备结果。
 
 修改短句窗口的锁定边界时，执行 `tests/test_sentence_scheduling.py`（短句调度测试）、`tests/test_speech_admission.py`（文本提交测试）、`tests/test_speak_revision.py`（播报改写测试）和 `tests/test_speech_inference.py`（推理冻结组合测试）。最少有效字符规则应覆盖：恰好达到下限、多个短句合并、标点与空白不计数、生成中不足下限继续等待、原始文本分段入队完成后未提交部分仍可修订、生成结束释放短回答与短尾块。核对 LLM（大语言模型）可见的当前块、预取块与可改尾巴使用实际提交边界，并确认预取仍最多一块。
 
-声纹注册/测试与实时音频必须互斥，尤其要验证 KWS standby 下设备和 `AudioPreprocessor` 的占用；具体门槛见[声纹增强](../guides/speaker-enhancement.md)。
+声纹注册和测试与实时采集互斥。静默待机仍占用采集设备与音频预处理器，按[声纹增强](../guides/speaker-enhancement.md)核对设备释放与恢复。
 
 ## 运行排障
 
@@ -484,7 +768,7 @@ Product UI 的会话排序只信任服务端 `conversation.append` / `conversati
 
 语音服务已开始监听后优先查：
 
-1. `/health` 中的 `startup_errors`、`services`、`input_owner`、KWS 和 speaker 状态；
+1. `/health`（健康检查）中的 `startup_errors`（启动错误）、`services`（服务状态）、`input_owner`（输入归属）及声纹状态。再对照运行快照中的总开关、收音与静默状态。
 2. `audio.capture_progress`、`audio.player_first_pcm_submitted`、`audio.player_drained`；
 3. `speech_id`、`turn_id`、`owner_scope`、`continuation_mode` 和 speech 结算事件；
 4. 重复播报类问题按这些锚点定位：`SPEAK_BUSY_IGNORED`（忙碌新播报被拒绝）、`SPEECH_REVISED`（尾巴修订成功，`path=rewrite` 仅表示改写）、`SPEECH_REVISION_REJECTED`（确认边界失效）、`SPEECH_REVISION_NOOP`（新尾巴已经锁定）、`SPEAK_CANCELLED_WITH_REPLACEMENT`（停止并替换）、`SPEECH_IDENTICAL_IGNORED`（重复文本被忽略），以及 `LLM_SPEAK_CONTEXT`（模型语音上下文日志）的 `heard_chars`（已听字符数）；同时核对 `speech.inference_frozen`（提交边界已冻结）与 `speech.inference_released`（本次请求已释放）是否配对；
@@ -501,6 +785,54 @@ Product UI 的会话排序只信任服务端 `conversation.append` / `conversati
 2. 哪个行为测试证明新 owner 已覆盖原边界？
 3. 旧配置或旧协议是明确失败，还是有兼容迁移？
 4. 哪些现行文档或开放问题因这次改动失实，需要同步更新？
+
+### 设备层验收
+
+设备与连接以[设备层合同](../architecture/devices.md)为准。源码、模拟认证通道、同机多进程和实体双机必须分别记录；通过模拟不能记为实体设备通过。本地验证报告位于 `.local/cache/reports`（受管报告目录），原始用户资料不进入测试夹具。
+
+| 验证范围 | 必须核对的事实 |
+| --- | --- |
+| 服务端与交互为同一记录 | 本机监听、停止后的默认回退、播放、桌面材料、截图与声纹完整可用，不生成第二条程序记录。 |
+| 名称与身份 | 更名、重名和发现失败不改变认证编号、密钥、原目标及已排队参数。 |
+| 服务端切换与重启 | 旧保存、确认、素材导入和回执不能进入新服务端；同数字代次的不同核心或原生程序也必须失效。 |
+| 交互与待命 | 待命设备不参与默认输出或被动采集；断线接管不越过用户停止或更新选择；根代理目标不随语音切换。 |
+| 播放 | 提示音、试听与正式语音共用选端入口；旧播放键不进入新设备或新媒体流，硬件尾音仍受保护。 |
+| 被动材料与观察 | 只跟交互设备；快速停启退休原范围，迟到采样被丢弃；点名其他设备不创建订阅，归档保留。 |
+| 声纹采集 | 分别从服务端、正在监听的客户端、待命客户端发起；确认真实麦克风位置、单笔准入、5–10 秒连续采样、处理前质量统计及服务端计算落盘。 |
+| 取消与原生资源 | 录音开始前、采集中、传输中及重复取消都复核原目标并释放麦克风；释放未知时不得假称成功或恢复监听；其他设备不被暂停。 |
+| 框选与展示 | 物理窗口、认证设备、会话及代次一致；排队期间撤销后旧内容不得发送，重启执行器后可重新登记同一窗口。 |
+
+源码回归包括 `tests/test_devices_layer.py`（设备边界）、设备／媒体／材料／框选后端、前端设备与设置、代理源码和正式加载包，以及原生录音和连接测试。实体双机验收使用同一构建的两端程序，核对真实音频、桌面与断线行为；没有第二台设备时保留待验收状态，不以同机回环通道替代。
+
+剪贴板本机专项使用 `.\.local\runtimes\python\python.exe -B -X utf8 scripts/test-backend.py tests/test_device_materials.py tests/test_device_auxiliary.py`（资料采集与设备辅助操作回归）。原生用例在与用户桌面分离的非交互窗口站运行正式辅助脚本；系统按登录会话复用该站，夹具用跨进程互斥锁协调访问，并精确核对站名和桌面名。锁只协调本仓库夹具，遇到未知内容时拒绝覆盖。
+
+占用场景由独立进程的消息窗口实际打开剪贴板，核对占用窗口后才发布就绪标记。验证采集中间变化、连续重复折叠、占用时明确报错、释放后继续捕获、停止后拒绝旧订阅，以及两个并发夹具不串读。结束时停止占用进程，仅清理本轮合成标记，断言内容已清空且进程成功退出；Windows PowerShell 5.1（系统脚本环境）的 JSON（结构化数据）标记数组必须逐项展开。此项属于本机原生接口验证，不代替实体双机或完整安装程序的现场验收。
+
+### 连接生命周期与恢复回归
+
+连接目标和异步回执以[设备层操作生命周期](../architecture/devices.md#操作生命周期)为准。使用独立内存夹具固定宿主、核心和任务身份，通过可控的异步回执安排先后顺序；不连接用户真实服务、不使用真实凭据或音频。回归应同时证明当前请求可完成、旧范围结果被丢弃，以及真正换核心或服务端的保护仍然有效。
+
+| 场景 | 合格条件及源码入口 |
+| --- | --- |
+| 启动与短暂设备投影缺失 | 首次身份补全、同一端点的设备投影暂空及会话清理不误取消正常请求；真正更换核心仍撤销原绑定。见 [connection-lifecycle.test.ts（连接生命周期回归）](../../apps/frontend/src/product/connection-lifecycle.test.ts)。 |
+| 端点与请求分类 | 语音识别、分析、声纹和代理宿主端点变化不重建健康主语音连接；发送前发生真实换端时，请求未发送且保留目标取消分类。见同一连接生命周期回归文件。 |
+| 保存队列与后台错误 | 新范围保存可在旧请求结束前发出；旧排队请求不发送，旧收尾不解锁新操作。后台读取恢复只清自身错误，声纹旧刷新不清当前错误。见同一连接生命周期回归文件。 |
+| 远程采样与准入 | 旧媒体采样或旧本机鉴权失败不能覆盖新服务端；任务读取短暂失败时保留存活的语音连接，但关闭业务准入；读取恢复后重新就绪。见 [application-session.test.ts（应用会话回归）](../../apps/frontend/src/product/application-session.test.ts)。 |
+| 监督撤销与核心退化 | 已撤销的配置读取失败保留取消分类；版本不匹配处理在换端后不能继续停止新目标；管理核心状态优先于旧任务运行标记。见 [remote-client-runtime.test.ts（远程连接监督回归）](../../apps/frontend/src/product/remote-client-runtime.test.ts)。 |
+| 音色接口与状态恢复 | 保持设备投影不变，仅更新宿主暂停和端点；新接口、模型状态随之更新，旧接口仍拒绝请求，迟到状态不能覆盖当前值。见 [tts-connection-lifecycle.test.ts（语音合成连接生命周期回归）](../../apps/frontend/src/product/tts-connection-lifecycle.test.ts)。 |
+| 本机模型转换恢复 | 暂停时业务许可确实关闭，原生进度仍持续读取；暂停前的业务查询晚到后继续跟踪，恢复时空列表不丢原编号、不重复转换。见 [AnifLiveModelImport.test.ts（本地模型导入回归）](../../apps/frontend/src/product/panels/AnifLiveModelImport.test.ts)。 |
+| 历史权限卡片 | 恢复旧会话后不重建待审批项，未交办任务的意愿确认仍可正常处理。 |
+
+在仓库根目录按改动选择文件，例如：
+
+```powershell
+# 连接绑定、异步回执、应用消费及监督准入。
+npm run test --workspace @voice-terminal/frontend -- src/product/connection-lifecycle.test.ts src/product/application-session.test.ts src/product/remote-client-runtime.test.ts
+# 音色固定接口与本机模型转换暂停恢复。
+npm run test --workspace @voice-terminal/frontend -- src/product/tts-connection-lifecycle.test.ts src/product/panels/AnifLiveModelImport.test.ts
+```
+
+当前修复验收记录位于 `.local/cache/reports/connection-lifecycle-repair-20261209/summary.json`（本机修复验收记录），原始诊断和分轮结果继续留在本机证据目录。隔离回执模拟通过不代表真实网络、实体双机或音频设备已验收；成品仍需在同构建两端复测断链、接管、重连、保存与任务恢复。
 
 ### 语音控制入口回归
 
@@ -528,7 +860,56 @@ cancel（取消）带文本会立即撤销旧输出代次并拒绝迟到 PCM（�
 
 测试替身和真实播放器队列通过后，真实供应商与设备仍需要现场试听验收。
 
+### 观察、研究与通信契约回归
+
+以下命令分别检查宿主侧结构化提交和后端应用回执。
+
+```powershell
+node integrations/dsh/voice-terminal/test-source.mjs test/subagents.test.mjs test/screen-worker.test.mjs test/presearch.test.mjs test/bridge/device-execution.test.mjs
+.local\runtimes\python\python.exe -I -B -X utf8 scripts/test-backend.py tests/test_observation_contract_repair.py tests/test_observation_api.py tests/test_observation_delegation.py tests/test_observation_transport.py tests/test_dsh_bridge.py tests/test_session_resume.py -q
+```
+
+| 复测场景 | 应核对的结果 |
+| --- | --- |
+| 字段错误后连续两次只有正文 | 第三次无效回答后停止纠正。畸形参数、字段错误及后置拒绝共用额度，同一拒绝只计一次。 |
+| 窗口从蓝色变为绿色，发现合法，展示时长为 1 秒 | 发现原文保留，按委派条件调度。非法展示投递零次，根收到展示拒绝原因。同一通知只排队一次。 |
+| 同目标改派被拒绝，或停止与心跳重叠 | 改派明确被拒后仍用原重点。正常停止保留回执和可召回材料，真实停听撤销旧请求。远端停止须匹配原请求。 |
+| 展示投递失败或回执晚到 | 原代理可再次提交新内容，不能覆盖其他来源已接管的展示。晚到确认归原批次。 |
+| 调研失败、首次写入失败或并发补应用 | 失败说明不覆盖旧成果或归档来源。已接受的正式成果只补应用，成功后修订只推进一次。直接合并和暂存合并都保护未结算来源。 |
+| 恢复前后取消、准入保存失败或父消息未落盘 | 查询与取消的两种顺序都不能恢复旧权限。迟到定时回调不能重开已取消的激活。准入失败保留等待答复状态，父收件未确认时保留原结论。 |
+| 设备执行断流 | 原任务编号可查询，未知结果不得自动重派。 |
+
+真实宿主组合另用 `test/loader-composition.test.mjs`（加载器验收）。现场验收应分别记录画面来源、模型调用、发现发布、根调度、实际展示和播报。使用历史答复回放时注明回放范围。排队成功只证明已受理，实际显示和播报须另有设备回执。
+
+### 主语音输出契约与纠正回归
+
+修改主语音结构、纠正预算、心跳续作或执行确认时，运行下列专项入口，再按影响补充本页的调度、审批、信箱及上下文测试：
+
+```powershell
+.\.local\runtimes\python\python.exe -B -X utf8 scripts/test-backend.py -q tests/test_main_voice_contract_repair.py tests/test_json_schema_shadow.py tests/test_whitespace_recovery_reproduction.py
+```
+
+覆盖 `observation_note`（关注发现）的退役验证、完整示例与外发结构一致、低概率重复字段的本地兜底、已受理语音保留、传输重试不重置纠正预算、预算耗尽后仅一次有效心跳续作，以及新发言不废弃在途逻辑请求、停止并恢复监听后隔离旧作用域。心跳后再次失败须有具体原因并结束自动纠正，不能重播已受理语音或重交结果未知的动作。
+
+执行确认覆盖当前用户输入准入、打断询问后直接答复、并发与重复提交、未知审批跨发言不重交、通知失败保留已受理回执，以及停止倾听后的在途回执入账。检查主语音决定到宿主提交之间没有审批辅助模型请求，也没有程序强制改写问句。正式后台消息还覆盖持久化失败、暂停后恢复、重建信箱和消费失败后的再次交付。摘要分片无效时须保留旧摘要和完整原文。契约依据见[主语音纠正与输出结构](../guides/llm-json-schema-migration.md#输出校验与恢复)和[权限不足时的主语音提醒](../architecture/approvals.md#权限不足时的主语音提醒)。
+
+这些用例使用模拟供应方与实际调度链路；真实模型语义、实际执行和真人语音试听分别验收，分轮结果及未验证范围留在 `.local/cache/reports/`（本机测试证据目录）。
+
 ### 通用二等信箱与持续倾听验收
 
+- [请求与纠正](../../tests/test_inference_backends.py)核对最终模型请求。无参数委派只发动作名，纠正提示不能要求补空参数。
+- [澄清生命周期](../../tests/test_user_clarification.py)对照主语音、根代理和界面的待答状态。未关闭时可以工作和休眠，关闭只刷新界面，纠正仍保留原请求标记。
+- [研究任务](../../integrations/dsh/voice-terminal/test/presearch.test.mjs)验证当前卡片直接归属根，历史树按原父级恢复。工具和内部转发对执行中的同一任务均立即返回订阅回执。
+
 自动化入口为 `tests/test_continue_listening.py`（通用来源及倾听状态测试）。覆盖来源开放、作用域隔离、版本竞争、普通消费、余额封顶4、单条已投递标记、重复决策与重试、审计失败、输入停止恢复及最终静默结算。
-真实语音还需检查话题停顿、明确等待、明确结束、连续反馈和后台混合更新：模型可选择等待或自然回应，不要求固定调用或固定发问。确认不重复回答、不修改活动播报、不延长静默期限。自动化使用模型替身回放，不代表已完成现场语音验收。
+真实语音还需检查话题停顿、明确等待、明确结束、连续反馈和后台混合更新：模型可选择等待或自然回应，不要求固定调用或固定发问。确认倾听标记本身不会导致重复回答、改写活动播报或延长静默期限。有新信息需要补充时，按[语音队列规则](../architecture/语音队列决策与后台问答策略.md)核对尾部修订和接播。自动化使用模型替身回放，不代表已完成现场语音验收。
+
+## 统一图文与窗口预览
+
+运行 `npm run frontend:check-layout -- --scene=display,progress,approval`（展示、后台进展和审批布局验收）。展示场景使用合成像素验证画布绘制、预览与图文上下顺序、六四分区和会话半高。默认视口为 1200×680、960×540、840×540。报告与截图位于 `.local/cache/reports/frontend-dialog-layout`（本机布局报告目录）。
+
+原生专项 `official_preview_synthetic_window`（官方捕获临时窗口测试）需在可交互桌面显式运行，并传入 `--ignored`（运行默认忽略的现场测试）。它仅捕获本进程创建的测试窗口，分别核对同机像素和异机图片编码，不向其他设备发送画面。
+
+当前预览使用锁定官方 App Cast（应用实时投屏）捕获与宿主状态机。插件侧 `app-cast.test.mjs`（投屏生命周期）核对原任务授权、单槽、空闲8秒／真实激活结束3秒的较早期限、子回合转后台、失败重试和关闭；已派发的有目标读取、截图和控制均可触发，列表、无目标、待批与拒绝均不得触发。原生首帧就绪和 `preview_drawn`（前端实际绘制回执）分别验收。采用官方默认每秒最多15帧；隐藏、断线或设备代次变化后核对旧捕获停止，不能用界面占位卡片代替实际帧通过。
+
+运行 `.\.local\runtimes\python\python.exe -B -X utf8 scripts/test-backend.py tests/test_window_preview.py tests/test_dsh_floating_display.py tests/test_remote_region_selection.py`（展示及配对信道），前端检查工作台与悬浮切换、设置通知和审批，原生检查各停靠位置及混合卡片。签名模拟不代表真实双机。实机分别以 1200×680、960×540、窄屏、不同缩放及跨屏验证聊天定位和裁切。用独立测试窗口比较预览开关前后的语音和操作延迟、处理器、显存与传输流量，核对同机直送、主客双向、客户间中转和角色换代后的资源释放。

@@ -1107,6 +1107,15 @@ class SpeechPipeline:
                         return
                     if state.epoch != epoch:
                         continue
+                    if direct_playback:
+                        # 客户端收下文字即可合成并播放；与主机 PCM（音频采样）入队共用播放门禁。
+                        # 等待必须在提交锁外，允许用户继续讲话时修订或取消尚未发送的文字。
+                        prepare_text = getattr(session, "prepare_text", None)
+                        if callable(prepare_text):
+                            await prepare_text()
+                        await self._wait_for_playback_permission(ws, token)
+                        if not self._valid(token) or not ws.committed:
+                            return
                     submission = (inference_boundary.submission(
                         handle, lambda: self._valid(token) and not tts_disabled,
                     ) if inference_boundary is not None else nullcontext(True))
@@ -1114,7 +1123,10 @@ class SpeechPipeline:
                         if not allowed:
                             return
                         production = getattr(handle, "production_ready", None)
-                        if production is not None and not production.is_set():
+                        playback = getattr(handle, "playback_ready", None)
+                        playback_blocked = (direct_playback and not ws.playback_started
+                                            and playback is not None and not playback.is_set())
+                        if (production is not None and not production.is_set()) or playback_blocked:
                             # 暂停与提交原子检查：释放推理锁，保留尚未发送的块，恢复后重试。
                             if state.epoch == epoch:
                                 state.staged.appendleft(segment)

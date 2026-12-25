@@ -1,11 +1,13 @@
 <script setup lang="ts">
+import { devices as nativeDeviceApi } from '../product/devices'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
-import { matchesRemoteManagementEnvelope, nativeDeviceApi, parseRemoteSshSystemFeatureSnapshot, type DeviceConfig, type DeviceConfigStatus, type DiscoveredDevice, type ManagedResourceJob, type OpenSshServerStatus, type RemoteSshSystemFeatureSnapshot } from '../product/native-device-api'
-import { ensureRemoteClientRuntime, refreshRemoteConnection, remoteConnectionSnapshot, type RemoteConnectionSnapshot } from '../product/remote-client-runtime'
+import { matchesRemoteManagementEnvelope, parseRemoteSshSystemFeatureSnapshot, type DeviceConfig, type DeviceConfigStatus, type DiscoveredDevice, type ManagedResourceJob, type OpenSshServerStatus, type RemoteSshSystemFeatureSnapshot } from '../product/native-device-api'
+import { ensureRemoteClientRuntime, invalidateRemoteConnection, refreshRemoteConnection, remoteConnectionSnapshot, RemoteConnectionCancelled, type RemoteConnectionSnapshot } from '../product/remote-client-runtime'
 import { deviceSettingsOperation, recordDeviceSettingsError, runDeviceSettingsOperation, setDeviceSettingsPhase } from '../product/device-settings-operation'
 import { productApi, type ProductDeviceSnapshot } from '../product/api'
 import { deviceState } from '../product/device-state'
 import { connectionDisplayNames, deviceDisplayName } from '../product/device-display-name'
+import ExecutionHosts from './ExecutionHosts.vue'
 import ManagedResourceProgress from '../interface/ManagedResourceProgress.vue'
 import SettingsPageHeader from '../interface/SettingsPageHeader.vue'
 import UiDialog from '../interface/UiDialog.vue'
@@ -85,10 +87,10 @@ let devicePoll: ReturnType<typeof setInterval> | undefined
 const ownDevice = computed(() => deviceState.value?.self_device_id === status.value?.device_config?.device_id
   ? deviceState.value?.devices.find(row => row.device_id === deviceState.value?.self_device_id) : undefined)
 watch(deviceState, value => {
-  if (mode.value === 'local' && value?.self_device_id === 'local') inboundDevices.value = value
+  if (mode.value === 'local' && value?.self_device_id === value?.server_device_id) inboundDevices.value = value
 })
 const inboundClients = computed(() => {
-  const connections = inboundDevices.value?.devices.filter(device => device.device_id !== 'local') ?? []
+  const connections = inboundDevices.value?.devices.filter(device => device.device_id !== inboundDevices.value?.server_device_id) ?? []
   const presence = inboundPresence.value
   const registered = presence && presence.host_id === status.value?.device_config?.device_id ? presence.devices : null
   const presenceFresh = !!presence?.discovery_available && inboundPresenceClock.value - inboundPresenceCheckedAt.value < 30000
@@ -107,12 +109,14 @@ const discoveredDeviceNames = computed(() => connectionDisplayNames(discoveredDe
 const discoveredDeviceRows = computed(() => discoveredDevices.value.map(device => ({
   ...device, displayName: discoveredDeviceNames.value.get(device.host_id)!,
 })).sort((a, b) => a.displayName.localeCompare(b.displayName, 'zh-CN', { numeric: true })))
-const pairedHostName = computed(() => {
-  const host = status.value?.device_config?.paired_host
-  if (!host) return ''
-  const name = pairedHostDiscovery.value?.host_id === host.host_id ? pairedHostDiscovery.value.display_name : host.display_name
-  return deviceDisplayName(name, host.host_id)
+const registeredNames = computed(() => {
+  const config = status.value?.device_config
+  const hosts = (config?.other_paired_hosts ?? []).map(entry => entry.host)
+  if (config?.paired_host) hosts.push(config.paired_host)
+  return connectionDisplayNames(hosts.map(host => ({ id: host.host_id,
+    name: pairedHostDiscovery.value?.host_id === host.host_id ? pairedHostDiscovery.value.display_name : host.display_name })))
 })
+const pairedHostName = computed(() => registeredNames.value.get(status.value?.device_config?.paired_host?.host_id ?? '') ?? '')
 const openSshStatus = ref<OpenSshServerStatus | null>(null)
 const maxVisibleSshRuleDetails = 5 // maxVisibleSshRuleDetails（展开时最多显示的入站规则摘要条数）。
 const maxSshRuleDisplayChars = 180 // maxSshRuleDisplayChars（单条规则摘要最大显示字符数）。
@@ -179,7 +183,8 @@ watch([mode, () => status.value?.device_config?.paired_host?.host_id], () => {
 }, { flush: 'sync' })
 // canDisconnect（允许断开）：底层 SSH（安全远程连接）已认证时，管理握手失败也必须保留恢复入口。
 const canDisconnect = computed(() => isRemote.value && !!status.value?.device_config?.paired_host
-  && (connection.value === 'connected' || status.value?.device_runtime?.remote_client_connected === true))
+  && (connection.value === 'connected' || status.value?.device_runtime?.remote_client_connected === true ||
+    (remoteConnectionSnapshot.value?.sshConnected === true && remoteConnectionSnapshot.value.local.device_config?.paired_host?.host_id === status.value.device_config.paired_host.host_id)))
 const remoteOpenSshCanEnable = computed(() => {
   const hostId = status.value?.device_config?.paired_host?.host_id
   return isRemote.value && !!hostId && remoteOpenSshHostId.value === hostId
@@ -313,6 +318,7 @@ async function refresh() {
   error.value = ''
   try {
     const connectionState = await refreshRemoteConnection()
+    if (connectionState !== remoteConnectionSnapshot.value) throw new RemoteConnectionCancelled()
     const next = connectionState.local
     applyConfigStatus(next)
     const saved = next.device_config
@@ -341,7 +347,7 @@ async function refresh() {
       void refreshPairedAvailability()
     }
   } catch (failure) {
-    error.value = failure instanceof Error ? failure.message : String(failure)
+    if (!(failure instanceof RemoteConnectionCancelled)) error.value = failure instanceof Error ? failure.message : String(failure)
   } finally {
     loading.value = false
   }
@@ -406,13 +412,13 @@ async function refreshDeviceChannels() {
   const scope = status.value?.device_config?.device_id
   try {
     if (mode.value === 'local' && isBroadcasting.value) {
-      if (deviceState.value?.self_device_id === 'local') {
+      if (deviceState.value && deviceState.value.self_device_id === deviceState.value.server_device_id) {
         inboundDevices.value = deviceState.value
         return
       }
       const devices = await productApi.deviceSnapshot()
       if (mode.value === 'local' && isBroadcasting.value && status.value?.device_config?.device_id === scope
-          && deviceState.value?.self_device_id !== 'local') inboundDevices.value = devices
+          && (!deviceState.value || deviceState.value.self_device_id !== deviceState.value.server_device_id)) inboundDevices.value = devices
     }
   } catch { /* 读状态失败时保留最后一次状态，服务端实时通道恢复后会推送最新快照。 */
   } finally {
@@ -834,7 +840,7 @@ async function saveConfig(preserveInvalid = false, serverName?: string, targetMo
   setDeviceSettingsPhase('正在应用设备设置；如出现 Windows 管理员授权，请完成授权。')
   try {
     const config: DeviceConfig = {
-      schema_version: 3,
+      schema_version: 4,
       device_id: deviceId.value.trim() || newDeviceId(),
       server_name: serverName ?? savedConfig?.server_name ?? '',
       mode: targetMode,
@@ -842,11 +848,12 @@ async function saveConfig(preserveInvalid = false, serverName?: string, targetMo
       client_online_tts_local: targetMode === 'remote' ? clientOnlineTtsLocal.value : savedConfig?.client_online_tts_local ?? true,
       audio_compression: nextCompression,
       // 保存后将立即验证新的配对目标，保留旧信任但暂停旧目标自动重连，避免抢先连接。
-      reconnect_suspended_reason: preparingPairing && savedConfig?.paired_host ? 'user_disconnected'
+      reconnect_suspended_reason: preparingPairing && savedConfig?.paired_host ? savedConfig.reconnect_suspended_reason || 'user_disconnected'
         : targetMode === savedConfig?.mode ? savedConfig.reconnect_suspended_reason : null,
       desired_role: targetMode === 'remote' ? 'remote_client' : broadcastEnabled.value ? 'shared_host' : 'standalone',
       audio_mode: nextAudioMode,
       paired_host: savedConfig?.paired_host ?? savedConfig?.host ?? null,
+      ...(savedConfig?.other_paired_hosts?.length ? { other_paired_hosts: savedConfig.other_paired_hosts } : {}),
     }
     if (config.mode === 'local' && config.broadcast_enabled) {
       setDeviceSettingsPhase('正在检查 SSH（安全外壳协议）服务；缺失时等待下载确认')
@@ -896,13 +903,14 @@ async function onRemotePreferenceChanged() {
     // 保存后的交接失败仍可能已经持久化新设置，始终读取权威状态。
     try {
       const connectionState = await refreshRemoteConnection()
+      if (connectionState !== remoteConnectionSnapshot.value) throw new RemoteConnectionCancelled()
       const next = connectionState.local
       applyConfigStatus(next)
       clientOnlineTtsLocal.value = next.device_config?.client_online_tts_local ?? true
       audioCompression.value = next.device_config?.audio_compression ?? false
       applyRemoteConnection(connectionState)
     } catch (failure) {
-      if (!error.value) error.value = failure instanceof Error ? failure.message : String(failure)
+      if (!error.value && !(failure instanceof RemoteConnectionCancelled)) error.value = failure instanceof Error ? failure.message : String(failure)
     }
     busy.value = false
     activityPhase.value = ''
@@ -1008,7 +1016,7 @@ async function searchForDevices() {
 async function activateRemoteChannels() {
   const state = await ensureRemoteClientRuntime()
   if (state.state === 'waiting' && state.reason === 'version_mismatch') {
-    notify('双端程序版本不同，等待确认版本同步。')
+    notify(lanVersionSync.check?.reason || '双端程序版本不同，等待确认版本同步。')
     return
   }
   if (state.state === 'waiting') throw new Error('远程模式尚未完成配对，连接通道没有启动。')
@@ -1036,17 +1044,17 @@ async function pairWithSelectedDevice() {
   notify('正在验证配对并登记受限公钥；服务端可能需要 Windows 管理员确认，请在服务端完成授权。')
   try {
     const result = await nativeDeviceApi.pairWithDiscoveredDevice(selectedHostId.value, pairingCodeInput.value)
+    invalidateRemoteConnection()
+    status.value = await nativeDeviceApi.deviceConfigStatus()
     pairingCodeInput.value = ''
     notify('')
     if (!result.connected) {
-      status.value = await nativeDeviceApi.deviceConfigStatus()
       connection.value = 'disconnected'
       error.value = `配对和服务端身份保存成功，但 SSH 桥接连接失败：${result.connection_error || '原因未提供'}。点击“连接”重试，无需重新配对。`
       return
     }
-    connection.value = 'connected'
-    activityPhase.value = '配对连接已建立，正在准备任务与语音通道…'
-    notify(`已连接到 ${result.display_name}。正在准备任务与语音通道。`)
+    connection.value = 'disconnected'
+    activityPhase.value = '配对已保存，正在准备任务与语音通道并确认服务端管理状态…'
     await activateRemoteChannels()
     await refresh()
   } catch (failure) {
@@ -1079,7 +1087,7 @@ async function connectHost(automatic = false) {
     }
     const runtime = await ensureRemoteClientRuntime()
     if (runtime.state === 'waiting' && runtime.reason === 'version_mismatch') {
-      notify('双端程序版本不同，请确认同步后继续连接。')
+      notify(lanVersionSync.check?.reason || '双端程序版本不同，请确认同步后继续连接。')
       showLanVersionSync()
       return
     }
@@ -1136,22 +1144,46 @@ async function disconnectHost() {
   finally { busy.value = false; activityPhase.value = '' }
 }
 
-async function removeHost() {
-  const host = status.value?.device_config?.paired_host
-  if (!host || controlsLocked.value || canDisconnect.value) return
+async function selectRegisteredHost(hostId: string) {
+  const config = status.value?.device_config
+  if (!config || !isRemote.value || controlsLocked.value) return
+  await runDeviceSettingsOperation(async () => {
+    busy.value = true; error.value = ''; notify('')
+    try {
+      await nativeDeviceApi.saveDeviceConfig(config, false, hostId)
+      invalidateRemoteConnection()
+      pairedAvailability.value = 'unknown'
+      connection.value = 'disconnected'
+      await refresh()
+    } catch (failure) {
+      error.value = failure instanceof Error ? failure.message : String(failure)
+      return
+    } finally { busy.value = false }
+    if (status.value?.device_config?.paired_host?.host_id === hostId) await connectHost()
+  })
+}
+
+async function removeHost(hostId: string) {
+  const config = status.value?.device_config
+  const current = config?.paired_host?.host_id === hostId
+  const host = current ? config?.paired_host : config?.other_paired_hosts?.find(entry => entry.host.host_id === hostId)?.host
+  if (!host || controlsLocked.value || (current && canDisconnect.value)) return
   if (!await requestConfirmation({
     title: '移除服务端', confirmLabel: '确认移除',
-    message: `移除“${pairedHostName.value}”及其在本机保存的密钥、地址和配对资料。再次连接需要重新输入配对码。`,
+    message: `移除“${registeredNames.value.get(hostId)}”及其在本机保存的密钥、地址和配对资料。再次连接需要重新输入配对码。`,
   })) return
-  if (disposed || canDisconnect.value || status.value?.device_config?.paired_host?.host_id !== host.host_id) return
+  if (disposed || status.value?.device_config?.paired_host?.host_id !== config?.paired_host?.host_id || (current && canDisconnect.value)) return
   await runDeviceSettingsOperation(async () => {
     busy.value = true; error.value = ''; notify('')
     activityPhase.value = '正在移除服务端配对资料…'
     try {
       await nativeDeviceApi.removePairedHost(host.host_id, true)
-      clearRemoteOpenSshSnapshot()
-      pairedAvailability.value = 'unknown'
-      discoveredDevices.value = []; selectedHostId.value = ''; pairingCodeInput.value = ''
+      if (current) {
+        invalidateRemoteConnection()
+        clearRemoteOpenSshSnapshot()
+        pairedAvailability.value = 'unknown'
+        discoveredDevices.value = []; selectedHostId.value = ''; pairingCodeInput.value = ''
+      }
       await refresh()
       notify('服务端已移除；再次连接需要重新配对。')
     } catch (failure) {
@@ -1359,13 +1391,15 @@ onUnmounted(() => {
       </article>
     </section>
 
+    <ExecutionHosts v-if="mode === 'local' && !previewRemote" class="device-card" :disabled="controlsLocked" :confirm="requestConfirmation" />
     <section v-if="previewRemote" class="device-card remote-channel-status">
       <header class="device-card-heading"><h3>服务端连接状态</h3>
         <button type="button" class="quiet-button" :disabled="loading || busy" @click="refresh">刷新</button>
       </header>
       <p v-if="lanVersionSync.check && lanVersionSync.check.comparison !== 'same'" role="status">
         程序版本不同：本机 {{ lanVersionSync.check.local_version }}，服务端 {{ lanVersionSync.check.remote_version }}。
-        <button type="button" class="outline-button" @click="showLanVersionSync">同步程序版本</button>
+        <button v-if="lanVersionSync.check.can_sync" type="button" class="outline-button" @click="showLanVersionSync">同步程序版本</button>
+        <span v-else>{{ lanVersionSync.check.reason }}</span>
       </p>
       <article v-if="status?.device_config?.paired_host" class="server-connection-row">
         <div class="server-connection-info">
@@ -1376,7 +1410,7 @@ onUnmounted(() => {
             <span :data-state="remoteCoreState">{{ remoteCoreState === 'ready' ? '语音就绪' : remoteCoreState === 'starting' ? '语音准备中' : remoteCoreState === 'unavailable' ? '语音异常' : '语音待检查' }}</span>
             <span :data-state="taskChannel">{{ taskChannel === 'running' ? '任务正常' : taskChannel === 'error' ? '任务异常' : '任务准备中' }}</span>
             <span v-if="taskChannel === 'running' && taskDesktopControl" :data-state="taskDesktopControl.available ? 'ready' : 'error'">{{ taskDesktopControl.available ? '桌面正常' : '桌面不可用' }}</span>
-            <span :data-state="mediaChannel">{{ ownDevice?.media_ready ? '通道正常' : ownDevice?.connected || mediaChannel === 'standby' ? '待语音授权' : mediaChannel === 'error' ? '通道异常' : '通道准备中' }}</span>
+            <span :data-state="mediaChannel">{{ ownDevice?.media_ready ? '通道正常' : ownDevice?.connected || mediaChannel === 'standby' ? '待语音授权' : mediaChannel === 'error' ? '通道异常' : taskChannel === 'error' ? '等待任务通道' : '通道准备中' }}</span>
             <span v-if="ownDevice?.media_ready">{{ ownDevice.recording_phase === 'recording' ? '录音中' : ownDevice.recording_phase === 'starting' ? '音频准备中' : ownDevice.recording_phase === 'interrupted' ? '麦克风恢复中' : '未录音' }}</span>
           </div>
           <details v-if="taskChannelError || mediaChannelError || taskDesktopControl?.error" class="connection-error-details">
@@ -1388,10 +1422,19 @@ onUnmounted(() => {
         <div class="server-connection-actions">
           <button v-if="canDisconnect" type="button" class="quiet-button" :disabled="controlsLocked" @click="disconnectHost">断开</button>
           <button v-else type="button" class="outline-button" :disabled="controlsLocked || !status || status.runtime.config_state === 'invalid'" @click="previewOnly ? onModeChanged() : connectHost(false)">{{ previewOnly ? '保存并连接' : pairingNeedsRepair ? '重新配对' : '连接' }}</button>
-          <button v-if="!previewOnly && !canDisconnect" type="button" class="quiet-button remove-host-button" :disabled="controlsLocked" @click="removeHost">移除</button>
+          <button v-if="!previewOnly && !canDisconnect" type="button" class="quiet-button remove-host-button" :disabled="controlsLocked" @click="removeHost(status.device_config.paired_host.host_id)">移除</button>
         </div>
       </article>
-      <p v-else class="small-text">等待配对</p>
+      <article v-for="entry in status?.device_config?.other_paired_hosts" :key="entry.host.host_id" class="server-connection-row">
+        <div class="remote-device-title"><strong>{{ registeredNames.get(entry.host.host_id) }}</strong>
+          <span class="connection-state">已登记</span>
+        </div>
+        <div v-if="!previewOnly" class="server-connection-actions">
+          <button type="button" class="outline-button" :disabled="controlsLocked" @click="selectRegisteredHost(entry.host.host_id)">切换并连接</button>
+          <button type="button" class="quiet-button remove-host-button" :disabled="controlsLocked" @click="removeHost(entry.host.host_id)">移除</button>
+        </div>
+      </article>
+      <p v-if="!status?.device_config?.paired_host && !status?.device_config?.other_paired_hosts?.length" class="small-text">等待配对</p>
     </section>
 
     <footer v-if="status?.runtime.config_state === 'invalid'" class="device-footer">

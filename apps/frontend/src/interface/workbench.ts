@@ -2,6 +2,9 @@ import type { ReasoningMode, SessionOperation } from "../types";
 
 /** WorkbenchModel（工作台呈现数据）：样例数据和业务状态使用同一模板。 */
 export interface WorkbenchModel {
+  power?: boolean // 持久总开关
+  silenced?: boolean // 待机仍持续转写
+  dialogueMode?: 'continuous' | 'wake' // 当前交互模式
   controlReady?: boolean // controlReady（远程工作台与悬浮窗共用录制权限）。
   state: string; // state（运行状态）。
   sessionActive?: boolean; // sessionActive（会话是否进行中，等待阶段也保持开启）。
@@ -10,6 +13,7 @@ export interface WorkbenchModel {
   description: string; // description（用户可见状态说明）。
   action: string; // action（语音会话操作文案）。
   disabled?: boolean;
+  rootExchangeWake?: boolean; // 普通交流唤醒空闲根代理
   modeDisabled?: boolean; // modeDisabled（离线时禁止切换运行模式，仍可重试连接）。
   modeVisible?: boolean; // modeVisible（实际模型是否支持选择运行模式）。
   canReset?: boolean;
@@ -21,6 +25,8 @@ export interface WorkbenchModel {
   shadowModel: string;
   ttsModel?: string; // ttsModel（当前语音合成模型）。
   conversation: Array<{
+    manualText?: string; // manualText（快捷文字）。
+    manualStatus?: string; // manualStatus（快捷文字投递提示）。
     attachments?: import('../types').ImageAttachment[]; // attachments（双图描述）。
     key: string; // key（贯穿流式与结算阶段的气泡标识）。
     role: "user" | "assistant" | "tool"; // role（消息发送方）。
@@ -48,6 +54,7 @@ export interface WorkbenchModel {
       status: string;
       time: string;
       approvalId?: string; // approvalId（待决权限标识）。
+      kind?: 'root_proposal'; // kind（独立的一次动作询问）。
       runSeq?: number; // runSeq（所属运行序号）。
       approvalPending?: boolean; // approvalPending（权限是否仍待决定）。
       category?: string | undefined;
@@ -57,5 +64,8 @@ export interface WorkbenchModel {
     continuousApproval?: boolean; // continuousApproval（当前语音窗口已启用连续授权）。
     approvalWindowActive?: boolean; // approvalWindowActive（当前录音窗口可开启连续授权）。
     event?: string;
+    tasks?: import('../types').AgentChecklist[]; // 各代理任务
+    reply?: import('../types').ShadowProductSnapshot['root_reply']; // 停止后展示的答复
+    running?: boolean | undefined; // 根代理本轮是否运行
   };
 }

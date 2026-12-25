@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import hashlib
 from copy import deepcopy
 import os
 from pathlib import Path
@@ -17,6 +18,33 @@ BUNDLES = ("voice-terminal",)
 PLUGIN_PACKAGE = "@voice-terminal/dsh-plugin"
 LEGACY_PACKAGES = frozenset(("@voice-terminal/dsh-shadow-bridge", "@voice-terminal/dsh-shadow-agent-preset", "@voice-terminal/dsh-wake-tasks"))
 NATIVE_SCHEDULE_BUNDLE = "@deepseek-ai/dsh-experimental-schedule-bundle"
+
+
+def retire_desktop_script(profile: Path, lock_file: Path) -> None:
+    """定点移除已知旧桌面脚本；自定义内容保留为不再执行的归档。"""
+    relative = Path("bundles/voice-terminal/native/win32/device-helper.ps1")
+    target = Path(os.path.abspath(profile / relative))
+    for path in (target, *target.parents):
+        if path.is_symlink() or path.is_junction():
+            raise RuntimeError("旧桌面脚本迁移路径经过目录联接，未操作。")
+    if not target.exists():
+        return
+    if not target.is_file():
+        raise RuntimeError("旧桌面脚本路径包含未知内容，已保留。")
+    lock = json.loads(lock_file.read_text(encoding="utf-8"))
+    if lock["path"] != relative.as_posix():
+        raise RuntimeError("旧桌面脚本迁移清单不匹配。")
+    actual = hashlib.sha256(target.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
+    if actual == lock["sha256"]:
+        target.unlink()
+    else:
+        archive = target.with_suffix(".ps1.retired")
+        if archive.exists() or archive.is_symlink() or archive.is_junction():
+            from uuid import uuid4
+            archive = target.with_name(target.name+"."+uuid4().hex+".retired")
+        if not archive.is_relative_to(Path(os.path.abspath(profile))):
+            raise RuntimeError("旧桌面脚本归档目标越界。")
+        target.rename(archive)
 
 
 def migrate_plugin_patch(path: Path) -> None:
@@ -102,6 +130,8 @@ def build_profile(program: Path, bundles: Path, destination: Path) -> None:
         target = destination / "bundles" / name
         for path in files(source):
             relative = path.relative_to(source)
+            if relative == Path("native/win32/device-helper.ps1"):
+                continue
             if "node_modules" in relative.parts or relative.suffix == ".map":
                 continue
             copy = target / relative
@@ -118,6 +148,7 @@ def build_profile(program: Path, bundles: Path, destination: Path) -> None:
     patch = destination / "cordis.patch.yml"
     if not patch.exists():
         patch.write_text(text, encoding="utf-8")
+    retire_desktop_script(destination, program / "config/dsh/desktop-retirement.json")
     migrate_plugin_patch(patch)
     migrate_schedule_patch(patch, native_enabled=native_schedule_enabled(destination))
 

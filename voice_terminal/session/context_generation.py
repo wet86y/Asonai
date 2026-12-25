@@ -29,6 +29,7 @@ class HistoryItem:
     capture_sort_at: float | None = None  # 显示可截为毫秒；内部排序保留实际采集精度。
     capture_sequence: int | None = None
     pending_transfer_id: str = ""
+    request_projection: dict | None = None  # request_projection（首次模型表示）：原始 text/parts 仍供审计和摘要使用。
 
 
 @dataclass(frozen=True)
@@ -63,8 +64,6 @@ class ContextGeneration:
         self.interaction_version = 0
         self.observation_version = 0
         self.summary_provenance = '当前版本后台摘要'
-        self.retained_frames = ()
-        self.retained_version = 0
         self.input_sequences = {}
         self.transfer_sequences: dict[str, int] = {}
         self.measured_usage: tuple[int, int] | None = None
@@ -91,8 +90,6 @@ class ContextGeneration:
         self._adopt_projection_cache(prepared)
         self.interaction_version = prepared.interaction_version
         self.observation_version = prepared.observation_version
-        self.retained_frames = prepared.retained_frames
-        self.retained_version = prepared.retained_version
         self.input_sequences = prepared.input_sequences
 
     def _adopt_projection_cache(self, prepared):
@@ -131,10 +128,10 @@ class ContextGeneration:
         # 私有记录按台账序号追加。水位覆盖最后一项后，普通投影直接复用尾段。
         if self.transfer_sequences and next(reversed(self.transfer_sequences.values())) > self.through_seq:
             items = tuple(row for row in items if not row.pending_transfer_id)
-        state = (self.epoch, self.through_seq, self.interaction_summary, self.observation_summary, self.retained_version)
+        state = (self.epoch, self.through_seq, self.interaction_summary, self.observation_summary)
         # 私有快照隔离可变图片块；稳定多模态历史也复用就绪投影，不因旧交互截图重排观察。
         cacheable = True
-        multimodal = bool(self.retained_frames) or any(item.parts for item in items if item.sequence > self.through_seq)
+        multimodal = any(item.parts for item in items if item.sequence > self.through_seq)
         reuse = (cacheable and state == self._projection_state
                  and items[:len(self._projection_items)] == self._projection_items)
         if reuse and items == self._projection_items:
@@ -158,11 +155,17 @@ class ContextGeneration:
             if item.at:
                 moment = datetime.fromisoformat(item.at.replace("Z", "+00:00"))
                 prefix = f"[{moment.astimezone().isoformat(timespec='milliseconds')}] "
-            label = "【观察历史】" if item.observation else f"【交流历史，记录{item.sequence}】"
-            from ..screen_observation.attention import observation_record_text
-            text = observation_record_text(item.text) if item.observation else item.text
-            content = ([{"type": "text", "text": label + prefix + text}, *deepcopy(item.parts)]
-                       if item.parts else label + prefix + text)
+            label = "【观察历史】" if item.observation else f"【记录{item.sequence}】"
+            text = item.text
+            from ..context_reuse import valid_projection
+            projection = valid_projection(item.request_projection, self.epoch, self.through_seq, item.sequence)
+            if isinstance(projection.get('text'), str):
+                text = projection['text']
+            image_refs = projection.get('images', {})
+            selected_parts = tuple({'type': 'text', 'text': image_refs[str(index)]}
+                                   if str(index) in image_refs else part for index, part in enumerate(item.parts)) if image_refs else item.parts
+            content = ([{"type": "text", "text": label + prefix + text}, *deepcopy(selected_parts)]
+                       if selected_parts else label + prefix + text)
             frames.append(ContextFrame.make(ContextLane.HISTORY, item.role, content,
                 context_kind="observation" if item.observation else None))
             if item.observation:
@@ -183,9 +186,6 @@ class ContextGeneration:
                                            for row in items) if multimodal else items
             self._projection_frames = tuple(frames)
             self._projection_order = tuple(order)
-            if self.retained_frames:
-                last_moment = max(last_moment if last_moment is not None else float('-inf'),
-                                  max(frame['observation_sort_at'] for frame in self.retained_frames))
             self._projection_anchor, self._projection_moment = anchor, last_moment
             result = self._partition(frames, items)
             self._projection_partition = tuple(result)
@@ -198,9 +198,9 @@ class ContextGeneration:
         summaries = [frame for frame in frames if frame['context_lane'] == ContextLane.SUMMARY]
         rows = list(zip((row for row in items if row.sequence > self.through_seq), frames[len(summaries):]))
         exchange = [(key, frame) for (row, frame), key in zip(rows, self._projection_order) if not row.observation]
-        observation_key = (self.observation_version, self.retained_version, self.through_seq)
+        observation_key = (self.observation_version, self.through_seq)
         if observation_key != self._observation_projection_key:
-            observations = [frame for row, frame in rows if row.observation] + list(self.retained_frames)
+            observations = [frame for row, frame in rows if row.observation]
             observations.sort(key=lambda frame: (frame['observation_sort_at'], frame['observation_sort_sequence'],
                                                   frame.get('observation_sort_record', 0)))
             self._ordered_observation_frames = tuple(observations)
@@ -350,6 +350,8 @@ class ContextGeneration:
             except Exception as exc:
                 # 不记录模型正文或原件；失败不更改任何已发布投影。
                 self.last_error = type(exc).__name__
+                if isinstance(exc, ValueError) and str(exc).startswith(("摘要分片", "压缩产物", "压缩结果")):
+                    self.last_error += ": " + str(exc)[:240]
         self.task = asyncio.create_task(run(), name="context-compaction")
         return True
 

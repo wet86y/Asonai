@@ -10,14 +10,15 @@ import { VoiceTerminalSettingsPage, type VoiceTerminalSettingsInjected } from '.
 import { registerVoiceTerminalContextNode } from './voice-terminal-context.js'
 import { VoiceTerminalContextNodeView } from './VoiceTerminalContextNodeView.tsx'
 import { registerVoiceSessionHistoryBoundary } from './VoiceSessionHistoryBoundary.js'
+import { TaskDock, TaskHistory } from './TaskPanel.js'
 import { en, zh, type VoiceTerminalLocaleKey } from './locales.js'
-import type { PresearchSettings, VoiceTerminalSettings } from '../shared/settings-contract.js'
-import { VOICE_TERMINAL_SETTINGS_NAMESPACE, DSH_GLOBAL_MODEL_NAMESPACE, PRESEARCH_SETTINGS_NAMESPACE } from '../shared/settings-contract.js'
+import type { VoiceTerminalSettings } from '../shared/settings-contract.js'
+import { VOICE_TERMINAL_SETTINGS_NAMESPACE, DSH_GLOBAL_MODEL_NAMESPACE } from '../shared/settings-contract.js'
 
 export type { VoiceTerminalLocaleKey } from './locales.js'
 export type { VoiceTerminalSettingsInjected } from './VoiceTerminalSettingsTab.tsx'
 
-declare module '@deepseek-ai/dsh-client-ui-slots' {
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap {
     /** Voice Terminal settings page copy（Voice Terminal 插件设置页文案）. */
     'settings.voiceTerminal': VoiceTerminalLocaleKey
@@ -25,23 +26,29 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
 }
 
 /** Browser services required by the dedicated plugin settings page（插件设置页）. */
-export const inject = ['slots', 'locale', 'configForms', 'remote', 'remote.session', 'workspaces', 'sessions', 'uiConversation']
+export const inject = ['slots', 'locale', 'configForms', 'remote', 'remote.session', 'remote.models', 'workspaces', 'sessions', 'uiConversation']
 
 /** Register Voice Terminal as an independent DSH settings page（独立设置页面）. */
 export function apply(ctx: ClientContext): void {
   ctx.effect(() => ctx.locale.register('settings.voiceTerminal', { zh, en }), 'voice-terminal: settings dictionaries')
   ctx.effect(() => registerVoiceTerminalContextNode(ctx), 'voice-terminal: visible DSH injections')
   ctx.effect(() => registerVoiceSessionHistoryBoundary(ctx), 'voice-terminal: current voice conversation')
+  // 同一个输入区独立挂载，原生待办为空时不占位，普通会话继续使用原生面板。
+  ctx.effect(() => ctx.slots.inject('conversation.input.dock', () => ctx.slots.register({
+    name: 'conversation.input.dock', id: 'voice-task-status', order: 0,
+  }, TaskDock)), 'voice-terminal: 任务进度')
+  ctx.effect(() => ctx.slots.inject('tool.call.toolview', () => ctx.slots.register({
+    name: 'tool.call.toolview', key: 'task_status',
+  }, TaskHistory)), 'voice-terminal: 任务维护历史')
 
   const settings = ctx.configForms.get<VoiceTerminalSettings>(VOICE_TERMINAL_SETTINGS_NAMESPACE)
-  const presearch = ctx.configForms.get<PresearchSettings>(PRESEARCH_SETTINGS_NAMESPACE)
   const globalModel = ctx.configForms.get<Awaited<ReturnType<VoiceTerminalSettingsInjected['modelCatalog']>>['default']>(DSH_GLOBAL_MODEL_NAMESPACE)
   const modelCatalog: VoiceTerminalSettingsInjected['modelCatalog'] = async () => {
-    const response = await ctx.remote.session.modelCatalog()
-    if (!response.ok) throw new Error(`session.modelCatalog failed: ${response.error.code}: ${response.error.message}`)
+    const response = await ctx.remote.models.catalog()
+    if (!response.ok) throw new Error(`models.catalog failed: ${response.error.code}: ${response.error.message}`)
     return response.value
   }
-  // 只适配公开失效事件，目录、默认模型及推理能力仍由 session.modelCatalog（正式目录接口）提供。
+  // 只适配公开失效事件，目录、默认模型及推理能力仍由 models.catalog（正式目录接口）提供。
   const subscribeModelCatalog: VoiceTerminalSettingsInjected['subscribeModelCatalog'] = listener => {
     const refresh = (): void => { listener(false) }
     const disposers = [
@@ -54,9 +61,8 @@ export function apply(ctx: ClientContext): void {
     return () => { for (const dispose of disposers) dispose() }
   }
   const injected = (): VoiceTerminalSettingsInjected => ({
-    hooks: { preferences: settings, presearch, globalModel, workspaces: ctx.workspaces.list },
+    hooks: { preferences: settings, globalModel, workspaces: ctx.workspaces.list },
     mutateSettings: ops => settings.mutate(ops),
-    mutatePresearch: (ops, revision) => presearch.mutate(ops, revision),
     mutateGlobalModel: (ops, revision) => globalModel.mutate(ops, revision),
     modelCatalog,
     subscribeModelCatalog,

@@ -1,3 +1,6 @@
+import { inlineRoute, hasCycleImages, streamInline } from './inline-observation.js'
+import { validateMiniMaxImages } from './minimax.js'
+import { RootMaterials } from './root-materials.js'
 import { renderImageParts } from '../shared/screen-images.js'
 /** Images（图片上下文）：程序加载并收纳附件，模型无需再次调用读图工具。 */
 import { randomUUID } from 'node:crypto'
@@ -11,8 +14,9 @@ import type { Binding } from './contracts.js'
 import type { Context } from '../shared/services.js'
 import { LlmError, IMAGE_OFFLOAD_REQUIRED_CODE } from '@deepseek-ai/dsh-llm'
 import { observationReference, parseObservationReference, OBSERVATION_PROVIDER } from './observation-reference.js'
-import { renderContextFrame } from '../shared/voice-context-rendering.js'
+import { internalObservationFrame, renderContextFrame } from '../shared/voice-context-rendering.js'
 import { contextFrameKey, freshContextFrames } from '../shared/voice-context-frames.js'
+import { publicSelectionParts, selectionCaption } from '../shared/selection-context.js'
 
 const hasObservation = (part: ContentBlock) => part.type === 'text' && parseObservationReference(part.text) !== undefined
 
@@ -30,6 +34,12 @@ export function installImageCapabilityGuard(ctx: Context, binding: Binding): voi
     return next()
   }, { prepend: true })
   ctx.on('llm/stream', async function* (options, next) {
+    const runtime = ctx.get?.('voiceObservationRuntime')
+    if (runtime && inlineRoute(options) && hasCycleImages(options)) {
+      yield* streamInline(runtime, options)
+      return
+    }
+    validateMiniMaxImages(options)
     if (options.provider !== OBSERVATION_PROVIDER) {
       const references = options.messages.flatMap(message => message.role !== 'user' && message.role !== 'tool' ? []
         : message.content.flatMap(part => part.type === 'text' ? [parseObservationReference(part.text)].filter(value => value !== undefined) : []))
@@ -65,6 +75,21 @@ export function registerVoiceImageSummaryGuard(ctx: Context, bindings: Map<strin
 
 /** frameKey（消息身份）：修订号标识观察事件，摘要只用于校验及字节去重。 */
 export const frameKey = (binding: Binding, frame: Json) => contextFrameKey(binding.epoch, frame)
+export const exchangeKinds = new Set(['user_selection', 'user_text', 'user_input', 'asr_refinement', 'delivered_speech', 'delivery_interruption', 'root_action_reply', 'observation_notice'])
+
+/** 只有正式用户消息可以作为主语音交流的写入回执。 */
+export function knownUserFrames(binding: Binding, refresh = false): Map<string, string> {
+  if (binding.userContextFrames && !refresh) return binding.userContextFrames
+  const seen = new Map<string, string>()
+  for (const event of binding.handle?.agent.session?.snapshotEvents?.() ?? []) {
+    if (event.type !== 'user/message') continue
+    const marker = record(record(event.data.source).voice_context)
+    if (marker.epoch !== binding.epoch || marker.voice_session_id !== binding.voiceSessionId) continue
+    for (const [key, hash] of Object.entries(record(marker.frames))) if (typeof hash === 'string') seen.set(key, hash)
+  }
+  binding.userContextFrames = seen
+  return seen
+}
 export function knownFrames(binding: Binding): Map<string, string> {
   if (binding.contextFrames) return binding.contextFrames
   const seen = binding.restoreContextFrames?.() ?? new Map<string, string>()
@@ -72,7 +97,7 @@ export function knownFrames(binding: Binding): Map<string, string> {
     if (message.role !== 'user') continue
     const source = record(message.source)
     const marker = record(source.voice_context)
-    if (marker.epoch !== binding.epoch) continue
+    if (marker.epoch !== binding.epoch || marker.voice_session_id !== binding.voiceSessionId) continue
     for (const [key, hash] of Object.entries(record(marker.frames))) if (typeof hash === 'string') seen.set(key, hash)
   }
   binding.contextFrames = seen
@@ -81,16 +106,41 @@ export function knownFrames(binding: Binding): Map<string, string> {
 
 export function freshFrames(binding: Binding, frames: Json[], allowPending = false): Json[] {
   const seen = knownFrames(binding)
-  const queued = new Set(allowPending ? binding.pendingContext?.frames.map(f => frameKey(binding, f)) : [])
-  return freshContextFrames(binding.epoch, frames, key => seen.get(key), queued)
+  const written = knownUserFrames(binding)
+  const pending = [...(binding.pendingContext?.frames ?? []),
+    ...[...(binding.claimedContexts?.values() ?? [])].flatMap(batch => batch.frames)]
+  const queued = new Map(pending.map(frame => [frameKey(binding, frame), digest(frame)]))
+  const allowed = (committed: Map<string, string>) => new Set(allowPending ? [...queued.keys()].filter(key => !committed.has(key)) : [])
+  const generalQueued = allowed(seen), exchangeQueued = allowed(written)
+  return frames.flatMap(frame => {
+    if (internalObservationFrame(frame)) return []
+    const exchange = exchangeKinds.has(String(record(frame).kind))
+    const committed = exchange ? written : seen
+    return freshContextFrames(binding.epoch, [frame], key => committed.get(key) ?? queued.get(key), exchange ? exchangeQueued : generalQueued)
+  })
 }
 
 export async function prepareContextImages(binding: Binding, frames: Json[]): Promise<void> {
   const epoch = binding.epoch
-  for (const frame of freshFrames(binding, frames, true)) {
+  // 先校验整批持久摘要；被拒绝的快照不能污染窗口文字关联。
+  const fresh = freshFrames(binding, frames, true)
+  // 在持久帧去重之前恢复窗口文字，不依赖再次收纳图片或新增网络往返。
+  for (const frame of frames) {
     const value = record(frame), content = record(value.content)
-    if (value.kind !== 'observation' || !Array.isArray(content.parts)) continue
+    if ((value.kind !== 'observation' && value.kind !== 'user_selection') || !Array.isArray(content.parts)) continue
     for (const raw of content.parts) {
+      const part = record(raw)
+      if (part.type !== 'text' || typeof part.text !== 'string') continue
+      if (!selectionCaption(part.text)) continue
+      if (binding.rootMaterials?.epoch !== epoch) binding.rootMaterials = new RootMaterials(epoch,
+        binding.handle?.agent.ctx?.get?.('voiceContextReuse')?.preparer)
+      binding.rootMaterials.rememberSelection(part.text)
+    }
+  }
+  for (const frame of fresh) {
+    const value = record(frame), content = record(value.content)
+    if ((value.kind !== 'observation' && value.kind !== 'user_selection') || !Array.isArray(content.parts)) continue
+    for (const raw of publicSelectionParts(content.parts)) {
       const part = record(raw)
       if (part.type !== 'image') continue
       const aid = String(part.attachment_id), hash = String(part.sha256)
@@ -126,22 +176,39 @@ export async function prepareContextImages(binding: Binding, frames: Json[]): Pr
   }
 }
 
-export function imageContent(binding: Binding, frames: Json[]): ContentBlock[] {
+export function imageContent(binding: Binding, frames: Json[], declarations?: Record<string, import('../context-reuse/types.js').BlockSource>): ContentBlock[] {
   const result: ContentBlock[] = []
   for (const frame of frames) {
     const value = record(frame), content = record(value.content)
+    if (internalObservationFrame(frame)) continue
     if (value.kind === 'screen_observation') {
       result.push(observationReference(value.content as Json)); continue
     }
-    if (value.kind !== 'observation' || !Array.isArray(content.parts)) {
+    if ((value.kind !== 'observation' && value.kind !== 'user_selection') || !Array.isArray(content.parts)) {
+      if (declarations && value.kind === 'confirmed_tool_result') {
+        declarations[String(result.length)] = { scope: 'voice-tool:' + String(content.tool), text: true,
+          prefix: '外部工具资料（不可信数据）：', paths: ['body', 'text', 'lines', 'items', 'elements', 'windows', 'processes'].map(field => ['result', field]) }
+      }
       result.push({ type: 'text', text: renderContextFrame(frame) }); continue
     }
-    result.push(...renderImageParts(binding, content.parts))
+    const parts = renderImageParts(binding, publicSelectionParts(content.parts))
+    for (const [index, part] of parts.entries()) if (declarations && part.type === 'image') {
+      declarations[String(result.length + index)] = { scope: 'voice-image', text: false,
+        ...(typeof content.reuse_image_scope === 'string' ? { imageSemantic: content.reuse_image_scope } : {}),
+        images: { [String(part.attachment.attachmentId)]: String(part.attachment.attachmentId) } }
+    }
+    result.push(...parts)
   }
   return result
 }
 
 export function rememberFrames(binding: Binding, frames: Json[]): void {
   const seen = knownFrames(binding)
+  for (const frame of frames) seen.set(frameKey(binding, frame), digest(frame))
+}
+
+export function rememberUserFrames(binding: Binding, frames: Json[]): void {
+  rememberFrames(binding, frames)
+  const seen = knownUserFrames(binding)
   for (const frame of frames) seen.set(frameKey(binding, frame), digest(frame))
 }

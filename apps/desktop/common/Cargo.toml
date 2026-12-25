@@ -5,6 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+voxlock-overlay-filter = { path = "../../../modules/screen-observation/overlay" } # 受托画面内逐区自适应检测，仅使用本地源码。
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 semver = "1"

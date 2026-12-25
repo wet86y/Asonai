@@ -16,7 +16,7 @@ SELECTED = read_portable(INSTALL)
 PROBE = """
 import importlib,json,platform,sys
 failures={}
-names=['torch','torchaudio','onnxruntime','sherpa_onnx','funasr','funasr_onnx','kaldi_native_fbank','sounddevice','soundfile','webrtcvad','aec_audio_processing','psutil','fastapi','httpx','keyring']
+names=['torch','torchaudio','onnxruntime','funasr','funasr_onnx','kaldi_native_fbank','sounddevice','soundfile','webrtcvad','aec_audio_processing','psutil','fastapi','httpx','keyring']
 for name in names:
     try: importlib.import_module(name)
     except Exception as error: failures[name]=type(error).__name__+': '+str(error)
@@ -46,8 +46,7 @@ result = subprocess.run([str(args.python.resolve()), '-B', '-X', 'utf8', '-c', P
                         cwd=args.python.resolve().parent, capture_output=True, text=True, encoding='utf-8', timeout=180)
 lines = [line.removeprefix('VOICE_ENVIRONMENT_RESULT=') for line in result.stdout.splitlines() if line.startswith('VOICE_ENVIRONMENT_RESULT=')]
 value = json.loads(lines[-1]) if lines else {'import_errors': {'interpreter': result.stderr[-3000:] or '解释器未输出检测结果'}}
-required = ['kws/sherpa-onnx-kws-zipformer-zh-en-3M/tokens.txt',
-            'funasr/paraformer-zh-streaming/model.pt', 'funasr/paraformer-zh-streaming/config.yaml',
+required = [            'funasr/paraformer-zh-streaming/model.pt', 'funasr/paraformer-zh-streaming/config.yaml',
             'funasr/fsmn-vad/model.pt',
             'analysis/smart-turn/smart-turn-v3.2-cpu.onnx', 'speaker/campplus-zh-cn-common/campplus_cn_common.bin']
 value['missing_models'] = [path for path in required if not (args.models / path).is_file()]

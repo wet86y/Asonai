@@ -1,3 +1,6 @@
+import { createProductApi } from './api'
+import { applicationServiceScope } from './service-identity'
+import { devices } from './devices'
 import { SPEAKER_CONTROL_DEFAULTS } from "./speaker-policy";
 import { computed, onBeforeUnmount, reactive, ref, watch } from "vue";
 import { onMounted } from "vue";
@@ -19,6 +22,7 @@ import { useHotwordSettings } from './useHotwordSettings';
 import { useFloatingWindowProjection } from './useFloatingWindowProjection';
 import type { FloatingSessionAction } from '../interface/floating/floating-window';
 import type { ApprovalDecision } from '../interface/approval';
+import { readRootPermissions, rootPermissionScope } from '../root-permissions';
 
 /** useProductControls（页面控件组合逻辑）：复用业务适配器并集中保留表单和录音生命周期。 */
 export function useProductControls() {
@@ -142,7 +146,6 @@ export function useProductControls() {
     notice,
     noticeVisible,
     runtimeAction: performRuntimeAction,
-    setListening: setRemoteAwareListening,
     compactSession,
     clearSession,
     setReasoningMode,
@@ -196,11 +199,6 @@ export function useProductControls() {
       id: "voice_vad",
       title: "FSMN-VAD（语音活动检测）",
       detail: "实时语音输入与分段检测。",
-    },
-    {
-      id: "kws",
-      title: "KWS（关键字唤醒）",
-      detail: "Sherpa-ONNX（唤醒引擎）关键字唤醒模型。",
     },
     {
       id: "smart_turn",
@@ -281,8 +279,7 @@ export function useProductControls() {
   const waitingForWake = computed(
     () =>
       listening.value &&
-      voice.wakeAlwaysOn.value &&
-      voice.inputOwner.value === "kws",
+      (voice.silenced?.value || voice.wakeAlwaysOn.value && voice.inputOwner.value === "kws"),
   );
   const contextUsagePercent = computed(() => {
     const episode = voice.agentEpisode.value;
@@ -325,11 +322,11 @@ export function useProductControls() {
     },
     status: {
       title: "状态汇报模型",
-      hint: "语音审批核验",
+      hint: "旧配置，仅保留存档",
       kind: "语言模型 02",
     },
   };
-  const llmAssignmentSlots: AssignmentSlot[] = ["voice", "status"];
+  const llmAssignmentSlots: AssignmentSlot[] = ["voice"];
   const personaItems: Array<{
     id: keyof typeof personaDocuments;
     label: string;
@@ -481,7 +478,7 @@ export function useProductControls() {
     const meta = waitingForWake.value
       ? ([
           "等待唤醒",
-          "正在监听唤醒词；唤醒后才会进入语音识别。",
+          "持续转写中，唤醒后接收新的对话。",
           "LIVE",
         ] as const)
       : labels[runtimeState.value];
@@ -627,28 +624,13 @@ export function useProductControls() {
       "",
   );
   const shadowDisplayStatus = computed(() => {
-    if (!shadow.value.available) return "不可用";
-    if (shadow.value.user_input_required || shadow.value.phase === "waiting")
-      return "等待输入";
-    if (shadow.value.active || shadow.value.phase === "working")
-      return "运行中";
-    if (shadow.value.phase === "error" || shadow.value.phase === "failed")
-      return "失败";
-    if (shadow.value.phase === "completed" || shadow.value.phase === "done")
-      return "已完成";
+    const current = shadow.value;
+    if (!current.available) return "不可用";
+    if (current.active || current.phase === "working") return "运行中";
+    if (current.phase === "error" || current.phase === "failed") return "失败";
+    if (current.user_input_required || current.phase === "waiting") return "等待输入";
+    if (current.phase === "completed" || current.phase === "done") return "已完成";
     return "空闲";
-  });
-  const shadowStatusClass = computed(() => {
-    if (!shadow.value.available) return "unavailable";
-    if (shadow.value.user_input_required || shadow.value.phase === "waiting")
-      return "waiting";
-    if (shadow.value.active || shadow.value.phase === "working")
-      return "working";
-    if (shadow.value.phase === "error" || shadow.value.phase === "failed")
-      return "failed";
-    if (shadow.value.phase === "completed" || shadow.value.phase === "done")
-      return "completed";
-    return "idle";
   });
   function legacyShadowEvents(): ShadowActivity[] {
     const eventKinds: Record<string, ShadowActivity["event_kind"]> = {
@@ -683,28 +665,69 @@ export function useProductControls() {
     );
   });
   const approvalBusy = ref(''); // approvalBusy（决定提交中的权限）：防止重复点击。
-  const authorizationLeases = computed(() => shadow.value.authorization_leases ?? []);
-  async function revokeDshAuthorization(deviceId: string, category: string) {
-    if (approvalBusy.value) return;
-    approvalBusy.value = `revoke:${deviceId}:${category}`;
-    try { await productApi.revokeDshAuthorization({device_id: deviceId, category}); }
-    catch (error) { lastError.value = error instanceof Error ? error.message : String(error); }
-    finally { approvalBusy.value = ''; }
+  const permissionsBusy = ref(false); // 根权限写入独立于单次审批。
+  let permissionsToken: symbol | null = null;
+  const rootPermissions = computed(() => shadow.value.permissions ?? null);
+  const fullAccess = computed(() => rootPermissions.value ? rootPermissions.value.preset === 'danger-full-access' : null);
+  const permissionsEnabled = computed(() => !!rootPermissions.value && dsh.value.state === 'ready'
+    && applicationHost.businessReady.value && !voice.sessionOperation.value && !coreUnavailable.value);
+  watch([() => applicationServiceScope(applicationSnapshot.value), applicationHost.businessReady,
+    () => rootPermissionScope(rootPermissions.value)], () => { permissionsToken = null; permissionsBusy.value = false; }, { flush: 'sync' });
+  onBeforeUnmount(() => { permissionsToken = null; });
+  async function setFullAccess(enabled: boolean) {
+    const before = rootPermissions.value;
+    if (!before || !permissionsEnabled.value || permissionsBusy.value) return;
+    let target: ReturnType<typeof devices.bind>;
+    try { target = devices.bind(); }
+    catch (error) { lastError.value = error instanceof Error ? error.message : String(error); return; }
+    const token = Symbol('permissions'); permissionsToken = token; permissionsBusy.value = true;
+    try {
+      const response = await createProductApi(target).setDshPermissions({
+        voice_session_id: before.voice_session_id, dsh_session_id: before.dsh_session_id, epoch: before.epoch,
+        expected_revision: before.revision, preset: enabled ? 'danger-full-access' : 'workspace-write', request_id: crypto.randomUUID(),
+      });
+      if (permissionsToken !== token || !devices.valid(target)) return;
+      const next = readRootPermissions(response.permissions);
+      if (!next || !['accepted', 'duplicate'].includes(response.result) || rootPermissionScope(next) !== rootPermissionScope(before)) throw new Error('根权限修改回执无效，请等待状态同步。');
+      const adopt = (current: typeof shadow.value) => {
+        const previous = current.permissions;
+        if (rootPermissionScope(previous) !== rootPermissionScope(next) || previous && previous.revision > next.revision) return current;
+        if (previous && previous.revision === next.revision && previous.preset !== next.preset) throw new Error('根权限修订冲突，请刷新状态。');
+        return { ...current, permissions: next };
+      };
+      voice.shadowProduct.value = adopt(voice.shadowProduct.value);
+      if (adapter.snapshot.value?.shadow) adapter.snapshot.value = { ...adapter.snapshot.value, shadow: adopt(adapter.snapshot.value.shadow) };
+    } catch (error) {
+      if (permissionsToken === token && devices.valid(target)) lastError.value = error instanceof Error ? error.message : String(error);
+    } finally {
+      if (permissionsToken === token) { permissionsToken = null; permissionsBusy.value = false; }
+    }
   }
   const approvalError = ref<{ approvalId: string; runSeq: number; text: string } | null>(null);
+  let approvalToken: symbol | null = null; // approvalToken（当前业务范围实际持有的审批操作）。
+  watch([() => applicationServiceScope(applicationSnapshot.value), applicationHost.businessReady], () => {
+    approvalToken = null; approvalBusy.value = ''; approvalError.value = null;
+  }, { flush: 'sync' });
   async function decideDshApproval(approvalId: string, runSeq: number, decision: ApprovalDecision) {
     if (approvalBusy.value) return;
     const pending = shadowRunningTrace.value.find(item => item.approval_id === approvalId && item.run_seq === runSeq && item.phase === 'started');
-    if (!pending) return;
+    const proposal = shadow.value.pending_proposals?.find(item => item.proposal_id === approvalId && item.run_seq === runSeq);
+    if ((!pending && !proposal) || (proposal && decision === 'allowed-until-silence')) return;
+    let target: ReturnType<typeof devices.bind>;
+    try { target = devices.bind(); }
+    catch (error) { lastError.value = error instanceof Error ? error.message : String(error); return; }
+    const token = Symbol('approval'); approvalToken = token;
     approvalError.value = null;
     approvalBusy.value = approvalId;
-    try { await productApi.decideDshApproval({ approval_id: approvalId, run_seq: runSeq, decision }); }
+    try { await createProductApi(target).decideDshApproval({ approval_id: approvalId, run_seq: runSeq, decision,
+      ...(proposal ? {kind: 'root_proposal'} : {}) }); }
     catch (error) {
+      if (approvalToken !== token || !devices.valid(target)) return;
       const text = error instanceof Error ? error.message : String(error);
       approvalError.value = { approvalId, runSeq, text };
       lastError.value = text;
     }
-    finally { approvalBusy.value = ''; }
+    finally { if (approvalToken === token) { approvalToken = null; approvalBusy.value = ''; } }
   }
   const shadowEventActivities = computed(() => {
     const values = shadowActivities.value.filter(
@@ -719,6 +742,12 @@ export function useProductControls() {
     return values.length ? values[values.length - 1] : null;
   });
   function shadowActivityPhaseLabel(activity: ShadowActivity) {
+    if (activity.awaiting_receipt) return '等待回执';
+    if (activity.stream === 'approval') {
+      if (activity.decision === 'allowed-until-silence') return '已连续同意';
+      if (activity.decision === 'cancelled') return '已取消或到期';
+      if (activity.decision === 'rejected') return '已拒绝';
+    }
     if (activity.stream === 'approval') return activity.phase === 'started' ? '等待授权' : activity.phase === 'failed' ? '已拒绝或取消' : '已同意';
     if (activity.stream === "tool" || activity.stream === 'output') {
       const labels: Record<string, string> = {
@@ -997,21 +1026,6 @@ export function useProductControls() {
   const speakerTestRecording = ref(false);
   const speakerRecordingSeconds = ref(0);
   const speakerServerCapture = ref(false);
-  type SpeakerCapture = {
-    index: number;
-    label: string;
-    kind: "enrollment" | "test";
-    context: AudioContext;
-    stream: MediaStream;
-    source: MediaStreamAudioSourceNode;
-    processor: ScriptProcessorNode;
-    sink: GainNode;
-    chunks: Float32Array[];
-    startedAt: number;
-    timeout?: number;
-    ticker?: number;
-  };
-  let speakerCapture: SpeakerCapture | null = null;
   let captureGeneration = 0; // captureGeneration（录音请求代次）：拒绝已取消请求的迟到设备授权。
   let controlsDisposed = false; // controlsDisposed（页面生命周期结束）：禁止卸载后启用采集。
   const enrollmentStarting = ref(false); // enrollmentStarting（录制请求未完成）：响应式解锁保存按钮，并防止快速重复创建会话。
@@ -1203,168 +1217,12 @@ export function useProductControls() {
     speakerForm.continuity_threshold = 0.5;
     setNotice("四项参数已恢复默认：主人阈值0.60、两种放宽余量各0.10、临时声纹权重0.60，点击保存后应用。");
   }
-  function mergeFloat32(chunks: Float32Array[]) {
-    const length = chunks.reduce((total, chunk) => total + chunk.length, 0);
-    const result = new Float32Array(length);
-    let offset = 0;
-    for (const chunk of chunks) {
-      result.set(chunk, offset);
-      offset += chunk.length;
-    }
-    return result;
-  }
-  function pcmWavBase64(samples: Float32Array, sampleRate: number) {
-    const targetRate = 16000;
-    const sourceRate = Math.max(1, sampleRate);
-    const ratio = sourceRate / targetRate;
-    const count = Math.max(1, Math.round(samples.length / ratio));
-    const pcm = new Int16Array(count);
-    for (let index = 0; index < count; index += 1) {
-      const source = index * ratio;
-      const left = Math.floor(source);
-      const right = Math.min(samples.length - 1, left + 1);
-      const fraction = source - left;
-      const value =
-        (samples[left] || 0) * (1 - fraction) +
-        (samples[right] || 0) * fraction;
-      const clipped = Math.max(-1, Math.min(1, value));
-      pcm[index] =
-        clipped < 0 ? Math.round(clipped * 32768) : Math.round(clipped * 32767);
-    }
-    const buffer = new ArrayBuffer(44 + pcm.byteLength);
-    const view = new DataView(buffer);
-    const writeText = (offset: number, value: string) => {
-      for (let index = 0; index < value.length; index += 1)
-        view.setUint8(offset + index, value.charCodeAt(index));
-    };
-    writeText(0, "RIFF");
-    view.setUint32(4, 36 + pcm.byteLength, true);
-    writeText(8, "WAVE");
-    writeText(12, "fmt ");
-    view.setUint32(16, 16, true);
-    view.setUint16(20, 1, true);
-    view.setUint16(22, 1, true);
-    view.setUint32(24, targetRate, true);
-    view.setUint32(28, targetRate * 2, true);
-    view.setUint16(32, 2, true);
-    view.setUint16(34, 16, true);
-    writeText(36, "data");
-    view.setUint32(40, pcm.byteLength, true);
-    new Int16Array(buffer, 44).set(pcm);
-    const bytes = new Uint8Array(buffer);
-    let binary = "";
-    for (let offset = 0; offset < bytes.length; offset += 0x8000) {
-      binary += String.fromCharCode(
-        ...bytes.subarray(offset, Math.min(offset + 0x8000, bytes.length)),
-      );
-    }
-    return btoa(binary);
-  }
-  async function openSpeakerCapture(
-    index: number,
-    label: string,
-    kind: SpeakerCapture["kind"],
-  ) {
-    if (speakerRecordingSegment.value !== null || speakerTestRecording.value)
-      return;
-    if (!navigator.mediaDevices?.getUserMedia) {
-      adapter.setError(new Error("当前浏览器不支持麦克风录音。"));
-      return;
-    }
-    const generation = ++captureGeneration;
-    speakerRecordingSegment.value = kind === "enrollment" ? index : null;
-    speakerTestRecording.value = kind === "test";
-    let acquiredStream: MediaStream | null = null;
-    let acquiredContext: AudioContext | null = null;
-    try {
-      // Fallback path only.  The primary enrollment/test flow records on the
-      // server so that it uses the same device and processing chain as a live
-      // turn.  If that path is unavailable, at least ask for a 16 kHz context so
-      // the browser resamples properly, and keep WebRTC AEC/NS/AGC off so the
-      // signal is not reshaped differently from the runtime chain.
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          channelCount: 1,
-          echoCancellation: false,
-          noiseSuppression: false,
-          autoGainControl: false,
-        },
-      });
-      acquiredStream = stream;
-      if (controlsDisposed || generation !== captureGeneration) {
-        stream.getTracks().forEach((track) => track.stop());
-        return;
-      }
-      const context = new AudioContext({ sampleRate: 16000 });
-      acquiredContext = context;
-      await context.resume();
-      if (controlsDisposed || generation !== captureGeneration) {
-        stream.getTracks().forEach((track) => track.stop());
-        await context.close();
-        return;
-      }
-      const source = context.createMediaStreamSource(stream);
-      const processor = context.createScriptProcessor(4096, 1, 1);
-      const sink = context.createGain();
-      sink.gain.value = 0;
-      const capture: SpeakerCapture = {
-        index,
-        label: label.trim() || "自定义",
-        kind,
-        context,
-        stream,
-        source,
-        processor,
-        sink,
-        chunks: [] as Float32Array[],
-        startedAt: performance.now(),
-      };
-      processor.onaudioprocess = (event) => {
-        const active = speakerCapture;
-        if (!active) return;
-        active.chunks.push(
-          new Float32Array(event.inputBuffer.getChannelData(0)),
-        );
-        speakerRecordingSeconds.value = Math.floor(
-          (performance.now() - active.startedAt) / 1000,
-        );
-      };
-      source.connect(processor);
-      processor.connect(sink);
-      sink.connect(context.destination);
-      speakerCapture = capture;
-      speakerRecordingSegment.value = kind === "enrollment" ? index : null;
-      speakerTestRecording.value = kind === "test";
-      speakerRecordingSeconds.value = 0;
-      capture.ticker = window.setInterval(() => {
-        if (speakerCapture)
-          speakerRecordingSeconds.value = Math.floor(
-            (performance.now() - speakerCapture.startedAt) / 1000,
-          );
-      }, 200);
-      capture.timeout = window.setTimeout(() => {
-        void stopSpeakerRecording();
-      }, kind === "enrollment" ? 8000 : 6000);
-    } catch (error) {
-      acquiredStream?.getTracks().forEach((track) => track.stop());
-      if (acquiredContext) void acquiredContext.close().catch(() => undefined);
-      if (!controlsDisposed)
-        adapter.setError(
-          error instanceof Error ? error : new Error("无法打开麦克风。"),
-        );
-    } finally {
-      if (!speakerCapture && generation === captureGeneration) {
-        speakerRecordingSegment.value = null;
-        speakerTestRecording.value = false;
-      }
-    }
-  }
   const SPEAKER_ENROLLMENT_SECONDS = 8;
   const SPEAKER_TEST_SECONDS = 6;
-  let serverCapture: { controller: AbortController; ticker: number; timeout: number; id: string; owner: string | null } | null = null;
+  let serverCapture: { controller: AbortController; ticker: number; timeout: number; id: string; owner: string | null; api: ReturnType<typeof createProductApi> } | null = null;
   function cancelServerCapture() {
     if (!serverCapture) return;
-    void adapter.stopSpeakerCapture(serverCapture.owner, serverCapture.id, true).catch(() => {});
+    void serverCapture.api.stopSpeakerCapture(serverCapture.owner, serverCapture.id, true).catch(() => {});
     serverCapture.controller.abort();
     window.clearInterval(serverCapture.ticker);
     window.clearTimeout(serverCapture.timeout);
@@ -1373,17 +1231,6 @@ export function useProductControls() {
   function cancelActiveSpeakerCapture() {
     captureGeneration += 1;
     cancelServerCapture();
-    const capture = speakerCapture;
-    speakerCapture = null;
-    if (capture) {
-      if (capture.timeout !== undefined) window.clearTimeout(capture.timeout);
-      if (capture.ticker !== undefined) window.clearInterval(capture.ticker);
-      capture.processor.disconnect();
-      capture.source.disconnect();
-      capture.sink.disconnect();
-      capture.stream.getTracks().forEach((track) => track.stop());
-      void capture.context.close();
-    }
     speakerRecordingSegment.value = null;
     speakerTestRecording.value = false;
     speakerServerCapture.value = false;
@@ -1402,12 +1249,16 @@ export function useProductControls() {
     if (blocked) void cancelSpeakerEnrollment({ notify: false });
   }, { flush: 'sync' });
   async function captureOnServer(
-    kind: SpeakerCapture["kind"],
+    kind: "enrollment" | "test",
     index: number,
     label: string,
     seconds: number,
   ) {
     const generation = ++captureGeneration;
+    let api: ReturnType<typeof createProductApi>;
+    let target: ReturnType<typeof devices.bind>;
+    try { target = devices.bind(); api = createProductApi(target); }
+    catch (error) { adapter.setError(error); return null; }
     const id = crypto.randomUUID(); // id（本次采集请求标识）。
     const owner = kind === "enrollment" ? speakerEnrollment.value?.id ?? null : null;
     speakerRecordingSeconds.value = 0;
@@ -1419,16 +1270,16 @@ export function useProductControls() {
       if (!controlsDisposed && !controller.signal.aborted) speakerRecordingSeconds.value += 1;
     }, 1000);
     const timeout = window.setTimeout(() => {
-      void adapter.stopSpeakerCapture(owner, id, true).catch(() => {});
+      void api.stopSpeakerCapture(owner, id, true).catch(() => {});
       controller.abort();
       if (!controlsDisposed) adapter.setError(new Error("声纹采集等待超时，请重试。"));
     }, (seconds + 15) * 1000);
-    serverCapture = { controller, ticker, timeout, id, owner };
+    serverCapture = { controller, ticker, timeout, id, owner, api };
     try {
       const ok =
         kind === "test"
-          ? await captureSpeakerTest(seconds, controller.signal, id)
-          : await captureSpeakerEnrollmentSegment(index, label, seconds, controller.signal, id);
+          ? await captureSpeakerTest(seconds, controller.signal, id, target)
+          : await captureSpeakerEnrollmentSegment(index, label, seconds, controller.signal, id, target);
       return controlsDisposed || controller.signal.aborted || generation !== captureGeneration ? null : ok;
     } finally {
       window.clearInterval(ticker);
@@ -1463,8 +1314,7 @@ export function useProductControls() {
         label,
         SPEAKER_ENROLLMENT_SECONDS,
       );
-      if (started === false)
-        await openSpeakerCapture(index, label, "enrollment");
+
     } finally {
       enrollmentStarting.value = false;
     }
@@ -1486,7 +1336,7 @@ export function useProductControls() {
       "现场测试",
       SPEAKER_TEST_SECONDS,
     );
-    if (started === false) await openSpeakerCapture(-1, "现场测试", "test");
+
   }
   function speakerPrompt(index: number) {
     const prompts = speakerEnrollment.value?.prompts || [];
@@ -1495,37 +1345,9 @@ export function useProductControls() {
   async function stopSpeakerRecording() {
     if (speakerRecordingSeconds.value < 5) return;
     if (serverCapture) {
-      try { await adapter.stopSpeakerCapture(serverCapture.owner, serverCapture.id, false); }
+      try { await serverCapture.api.stopSpeakerCapture(serverCapture.owner, serverCapture.id, false); }
       catch (error) { adapter.setError(error); }
       return;
-    }
-    const capture = speakerCapture;
-    if (!capture) return;
-    speakerCapture = null;
-    speakerRecordingSegment.value = null;
-    speakerTestRecording.value = false;
-    if (capture.timeout !== undefined) window.clearTimeout(capture.timeout);
-    if (capture.ticker !== undefined) window.clearInterval(capture.ticker);
-    capture.processor.disconnect();
-    capture.source.disconnect();
-    capture.sink.disconnect();
-    capture.stream.getTracks().forEach((track) => track.stop());
-    const sampleRate = capture.context.sampleRate;
-    const samples = mergeFloat32(capture.chunks);
-    await capture.context.close();
-    speakerRecordingSeconds.value = 0;
-    const durationMs = Math.round((samples.length * 1000) / sampleRate);
-    if (durationMs < 5000 || durationMs > 10000) {
-      adapter.setError(
-        new Error("每段声纹录音需要 5–10 秒；本段未上传，请重新录制。"),
-      );
-      return;
-    }
-    const encoded = pcmWavBase64(samples, sampleRate);
-    if (capture.kind === "test") {
-      await testSpeakerAudio(encoded);
-    } else {
-      await addSpeakerEnrollmentSegment(capture.index, capture.label, encoded);
     }
   }
   onBeforeUnmount(() => {
@@ -1544,6 +1366,10 @@ export function useProductControls() {
     return activePage.value === "home" ? "工作台" : "设置";
   }
   function runtimeAction() {
+    if (voice.assistantEnabled?.value !== undefined && listeningControlReady.value) {
+      return isRemote.value ? voice.setDeviceListening(!voice.assistantEnabled.value)
+        : voice.setListening(!voice.assistantEnabled.value);
+    }
     if (isRemote.value) return performRuntimeAction();
     if (voice.inputPaused.value) return false;
     if (coreUnavailable.value) {
@@ -1556,11 +1382,8 @@ export function useProductControls() {
     return performRuntimeAction();
   }
   function floatingSessionAction(action: FloatingSessionAction) {
-    if (isRemote.value) return setRemoteAwareListening(action === 'start');
-    if (action === 'silence') return setRemoteAwareListening(false);
-    if (action !== 'start' || voice.listening.value || coreUnavailable.value || coreStarting.value
-      || !applicationHost.businessReady.value || applicationSnapshot.value?.startup_complete === false) return false;
-    return setRemoteAwareListening(true);
+    if (!listeningControlReady.value || !listening.value || voice.assistantEnabled?.value === false) return false;
+    return voice.setDialogue({ silenced: action === 'silence' });
   }
   // workbenchConversation（消息呈现缓存）：实时音量更新不重新映射聊天条目。
   const workbenchConversation = computed(() => {
@@ -1569,14 +1392,16 @@ export function useProductControls() {
         key: entry.key,
         role: entry.role,
         attachments: entry.attachments,
+        manualText: entry.manualText,
+        manualStatus: entry.manualStatus,
         // 同轮继续输入时，最终稿先于正式记录到达也不短暂退回旧正文。
         text: (entry.role === "user" && latestUserFinal.value
           && entry.key === userMessageKey(latestUserFinal.value.turnId)
-          ? latestUserFinal.value.text : entry.text) || "（没有可显示的转写）",
+          ? latestUserFinal.value.text : entry.text) || (entry.manualText ? "" : "（没有可显示的转写）"),
         time: formatTime(entry.at),
         status:
           entry.role === "tool" ? entry.status : entry.role === "user"
-            ? turnStatusLabel(entry)
+            ? entry.manualStatus || turnStatusLabel(entry)
             : speechStatusLabel(entry),
         speaking: entry.speaking,
         delivered: entry.role === 'assistant' && entry.delivery?.status
@@ -1612,7 +1437,7 @@ export function useProductControls() {
       });
     return conversation;
   });
-  const workbenchTrace = computed<WorkbenchModel['shadow']['trace']>(() => shadowRunningTrace.value.map(item => ({
+  const workbenchTrace = computed<WorkbenchModel['shadow']['trace']>(() => [...shadowRunningTrace.value.map(item => ({
     key: item.run_seq + '-' + item.item_id,
     title: item.stream === 'approval' ? '需要授权'
       : item.stream === 'output' ? (item.tool_name || '运行输出') : item.stream === 'tool'
@@ -1625,13 +1450,19 @@ export function useProductControls() {
     category: item.category, deviceId: item.device_id,
     runSeq: item.run_seq,
     approvalPending: item.stream === 'approval' && item.phase === 'started',
-  })));
+  })), ...(shadow.value.pending_proposals ?? []).map(item => ({
+    key: item.proposal_id, kind: 'root_proposal' as const, title: '动作询问', text: item.question,
+    status: '待答', time: '', approvalId: item.proposal_id, runSeq: item.run_seq, approvalPending: true,
+  }))]);
   const workbenchModel = computed<WorkbenchModel>(() => {
     const remoteDisabled = !listeningControlReady.value || voice.deviceIntent.value?.enable === false
       || Boolean(voice.sessionOperation.value)
       || !remoteListeningRequested.value && voice.devices.value?.can_start !== true;
     return {
       state: runtimeState.value,
+      power: voice.assistantEnabled?.value,
+      dialogueMode: voice.dialogueMode?.value ?? 'continuous',
+      silenced: Boolean(waitingForWake.value),
       controlReady: isRemote.value ? !remoteDisabled : undefined,
       audioLevels: voice.audioLevels?.value ?? [0, 0, 0, 0, 0],
       sessionActive: listeningControlReady.value && (isRemote.value ? remoteListeningRequested.value
@@ -1645,7 +1476,7 @@ export function useProductControls() {
         ? voice.deviceIntent.value?.enable === false
           ? "正在停止录制"
           : !listeningControlReady.value
-            ? voice.devices.value?.active_device_id && voice.devices.value.active_device_id !== voice.devices.value.self_device_id
+            ? voice.devices.value?.voice_device_id && voice.devices.value.voice_device_id !== voice.devices.value.self_device_id
               ? "语音输入由其他设备使用"
               : "等待本设备语音通道"
             : remoteListeningRequested.value
@@ -1664,12 +1495,14 @@ export function useProductControls() {
             ? "停止当前会话"
             : "开始语音会话"
           : "重试连接",
-      disabled: isRemote.value ? remoteDisabled
+      disabled: voice.assistantEnabled?.value === true && listeningControlReady.value
+        ? isRemote.value && voice.deviceIntent.value?.enable === false : isRemote.value ? remoteDisabled
         : voice.inputPaused.value || Boolean(voice.sessionOperation.value) || coreStarting.value
           || applicationSnapshot.value?.startup_complete === false || loading.value,
       modeDisabled: !voiceReady.value || Boolean(voice.sessionOperation.value) || coreStarting.value
         || applicationSnapshot.value?.startup_complete === false,
-      canReset: voiceReady.value && !listening.value && !voice.inputPaused.value && applicationSnapshot.value?.startup_complete !== false,
+      canReset: voiceReady.value && !voice.inputPaused.value && applicationSnapshot.value?.startup_complete !== false,
+      rootExchangeWake: voice.rootExchangeWake?.value ?? true,
       mode: reasoningMode.value,
       modeVisible: voice.inference.value?.reasoning_mode_selectable !== false,
       latency: formatResponseLatency(latencyMs.value),
@@ -1715,6 +1548,9 @@ export function useProductControls() {
         approvalBusy: approvalBusy.value,
         continuousApproval: shadow.value.continuous_approval === true,
         approvalWindowActive: listening.value && !waitingForWake.value,
+        tasks: shadow.value.agent_checklists ?? [],
+        reply: shadow.value.root_running ? null : shadow.value.root_reply,
+        running: shadow.value.root_running,
         event: shadowLatestEventActivity.value
           ? shadowActivityText(shadowLatestEventActivity.value)
           : "",
@@ -1730,9 +1566,12 @@ export function useProductControls() {
     floatingSessionAction,
     current,
     decideDshApproval,
-    authorizationLeases, revokeDshAuthorization, approvalBusy,
+    fullAccess, permissionsEnabled, permissionsBusy, setFullAccess,
+    approvalBusy,
     approvalError,
     applicationSnapshot,
+    selectionImagesAvailable: computed(() => settings.screen_capture?.enabled === true
+      && adapter.snapshot.value?.screen_capture_available !== false),
     showApplicationSystem,
     voice,
     activePage,

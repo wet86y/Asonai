@@ -1,13 +1,16 @@
 """Capability recovery（能力级恢复）：只重建一个能力，不重启语音服务进程。"""
 import asyncio
 from dataclasses import replace
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
 
 from voice_terminal.config import AppConfig, DshConfig, PersonaConfig, WakeConfig
+from voice_terminal.model_registry import ModelRegistryService
 from voice_terminal.server.product import ProductSettingsStore
 from voice_terminal.server.websocket import SessionRuntime
+from tests.test_model_registry import FakeVault
 
 
 @pytest.fixture
@@ -46,6 +49,38 @@ def test_capability_rows_report_loading_failure_and_disabled(runtime):
     assert rows["kws"]["state"] == "DISABLED"
     assert rows["kws"]["blocking"] is False
     assert rows["kws"]["retry"] is None
+
+
+def test_llm_retry_rereads_its_credential_and_binds_the_running_session(runtime, tmp_path, monkeypatch):
+    async def run():
+        _session_ready(runtime)
+        _ready(runtime, "audio", "asr", "tts")
+        monkeypatch.setenv("DEEPSEEK_API_KEY", "")
+        vault = FakeVault()
+        registry = ModelRegistryService(config=runtime.config, registry_path=tmp_path / "config/model-registry.json",
+                                        vault=vault)
+        await registry.save_fixed_credentials({"deepseek_api_key": "recovered-language", "minimax_api_key": "unused"})
+        references = registry._load()["fixed_credentials"]
+        vault.values.clear()
+        runtime._model_registry = registry
+        await runtime._initialize_llm()
+        assert runtime.state.services["llm"] == "ERROR"
+        episode = SimpleNamespace(provider=None)
+        runtime.controller = SimpleNamespace(llm=None, episode=episode, registry=SimpleNamespace(supports_images=False))
+        with patch.object(runtime, "snapshot", return_value={}), patch.object(runtime.bus, "publish", new=AsyncMock()), \
+             patch.object(vault, "get", wraps=vault.get) as lookup:
+            assert not (await runtime.retry_capability("llm"))["ok"]
+            assert episode.provider is None
+            vault.put(references["deepseek"], "recovered-language")
+            lookup.reset_mock()
+            assert (await asyncio.wait_for(runtime.retry_capability("llm"), timeout=3))["ok"]
+            lookup.assert_called_once_with(references["deepseek"])
+        assert runtime.llm.api_key == "recovered-language"
+        assert runtime.controller.llm is runtime.llm is episode.provider
+        assert runtime.controller.registry.supports_images == runtime.llm.supports_images
+        assert not runtime._capability_error("llm")
+        await runtime.llm.close()
+    asyncio.run(run())
 
 
 def test_retry_capability_rebuilds_only_that_capability(runtime):

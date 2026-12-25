@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import math
 import time
+from collections import deque
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
@@ -151,9 +152,14 @@ def test_observe_mode_keeps_unknown_text_available():
 def test_pending_identity_keeps_agent_input_without_dispatch_or_veto():
     async def scenario():
         agent = object.__new__(AgentEpisodeRuntime)
+        agent.heartbeat_recovery_queue = deque()  # 心跳恢复队列，与正式构造函数的初始状态一致。
+        from voice_terminal.agent.listening import ListeningRequests
+        from voice_terminal.session.ledger import SessionLedger
+        agent.ledger = SessionLedger()
+        agent.listening = ListeningRequests(agent.ledger.secondary_mailbox)
         agent.scheduler = SimpleNamespace(
-            window_index=0, secondary_window_index=0, final_pending=False, interval=0.4,
-            heartbeat=lambda _at: None, secondary_due=lambda _previous: False,
+            window_index=0, listening_window_index=0, final_pending=False, interval=0.4,
+            heartbeat=lambda _at: None, listening_due=lambda _previous: False,
             normal_due=lambda _meaningful, *, at_heartbeat: at_heartbeat,
         )
         agent._immediate_system_check = None
@@ -161,6 +167,7 @@ def test_pending_identity_keeps_agent_input_without_dispatch_or_veto():
         agent.pending = {"USER_SEGMENT_UPDATED"}
         agent.inputs = {"input": {"text": TEXT}}
         agent.last_turn_id = "input"
+        agent._input_changes = {}
         agent._pending_transcript_turn_id = None
         agent._pending_since = 1.0
         agent.admit_user_turn = lambda _turn: True

@@ -47,6 +47,10 @@ class AsyncAsrSource:
         self.dropped_frames = 0
         self.source_error: str | None = None
         self.last_sent_at_ns: int | None = None
+        # 以下采样范围均包含起点、不含终点。发送范围只记录写入，未代表识别端确认。
+        self.last_received_range: tuple[int, int] | None = None  # 最近源帧范围。
+        self.last_sent_range: tuple[int, int] | None = None  # 最近发往识别端的范围。
+        self.last_dropped_range: tuple[int, int] | None = None  # 识别发送队列最近丢弃的范围。
 
     @property
     def diagnostics(self) -> dict:
@@ -55,6 +59,9 @@ class AsyncAsrSource:
             "dropped_frames": self.dropped_frames,
             "source_error": self.source_error,
             "last_sent_at_ns": self.last_sent_at_ns,
+            "last_received_range": self.last_received_range,
+            "last_sent_range": self.last_sent_range,
+            "last_dropped_range": self.last_dropped_range,
         }
 
     def clear_buffer(self) -> None:
@@ -77,6 +84,8 @@ class AsyncAsrSource:
         self.dropped_frames = 0
         self.source_error = None
         self.last_sent_at_ns = None
+        self.last_sent_range = None
+        self.last_dropped_range = None
         pending: asyncio.Queue[AudioFrame] = asyncio.Queue(maxsize=64)
         replay = (
             deque(frame for frame in self._replay if frame.end_sample > start_sample)
@@ -86,6 +95,7 @@ class AsyncAsrSource:
         self._task = asyncio.create_task(self._run(owner, replay, pending))
 
     def feed(self, frame: AudioFrame) -> None:
+        self.last_received_range = (frame.start_sample, frame.end_sample)
         if frame.discontinuity_before:
             self._replay.clear()
         self._replay.append(frame)
@@ -93,7 +103,8 @@ class AsyncAsrSource:
         if pending is None:
             return
         if pending.full():
-            pending.get_nowait()
+            dropped = pending.get_nowait()
+            self.last_dropped_range = (dropped.start_sample, dropped.end_sample)
             self.dropped_frames += 1
         pending.put_nowait(frame)
 
@@ -136,6 +147,7 @@ class AsyncAsrSource:
                         if self._owner is owner:
                             self.frames_sent += 1
                             self.last_sent_at_ns = sent_at
+                            self.last_sent_range = (current.start_sample, current.end_sample)
                         fresh = False
                         if replay or not pending.empty():
                             # Allow the worker's failure and the microphone to run during catch-up.
@@ -171,6 +183,9 @@ class AsyncAsrSource:
             if self._owner is owner:
                 self.source_error = str(exc)[:240]
                 self._pending = None
-                logger.warning("asr.source_closed error=%s", self.source_error)
+                logger.warning(
+                    "asr.source_closed last_received_range=%s last_sent_range=%s last_dropped_range=%s error=%s",
+                    self.last_received_range, self.last_sent_range, self.last_dropped_range, self.source_error,
+                )
                 if self._on_error is not None:
                     self._on_error(stream_id, self.source_error)

@@ -10,7 +10,7 @@
   ],
   "scripts": {
     "agent:call": "node scripts/agent-call.mjs",
-    "agent:check": "node --test tests/agent-call.test.mjs tests/agent-debug-contract.test.mjs",
+    "agent:check": "node --test tests/agent-call.test.mjs tests/agent-debug-contract.test.mjs tests/job-accounting.test.mjs",
     "assets:audit": ".local\\runtimes\\python\\python.exe -B -X utf8 scripts/workspace-assets.py audit",
     "assets:check": ".local\\runtimes\\python\\python.exe -B -X utf8 scripts/workspace-assets.py check-index",
     "assets:prune": ".local\\runtimes\\python\\python.exe -B -X utf8 scripts/workspace-assets.py prune",
@@ -38,7 +38,7 @@
     "frontend:check-layout": "node scripts/check-frontend-layout.mjs",
     "typecheck": "npm run typecheck --workspace @voice-terminal/frontend",
     "test": "npm run test --workspace @voice-terminal/frontend -- --reporter=dot && npm run test:node",
-    "test:node": "node --test --test-reporter=./scripts/test-summary-reporter.mjs tests/frontend-dev.test.mjs tests/agent-call.test.mjs tests/agent-debug-contract.test.mjs tests/test-runner-feedback.test.mjs tests/layout-browser-client.test.mjs",
+    "test:node": "node --test --test-reporter=./scripts/test-summary-reporter.mjs tests/frontend-dev.test.mjs tests/agent-call.test.mjs tests/agent-debug-contract.test.mjs tests/job-accounting.test.mjs tests/test-runner-feedback.test.mjs tests/layout-browser-client.test.mjs",
     "test:dsh-entry": "node --test --test-reporter=./scripts/test-summary-reporter.mjs tests/dsh-source-entry.test.mjs",
     "test:all": "npm test && npm run frontend:check-layout"
   },

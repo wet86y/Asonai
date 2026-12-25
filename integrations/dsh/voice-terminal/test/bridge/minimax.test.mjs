@@ -1,145 +1,149 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { randomUUID } from 'node:crypto'
-
 process.env.VOICE_DSH_BRIDGE_TOKEN = randomUUID()
 const build = '../../../../../.local/build/dsh/bundles/voice-terminal-test/lib'
-const { syncMiniMax } = await import(`${build}/bridge/minimax.js`)
+const { syncMiniMax, assertMiniMaxSessionActive, RetiredMiniMaxSessionError, validateMiniMaxImages } = await import(`${build}/bridge/minimax.js`)
 const { createBridgeRoute } = await import(`${build}/bridge/http.js`)
 const { TOKEN } = await import(`${build}/shared/protocol.js`)
+const target='DeepSeek-Flash', retired='MiniMax-M3.1-Flash'
 
-/** harness（配置测试台）：模拟公开服务的并发修订与目录继承。 */
-function harness(previous) {
-  let revision = 0
-  let providers = { untouched: { models: [{ id: 'keep-global' }] }, ...(previous ? { 'minimax-cn': structuredClone(previous) } : {}) }
-  const writes = []; const credentials = []
-  const globalSelection = { provider: 'untouched', model: 'keep-global' }
-  const ctx = {
-    credentials: { async set(ref, key) { credentials.push([ref, key]) } },
-    settings: {
-      describe() { return [{ ns: 'llm-pi-ai', revision, value: { providers: structuredClone(providers) } }] },
-      async mutate(ns, operations, expected) {
-        assert.equal(ns, 'llm-pi-ai'); assert.equal(expected, revision)
-        if (operations[0].path.length === 3) {
-          assert.deepEqual(operations[0].path, ['providers', 'minimax-cn', 'models'])
-          providers['minimax-cn'].models = structuredClone(operations[0].value)
-        } else {
-          assert.deepEqual(operations[0].path, ['providers', 'minimax-cn'])
-          providers['minimax-cn'] = structuredClone(operations[0].value)
-        }
-        revision++
-        writes.push(structuredClone(providers['minimax-cn']))
+function harness(previous, selection={provider:'untouched',model:'keep-global'}) {
+  let revision=0, globalRevision=0
+  let providers={untouched:{models:[{id:'keep-global'}]},...(previous?{'minimax-cn':structuredClone(previous)}:{})}
+  const globalSelection=structuredClone(selection), writes=[], credentials=[]
+  const ctx={
+    credentials:{async set(ref,key){credentials.push([ref,key])}},
+    settings:{
+      describe(){return [{ns:'llm-pi-ai',revision,value:{providers:structuredClone(providers)}},{ns:'agent-default-model',revision:globalRevision,value:{...globalSelection}}]},
+      async mutate(ns,operations,expected){
+        if(ns==='agent-default-model'){assert.equal(expected,globalRevision);for(const op of operations) globalSelection[op.path[0]]=op.value;globalRevision++;return}
+        assert.equal(ns,'llm-pi-ai');assert.equal(expected,revision)
+        assert.deepEqual(operations[0].path,['providers','minimax-cn'])
+        providers['minimax-cn']=structuredClone(operations[0].value)
+        // 模拟真实配置模式补齐默认值，读回不能机械比较候选全对象。
+        providers['minimax-cn'].modelOverrides ??= {}
+        for(const model of providers['minimax-cn'].models??[]) if(model.compat) model.compat={chatTemplateArgs:{},chatTemplateKwargs:{},...model.compat}
+        revision++;writes.push(structuredClone(providers['minimax-cn']))
       },
     },
-    llm: { async listModels() { return providers['minimax-cn']?.models ?? [{ id: 'MiniMax-M2.7' }, { id: 'MiniMax-M3' }] } },
-    agentDefaultModel: { currentSelection: () => globalSelection },
+    llm:{async listModels(){return providers['minimax-cn']?.models??[{id:'MiniMax-M2.7'},{id:'MiniMax-M3'}]}},
+    agentDefaultModel:{currentSelection:()=>({...globalSelection})},
   }
-  return { ctx, writes, credentials, globalSelection, read: () => structuredClone(providers) }
+  return {ctx,writes,credentials,globalSelection,read:()=>structuredClone(providers)}
 }
 
-test('首次覆盖连接和 M3.1，显式原模型与其他供应方保持原值', async () => {
-  const oldModel = { id: 'old-private', contextWindow: 9999, maxTokens: 888, compat: { supportsTemperature: false } }
-  const h = harness({ api: 'openai-completions', baseURL: 'https://old.invalid', apiKeyEnv: 'OLD', models: [oldModel], timeoutMs: 7654 })
-  await syncMiniMax(h.ctx, 'synthetic-test-secret', true)
-  const route = h.read()['minimax-cn']
-  assert.deepEqual(route.models[0], oldModel)
-  assert.equal(route.api, 'anthropic-messages'); assert.equal(route.apiKeyEnv, 'MINIMAX_API_KEY')
-  assert.equal(route.baseURL, 'https://api.minimaxi.com/anthropic'); assert.equal(route.timeoutMs, 7654)
-  const model = route.models.find(row => row.id === 'MiniMax-M3.1-Flash')
-  assert.equal(model.name, 'MiniMax M3.1 Flash')
-  assert.equal(model.contextWindow, 1_000_000); assert.equal(model.maxTokens, 393_216)
-  assert.deepEqual(model.input, ['text', 'image'])
-  assert.deepEqual(Object.keys(model.reasoningEfforts), ['low', 'medium', 'high', 'xhigh', 'max'])
-  assert.deepEqual(model.compat, { forceAdaptiveThinking: true })
-  assert.equal(route.compat?.forceAdaptiveThinking, undefined)
-  assert.deepEqual(h.read().untouched, { models: [{ id: 'keep-global' }] })
-  assert.deepEqual(h.globalSelection, { provider: 'untouched', model: 'keep-global' })
+test('受管新注册保留其他模型和供应商，自定义代理地址不覆盖',async()=>{
+  const oldModel={id:'private',contextWindow:9999,maxTokens:888,compat:{supportsTemperature:false}}
+  const h=harness({api:'anthropic-messages',baseURL:'https://proxy.invalid',models:[oldModel],timeoutMs:7654})
+  await syncMiniMax(h.ctx,'synthetic-secret',true)
+  const route=h.read()['minimax-cn'], model=route.models.find(row=>row.id===target)
+  assert.deepEqual(route.models[0],{...oldModel,compat:{chatTemplateArgs:{},chatTemplateKwargs:{},...oldModel.compat}})
+  assert.equal(route.baseURL,'https://proxy.invalid');assert.equal(route.timeoutMs,7654)
+  assert.equal(route.apiKeyEnv,'MINIMAX_API_KEY');assert.equal(route.api,'anthropic-messages')
+  assert.equal(model.contextWindow,1_000_000);assert.equal(model.maxTokens,393_216)
+  assert.equal(model.name,'DeepSeek Flash（MiniMax 提供）');assert.deepEqual(model.input,['text','image'])
+  assert.deepEqual(model.reasoningEfforts,{off:null,low:'low',medium:'medium',high:'high',xhigh:'xhigh',max:'max'})
+  assert.equal(model.compat.forceAdaptiveThinking,true)
+  assert.equal(route.maxRequestImages,50);assert.equal(route.requestImageMaxBytes,1024**2)
+  assert.deepEqual(h.read().untouched,{models:[{id:'keep-global'}]})
+  assert.deepEqual(h.globalSelection,{provider:'untouched',model:'keep-global'})
 })
 
-test('目录模式保留所有原模型编号并展开 modelOverrides（模型覆盖）', async () => {
-  const h = harness({ modelOverrides: { 'MiniMax-M3': { maxTokens: 12345, compat: { supportsTemperature: false } } } })
-  await syncMiniMax(h.ctx, 'synthetic-test-secret', true)
-  const route = h.read()['minimax-cn']
-  assert.equal(route.modelOverrides, undefined)
-  assert.deepEqual(route.models[0], { id: 'MiniMax-M2.7' })
-  assert.deepEqual(route.models[1], { id: 'MiniMax-M3', maxTokens: 12345, compat: { supportsTemperature: false } })
-  assert.equal(route.models.length, 3)
+test('旧受管注册直接淘汰，已有新条目的名称预算和无关参数保留',async()=>{
+  const h=harness({baseURL:'https://api.minimaxi.com/anthropic',models:[{id:retired,maxTokens:9000},{id:target,name:'自定义名称',maxTokens:4321,contextWindow:12345,compat:{supportsTemperature:false}}]})
+  await syncMiniMax(h.ctx,'synthetic',true)
+  const route=h.read()['minimax-cn']
+  assert.equal(route.baseURL,'https://api.minimax.cn/anthropic')
+  assert.equal(route.models.length,1);assert.equal(route.models[0].id,target)
+  assert.equal(route.models[0].name,'自定义名称');assert.equal(route.models[0].maxTokens,4321)
+  assert.equal(route.models[0].contextWindow,12345);assert.equal(route.models[0].compat.supportsTemperature,false)
+  const writes=h.writes.length
+  await syncMiniMax(h.ctx,'synthetic',true)
+  assert.equal(h.writes.length,writes)
+  assert.equal(h.read()['minimax-cn'].models.length,1)
 })
 
-test('路由不存在先挂载连接，第二阶段中断后重入仍保留目录', async () => {
-  const h = harness()
-  const mutate = h.ctx.settings.mutate
-  let interrupted = false
-  h.ctx.settings.mutate = async (...args) => {
-    if (h.writes.length === 1 && !interrupted) { interrupted = true; throw new Error('模拟写入中断') }
-    return mutate(...args)
+test('目录模式保留无关目录覆盖，不保留已退役目标',async()=>{
+  const h=harness({modelOverrides:{'MiniMax-M3':{maxTokens:12345}}})
+  await syncMiniMax(h.ctx,'synthetic',true)
+  const route=h.read()['minimax-cn']
+  assert.deepEqual(route.models[0],{id:'MiniMax-M2.7'})
+  assert.deepEqual(route.models[1],{id:'MiniMax-M3',maxTokens:12345})
+  assert.equal(route.models.length,3)
+})
+
+test('连接初次挂载中断后重入不重复登记模型',async()=>{
+  const h=harness(), mutate=h.ctx.settings.mutate;let interrupted=false
+  h.ctx.settings.mutate=async(...args)=>{if(h.writes.length===1&&!interrupted){interrupted=true;throw new Error('中断')}return mutate(...args)}
+  await assert.rejects(syncMiniMax(h.ctx,'synthetic',true),/中断/)
+  assert.equal(h.writes[0].models,undefined)
+  await syncMiniMax(h.ctx,'synthetic',true)
+  assert.equal(h.read()['minimax-cn'].models.filter(row=>row.id===target).length,1)
+})
+
+test('后续同步仅轮换密钥，不重置用户新模型参数或选择',async()=>{
+  const h=harness({models:[{id:target,name:'用户名称',maxTokens:4321}]})
+  const before=h.read();await syncMiniMax(h.ctx,'new-secret',false)
+  assert.deepEqual(h.read(),before);assert.equal(h.writes.length,0)
+  assert.equal(h.credentials.at(-1)[1],'new-secret')
+})
+
+test('旧默认只改变目标模型且补缺省低档，显式关闭保持',async()=>{
+  for(const effort of [undefined,'off','high']){
+    const selection={provider:'minimax-cn',model:retired,...(effort?{reasoningEffort:effort}:{})}
+    const h=harness({models:[{id:retired}]},selection)
+    await syncMiniMax(h.ctx,'synthetic',true)
+    assert.deepEqual(h.globalSelection,{provider:'minimax-cn',model:target,reasoningEffort:effort??'low'})
   }
-  await assert.rejects(syncMiniMax(h.ctx, 'synthetic-test-secret', true), /中断/)
-  assert.equal(h.writes[0].models, undefined)
-  await syncMiniMax(h.ctx, 'synthetic-test-secret', true)
-  assert.equal(h.read()['minimax-cn'].models.length, 3)
-  assert.equal(h.read()['minimax-cn'].models.filter(row => row.id === 'MiniMax-M3.1-Flash').length, 1)
 })
 
-test('初始化完成后仅更新凭据，不改手工参数、当前选择或在途任务', async () => {
-  const h = harness({ models: [{ id: 'MiniMax-M3.1-Flash', name: '用户自定名称（保留）', maxTokens: 4321 }] })
-  const before = h.read()
-  h.ctx.agents = { cancel() { assert.fail("密钥同步不得取消在途任务") } }
-  await syncMiniMax(h.ctx, 'new-synthetic-secret', false)
-  assert.deepEqual(h.read(), before); assert.equal(h.writes.length, 0)
-  assert.equal(h.credentials.at(-1)[1], 'new-synthetic-secret')
-})
-
-test('已初始化路由仅清理上版预设名称的翻译，不重置模型参数', async () => {
-  const h = harness({ timeoutMs: 4567, models: [{ id: 'MiniMax-M3.1-Flash', name: 'MiniMax M3.1 Flash（闪速版）', maxTokens: 4321, compat: { forceAdaptiveThinking: true } }, { id: 'old', name: '旧模型原名称' }] })
-  const expected = h.read()
-  expected['minimax-cn'].models[0].name = 'MiniMax M3.1 Flash'
-  await syncMiniMax(h.ctx, 'synthetic-test-secret', false)
-  assert.deepEqual(h.read(), expected)
-  assert.equal(h.writes.length, 1)
-  await syncMiniMax(h.ctx, 'synthetic-test-secret', false)
-  assert.equal(h.writes.length, 1)
-})
-
-test('目录不可读或读回缺少模型时不宣布初始化成功', async () => {
-  const h = harness({ timeoutMs: 1000 })
-  h.ctx.llm.listModels = async () => []
-  await assert.rejects(syncMiniMax(h.ctx, 'synthetic-test-secret', true), /目录/)
-  assert.equal(h.writes.length, 0)
-})
-
-test('修订冲突后重新读配置再合并，保留同时新增的模型', async () => {
-  const h = harness({ models: [{ id: 'old' }] })
-  const mutate = h.ctx.settings.mutate
-  let conflict = true
-  h.ctx.settings.mutate = async (...args) => {
-    if (conflict) {
-      conflict = false
-      args[1][0].value.models = [{ id: 'old' }, { id: 'concurrent-user-model' }]
-      await mutate(...args)
-      throw Object.assign(new Error('冲突'), { code: 'SETTINGS_CONFLICT' })
-    }
-    await mutate(...args)
+test('近似旧模型名和其他供应商的默认选择不变',async()=>{
+  for(const selection of [{provider:'other',model:retired},{provider:'minimax-cn',model:'private'}]) {
+    const h=harness({models:[{id:'private'}]},selection)
+    await syncMiniMax(h.ctx,'synthetic',true);assert.deepEqual(h.globalSelection,selection)
   }
-  await syncMiniMax(h.ctx, 'synthetic-test-secret', true)
-  assert.ok(h.read()['minimax-cn'].models.some(row => row.id === 'concurrent-user-model'))
 })
 
-test('宿主同步入口沿用令牌认证，不返回密钥和配置正文', async () => {
-  const h = harness({ models: [{ id: 'old' }] })
-  const route = createBridgeRoute(h.ctx, { routePrefix: '/bridge', maxBodyBytes: 8192 }, new Map(), Promise.resolve({}), () => undefined)
-  async function call(token) {
-    const body = { api_key: 'synthetic-test-secret', initialize: true }
-    const req = { url: '/bridge/host.minimax.sync', method: 'POST', headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, socket: { remoteAddress: '127.0.0.1' }, async *[Symbol.asyncIterator]() { yield Buffer.from(JSON.stringify(body)) } }
-    const res = { statusCode: 0, setHeader() {}, end(value) { this.body = JSON.parse(String(value)) } }
-    await route.handler(req, res)
-    return res
+test('目录不可读时不确认初始化',async()=>{
+  const h=harness({timeoutMs:1000});h.ctx.llm.listModels=async()=>[]
+  await assert.rejects(syncMiniMax(h.ctx,'synthetic',true),/目录/);assert.equal(h.writes.length,0)
+})
+
+test('修订冲突重新合并，保留同时新增的模型',async()=>{
+  const h=harness({models:[{id:'old'}]}), mutate=h.ctx.settings.mutate;let conflict=true
+  h.ctx.settings.mutate=async(...args)=>{if(conflict){conflict=false;args[1][0].value.models=[{id:'old'},{id:'concurrent'}];await mutate(...args);throw Object.assign(new Error('冲突'),{code:'SETTINGS_CONFLICT'})}await mutate(...args)}
+  await syncMiniMax(h.ctx,'synthetic',true)
+  assert.ok(h.read()['minimax-cn'].models.some(row=>row.id==='concurrent'))
+})
+
+test('旧会话明确退役，无选择改写或历史操作；官方和新模型正常',()=>{
+  assert.throws(()=>assertMiniMaxSessionActive({provider:'minimax-cn',model:retired}),RetiredMiniMaxSessionError)
+  for(const selection of [{provider:'minimax-cn',model:target},{provider:'deepseek-official',model:'deepseek-flash'},{provider:'other',model:retired},undefined]) assert.doesNotThrow(()=>assertMiniMaxSessionActive(selection))
+})
+
+test('完整请求图片数量宽高比拒绝但原件不变，官方不套MiniMax阈值',()=>{
+  const image={type:'image',attachment:{attachmentId:'sha256:'+'a'.repeat(64),mediaType:'image/png',bytes:1,width:200,height:1}}
+  const options={provider:'minimax-cn',model:target,messages:[{role:'user',content:[image]}]}
+  validateMiniMaxImages(options)
+  assert.throws(()=>validateMiniMaxImages({...options,messages:[{role:'user',content:[image,...Array(200).fill(image)]}]}),/数量/)
+  assert.throws(()=>validateMiniMaxImages({...options,messages:[{role:'user',content:[{...image,attachment:{...image.attachment,width:201}}]}]}),/宽高比/)
+  assert.doesNotThrow(()=>validateMiniMaxImages({...options,provider:'deepseek-official',messages:[{role:'user',content:Array(201).fill(image)}]}))
+  assert.equal(image.attachment.width,200)
+})
+
+test('同步接口沿用本机令牌，回执版本2且不回显凭据',async()=>{
+  const h=harness({models:[{id:'private'}]})
+  const route=createBridgeRoute(h.ctx,{routePrefix:'/bridge',maxBodyBytes:8192},new Map(),Promise.resolve({}),()=>undefined)
+  async function call(token,extra={}){
+    const body={api_key:'synthetic-secret',initialize:true,...extra}
+    const req={url:'/bridge/host.minimax.sync',method:'POST',headers:{authorization:`Bearer ${token}`,'content-type':'application/json'},socket:{remoteAddress:'127.0.0.1'},async *[Symbol.asyncIterator](){yield Buffer.from(JSON.stringify(body))}}
+    const res={statusCode:0,setHeader(){},end(value){this.body=JSON.parse(String(value))}}
+    await route.handler(req,res);return res
   }
-  assert.equal((await call('invalid')).statusCode, 401)
-  assert.equal(h.credentials.length, 0)
-  const response = await call(TOKEN)
-  assert.equal(response.body.result, 'accepted')
-  assert.equal(response.body.bootstrap_version, 1)
-  assert.ok(!JSON.stringify(response.body).includes('synthetic-test-secret'))
-  assert.equal(response.body.api_key, undefined)
+  assert.equal((await call('invalid')).statusCode,401);assert.equal(h.credentials.length,0)
+  assert.equal((await call(TOKEN,{bootstrap_version:1})).statusCode,422)
+  const response=await call(TOKEN)
+  assert.equal(response.body.result,'accepted');assert.equal(response.body.bootstrap_version,2)
+  assert.ok(!JSON.stringify(response.body).includes('synthetic-secret'))
 })

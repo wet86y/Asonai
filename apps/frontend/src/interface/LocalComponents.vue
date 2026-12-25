@@ -68,9 +68,23 @@ const latestJobs = computed(() => {
   }
   return jobs
 })
-const failedRecoveryJobs = computed(() => [...latestJobs.value.values()].filter(job => job.state === 'failed' && job.recovery && job.recovery.state !== 'resolved'))
-const needsIntegrity = computed(() => failedRecoveryJobs.value.some(job => job.recovery?.next_action === 'check_integrity'))
+function recoveryResource(job: ManagedResourceJob) {
+  return props.model.downloadResources?.find(resource => resource.id === job.resourceId)
+    ?? props.model.rows.flatMap(rowResources).find(resource => resource.id === job.resourceId)
+}
+const failedRecoveryJobs = computed(() => [...latestJobs.value.values()].filter(job =>
+  job.state === 'failed' && job.recovery && job.recovery.state !== 'resolved'
+  && (job.recovery.next_action === 'check_integrity' || job.operation === 'reset'
+    || job.operation === 'uninstall' || recoveryResource(job)?.required !== false)))
+const needsIntegrity = computed(() => failedRecoveryJobs.value.some(job =>
+  job.recovery?.next_action === 'check_integrity' || job.resourceId === 'maintenance'))
+function canRetryJob(job: ManagedResourceJob) {
+  if (job.resourceId === 'maintenance' || job.operation === 'uninstall') return false
+  return job.operation !== 'reset' || recoveryResource(job)?.resetAvailable === true
+}
 async function retryRecovery(job: ManagedResourceJob) {
+  if (!canRetryJob(job)) return
+  if (job.operation === 'reset') return emit('resourceImport', job.resourceId)
   if (job.resourceId === 'tts-aniflive-import') {
     expandedCategories.value = new Set(expandedCategories.value).add('tts')
     expandedComponents.value = new Set(expandedComponents.value).add('tts-aniflive')
@@ -148,7 +162,7 @@ function expandRuntimeDependencies(row: LocalComponentRow): LocalComponentRow[] 
         : dependency.updateAvailable ? '需更新' : dependency.status || resourceStateLabel(dependency.state),
       available: installed && !serviceBusy && !serviceFailed,
       busy: serviceBusy,
-      retryable: isCpu && row.retryable || dependency.retryable,
+      retryable: isCpu && row.retryable,
       runtime: '',
       residentMemory: isCpu ? row.residentMemory : formatComponentMemory(dependencyMetrics?.resident),
       privateMemory: isCpu ? row.privateMemory : formatComponentMemory(dependencyMetrics?.privateCommit),
@@ -159,7 +173,7 @@ function expandRuntimeDependencies(row: LocalComponentRow): LocalComponentRow[] 
         vram: dependencyVram,
       } : undefined,
       description: runtimeDescription(dependency.id),
-      error: dependency.error || (serviceFailed ? row.error : undefined),
+      error: serviceFailed ? row.error || dependency.error : dependency.error,
       resource: dependency,
       resourceChoices: undefined,
       sharedResource: undefined,
@@ -377,6 +391,7 @@ function componentDetailsActionAvailable(row: LocalComponentRow) {
     || Boolean(row.resourceChoices?.some(resource => resource.state !== 'installed'))
   // componentDetailsActionAvailable（组件详情入口是否可显示）：增强开关不能绕过未安装主资源的原有操作布局。
   if (row.enhancement && hasUninstalledPrimaryResource) return false
+  if (row.state === 'failed' && !hasUninstalledPrimaryResource && !rowHasActiveJob(row) && (row.retryable || row.error)) return true
   return Boolean(row.enhancement || !rowHasActiveJob(row)
     && (!rowActionResources(row).length || !resourceActionsAvailable.value))
 }
@@ -402,8 +417,9 @@ function categoryObservation(rows: LocalComponentRow[]) {
   const requiredIds = categoryResourceIds(rows)
   const activeResource = rows.some(row => rowJobs(row).some(job => jobIsActive(job)
     && (requiredIds.has(job.resourceId) || job.resourceId === 'voice-server' && requiredIds.has('voice-runtime-cpu'))))
-  const healthRows = rows.filter(row => row.resource?.required !== false)
-  const blocking = (row: LocalComponentRow) => row.facts.some(fact => fact.label === '语音门禁')
+  const gate = (row: LocalComponentRow) => row.facts.some(fact => fact.label === '语音门禁')
+  const healthRows = rows.filter(row => row.resource?.required !== false || gate(row))
+  const blocking = (row: LocalComponentRow) => gate(row) || row.resource?.required === true
     || row.category === 'voice-server' && row.resource?.required !== false
   const blockingFailure = healthRows.some(row => blocking(row) && row.state === 'failed')
   const blockingMissing = healthRows.some(row => blocking(row) && needsResource(row))
@@ -427,7 +443,7 @@ function categoryObservation(rows: LocalComponentRow[]) {
     })
     return bytes.length ? formatComponentMemory(bytes.reduce((total, value) => total + value, 0)) : undefined
   }
-  const state = activeResource || componentLoading ? 'loading' : blockingFailure ? 'failed'
+  const state = activeResource ? 'loading' : blockingFailure ? 'failed' : componentLoading ? 'loading'
     : hasReadyComponent ? 'ready' : 'disabled'
   return { state, label,
     residentMemory: sum('resident'), privateMemory: sum('privateCommit'), vram: sum('vram') }
@@ -499,7 +515,7 @@ function categoryProgress(category: LocalComponentCategory, rows: LocalComponent
     <section v-if="failedRecoveryJobs.length" class="panel component-recovery" aria-label="组件恢复处理">
       <div v-for="job in failedRecoveryJobs" :key="job.id">
         <p role="status">{{ job.label }}：{{ job.recovery?.message }}</p>
-        <button v-if="job.recovery?.next_action === 'retry' && resourceActionsAvailable" class="outline-button" type="button" :disabled="model.resourceTasksBusy || model.resourceLoading" @click="retryRecovery(job)">{{ job.resourceId === 'tts-aniflive-import' ? '前往导入处理' : /^(im-|env-import)/.test(job.id) || job.resourceId === 'batch' ? '重新导入' : '重试此任务' }}</button>
+        <button v-if="job.recovery?.next_action === 'retry' && resourceActionsAvailable && canRetryJob(job)" class="outline-button" type="button" :disabled="model.resourceTasksBusy || model.resourceLoading" @click="retryRecovery(job)">{{ job.operation === 'reset' ? '重新确认重置' : job.resourceId === 'tts-aniflive-import' ? '前往导入处理' : /^(im-|env-import)/.test(job.id) || job.resourceId === 'batch' ? '重新导入' : '重试此任务' }}</button>
       </div>
       <p v-if="needsIntegrity">完整性校验会检查程序及全部组件，由校验结果确定修复对象和范围。</p>
       <p v-if="needsIntegrity && model.integrityMessage" role="status">{{ model.integrityMessage }}</p>
@@ -520,9 +536,10 @@ function categoryProgress(category: LocalComponentCategory, rows: LocalComponent
         <header class="local-category-heading">
           <div class="local-category-main">
             <div class="local-category-row">
-              <button class="local-category-toggle" type="button" :aria-expanded="expandedCategories.has(category.id)" :aria-controls="`local-category-${category.id}`" @click="toggleCategory(category.id)">
-                <span class="local-category-title"><strong>{{ category.title }}</strong><small>{{ category.description }} · {{ category.rows.length }} 个组件</small></span>
-              </button>
+              <div class="local-category-title">
+                <strong>{{ category.title }}</strong>
+                <small>{{ category.description }} · {{ category.rows.length }} 个组件</small>
+              </div>
               <div class="local-category-observability">
                 <span class="local-state" :class="category.observation.state"><i aria-hidden="true"></i>{{ category.observation.label }}</span>
                 <dl v-if="category.observation.residentMemory || category.observation.privateMemory || category.observation.vram" class="local-category-metrics">
@@ -533,7 +550,11 @@ function categoryProgress(category: LocalComponentCategory, rows: LocalComponent
                   <div v-if="category.observation.vram"><dt>显存</dt><dd>{{ category.observation.vram }}</dd></div>
                 </dl>
               </div>
-              <button class="local-category-disclosure" type="button" :aria-expanded="expandedCategories.has(category.id)" :aria-controls="`local-category-${category.id}`" @click="toggleCategory(category.id)"><span>{{ expandedCategories.has(category.id) ? '收起' : '展开' }}</span><svg viewBox="0 0 24 24" aria-hidden="true" :class="{ expanded: expandedCategories.has(category.id) }"><path d="m6 9 6 6 6-6" /></svg></button>
+              <button class="local-category-disclosure" type="button" :aria-label="`${expandedCategories.has(category.id) ? '收起' : '展开'}${category.title}`"
+                :aria-expanded="expandedCategories.has(category.id)" :aria-controls="`local-category-${category.id}`" @click="toggleCategory(category.id)">
+                <span>{{ expandedCategories.has(category.id) ? '收起' : '展开' }}</span>
+                <svg viewBox="0 0 24 24" aria-hidden="true" :class="{ expanded: expandedCategories.has(category.id) }"><path d="m6 9 6 6 6-6" /></svg>
+              </button>
             </div>
           </div>
           <div class="local-category-actions">
@@ -626,7 +647,7 @@ function categoryProgress(category: LocalComponentCategory, rows: LocalComponent
                   </article>
                 </section>
                 <div v-if="row.inference" class="local-device-editor">
-                  <label :for="`inference-${row.id}`"><span>后端模型</span><select :id="`inference-${row.id}`" :value="row.inference.value" :disabled="row.inference.disabled" @change="row.inference.change(($event.target as HTMLSelectElement).value as 'deepseek' | 'minimax')"><option value="deepseek">DeepSeek Flash</option><option value="minimax">MiniMax M3.1 Flash</option></select></label>
+                  <label :for="`inference-${row.id}`"><span>后端模型</span><select :id="`inference-${row.id}`" :value="row.inference.value" :disabled="row.inference.disabled" @change="row.inference.change(($event.target as HTMLSelectElement).value as 'deepseek' | 'minimax')"><option value="deepseek">DeepSeek Flash（官方）</option><option value="minimax">DeepSeek Flash（MiniMax 提供）</option></select></label>
                   <button class="save-button" type="button" :disabled="row.inference.disabled" @click="row.inference.save()">{{ row.inference.disabled ? '等待切换' : '保存' }}</button>
                   <small>当前{{ row.inference.current }}<template v-if="row.inference.pending"> · 待切换：{{ row.inference.pending }}</template></small>
                 </div>
@@ -681,13 +702,14 @@ function categoryProgress(category: LocalComponentCategory, rows: LocalComponent
 .local-managed-heading>div>small{color:var(--muted)}
 .resource-batch-import{white-space:nowrap}.local-managed-heading .local-heading-actions{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}.local-managed-heading h3{font-size:var(--font-section);margin:0}.managed-batch-progress{grid-column:1 / -1}
 .resource-empty{padding:14px 16px;border:1px dashed var(--line-strong);border-radius:12px;color:var(--muted);font-size:var(--font-body)}
-.local-category-list{display:grid;gap:12px}.local-category-card{min-width:0;border:1px solid var(--line-strong);border-radius:16px;background:#ffffff02;overflow:hidden}.local-category-card.expanded{background:#ffffff04}.local-category-heading{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:start;gap:14px;padding:12px 16px}.local-category-main{display:grid;gap:9px;min-width:0}.local-category-toggle{display:flex;align-items:center;justify-content:space-between;gap:12px;min-width:0;padding:3px 0;text-align:left;background:transparent;border:0;cursor:pointer}.local-category-toggle>span{display:grid;gap:4px;min-width:0}.local-category-toggle strong{font-size:var(--font-section);line-height:1.4}.local-category-toggle small{color:var(--muted);line-height:1.5}.local-category-toggle svg{flex:none;width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8;transition:transform 180ms}.local-category-toggle svg.expanded{transform:rotate(180deg)}.local-category-observability{display:grid;gap:8px;min-width:0}.local-category-metrics{grid-template-columns:repeat(auto-fit,minmax(118px,1fr));gap:8px 14px}.local-category-progress{max-width:620px}.local-category-actions{display:flex;align-items:center;justify-content:flex-end;gap:8px;flex-wrap:wrap}.category-download,.category-import{white-space:nowrap;height:var(--compact-control-height);min-height:var(--compact-control-height);padding:6px 11px;font-size:var(--font-caption)}.local-category-content{display:grid;gap:10px;padding:0 8px 14px}.local-category-content>.resource-empty{margin-top:2px}
+.local-category-list{display:grid;gap:12px}.local-category-card{min-width:0;border:1px solid var(--line-strong);border-radius:16px;background:#ffffff02;overflow:hidden}.local-category-card.expanded{background:#ffffff04}.local-category-heading{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:start;gap:14px;padding:12px 16px}.local-category-main{display:grid;gap:9px;min-width:0}.local-category-observability{display:grid;gap:8px;min-width:0}.local-category-metrics{grid-template-columns:repeat(auto-fit,minmax(118px,1fr));gap:8px 14px}.local-category-progress{max-width:620px}.local-category-actions{display:flex;align-items:center;justify-content:flex-end;gap:8px;flex-wrap:wrap}.category-download,.category-import{white-space:nowrap;height:var(--compact-control-height);min-height:var(--compact-control-height);padding:6px 11px;font-size:var(--font-caption)}.local-category-content{display:grid;gap:10px;padding:0 8px 14px}.local-category-content>.resource-empty{margin-top:2px}
 .local-managed-resource{display:grid;gap:8px;padding:10px 16px;border-top:1px solid var(--line);background:#00000008}
 .local-category-heading{align-items:center}
 .local-category-main{gap:0}
 .local-category-row{display:grid;grid-template-columns:minmax(150px,1fr) auto auto;align-items:center;gap:16px;width:100%;padding:3px 0}
-.local-category-toggle{display:block;width:100%;min-width:0;padding:0;border:0;background:transparent;color:inherit;text-align:left;cursor:pointer}
 .local-category-title{display:grid;gap:4px;min-width:0}
+.local-category-title strong{font-size:var(--font-section);line-height:1.4}
+.local-category-title small{color:var(--muted);line-height:1.5}
 .local-category-observability{display:grid;justify-items:end;align-content:center;gap:3px;min-width:0;min-height:54px}
 .local-category-metrics{display:flex;justify-content:flex-end;gap:3px 14px;min-width:0;margin:0;text-align:right;font-variant-numeric:tabular-nums}
 .local-category-metrics>div{display:grid;gap:2px;min-width:0}
@@ -796,5 +818,4 @@ dd{font-size:var(--font-body);font-variant-numeric:tabular-nums;overflow-wrap:an
 @container (max-width:560px){.local-component-card[data-component="tts-aniflive-runtime"] .local-component-identity{grid-template-columns:minmax(220px,1.2fr) minmax(0,1fr)}}
 @container (max-width:440px){.local-component-card[data-component="tts-aniflive-runtime"] .local-component-identity{grid-template-columns:minmax(0,1fr)}}
 @media (prefers-reduced-motion:reduce){.local-component-action svg{transition:none}}
-@media (prefers-reduced-motion:reduce){.local-category-toggle svg{transition:none}}
 </style>

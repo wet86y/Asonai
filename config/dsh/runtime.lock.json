@@ -1,11 +1,11 @@
 {
   "schema_version": 1,
   "repository": "https://github.com/deepseek-ai/deepseek-harness.git",
-  "tag": "dsh-v0.2.2-rc.5",
-  "commit": "9c2670d3bce5275e0d1610272958121af87787bb",
-  "version": "0.2.2-rc.5",
+  "tag": "dsh-v0.3.0-rc.3",
+  "commit": "181d6850adc0aee018af2e4d66def7f42f23e3be",
+  "version": "0.3.0-rc.3",
   "package_manager": "pnpm@11.28.5",
-  "minimum_node_version": "24.9.0",
+  "minimum_node_version": "24.22.3",
   "supported_platforms": [
     "win32-x64"
   ],
@@ -14,7 +14,7 @@
     "adapter": "npm_cli_v1",
     "package_name": "@deepseek-ai/dsh",
     "registry_url": "https://registry.npmjs.org",
-    "node_version_range": ">=24.9.0",
+    "node_version_range": "^24.22.3 || >=26.13.1",
     "bridge_protocol": "2.0",
     "entry": "dsh-bootstrap.mjs",
     "modules": "node_modules",
@@ -23,7 +23,17 @@
     "schedule": "node_modules/@deepseek-ai/dsh-schedule/lib/index.js",
     "required_files": [
       "node_modules/@deepseek-ai/dsh-web-frontend/dist/index.html",
-      "node_modules/pnpm/bin/pnpm.mjs"
+      "node_modules/pnpm/bin/pnpm.mjs",
+      "node_modules/@deepseek-ai/dsh-tools/lib/index.js",
+      "node_modules/@deepseek-ai/dsh-tool-registry-native/lib/index.js",
+      "node_modules/@deepseek-ai/dsh-session-data/lib/index.js",
+      "node_modules/@deepseek-ai/dsh-exec-host/lib/index.js",
+      "node_modules/@deepseek-ai/dsh-exec-host-ssh/lib/index.js",
+      "node_modules/@deepseek-ai/dsh-exec-host/lib/daemon.js",
+      "node_modules/@deepseek-ai/dsh-tools/lib/pipeline.js",
+      "node_modules/@deepseek-ai/dsh-tool-document/lib/index.js",
+      "node_modules/@deepseek-ai/dsh-deepseek-auth/lib/index.js",
+      "node_modules/@deepseek-ai/dsh-session-store/lib/index.js"
     ],
     "plugin_record": "config/dsh/profile/bundles/voice-terminal/dsh-compatibility.json"
   },
@@ -49,6 +59,8 @@
     "pnpm_entry": "明确传给宿主的插件包管理入口",
     "schedule": "调度入口",
     "required_files": "必须具备的资源文件",
-    "plugin_record": "项目插件适配记录"
-  }
+    "plugin_record": "项目插件适配记录",
+    "source_zip_sha256": "锁定提交官方源码压缩包的 SHA-256（安全摘要）"
+  },
+  "source_zip_sha256": "d1aba527a4ae90d6d099d70fdef1a620c1d69d41b26667384ff1f9fa4c8596e0"
 }

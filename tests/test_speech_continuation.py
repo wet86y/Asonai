@@ -438,7 +438,7 @@ def test_media_receipt_after_interruption_only_retires_device_resources(unknown_
         cached_runtime.episode_id = "conversation"
         cached_runtime.outputs = harness.runtime.outputs = harness.records
         cached_runtime._wake = Mock()
-        cached_runtime._notify_research = AsyncMock()
+        cached_runtime.registry.research_opportunity = AsyncMock()
         controller.episode = cached_runtime
         controls = MediaPlaybackControl({"device_id":"device-a", "core_session_id":"core-a",
             "connection_generation":1,"executor_generation":1,"interaction_generation":1,"stream_id":"stream-a"},
@@ -526,7 +526,8 @@ def test_media_receipt_after_interruption_only_retires_device_resources(unknown_
             assert cached[0]["occurred_at"] == "2026-11-28T20:00:01+08:00"
             assert not cached[0].get("late_delivery")
             cached_runtime._wake.assert_not_called()
-            cached_runtime._notify_research.assert_not_awaited()
+            cached_runtime.registry.research_opportunity.assert_not_awaited()
+            assert not cached_runtime._background_tools
             await asyncio.gather(*server._conversation_tasks)
             await asyncio.sleep(0)
             public = [item for item in forwarded if item["type"] == "speech.completed"

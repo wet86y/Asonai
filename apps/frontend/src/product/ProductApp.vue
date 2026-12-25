@@ -1,10 +1,18 @@
 <script setup lang="ts">
+import { devices } from './devices';
+import { provideDeviceNames } from '../interface/device-names';
+provideDeviceNames(devices.name);
 import TtsSettings from "./panels/TtsSettings.vue";
 import OperationNotice from './OperationNotice.vue';
 import NoticeMessage from '../interface/NoticeMessage.vue';
 import { pendingApprovals } from '../interface/approval';
 import { provideTtsVoiceState } from "../interface/useTtsVoiceState";
-provideTtsVoiceState();
+provideTtsVoiceState(() => devices.ownerKey.value);
+import WorkbenchDisplay from './WorkbenchDisplay.vue'
+import type {WindowPreview as Preview} from '../interface/floating/floating-display'
+import { useDisplaySession } from './useDisplaySession'
+import FloatingDisplayDocument from '../interface/floating/FloatingDisplayDocument.vue'
+import { NOTICE_DISPLAY_MS, NOTICE_FADE_MS } from '../interface/notice'
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { useProductControls } from "./useProductControls";
 import ApplicationStartup from "./ApplicationStartup.vue";
@@ -24,14 +32,16 @@ import SpeakerSettings from "./panels/SpeakerSettings.vue";
 import WakeTasksSettings from "./panels/WakeTasksSettings.vue";
 import ComputeSettings from "./panels/ComputeSettings.vue";
 import WorkspaceSettings from "./panels/WorkspaceSettings.vue";
+import ShortcutSettings from "./panels/ShortcutSettings.vue";
+import { createSelectionBinding } from './selection-binding';
 import DeviceSettings from "../management/DeviceSettings.vue";
 import LanVersionDialog from '../interface/LanVersionDialog.vue'
 import { provideProductContext } from "./product-context";
 import { useWorkspaceResources } from './useWorkspaceResources'
 import { startRemoteClientRuntimeSupervisor } from './remote-client-runtime'
 import {
-  FLOATING_APPROVAL_EVENT, FLOATING_MODE_EVENT, FLOATING_RESULT_EVENT,
-  type FloatingApprovalAction, type FloatingDisplayMode, type FloatingDisplayReceipt, type FloatingNotifications,
+  FLOATING_APPROVAL_EVENT, FLOATING_MODE_EVENT,
+  type FloatingApprovalAction, type FloatingDisplayMode,  type FloatingNotifications,
 } from '../interface/floating/floating-display'
 import { FLOATING_WINDOW_CONTROL_EVENT, FLOATING_WINDOW_ERROR_EVENT, FLOATING_WINDOW_WORKBENCH_EVENT,
   type FloatingSessionAction, type FloatingWindowProjection } from '../interface/floating/floating-window'
@@ -49,6 +59,7 @@ const {
   runtimeState,
   dsh,
   openDshConsole,
+  fullAccess, permissionsEnabled, permissionsBusy, setFullAccess,
   lastError,
   notice,
   noticeVisible,
@@ -65,6 +76,11 @@ const {
   floatingSessionAction,
 } = controls;
 const desktop = desktopPort();
+function showFloatingOrb() {
+  void desktop.floatingWindow?.({ kind: 'enter_floating' }).catch(error => {
+    setNotice(error instanceof Error ? error.message : '悬浮球暂时无法打开。', true)
+  })
+}
 const expandAnifLiveTtsCard = ref(false) // expandAnifLiveTtsCard（从音色设置跳转时展开本地合成卡片）。
 const operations = computed(() => [
   ...(controls.voice.runtimeOperations?.value ?? []),
@@ -80,7 +96,7 @@ function subscribeFloating<T>(name: string, handler: (payload: T) => void) {
     .then(unlisten => { if (disposed) unlisten(); else floatingUnlisteners.push(unlisten); }).catch(() => undefined);
 }
 if (desktop.available && desktop.listen) {
-  subscribeFloating<string>(FLOATING_WINDOW_ERROR_EVENT, value => { lastError.value = value; });
+  subscribeFloating<string>(FLOATING_WINDOW_ERROR_EVENT, value => { setNotice(value, true); lastError.value = value; });
   subscribeFloating<FloatingSessionAction>(FLOATING_WINDOW_CONTROL_EVENT, action => {
     if (action === 'silence' || action === 'start') floatingSessionAction(action);
   });
@@ -88,9 +104,95 @@ if (desktop.available && desktop.listen) {
 }
 // 主工作台持有唯一语音实时连接，子窗口只接收原生宿主的展示请求。
 const displayMode = ref<FloatingDisplayMode | null>(null)
+const surface = computed(() => displayMode.value?.enabled ? 'floating' : activePage.value)
+const display = useDisplaySession(surface, receipt => controls.voice.reportFloatingDisplay(receipt))
+const { measure, candidate, card } = display
+const preview = ref<Preview|null>(null)
+const jump = ref('')
+const fading = ref(false)
+function watchNotice(source: () => number | undefined, text: string) {
+  watch([surface, source], ([page, id], previous, cleanup) => {
+    if (page !== 'settings' || !id || previous[1] === id) return
+    jump.value = text
+    fading.value = false
+    const fade = setTimeout(() => { if (jump.value === text) fading.value = true }, NOTICE_DISPLAY_MS)
+    const end = setTimeout(() => { if (jump.value === text) jump.value = '' }, NOTICE_DISPLAY_MS + NOTICE_FADE_MS)
+    cleanup(() => {
+      clearTimeout(fade)
+      clearTimeout(end)
+      if (jump.value === text) jump.value = ''
+    })
+  })
+}
+watchNotice(() => card.value?.id, '有新的展示内容，点击查看')
+watchNotice(() => preview.value?.id, '正在操作设备，点击查看')
+const recordingShortcut = ref(false)
+const ownsInteraction = computed(() => {
+  const devices = controls.voice.devices.value
+  if (applicationSnapshot.value?.remote_mode) return Boolean(devices?.self_device_id
+    && devices.voice_device_id === devices.self_device_id)
+  return !devices?.voice_device_id || devices.voice_device_id === (devices.self_device_id || devices.server_device_id)
+}) // ownsInteraction（本窗口所属设备持有当前语音交互权）。
+const selectionBinding = createSelectionBinding(
+  scope => desktop.floatingWindow?.({ kind: 'selection_scope', ...scope }) ?? Promise.reject(new Error('桌面框选接口不可用。')),
+  message => { if (!disposed) setNotice(message, true) },
+)
+const selectionAvailability = computed(() => {
+  if (recordingShortcut.value) return '录制期间暂停框选。'
+  if (controls.voice.connection.value !== 'connected') return '等待语音服务连接后启用框选。'
+  if (!ownsInteraction.value) return '当前语音交互权属于另一台设备。'
+  if (!controls.voice.listening.value) return '监听已关闭，开启监听后可使用主动输入。'
+  if (!controls.voice.selectionConversation.value) return '正在等待当前会话就绪。'
+  const { phase, message } = selectionBinding.state.value
+  if (phase === 'failed') return `框选尚未启用，${message}`
+  return phase === 'ready' ? (controls.selectionImagesAvailable.value ? '双击发送选区，第二次按住说话或拖选截图。' : '双击发送文字，第二次按住说话。屏幕图像当前不可用。') : '正在启用框选快捷键…'
+})
+async function setShortcutRecording(active: boolean) {
+  if (disposed) return
+  recordingShortcut.value = active
+  await selectionBinding.settled()
+}
+async function retrySelectionBinding() { await selectionBinding.retry() }
+onBeforeUnmount(() => selectionBinding.dispose())
 if (desktop.available && desktop.floatingWindow && desktop.listen) {
   const invokeWindow = desktop.floatingWindow
   const voice = controls.voice
+  watch(voice.selectionFailure, failure => {
+    if (failure) setNotice(failure.message, true)
+  })
+  const selectionConversation = computed(() => {
+    return voice.listening.value && !recordingShortcut.value && displayMode.value !== null && voice.connection.value === 'connected'
+      && ownsInteraction.value
+      ? voice.selectionConversation.value : null
+  })
+  watch([displayMode, selectionConversation, () => settings.screen_capture?.global_max_edge, controls.selectionImagesAvailable], ([mode, conversation, edge, pictures]) => {
+    void selectionBinding.update(mode
+      ? { generation: mode.generation, conversation, pictures: pictures === true, max_edge: edge ?? 1920 } : undefined).catch(() => undefined)
+  }, { immediate: true, flush: 'sync' })
+  onBeforeUnmount(() => {
+    const mode = displayMode.value
+    if (mode) void invokeWindow({ kind: 'selection_scope', generation: mode.generation,
+      conversation: null, max_edge: settings.screen_capture?.global_max_edge ?? 1920 }).catch(() => undefined)
+  })
+  subscribeFloating<Record<string, unknown>>('voice-terminal:text-selection', payload => {
+    // 进入录制会解除原生绑定。旧绑定的结束通知仍须交还同一连接。
+    const cleanup = (payload.stage === 'cancel' || payload.stage === 'abort') && voice.listening.value
+    const current = cleanup ? voice.selectionConversation.value : selectionConversation.value
+    if (!current || payload.conversation_id !== current
+      || payload.generation !== displayMode.value?.generation) return
+    if (!voice.sendTextSelection(payload)) setNotice('连接不可用，文字未提交。', true)
+  })
+  subscribeFloating<Record<string, unknown>>('voice-terminal:region-selection', payload => {
+    const current = payload.stage === 'abort' && voice.listening.value
+      ? voice.selectionConversation.value : selectionConversation.value
+    if (!current || payload.conversation_id !== current
+      || payload.generation !== displayMode.value?.generation) return
+    if (!voice.sendRegionSelection(payload)) setNotice('语音连接不可用，框选未提交。', true)
+  })
+  subscribeFloating<{ generation: number; conversation_id: string; message: string }>('voice-terminal:selection-stopped', payload => {
+    if (selectionConversation.value && payload.conversation_id === selectionConversation.value
+      && payload.generation === displayMode.value?.generation) selectionBinding.interrupted(payload.message)
+  })
   let invalidating: Promise<FloatingDisplayMode> | undefined
   function acceptDisplayMode(value: FloatingDisplayMode) {
     if (!disposed && value.generation >= (displayMode.value?.generation ?? 0)
@@ -104,17 +206,28 @@ if (desktop.available && desktop.floatingWindow && desktop.listen) {
       floatingUnlisteners.push(unlisten)
       acceptDisplayMode(await invokeWindow<FloatingDisplayMode>({ kind: 'mode_status' }))
     }).catch(() => undefined)
-  subscribeFloating<FloatingDisplayReceipt>(FLOATING_RESULT_EVENT, receipt => {
-    if (displayMode.value?.generation === receipt.generation) voice.reportFloatingDisplay(receipt)
+  subscribeFloating<{generation:number;id:number;state:string}>('voice-terminal:projection', value => {
+    if (surface.value === 'floating' && displayMode.value?.generation === value.generation) display.event(value.id,value.state)
+  })
+  subscribeFloating<(Preview & {closed?:boolean})|null>('voice-terminal:window-preview', value => {
+    if (value?.closed) {
+      if (preview.value?.id === value.id) preview.value = null
+      return
+    }
+    preview.value = value && ownsInteraction.value ? {...value,device:devices.name(value.device)} : null
+  })
+  watch([surface,preview], ([where,item]) => {
+    if(item) void invokeWindow({kind:'preview_visibility',id:item.id,visible:where!=='settings'}).catch(()=>{})
   })
   const trace = computed(() => workbenchModel.value.shadow.trace)
   const approvals = computed(() => pendingApprovals(trace.value))
   const busy = computed(() => Boolean(workbenchModel.value.shadow.approvalBusy))
   const continuous = computed(() => Boolean(workbenchModel.value.shadow.approvalWindowActive))
   const notifications = computed<FloatingNotifications>(() => {
-    const pending = voice.connection.value === 'connected' ? approvals.value : []
+    const pending = voice.connection.value === 'connected' ? approvals.value.slice(0, 8) : []
     const error = approvalError.value
     return {
+      card: card.value, preview:preview.value,
       approvals: pending,
       busy: busy.value && pending.length > 0,
       continuous: continuous.value && pending.length > 0,
@@ -145,32 +258,29 @@ if (desktop.available && desktop.floatingWindow && desktop.listen) {
     if (action.decision === 'allowed-until-silence' && !notifications.value.continuous) return
     void decideDshApproval(action.approval_id, action.run_seq, action.decision)
   })
-  watch([displayMode, voice.connection, () => applicationSnapshot.value?.remote_mode], async ([, connection, remote], previous) => {
+  watch([displayMode, voice.connection, () => applicationSnapshot.value?.remote_mode, ownsInteraction,
+    () => voice.devices.value?.interaction_generation], async ([, connection, remote, owns, interaction], previous) => {
     const lostConnection = previous?.[1] === 'connected' && connection !== 'connected'
     const switchedToRemote = remote === true && previous?.[2] !== true
-    if ((lostConnection || switchedToRemote) && displayMode.value?.enabled && !invalidating) {
+    const switchedInteraction = previous?.[4] !== undefined && interaction !== previous[4]
+    if ((lostConnection || switchedToRemote || switchedInteraction) && displayMode.value && !invalidating) {
+      preview.value = null
+      display.reset()
       const pending = invokeWindow<FloatingDisplayMode>({ kind: 'invalidate_display' })
       invalidating = pending
       try { acceptDisplayMode(await pending) } catch { /* 宿主正在退出。 */ }
       finally { if (invalidating === pending) invalidating = undefined }
     }
-    if (remote || connection !== 'connected') return
+    if (!owns || connection !== 'connected') return
     if (invalidating) {
       try { await invalidating } catch { return }
     }
-    if (!disposed && voice.connection.value === 'connected' && displayMode.value && !applicationSnapshot.value?.remote_mode) {
-      voice.setFloatingDisplayMode(displayMode.value)
+    if (!disposed && voice.connection.value === 'connected' && displayMode.value && ownsInteraction.value) {
+      voice.setFloatingDisplayMode({generation:display.generation.value,selection_generation:displayMode.value.generation})
     }
   }, { immediate: true, flush: 'sync' })
   watch(voice.floatingDisplayDelivery, delivery => {
-    if (!delivery || !displayMode.value?.enabled || displayMode.value.generation !== delivery.generation
-      || applicationSnapshot.value?.remote_mode) return
-    void invokeWindow({ kind: 'submit', ...delivery }).catch(() => {
-      if (displayMode.value?.generation === delivery.generation) {
-        voice.reportFloatingDisplay({ generation: delivery.generation, delivery: delivery.delivery,
-          status: 'rejected', reason: '展示窗口暂未受理本次投递。' })
-      }
-    })
+    if (delivery && ownsInteraction.value && voice.connection.value === 'connected') void display.receive(delivery)
   }, { flush: 'sync' })
 }
 onBeforeUnmount(() => { disposed = true; floatingUnlisteners.forEach(unlisten => unlisten()); });
@@ -243,11 +353,16 @@ if (desktop.available && desktop.publishFloatingModel) {
 const resourceMaintenance = computed(() => workspaceResources.startingResources.value.size > 0
   || application.recovery?.value?.suspended || application.runtimeOperations?.value.some(row => row.state === 'running')
   || workspaceResources.resourceJobs.value.some(job => !['complete', 'completed', 'failed', 'cancelled', 'canceled'].includes(job.state)));
-// unavailableCapabilityLabel（不可用能力文案）：运行期故障用横幅提示，并用组件页单独恢复。
-const unavailableCapabilityLabel = computed(() => {
+// failureMessage（故障摘要）：未完成初始化时，以所属组件的启动错误为准。
+const failureMessage = computed(() => {
+  const failure = applicationSnapshot.value?.components.find(row =>
+    ['setup', 'web', 'voice'].includes(row.id) && row.state === 'failed')
   const rows = (applicationSnapshot.value?.unavailable_capabilities ?? [])
-    .filter(row => !['READY', 'RUNNING', 'STREAMING', 'CONNECTED', 'DISABLED'].includes(row.state));
-  return rows.length ? `：${rows.map(row => row.label).join('、')}` : '';
+    .filter(row => row.blocking && !['READY', 'RUNNING', 'STREAMING', 'CONNECTED', 'DISABLED', 'STARTING', 'LOADING', 'WAITING', 'CONNECTING', 'RETRYING'].includes(row.state))
+  if (failure?.phase) return `${failure.name}：${failure.error || failure.phase}`
+  if (rows.length) return `语音能力暂不可用：${rows.map(row => row.label).join('、')}。请查看对应组件的故障详情。`
+  const component = applicationSnapshot.value?.components.find(row => row.state === 'failed')
+  return component ? `${component.name}：${component.error || component.phase}` : '语音服务尚未就绪，请查看本地组件。'
 });
 function nativeAction(action: () => Promise<void>) {
   void action().catch((error) => {
@@ -284,7 +399,7 @@ function exportLogs() {
       >
         <span>{{
           application.runtimeFailure.value
-            ? `语音能力暂不可用${unavailableCapabilityLabel}，可在本地组件页单独恢复。`
+            ? failureMessage
             : "部分组件暂不可用，核心语音功能仍可使用。"
         }}</span><button @click="showApplicationSystem">查看本地组件</button>
       </div>
@@ -295,15 +410,27 @@ function exportLogs() {
       :remote-mode="applicationSnapshot?.remote_mode === true"
       :console-enabled="dsh.state === 'ready'"
       :console-label="dsh.state === 'starting' ? '代理启动中' : '代理控制台'"
+      :full-access="fullAccess" :permissions-enabled="permissionsEnabled" :permissions-busy="permissionsBusy"
       @settings="activePage = 'settings'"
       @console="openDshConsole"
+      @permissions="setFullAccess"
+      :floating-available="desktop.available && !!desktop.floatingWindow"
+      @floating="showFloatingOrb"
+      @silence="floatingSessionAction($event ? 'silence' : 'start')"
+      @dialogue="controls.voice.setDialogue({ mode: $event })"
       @action="runtimeAction"
       @compact="compactSession"
       @clear="clearSession"
       @mode="setReasoningMode"
+      @root-wake="controls.voice.setRootExchangeWake($event)"
       @approval="decideDshApproval"
-    />
-    <SettingsFrame
+    >
+      <template #display>
+        <WorkbenchDisplay v-if="surface === 'home'" :card="card" :preview="preview" @state="display.event" />
+      </template>
+    </Workbench>
+    <div v-if="candidate" ref="measure" aria-hidden="true" class="work-measure"><FloatingDisplayDocument :document="candidate" /></div>
+    <SettingsFrame :key="devices.ownerKey.value"
       v-show="activePage === 'settings'"
       :section="activeSettingsTab"
       :desktop="desktop.available"
@@ -321,7 +448,7 @@ function exportLogs() {
       <article class="settings-panel panel" :class="`settings-panel-${activeSettingsTab}`">
         <WakeSettings v-if="activeSettingsTab === 'wake'" />
         <PersonaSettings v-if="activeSettingsTab === 'persona'" />
-        <TtsSettings v-if="activeSettingsTab === 'tts'" @open-aniflive-components="openAnifLiveComponentCard" />
+        <TtsSettings :key="devices.ownerKey.value" v-if="activeSettingsTab === 'tts'" @open-aniflive-components="openAnifLiveComponentCard" />
         <SpeakerSettings v-if="activeSettingsTab === 'speaker'" />
         <HotwordSettings v-if="activeSettingsTab === 'speaker'" />
         <ResponseLatencyPanel v-if="activeSettingsTab === 'latency'"
@@ -331,11 +458,17 @@ function exportLogs() {
         <WakeTasksSettings v-if="activeSettingsTab === 'wakes'" />
         <ComputeSettings v-if="activeSettingsTab === 'compute' || activeSettingsTab === 'system'" :resource-controller="workspaceResources" :operations="operations" :expand-anif-live-tts="expandAnifLiveTtsCard" />
         <WorkspaceSettings v-if="activeSettingsTab === 'workspace'" :controller="workspaceResources" @open-settings="setSettingsTab" />
+        <ShortcutSettings v-if="activePage === 'settings' && activeSettingsTab === 'shortcuts'" :set-recording="setShortcutRecording"
+          :availability="selectionAvailability" :binding-phase="selectionBinding.state.value.phase"
+          :retry-binding="selectionBinding.state.value.phase === 'failed' ? retrySelectionBinding : undefined" />
         <DeviceSettings v-if="activeSettingsTab === 'devices'" @notice="setNotice" /></article
     ></SettingsFrame>
     <template #overlays>
       <LanVersionDialog />
       <div class="notification-stack">
+      <NoticeMessage v-if="jump" class="save-notice" :text="jump" :fading="fading">
+        <button class="display-jump" :aria-label="jump" @click="activePage = 'home'">→</button>
+      </NoticeMessage>
       <OperationNotice :operations="noticeOperations" :retryable="Boolean(application.recovery?.value?.suspended && application.recovery?.value?.operation?.state === 'failed')" @retry="nativeAction(async () => { await application.recover?.() })" />
       <Transition name="save-notice"
         ><div v-if="lastError" class="save-notice error-notice" role="alert">
@@ -358,3 +491,9 @@ function exportLogs() {
   </AppFrame>
   </ApplicationMotion>
 </template>
+
+<style>
+.work-measure {position:fixed;top:0;left:0;visibility:hidden;pointer-events:none;box-sizing:border-box;width:256px;padding:11px 12px;--display-font-size:var(--display-selected-font,var(--font-section))}
+.display-jump::after {content:'';position:absolute;inset:0}
+.save-notice:has(.display-jump){position:relative;cursor:pointer}
+</style>

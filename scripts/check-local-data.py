@@ -22,13 +22,13 @@ def main():
     normalized = {row['path']: row for row in record.get('normalizations', [])}
     changes = {
         'config/model-registry.json': '本机模型注册按唯一资源路径重新计算本机标识',
-        'dsh/session-mappings.json': '同一会话恢复后更新激活时间',
+        'dsh/session-mappings-v3.json': '同一会话恢复后更新激活时间',
         'state/webview2-access.json': '新渲染路径权限检查记录',
         'state/startup-result.json': '实机重启的进程身份与就绪记录',
     }
     backup = local / 'backups/user-data'
-    old = json.loads((backup / 'dsh/session-mappings.json').read_text(encoding='utf-8-sig'))
-    voice = json.loads((data / 'history/active-voice-session.json').read_text(encoding='utf-8-sig'))['voice_session_id']
+    old = json.loads((backup / 'dsh/session-mappings-v3.json').read_text(encoding='utf-8-sig'))
+    voice = json.loads((data / 'history/active-voice-session-v3.json').read_text(encoding='utf-8-sig'))['voice_session_id']
     session_id = old['sessions'][voice]['dsh_session_id']
     active_cache = f'dsh/storages/session_projcache/sessions/{session_id}.json'
     active_log = next(p for p in (data / 'dsh/sessions').glob(f'*/{session_id}/session.v*.jsonl*')).relative_to(data).as_posix()
@@ -57,11 +57,11 @@ def main():
         verified.append({'path': relative, 'before': before, 'after': after,
                          'reason': changes.get(relative) if after != expected else ('仅路径归一化' if relative in normalized else '内容不变')})
     # 原会话绑定不变；时间戳属于正常运行状态。
-    new = json.loads((data / 'dsh/session-mappings.json').read_text(encoding='utf-8-sig'))
+    new = json.loads((data / 'dsh/session-mappings-v3.json').read_text(encoding='utf-8-sig'))
     assert old['sessions'].keys() == new['sessions'].keys()
     for key, value in old['sessions'].items():
         assert value['dsh_session_id'] == new['sessions'][key]['dsh_session_id']
-    assert digest(backup / 'history/active-voice-session.json') == digest(data / 'history/active-voice-session.json')
+    assert digest(backup / 'history/active-voice-session-v3.json') == digest(data / 'history/active-voice-session-v3.json')
     probe = local / 'tmp/data-records.mjs'
     probe.parent.mkdir(parents=True, exist_ok=True)
     probe.write_text("""import {readSessionRecords,sessionFiles} from '../../scripts/dsh-diagnose/lib/dsh-paths.mjs';
@@ -96,7 +96,7 @@ console.log(JSON.stringify({sessions,records,original_records:before.length,appe
         remove_tree(restored, local)
         shutil.copytree(backup, restored)
         assert all(digest(restored / row['path']) == row['sha256'] for row in saved['files'])
-        assert digest(restored / 'history/active-voice-session.json') == digest(data / 'history/active-voice-session.json')
+        assert digest(restored / 'history/active-voice-session-v3.json') == digest(data / 'history/active-voice-session-v3.json')
         remove_tree(restored, local)
     previous_path = data / 'state/layout-data-acceptance.json'
     previous = json.loads(previous_path.read_text(encoding='utf-8')) if previous_path.exists() else {}

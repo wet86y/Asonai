@@ -60,8 +60,8 @@ class DurableVoiceEvent:
 
 
 def parse_shadow_wake(value: Any) -> bool:
-    if not isinstance(value, dict) or set(value) != {"request"} or value["request"] is not True:
-        raise ValueError('request_shadow requires exactly {"request": true}')
+    if value != {}:
+        raise ValueError("request_shadow（请求根代理）只传动作名")
     return True
 
 
@@ -69,21 +69,13 @@ def request_shadow_action_definition() -> dict[str, Any]:
     return {
         "name": "request_shadow",
         "description": (
-            "请求同一助手的后台执行环节读取最新完整会话上下文并执行用户要求。"
-            "实际操作、外部资料查询和所有定时任务的创建、查询、修改、取消必须调用本动作；"
-            "缺少参数也先请求后台，不因语音端工具少而拒绝。"
-            "后台正在工作时，新的操作、补充、修改、撤销或必要答复仍须调用。"
-            "只传固定请求标记，不传任务文本；调用此动作不表示当前必须向用户说话，也不表示任务已经完成；"
-            "同一份模型输出最多调用一次，可与其他不同动作一起使用。"
-            "语音状态仍按 speak（新播报）、revision（尾巴修订）、cancel（取消）或 wait（等待）规则选择。"
+            "只输出动作名，不附参数。"
+            "提醒根代理查看最新交流和环境事实，由根代理自主判断。"
+            "每份决策最多一次，可与其他动作并用。调用不表示当前必须向用户说话，也不代表任务已经完成。"
         ),
         "parameters": {
             "type": "object",
             "additionalProperties": False,
-            "required": ["request"],
-            "properties": {"request": {
-                "type": "boolean", "const": True,
-                "description": "request（请求标记）：必须为 true（启用），请求同一助手的后台执行环节处理用户原话。",
-            }},
+            "required": [], "properties": {},
         },
     }

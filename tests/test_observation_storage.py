@@ -19,7 +19,9 @@ def test_slow_initial_subtitles_do_not_delay_images_and_are_delivered_later(tmp_
     async def run():
         ledger = SessionLedger()
         cycle = ObservationCycle(tmp_path, Transport(), ledger.secondary_mailbox, device_id="local", cycle_id="cycle")
-        service = ScreenObservationService(SimpleNamespace(history=ledger), tmp_path)
+        settings = SimpleNamespace(audio_enhancements=SimpleNamespace(dual_pass=True))
+        service = ScreenObservationService(SimpleNamespace(history=ledger, config=settings, asr=SimpleNamespace(offline_ready=True)), tmp_path)
+        service.capture_audio = True
         service.cycle, cycle.on_transcript = cycle, service._transcript_ready
         entered, release = threading.Event(), threading.Event()
         original = cycle.archive.transcripts
@@ -125,7 +127,9 @@ def test_prepared_subtitle_identity_is_not_requeued_after_it_was_delivered(tmp_p
     async def run():
         ledger = SessionLedger()
         cycle = ObservationCycle(tmp_path, Transport(), ledger.secondary_mailbox, device_id="local", cycle_id="cycle")
-        service = ScreenObservationService(SimpleNamespace(history=ledger), tmp_path)
+        settings = SimpleNamespace(audio_enhancements=SimpleNamespace(dual_pass=True))
+        service = ScreenObservationService(SimpleNamespace(history=ledger, config=settings, asr=SimpleNamespace(offline_ready=True)), tmp_path)
+        service.capture_audio = True
         service.cycle, cycle.on_transcript = cycle, service._transcript_ready
         transcript = {"cycle_id": "cycle", "sequence": 1, "from": .9, "to": 1.1, "text": "已经随图交付的字幕"}
         await cycle.start()
@@ -260,7 +264,9 @@ def test_subtitles_freeze_with_images_are_not_replayed_in_history_and_recall_ref
     async def run():
         ledger = SessionLedger()
         cycle = ObservationCycle(tmp_path, Transport(), ledger.secondary_mailbox, device_id="local", cycle_id="cycle")
-        service = ScreenObservationService(SimpleNamespace(history=ledger), tmp_path)
+        settings = SimpleNamespace(audio_enhancements=SimpleNamespace(dual_pass=True))
+        service = ScreenObservationService(SimpleNamespace(history=ledger, config=settings, asr=SimpleNamespace(offline_ready=True)), tmp_path)
+        service.capture_audio = True
         service.cycle = cycle
         cycle.on_transcript = service._transcript_ready
         try:
@@ -312,7 +318,7 @@ def test_capture_switch_waits_for_completed_transcript_storage_without_retaining
     async def run():
         ledger=SessionLedger(); delivered=[]
         cycle=ObservationCycle(tmp_path,Transport(),ledger.secondary_mailbox,device_id='local',cycle_id='cycle',
-            audio_admission=lambda:('fixture',False),on_transcript=delivered.append)
+            audio_admission=lambda:'fixture',on_transcript=delivered.append)
         entered,release=threading.Event(),threading.Event()
         original=cycle.archive.add_transcript
         def held(row, **kwargs):
@@ -329,7 +335,7 @@ def test_capture_switch_waits_for_completed_transcript_storage_without_retaining
         audio=cycle.audio;audio._asr=Asr()
         cycle.archive.storage.put_audio('raw', b'\0\0')
         audio._pending.append(({'cycle_id':'cycle','sequence':1,'from':1.,'to':2.},'raw'))
-        audio._recognition=asyncio.create_task(audio._recognize('fixture',False))
+        audio._recognition=asyncio.create_task(audio._recognize('fixture'))
         try:
             assert await asyncio.to_thread(entered.wait,5)
             closing=asyncio.create_task(audio.close())
@@ -440,4 +446,46 @@ def test_parallel_subtitle_preparation_for_different_images_does_not_discard_rea
             assert cycle.subtitles(row1)["audio_transcripts"][0]["sequence"]==1
             assert cycle.subtitles(row2)["audio_transcripts"][0]["sequence"]==2
         finally:release.set();await first;await cycle.close()
+    asyncio.run(run())
+
+
+def test_cancelled_external_read_holds_source_until_disk_thread_finishes(tmp_path, monkeypatch):
+    import threading
+    from voice_terminal.screen_observation.archive import ObservationReadLease
+
+    async def run():
+        ledger = SessionLedger()
+        service = ScreenObservationService(SimpleNamespace(history=ledger), tmp_path)
+        cycle = ObservationCycle(tmp_path, Transport(), ledger.secondary_mailbox, device_id='local', cycle_id='cycle')
+        cycle.voice_session_id = 'voice'
+        service.cycle = cycle
+        cycle.archive.add(*material(1))
+        scope = ('voice', 'host', 1)
+        token = service.pin_external(scope, 'request', 'cycle', ['1'], 'a'*32)
+        started, resume = threading.Event(), threading.Event()
+        original = ObservationReadLease.read
+        def slow(reader, identity):
+            started.set()
+            assert resume.wait(3)
+            return original(reader, identity)
+        monkeypatch.setattr(ObservationReadLease, 'read', slow)
+        reading = asyncio.create_task(service.read_external(scope, token, '1'))
+        try:
+            assert await asyncio.to_thread(started.wait, 1)
+            cycle.archive.close()
+            service.release_external(scope, token)
+            assert cycle.archive.path.exists() and cycle.archive.status()['leases'] == 1
+            reading.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await reading
+            assert cycle.archive.path.exists()
+        finally:
+            resume.set()
+            async def finished():
+                while cycle.archive.path.exists():
+                    await asyncio.sleep(.01)
+            await asyncio.wait_for(finished(), 2)
+            await service.close()
+        assert cycle.archive.status()['external_reserved_bytes'] == 0
+        assert token not in service._external
     asyncio.run(run())

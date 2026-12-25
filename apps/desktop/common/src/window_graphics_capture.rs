@@ -83,6 +83,7 @@ pub(crate) struct WindowSession {
     context: ID3D11DeviceContext,
     hwnd: usize,
     size: (i32, i32),
+    staging: std::cell::RefCell<Option<ID3D11Texture2D>>,
     _apartment: Apartment, // 图形对象释放后才退出线程的组件单元。
 }
 
@@ -117,7 +118,15 @@ impl WindowSession {
         let _ = session.SetIsCursorCaptureEnabled(false);
         // 保留系统捕获提示边框；不请求关闭边框或修改系统捕获权限。
         session.StartCapture()?;
-        Ok(Self { scope, device, context, hwnd, size: (size.Width, size.Height), _apartment })
+        Ok(Self { scope, device, context, hwnd, staging: Default::default(), size: (size.Width, size.Height), _apartment })
+    }
+
+    pub(crate) fn on_frame(&self, signal: std::sync::mpsc::SyncSender<()>) -> WinResult<()> {
+        self.scope.pool.FrameArrived(&windows::Foundation::TypedEventHandler::new(move |_,_| {
+            let _ = signal.try_send(());
+            Ok(())
+        }))?;
+        Ok(())
     }
 
     pub(crate) fn next(&self, window_rect: [i32; 4], wait_for_frame: bool) -> WinResult<Option<(WindowFrame, u64)>> {
@@ -153,9 +162,11 @@ impl WindowSession {
         description.BindFlags = 0;
         description.MiscFlags = 0;
         description.CPUAccessFlags = D3D11_CPU_ACCESS_READ.0 as u32;
-        let mut staging = None;
-        unsafe { self.device.CreateTexture2D(&description, None, Some(&mut staging))?; }
-        let staging = staging.ok_or_else(|| failure("未创建图形帧读回缓冲区"))?;
+        let mut cached = self.staging.borrow_mut();
+        if cached.is_none() {
+            unsafe { self.device.CreateTexture2D(&description, None, Some(&mut *cached))?; }
+        }
+        let staging = cached.clone().ok_or_else(|| failure("未创建图形帧读回缓冲区"))?;
         let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
         unsafe {
             self.context.CopyResource(&staging, &texture);

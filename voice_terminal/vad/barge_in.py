@@ -1,9 +1,13 @@
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from collections import deque
+import logging
 import time
 from typing import Any
+from uuid import uuid4
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -21,6 +25,10 @@ class BargeInDecision:
 class BargeInGate:
     """Confirm sustained near-end speech before interrupting playback."""
 
+    MAX_GAP_US = 60_000  # 连续缺失上限（微秒）
+    WINDOW_US = 1_000_000  # 滚动观察窗口（微秒）
+    MAX_INVALID_US = 200_000  # 窗内无效帧上限（微秒）
+
     def __init__(self, *, min_speech_ms: int = 500, enabled: bool = True) -> None:
         if min_speech_ms <= 0:
             raise ValueError("min_speech_ms must be positive")
@@ -35,6 +43,13 @@ class BargeInGate:
         # voice credit; confirmation starts when the candidate is observed.
         self._voice_history: deque[tuple[float, bool]] = deque(maxlen=128)
         self._evidence_identity: Any = None
+        self._reference_generation = None
+        self._invalid: deque[tuple[int, int]] = deque()  # 窗口内缺失区间，单位为微秒。
+        self._gap_us = 0
+        self._window_us = 0
+        self._clock_anchor = None
+        self.candidate_id = None  # 打断候选编号
+        self._transition = None
 
     @property
     def confirmed(self) -> bool:
@@ -44,15 +59,28 @@ class BargeInGate:
     def candidate_started_at(self) -> float | None:
         return self._started_at
 
-    def reset(self) -> None:
-        self._reset_candidate()
+    def reset(self, reason="lifecycle") -> None:
+        self._reset_candidate(reason)
         self._voice_history.clear()
         self._evidence_identity = None
+        self._reference_generation = None
+        self._clock_anchor = None
 
-    def _reset_candidate(self) -> None:
-        # A speech boundary retires only its candidate. Delayed events for a
-        # following segment can still refer to protected frames already seen.
-        # Identity/protection loss must use reset(), which also retires evidence.
+    def _trace(self, transition: str, reason: str | None = None) -> None:
+        if self.candidate_id is None or (self._transition == transition and transition != "reference_changed"):
+            return
+        self._transition = transition
+        logger.info("barge.transition=%s candidate_id=%s valid_speech_ms=%d invalid_gap_ms=%d "
+                    "invalid_window_ms=%d reset_reason=%s reverse_generation=%s",
+                    transition, self.candidate_id, self._valid_speech_us // 1000,
+                    self._gap_us // 1000, self._window_us // 1000, reason, self._reference_generation)
+
+    def _reset_candidate(self, reason="speech_boundary") -> None:
+        self._trace("reset", reason)
+        self.candidate_id = None
+        self._transition = None
+        self._invalid.clear()
+        self._window_us = self._gap_us = 0
         self._started_at = None
         self._last_at = None
         self._last_was_speech = False
@@ -62,13 +90,15 @@ class BargeInGate:
     def prime(self, started_at: float) -> None:
         """Seed a candidate from a sample-indexed VAD onset."""
 
+        self._reset_candidate("prime")
+        self.candidate_id = uuid4().hex
         self._started_at = started_at
         self._last_at = started_at
         self._last_was_speech = True
         self._valid_speech_us = 0
         self._confirmed = False
 
-    def _ended_decision(self, current: float, ended_at: float | None) -> BargeInDecision:
+    def _ended_decision(self, current: float, ended_at: float | None, reason="speech_ended") -> BargeInDecision:
         started_at = self._started_at
         end = min(current, ended_at) if ended_at is not None else current
         runs: list[tuple[int, int, bool]] = []
@@ -85,9 +115,35 @@ class BargeInGate:
                 else:
                     runs.append((begin_ms, end_ms, valid))
         duration = round(self._valid_speech_us / 1000)
-        self._reset_candidate()
-        return BargeInDecision(False, False, 0, "speech_ended", started_at, end,
+        self._reset_candidate(reason)
+        return BargeInDecision(False, False, 0, reason, started_at, end,
                                duration, tuple(runs))
+
+    def _missing(self, current: float, reason: str) -> BargeInDecision:
+        """缺失帧只占用容错额度。恢复帧不得补记横跨缺口的时间。"""
+        if self._started_at is None or self._last_at is None:
+            return BargeInDecision(False, False, 0, reason)
+        end = round(current * 1_000_000)
+        begin = round(self._last_at * 1_000_000)
+        if end > begin:
+            if self._invalid and self._invalid[-1][1] == begin:
+                self._invalid[-1] = (self._invalid[-1][0], end)
+            else:
+                self._invalid.append((begin, end))
+            self._gap_us += end - begin
+        self._update_window(end)
+        if self._gap_us > self.MAX_GAP_US or self._window_us > self.MAX_INVALID_US:
+            return self._ended_decision(current, None, reason)
+        self._last_at = current
+        self._confirmed = self._last_was_speech = False
+        self._trace("paused", reason)
+        return BargeInDecision(True, False, round(self._valid_speech_us / 1000), reason, self._started_at)
+
+    def _update_window(self, end: int) -> None:
+        cutoff = end - self.WINDOW_US
+        while self._invalid and self._invalid[0][1] <= cutoff:
+            self._invalid.popleft()
+        self._window_us = sum(stop - max(start, cutoff) for start, stop in self._invalid)
 
     def feed(
         self,
@@ -99,6 +155,8 @@ class BargeInGate:
         speech_started_at: float | None = None,
         speech_ended_at: float | None = None,
         evidence_identity: Any = None,
+        reference_generation: int | None = None,  # 回声参考代次，独立于采集流及播放事务
+        end_sample: int | None = None,  # 当前帧末尾采样位置（16 千赫）
         speech_boundaries: tuple[tuple[str, float], ...] = (),
     ) -> BargeInDecision:
         current = time.monotonic() if now is None else now
@@ -108,22 +166,44 @@ class BargeInGate:
         if not self.enabled:
             return BargeInDecision(False, False, 0, "disabled")
         if evidence_identity != self._evidence_identity:
-            self.reset()
+            self.reset("stream_or_playback_changed")
             self._evidence_identity = evidence_identity
-        if not protected_available:
-            self.reset()
-            return BargeInDecision(False, False, 0, "protected_audio_unavailable")
-        if near_voice is None:
-            # Missing processed evidence cannot fall back to raw microphone
-            # VAD, or retain credit across an unavailable protection path.
-            self.reset()
-            return BargeInDecision(False, False, 0, "near_voice_unknown")
-        self._voice_history.append((current, near_voice is True))
+        if end_sample is not None:
+            if self._clock_anchor is None:
+                self._clock_anchor = (end_sample, current)
+            sample, at = self._clock_anchor
+            sampled = at + (end_sample - sample) / 16000
+            # 边界和计时必须在同一采样时钟下，避免宿主调度抖动改变定位。
+            offset = sampled - current
+            if speech_started_at is not None:
+                speech_started_at += offset
+            if speech_ended_at is not None:
+                speech_ended_at += offset
+            if speech_boundaries:
+                speech_boundaries = tuple((kind, event_at + offset) for kind, event_at in speech_boundaries)
+            current = sampled
+        if self._reference_generation != reference_generation:
+            # 保留讲话起点及候选归属，旧参考的保护证据不得带入新代次。
+            self._trace("reference_changed", "reference_changed")
+            self._valid_speech_us = 0
+            self._confirmed = self._last_was_speech = False
+            self._voice_history.clear()
+            self._reference_generation = reference_generation
+        valid = protected_available and near_voice is True
+        self._voice_history.append((current, valid))
         while self._voice_history and self._voice_history[0][0] < current - 2.0:
             self._voice_history.popleft()
-        if near_voice is not True:
-            cleared = self._ended_decision(current, speech_ended_at)
-            return replace(cleared, reason="not_near_voice")
+        if not valid:
+            reason = ("protected_audio_unavailable" if not protected_available else
+                      "near_voice_unknown" if near_voice is None else "not_near_voice")
+            if ended or started or speech_boundaries:
+                return self._ended_decision(current, speech_ended_at, reason)
+            return self._missing(current, reason)
+        if self._invalid:
+            self._update_window(round(current * 1_000_000))
+        if self._gap_us:
+            self._trace("resumed")
+            self._gap_us = 0
         if speech_boundaries:
             confirmed = None
             decision = BargeInDecision(False, False, 0, "silence")
@@ -149,6 +229,8 @@ class BargeInGate:
                 if end is not None:
                     self._reset_candidate()
             return confirmed or decision
+        if started and self._started_at is not None:
+            self._reset_candidate("new_speech")
         return self._feed_window(
             is_speech=is_speech, started=started, ended=ended,
             current=current, near_voice=near_voice,
@@ -177,6 +259,9 @@ class BargeInGate:
             self._started_at = current
             self._last_at = current
             self._last_was_speech = False
+        if self.candidate_id is None:
+            self.candidate_id = uuid4().hex
+            self._trace("started")
         # ``now`` is supplied by the capture loop, so elapsed wall time can
         # include a short VAD gap.  Count only intervals for which both the
         # current sample and the preceding observation were still speech;
@@ -193,6 +278,7 @@ class BargeInGate:
             return BargeInDecision(self._started_at is not None, False, duration, "candidate", self._started_at)
         if not self._confirmed and self._valid_speech_us >= self.min_speech_ms * 1000:
             self._confirmed = True
+            self._trace("confirmed")
             return BargeInDecision(True, True, duration, "confirmed", self._started_at)
         return BargeInDecision(True, self._confirmed, duration,
                                "confirmed" if self._confirmed else "candidate", self._started_at)

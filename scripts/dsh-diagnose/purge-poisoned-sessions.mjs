@@ -101,7 +101,7 @@ if (existsSync(SESSION_MAPPINGS)) {
     retired += 1
   }
   if (apply) writeFileSync(SESSION_MAPPINGS, `${JSON.stringify(mappings, null, 2)}\n`, 'utf8')
-  console.log(`session-mappings.json: marked ${retired} voice mappings retired`)
+  console.log(`session-mappings-v3.json: marked ${retired} voice mappings retired`)
 }
 
 if (apply) {

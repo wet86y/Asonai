@@ -176,24 +176,11 @@ def _backend_hardware_status(*, onnx_only: bool = False) -> dict[str, Any]:
     except Exception:
         pass
 
-    sherpa_version: str | None = None
-    if not onnx_only:
-        try:
-            sherpa_version = metadata.version("sherpa-onnx")
-        except metadata.PackageNotFoundError:
-            try:
-                import sherpa_onnx  # type: ignore
-
-                sherpa_version = str(getattr(sherpa_onnx, "__version__", "")) or None
-            except Exception:
-                pass
-    sherpa_cuda = bool(gpu["available"] and sherpa_version and "cuda" in sherpa_version.lower())
-
     models = {
         "paraformer": {"gpu_available": torch_cuda, "reason": None if torch_cuda else "PyTorch（张量框架）显卡后端缺失或实际计算检查未通过。"},
         "emotion": {"gpu_available": torch_cuda, "reason": None if torch_cuda else "PyTorch（张量框架）显卡后端缺失或实际计算检查未通过。"},
         "voice_vad": {"gpu_available": torch_cuda, "reason": None if torch_cuda else "PyTorch（张量框架）显卡后端缺失或实际计算检查未通过。"},
-        "kws": {"gpu_available": sherpa_cuda, "reason": None if sherpa_cuda else "Sherpa-ONNX（语音模型运行时）显卡后端或可用显卡缺失。"},
+        "kws": {"gpu_available": False, "reason": "唤醒词使用主流式识别，无独立设备。"},
         "smart_turn": {"gpu_available": onnx_cuda, "reason": None if onnx_cuda else "ONNX Runtime（模型推理运行时）显卡后端缺失或实际计算检查未通过。"},
         "campplus": {"gpu_available": torch_cuda, "reason": None if torch_cuda else "PyTorch（张量框架）显卡后端缺失或实际计算检查未通过。"},
     }
@@ -204,8 +191,6 @@ def _backend_hardware_status(*, onnx_only: bool = False) -> dict[str, Any]:
             "pytorch_cuda": torch_cuda,
             "onnxruntime_providers": ort_providers,
             "onnxruntime_cuda_verified": onnx_cuda,  # onnxruntime_cuda_verified（显卡实际计算检查通过）。
-            "sherpa_onnx_version": sherpa_version,
-            "sherpa_onnx_cuda": sherpa_cuda,
         },
         "models": models,
         "capabilities_sampled_at": time.time(),  # capabilities_sampled_at（后端能力采样时间）。
@@ -288,6 +273,9 @@ def hardware_status(*, refresh: bool = False, onnx_only: bool = False) -> dict[s
 def model_hardware_status(hardware: dict[str, Any], config: Any, *, verify: bool = False) -> dict[str, Any]:
     """结合实际模型资源校验可选设备；框架可用不代表模型显卡文件齐全。"""
     result = copy.deepcopy(hardware)
+    legacy = result.get("models", {}).get("kws")
+    if legacy is not None:
+        legacy.update(gpu_available=False, reason="唤醒词使用主识别流。")
     required = {
         "paraformer": config.asr_model_dir / "model.pt",
         "emotion": config.model_dir / "analysis/emotion2vec-plus-base/model.pt",
@@ -299,10 +287,6 @@ def model_hardware_status(hardware: dict[str, Any], config: Any, *, verify: bool
         status = result.get("models", {}).get(name)
         if status and status.get("gpu_available") and not path.is_file():
             status.update(gpu_available=False, reason="当前模型的显卡推理资源未配置完整。")
-    kws = result.get("models", {}).get("kws")
-    if kws and kws.get("gpu_available") and not all(any(config.kws_dir.glob(pattern))
-            for pattern in ("tokens.txt", "encoder*.onnx", "decoder*.onnx", "joiner*.onnx")):
-        kws.update(gpu_available=False, reason="关键词唤醒模型的显卡推理资源未配置完整。")
     if verify and not hardware.get("registered_environment"):
         smart_turn = result.get("models", {}).get("smart_turn")
         if smart_turn and smart_turn.get("gpu_available") and not (required["smart_turn"].parent / "preprocessor_config.json").is_file():

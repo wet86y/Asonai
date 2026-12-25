@@ -21,7 +21,7 @@ export interface DocumentRef {
 export class ResearchFiles {
   private readonly pending = new Map<string, Promise<DocumentRef>>()
   constructor(private readonly store: ResearchStore, private readonly baseUrl: string,
-    private readonly key: () => Promise<string>, private readonly signal: AbortSignal, private readonly attachments?: AttachmentStore) {}
+    private readonly key: (endpoint: string) => Promise<string>, private readonly signal: AbortSignal, private readonly attachments?: AttachmentStore) {}
   async prepare(paths: string[], cwd: string, signal: AbortSignal, materials?: ResearchMaterial[]): Promise<DocumentRef[]> {
     if (paths.length > 20) throw new Error('单次研究最多 20 份文档。')
     const captured = materials && materials.length > 0
@@ -49,7 +49,7 @@ export class ResearchFiles {
         bytes = await readFile(full)
       }
       if (bytes.length > maximumBytes) throw new Error('文件超出官方解析大小上限。')
-      const sha256 = createHash('sha256').update(bytes).digest('hex'), secret = await this.key()
+      const sha256 = createHash('sha256').update(bytes).digest('hex'), secret = await this.key(this.baseUrl + '/files')
       const cacheKey = `upload:${digest([sha256, purpose, this.baseUrl, digest(secret)])}`
       const cached = this.store.state<DocumentRef>(cacheKey)
       if (cached && cached.expires > Date.now() + 60_000) { refs.push({ ...cached, path: full, ...origin }); continue }

@@ -246,11 +246,17 @@ async def test_acoustic_mailbox_is_consumed_without_shadow_and_emotion_never_wak
     assert provider.calls == 0
     mailbox.append(["Dog"], 0, 15600)
     await runtime._on_heartbeat(4.0)
+    await runtime._on_heartbeat(8.0)
+    assert provider.calls == 0 and mailbox.snapshot()
+    runtime.pending.add("USER_INPUT_FINALIZED")
+    await runtime._on_heartbeat(8.4)
     await wait_for_calls(provider, 1)
     state = request_snapshot(provider.messages[-1])
     assert state["runtime"]["voice_emotion"] == "平静"
     assert [row["payload"] for row in state["runtime"]["secondary_items"] if row["kind"] == "acoustic_observation"] == [{"labels": ["Dog"], "start_ms": 0, "end_ms": 975}]
     assert "progress" not in state.get("shadow", {})
+    history = str(runtime.ledger.model_context_messages())
+    assert history.count("Dog") == 1 and "平静" not in history
     assert mailbox.snapshot() == []
     await _finish_blocking_request(runtime, provider)
 
@@ -272,7 +278,8 @@ async def test_acoustic_audit_failure_and_retry_snapshot_preserve_new_observatio
             assert not mailbox.snapshot()
             mailbox.append(["Bell"], 7680, 23280)
             retry = runtime._request_secondary_context("turn-a", {"LLM_RETRY"})
-            assert runtime._acoustic_context(retry)[0]["labels"] == ["Dog"]
+            assert [row["payload"]["labels"] for row in runtime.ledger.secondary_mailbox.project(retry)
+                    if row["kind"] == "acoustic_observation"] == [["Dog"]]
             runtime._consume_secondary(retry, prompt_kind="normal")
             await asyncio.to_thread(flush_audit_logs)
             assert [row["labels"] for row in mailbox.snapshot()] == [["Bell"]]

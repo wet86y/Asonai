@@ -2,25 +2,23 @@
 # Client coordinates（客户区坐标验证）：只创建本测试拥有的隐藏窗口，不采集或操作用户窗口。
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Windows.Forms
-$tokens = $null; $errors = $null
-$syntax = [System.Management.Automation.Language.Parser]::ParseFile($Helper, [ref]$tokens, [ref]$errors)
-if ($errors.Count) { throw '辅助脚本语法失败。' }
-$native = $syntax.Find({param($node)
-  $node -is [System.Management.Automation.Language.StringConstantExpressionAst] -and
-    $node.Value.Contains('public static class DshRemoteWin32 {')
-}, $true)
-Add-Type -TypeDefinition $native.Value
-[void][DshRemoteWin32]::SetThreadDpiAwarenessContext([IntPtr](-4))
-foreach ($name in @('Get-WindowRectInfo', 'Assert-ScreenPointInWindow', 'Get-ClientPoint', 'Get-LParam', 'Post-Click', 'Invoke-OpClick')) {
-  $definition = $syntax.Find({param($node)
-    $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name
-  }, $true)
-  if ($null -eq $definition) { throw "缺少待测函数：$name" }
-  Invoke-Expression $definition.Extent.Text
+if(-not (Test-Path -LiteralPath $Helper -PathType Leaf)){throw '原生组件缺失。'}
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class CoordinateFixtureWin32 {
+  [StructLayout(LayoutKind.Sequential)] public struct Rect { public int Left,Top,Right,Bottom; }
+  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr window,out Rect area);
+  [DllImport("user32.dll")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
 }
-function Resolve-Window { return $script:testWindow.Handle }
-function Get-UiaElement { throw '坐标点击不允许依赖控件树。' }
-function Get-ActionOutcome { param($window,$action,$delivered,$restored,$detail) return @{delivered=$delivered} }
+'@
+[void][CoordinateFixtureWin32]::SetThreadDpiAwarenessContext([IntPtr](-4))
+. (Join-Path $PSScriptRoot 'native-window-fixture.ps1')
+function Get-WindowRectInfo([IntPtr]$Handle){
+  $area=New-Object CoordinateFixtureWin32+Rect
+  if(-not [CoordinateFixtureWin32]::GetWindowRect($Handle,[ref]$area)){throw '无法核对本轮窗口边界。'}
+  return @{x=$area.Left;y=$area.Top;width=($area.Right-$area.Left);height=($area.Bottom-$area.Top)}
+}
 foreach ($border in @('Sizable', 'None')) {
   $script:testWindow = New-Object System.Windows.Forms.Form
   try {
@@ -35,19 +33,17 @@ foreach ($border in @('Sizable', 'None')) {
     $testWindow.Add_MouseDown({param($sender,$event) $script:receivedPoint = @($event.X,$event.Y)})
     $screen = $testWindow.PointToScreen([System.Drawing.Point]::new(73, 91))
     $rect = Get-WindowRectInfo $windowHandle
-    $point = Get-ClientPoint $windowHandle $rect $screen.X $screen.Y
-    if ($point.x -ne 73 -or $point.y -ne 91) { throw '客户区转换落点偏移。' }
-    $outcome = Invoke-OpClick @{request=@{windowId=1;x=$screen.X;y=$screen.Y;button='left';hardware=$false};focusFallback=$false}
+    [NativeWindowFixture]::Send($windowHandle,$screen.X,$screen.Y,$false)
     [System.Windows.Forms.Application]::DoEvents()
-    if ($outcome.delivered -ne 'posted' -or $null -eq $script:receivedPoint -or $receivedPoint[0] -ne 73 -or $receivedPoint[1] -ne 91) {
+    if ($null -eq $script:receivedPoint -or $receivedPoint[0] -ne 73 -or $receivedPoint[1] -ne 91) {
       throw '测试窗口实际收到的鼠标坐标不正确。'
     }
     $rejected = $false
-    try { Get-ClientPoint $windowHandle $rect ($rect.x - 1) $rect.y | Out-Null } catch { $rejected = $true }
+    try { [NativeWindowFixture]::Send($windowHandle,($rect.x - 1),$rect.y,$false) } catch { $rejected = $true }
     if (-not $rejected) { throw '越界坐标未拒绝。' }
     if ($border -ne 'None') {
       $rejected = $false
-      try { Get-ClientPoint $windowHandle $rect ($rect.x + 10) ($rect.y + 2) | Out-Null } catch { $rejected = $true }
+      try { [NativeWindowFixture]::Send($windowHandle,($rect.x + 10),($rect.y + 2),$false) } catch { $rejected = $true }
       if (-not $rejected) { throw '非客户区被误当成客户区点击。' }
     }
   } finally { $testWindow.Dispose() }
@@ -82,7 +78,8 @@ $dialog = [DialogClickFixture]::Create('#32770', [IntPtr]::Zero, -600, -200, 260
 try {
   $page = [DialogClickFixture]::Create('Static', $dialog, 20, 30, 200, 140)
   $button = [DialogClickFixture]::Create('Button', $page, 10, 15, 85, 40)
-  Post-Click $dialog 47 54 'left'
+  $rect = Get-WindowRectInfo $dialog
+  [NativeWindowFixture]::Send($dialog,($rect.x + 47),($rect.y + 54),$false)
   if ([DialogClickFixture]::MouseDownPoint($button) -ne ((9 -shl 16) -bor 17)) {
     throw '对话框点击未落在嵌套按钮的预期客户区坐标。'
   }

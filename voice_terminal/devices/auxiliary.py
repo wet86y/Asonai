@@ -39,7 +39,11 @@ def validate_auxiliary_arguments(operation: Any, arguments: Any) -> dict[str, An
         page()
     elif operation in {"readText", "readTable"}:
         limit = "maxLength" if operation == "readText" else "maxCells"
-        fields({"windowId", "elementId", limit}, {"windowId", "elementId", limit})
+        fields({"windowId", "elementId", limit, "origin"}, {"windowId", "elementId", limit})
+        if "origin" in row:
+            text("origin", 32)
+            if len(row["origin"]) != 32 or any(c not in "0123456789abcdef" for c in row["origin"]):
+                raise ValueError("原生观察票据无效")
         integer("windowId", 2**53 - 1)
         text("elementId", 1024)
         integer(limit, 20000 if operation == "readText" else 2000)

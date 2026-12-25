@@ -8,7 +8,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { randomUUID } from 'node:crypto'
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
-const runtime = join(repo, '.local/runtimes/dsh')
+const runtime = join(repo, '.local/build/dsh/rc3/host')
 const cli = join(runtime, 'node_modules/@deepseek-ai/dsh')
 const lock = JSON.parse(await readFile(join(repo, 'config/dsh/runtime.lock.json'), 'utf8'))
 assert.equal(JSON.parse(await readFile(join(cli, 'package.json'), 'utf8')).version, lock.version,
@@ -34,6 +34,7 @@ try {
   assert.equal(pkg.name, '@voice-terminal/dsh-plugin')
   await mkdir(join(profile, 'node_modules/@voice-terminal'), { recursive:true })
   await symlink(join(runtime, 'node_modules/@deepseek-ai'), join(profile, 'node_modules/@deepseek-ai'), process.platform === 'win32' ? 'junction' : 'dir')
+  await symlink(join(runtime, 'node_modules/zod'), join(profile, 'node_modules/zod'), process.platform === 'win32' ? 'junction' : 'dir')
   await cp(built, join(profile, 'node_modules/@voice-terminal/dsh-plugin'), { recursive:true,
     filter:path => path !== join(built, 'node_modules') })
   await writeFile(join(profile, 'package.json'), JSON.stringify({ name:'console-test-profile', private:true,
@@ -58,8 +59,15 @@ try {
   booted = await runProfile({ profile:'console-test', environment:loadLayeredEnv('dsh'), args:['--no-open','--port','0'], patchFiles:[] })
   assert.equal(booted.ctx.clientModules.graph().entries.filter(row => row.id === '@voice-terminal/dsh-plugin').length, 1)
   const origin = `http://127.0.0.1:${booted.ctx.webServer.port}`
+  const entries = []
+  booted.ctx.emit(booted.ctx.webServer, 'webserver/entry-url', origin + '/', entries)
+  const entry = entries.find(item => item.open && new URL(item.url).origin === origin && new URL(item.url).searchParams.has('token'))
+  assert.ok(entry, '官方认证入口缺失')
+  const second = join(temporary, 'workspace-other')
+  await mkdir(second, {recursive:true})
+  await booted.ctx.workspaceRegistry.create(second, '第二个隔离工作区')
   // 此行由隔离 Python（后端）父进程消费，不写普通日志、不交给客户端。
-  process.stdout.write('VOICE_DSH_CONSOLE_HOST_READY ' + JSON.stringify({ origin, launch_url:booted.ctx.connection.authenticatedUrl(origin + '/') }) + '\n')
+  process.stdout.write('VOICE_DSH_CONSOLE_HOST_READY ' + JSON.stringify({ origin, launch_url:entry.url }) + '\n')
   await new Promise(resolve => {
     process.stdin.once('data', resolve)
     process.stdin.once('end', resolve)

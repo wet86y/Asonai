@@ -1,8 +1,8 @@
 /** 本机图片崩溃回收：以进程编号和真实创建时刻识别所有者，不凭旧PID（进程编号）猜测。 */
 import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { lstat, mkdir, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises'
-import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { lstat, mkdir, readFile, readdir, realpath, rm, unlink, writeFile } from 'node:fs/promises'
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { promisify } from 'node:util'
 
 const execute = promisify(execFile)
@@ -13,6 +13,21 @@ interface Owner {
   startedAt: string // startedAt（操作系统进程创建标识，避免编号复用）。
   nonce: string // nonce（本存储实例的随机身份）。
 }
+
+export interface ObservationLeaseReceipt {
+  voice_session_id: string // 语音会话编号。
+  dsh_session_id: string // 宿主会话编号。
+  epoch: number // 原绑定代次。
+  lease_id: string // 服务端精确副本租约编号。
+}
+
+interface ReleaseJournal { owner: Owner; directory: string; receipt: ObservationLeaseReceipt }
+const receiptName = (id:string) => `lease-${id}.json`
+const validOwner = (value: Owner) => value?.version === 1 && Number.isSafeInteger(value.pid) && value.pid > 0 && value.pid <= 0x7fffffff
+  && typeof value.startedAt === 'string' && /^\d+$/u.test(value.startedAt) && typeof value.nonce === 'string' && /^[a-f0-9]{32}$/u.test(value.nonce)
+const validReceipt = (value: ObservationLeaseReceipt) => value && typeof value.voice_session_id === 'string' && value.voice_session_id.length > 0
+  && typeof value.dsh_session_id === 'string' && value.dsh_session_id.length > 0 && Number.isSafeInteger(value.epoch)
+  && typeof value.lease_id === 'string' && /^[a-f0-9]{32}$/u.test(value.lease_id)
 
 async function births(ids: readonly number[]): Promise<Map<number, string | null>> {
   if (process.platform !== 'win32') {
@@ -46,7 +61,9 @@ async function births(ids: readonly number[]): Promise<Map<number, string | null
 
 export class ObservationOwnership {
   private owner: Promise<Owner> | undefined
-  constructor(private readonly root: string) {}
+  private readonly recovered = new Map<string, ObservationLeaseReceipt>()
+  private retry: ReturnType<typeof setTimeout> | undefined
+  constructor(private readonly root: string, private readonly releaseRecovered?: (receipt:ObservationLeaseReceipt)=>Promise<void>) {}
 
   prepare(): Promise<Owner> { return this.owner ??= this.recover() }
 
@@ -72,7 +89,19 @@ export class ObservationOwnership {
       throw new Error('观察图片恢复根目录不能穿透链接')
     }
     const candidates: Array<{ directory: string; owner: Owner }> = []
+    const journals: Array<{ path: string; entry: ReleaseJournal }> = []
     for (const name of await readdir(this.root)) {
+      if (/^lease-[a-f0-9]{32}\.json$/u.test(name)) {
+        const path = join(this.root,name)
+        try {
+          const info = await lstat(path)
+          if (info.isSymbolicLink() || !info.isFile() || info.size > 4096) continue
+          const entry = JSON.parse(await readFile(path,'utf8')) as ReleaseJournal
+          if (entry && typeof entry==='object' && validOwner(entry.owner) && validReceipt(entry.receipt) && name === receiptName(entry.receipt.lease_id)
+            && typeof entry.directory==='string' && /^cycle-[A-Za-z0-9_-]+$/u.test(entry.directory)) journals.push({path,entry})
+        } catch { /* 无法核实的凭证保留，不影响新目录创建。 */ }
+        continue
+      }
       if (!/^cycle-[A-Za-z0-9_-]+$/u.test(name)) continue
       const directory = join(this.root, name)
       const info = await lstat(directory)
@@ -82,13 +111,11 @@ export class ObservationOwnership {
         const record = await lstat(path)
         if (record.isSymbolicLink() || !record.isFile() || record.size > 2048) continue
         const value = JSON.parse(await readFile(path, 'utf8')) as Owner
-        if (value.version !== 1 || !Number.isSafeInteger(value.pid) || value.pid <= 0 || value.pid > 0x7fffffff
-          || typeof value.startedAt !== 'string' || !/^\d+$/u.test(value.startedAt)
-          || typeof value.nonce !== 'string' || !/^[a-f0-9]{32}$/u.test(value.nonce)) continue
+        if (!validOwner(value)) continue
         candidates.push({ directory, owner: value })
       } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT' && !(error instanceof SyntaxError)) throw error }
     }
-    const processes = await births([...new Set([process.pid, ...candidates.map(row => row.owner.pid)])])
+    const processes = await births([...new Set([process.pid, ...candidates.map(row => row.owner.pid), ...journals.map(row=>row.entry.owner.pid)])])
     const own = processes.get(process.pid)
     if (!own) throw new Error('无法核实当前观察存储进程')
     for (const candidate of candidates) {
@@ -99,6 +126,14 @@ export class ObservationOwnership {
         || (await lstat(candidate.directory)).isSymbolicLink()) throw new Error('观察崩溃目录路径越界')
       await rm(candidate.directory, { recursive: true })
     }
+    for (const {path,entry} of journals) {
+      if (processes.get(entry.owner.pid) === entry.owner.startedAt || !this.releaseRecovered) continue
+      // 已知死亡的所有者及已确认不存在的独占目录，才可归还对应副本预算。
+      try { await lstat(join(this.root,entry.directory)); continue }
+      catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') continue }
+      this.recovered.set(path,entry.receipt)
+    }
+    if (this.recovered.size) void this.flushRecovered()
     return { version: 1, pid: process.pid, startedAt: own, nonce: randomUUID().replaceAll('-', '') }
   }
 
@@ -107,5 +142,26 @@ export class ObservationOwnership {
     const path = relative(this.root, directory)
     if (!path || path === '..' || path.startsWith(`..${sep}`) || isAbsolute(path)) throw new Error('观察目录所有权记录越界')
     await writeFile(join(directory, marker), JSON.stringify(owner), { flag: 'wx' })
+  }
+
+  async recordLease(directory: string,receipt: ObservationLeaseReceipt): Promise<()=>Promise<void>> {
+    const owner = await this.prepare(), name=basename(directory)
+    if (!validReceipt(receipt) || !/^cycle-[A-Za-z0-9_-]+$/u.test(name) || resolve(this.root,name)!==resolve(directory))
+      throw new Error('观察副本释放凭证无效')
+    const path=join(this.root,receiptName(receipt.lease_id)), entry:ReleaseJournal={owner,directory:name,receipt}
+    await writeFile(path,JSON.stringify(entry),{flag:'wx'})
+    return async()=>{await unlink(path).catch(error=>{if ((error as NodeJS.ErrnoException).code!=='ENOENT') throw error})}
+  }
+
+  private async flushRecovered(): Promise<void> {
+    await Promise.allSettled([...this.recovered].map(async ([path,receipt])=>{
+      await this.releaseRecovered!(receipt)
+      await unlink(path).catch(error=>{if ((error as NodeJS.ErrnoException).code!=='ENOENT') throw error})
+      this.recovered.delete(path)
+    }))
+    if (this.recovered.size && this.retry===undefined) {
+      this.retry=setTimeout(()=>{this.retry=undefined;void this.flushRecovered()},10000)
+      this.retry.unref()
+    }
   }
 }

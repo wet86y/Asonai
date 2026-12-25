@@ -1,16 +1,17 @@
 /** 每个受管 Agent 的执行目标；从不切换进程全局文件系统或 Shell。 */
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { stat } from 'node:fs/promises'
+import { statSync } from 'node:fs'
 import { defineTool, type ToolRunContext } from '@deepseek-ai/dsh-tools'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { Context } from '../shared/services.js'
 import type {} from '@deepseek-ai/dsh-working-directory'
 import { record } from '../shared/json-record.js'
 import type { Json } from '../shared/protocol.js'
-import type { ExecutionDevice, ExecutionTarget, ExecutionWorkspace } from '../shared/execution.js'
+import { HOST_PRINCIPAL_PREFIX, type ExecutionDevice, type ExecutionTarget, type ExecutionWorkspace } from '../shared/execution.js'
 
 interface Scope {
-  activation: string; device_id: string; workspace_id: string; path: string; scope_id: string; cwd: string; cwd_scope_id?: string
+  core_session_id: string; activation: string; device_id: string; workspace_id: string; path: string; scope_id: string; cwd: string; cwd_scope_id?: string
   source: 'session_default' | 'agent_explicit' | 'inherited'; confirmed: boolean; revision: number; reason?: string
 }
 
@@ -19,12 +20,53 @@ export class ExecutionScopeError extends Error {
 }
 
 export class ExecutionContexts {
+  constructor(private readonly executionHosts: () => readonly ExecutionDevice[] = () => [],
+    private readonly retireDevice?: (device: string) => void) {}
+
+  /** 只有 host_id（独立主机编号）能够选中独立执行主机。内部授权身份带连接代次。 */
+  private principal(hostId: string): string {
+    const host = this.executionHosts().find(row => row.host_id === hostId && row.connected)
+    if (!host || !hostId) throw new ExecutionScopeError({ code: 'EXECUTION_TARGET_UNAVAILABLE', executed: false,
+      message: '独立执行主机尚未准备、已下线或登记已移除。请到设备页核对，不会改投其他目标。' })
+    return host.device_id
+  }
+
+  resolveCall(agent: Agent, activation: string, args: Record<string, unknown>): ExecutionTarget {
+    const { device_id, host_id, workspace_id } = args
+    if ((device_id !== undefined && host_id !== undefined) ||
+        (device_id !== undefined && (typeof device_id !== 'string' || device_id.startsWith(HOST_PRINCIPAL_PREFIX))) ||
+        (host_id !== undefined && typeof host_id !== 'string') ||
+        (workspace_id !== undefined && (typeof workspace_id !== 'string' || !workspace_id.trim() || workspace_id.trim() !== workspace_id))) {
+      throw new ExecutionScopeError({ code: 'EXECUTION_TARGET_CONFLICT', executed: false,
+        message: '设备编号与独立主机编号只能提供一个，工作区编号必须有效。' })
+    }
+    const requested = typeof host_id === 'string' ? this.principal(host_id) : device_id
+    const resolved = this.resolve(agent, activation, requested, undefined, workspace_id)
+    if (this.detached.has(agent)) {
+      const frozen = this.resolve(agent, activation)
+      if (resolved.device_id !== frozen.device_id || resolved.scope_id !== frozen.scope_id || resolved.workspace_id !== frozen.workspace_id)
+        throw new ExecutionScopeError({ code: 'EXECUTION_TARGET_CONFLICT', executed: false, message: '子代理不能更换受托执行目标。' })
+    }
+    return resolved
+  }
+
+  selectHost(agent: Agent, activation: string, hostId: string, workspaceId?: string): Record<string, Json> {
+    return this.select(agent, activation, this.principal(hostId), workspaceId)
+  }
+
   private devices = new Map<string, ExecutionDevice>()
   private scopes = new Map<Agent, Scope>()
   private directories = new Map<Agent, string>()
   private directoryIdentities = new Map<Agent, {path:string; identity:string}>()
   private detached = new WeakSet<Agent>()
   private activeDevice: string | undefined
+  serverId: string | undefined // serverId（当前核心的真实服务端编号）。
+  isServer(deviceId: string | undefined): boolean { return !!this.serverId && (deviceId === this.serverId || deviceId === 'server') }
+  identity(deviceId: string | undefined): string | undefined {
+    if (deviceId !== undefined && (!deviceId || deviceId.trim() !== deviceId || deviceId.length > 128)) throw new ExecutionScopeError({code:'EXECUTION_TARGET_INVALID',executed:false,message:'设备编号无效。'})
+    if (deviceId === 'local') throw new ExecutionScopeError({code:'EXECUTION_TARGET_INVALID',executed:false,message:'设备编号无效，请使用 server（服务端引用）或设备目录编号。'})
+    return deviceId === 'server' ? this.serverId : deviceId
+  }
   private local: ExecutionWorkspace | undefined
   private revision = 0
   private snapshotSequence = -1
@@ -35,16 +77,16 @@ export class ExecutionContexts {
   setLocal(workspace_id: string, path: string, scopeId = path): void {
     const previous = this.local
     this.local = { workspace_id, path, default: true, scope_id: scopeId, temporary_path: '' }
-    const old = this.devices.get('local')
-    this.devices.set('local', { device_id: 'local', connection_generation: 1,
-      executor_generation: 1, capabilities: [], ...old, connected: old?.connected ?? true, workspaces: [this.local] })
+    const server = this.serverId && this.devices.get(this.serverId)
+    if (server) server.workspaces = [this.local]
     if (previous && (previous.path !== path || previous.workspace_id !== workspace_id || previous.scope_id !== scopeId)) this.refresh('本机工作区发生变化')
   }
 
   /** 只接受现有桥接上下文携带的就绪快照，不在工具调用中遍历或探测设备。 */
   update(raw: unknown): void {
     const value = record(raw)
-    if (!Array.isArray(value.devices)) return
+    if (!Array.isArray(value.devices) || typeof value.core_session_id !== 'string' || !value.core_session_id
+      || typeof value.server_device_id !== 'string' || !value.server_device_id || value.server_device_id === 'local' || value.server_device_id.startsWith(HOST_PRINCIPAL_PREFIX)) return
     if (typeof value.core_session_id === 'string' && value.core_session_id && value.core_session_id !== this.authority) {
       if (this.retired.has(value.core_session_id)) return
       if (this.authority) this.retired.add(this.authority)
@@ -57,7 +99,7 @@ export class ExecutionContexts {
     const devices = new Map<string, ExecutionDevice>()
     for (const item of value.devices) {
       const row = record(item)
-      if (typeof row.device_id !== 'string' || typeof row.connected !== 'boolean'
+      if (typeof row.device_id !== 'string' || row.device_id.startsWith(HOST_PRINCIPAL_PREFIX) || typeof row.connected !== 'boolean'
         || !Number.isSafeInteger(row.connection_generation) || !Number.isSafeInteger(row.executor_generation)
         || !Array.isArray(row.capabilities) || !Array.isArray(row.workspaces)) continue
       const workspaces: ExecutionWorkspace[] = []
@@ -71,28 +113,32 @@ export class ExecutionContexts {
         connection_generation: Number(row.connection_generation), executor_generation: Number(row.executor_generation),
         capabilities: row.capabilities.filter((item): item is string => typeof item === 'string'), workspaces })
     }
-    if (this.local) {
-      const local = devices.get('local')
-      devices.set('local', { device_id: 'local', connection_generation: 1,
-        executor_generation: 1, capabilities: [], ...local, connected: local?.connected ?? true, workspaces: [this.local] })
+    this.serverId = typeof value.server_device_id === 'string' ? value.server_device_id : undefined
+    const server = this.serverId && devices.get(this.serverId)
+    if (server && this.local) server.workspaces = [this.local]
+    for (const [id, old] of this.devices) {
+      const next = devices.get(id)
+      if (old.connected && (!next?.connected || old.connection_generation !== next.connection_generation
+          || old.executor_generation !== next.executor_generation)) this.retireDevice?.(id)
     }
     this.devices = devices
-    this.activeDevice = typeof value.active_device_id === 'string' ? value.active_device_id : undefined
+    this.activeDevice = typeof value.interaction_device_id === 'string' ? (value.interaction_device_id.startsWith(HOST_PRINCIPAL_PREFIX) ? undefined : value.interaction_device_id) : this.serverId
     this.refresh('交互设备或执行工作区发生变化')
   }
 
   private refresh(reason: string): void {
     for (const [agent, scope] of this.scopes) {
-      const device = scope.source === 'session_default' ? this.activeDevice : scope.device_id
-      const target = device && this.target(device, scope.source !== 'session_default' ? scope.workspace_id : undefined)
+      if (scope.core_session_id !== this.authority) this.invalidate(scope, '服务程序运行身份已变化，原任务不会迁移。')
+      const device = scope.device_id
+      const target = device && this.target(device, scope.workspace_id)
       // 离线、同作用域重连不撤销确认，也绝不改投其他设备。
       if (!target) {
-        if (device !== scope.device_id || this.devices.get(scope.device_id)?.connected) this.invalidate(scope, reason)
+        if (device.startsWith(HOST_PRINCIPAL_PREFIX) || device !== scope.device_id || this.devices.get(scope.device_id)?.connected) this.invalidate(scope, reason)
         continue
       }
       if (target.device_id !== scope.device_id || target.workspace_id !== scope.workspace_id || target.path !== scope.path || target.scope_id !== scope.scope_id) {
         Object.assign(scope, { device_id: target.device_id, workspace_id: target.workspace_id, path: target.path, scope_id: target.scope_id,
-          cwd: target.device_id === 'local' ? this.directories.get(agent) ?? target.path : target.path })
+          cwd: this.isServer(target.device_id) ? this.directories.get(agent) ?? target.path : target.path })
         this.invalidate(scope, reason)
       }
     }
@@ -103,11 +149,15 @@ export class ExecutionContexts {
   }
 
   private target(deviceId: string, workspaceId?: string): ExecutionTarget | undefined {
-    const device = this.devices.get(deviceId)
+    if (!deviceId) return
+    deviceId = this.identity(deviceId) ?? ''
+    const device = deviceId.startsWith(HOST_PRINCIPAL_PREFIX)
+      ? this.executionHosts().find(row => row.device_id === deviceId && row.host_id)
+      : this.devices.get(deviceId)
     const candidates = device?.workspaces.filter(item => workspaceId ? item.workspace_id === workspaceId : item.default)
     if (!device || candidates?.length !== 1) return
-    return { ...candidates[0]!, cwd: candidates[0]!.path, device_id: deviceId, connected: deviceId === 'local' || device.connected,
-      connection_generation: deviceId === 'local' ? 1 : device.connection_generation, executor_generation: deviceId === 'local' ? 1 : device.executor_generation,
+    return { ...candidates[0]!, ...(device.host_id ? { host_id: device.host_id, display_name: device.display_name ?? device.host_id } : {}), cwd: candidates[0]!.path, device_id: deviceId, connected: device.connected, server: this.isServer(deviceId), core_session_id: this.authority ?? '',
+      connection_generation: device.connection_generation, executor_generation: device.executor_generation,
       capabilities: device.capabilities }
   }
 
@@ -115,12 +165,12 @@ export class ExecutionContexts {
     const previous = this.scopes.get(agent)
     if (previous && (previous.activation === activation || this.detached.has(agent))) return previous
     const target = this.activeDevice && this.target(this.activeDevice)
-    const scope: Scope = { activation, device_id: target ? target.device_id : '', workspace_id: target ? target.workspace_id : '',
-      path: target ? target.path : '', scope_id: target ? target.scope_id : '', cwd: target ? target.device_id === 'local' ? this.directories.get(agent) ?? target.path : target.path : '',
+    const scope: Scope = { core_session_id:this.authority ?? '', activation, device_id: target ? target.device_id : '', workspace_id: target ? target.workspace_id : '',
+      path: target ? target.path : '', scope_id: target ? target.scope_id : '', cwd: target ? this.isServer(target.device_id) ? this.directories.get(agent) ?? target.path : target.path : '',
       source: 'session_default', confirmed: !!target, revision: ++this.revision,
       ...(target ? {} : { reason: '没有可信的当前执行设备或已登记工作区' }) }
     const directoryIdentity=this.directoryIdentities.get(agent)
-    if(target && target.device_id==='local' && directoryIdentity) scope.cwd_scope_id=directoryIdentity.identity
+    if(target && this.isServer(target.device_id) && directoryIdentity) scope.cwd_scope_id=directoryIdentity.identity
     this.scopes.set(agent, scope)
     return scope
   }
@@ -129,48 +179,103 @@ export class ExecutionContexts {
     this.detached.add(child)
     this.scopes.set(child, { ...this.state(parent, activation), source: 'inherited' })
     const inherited=this.scopes.get(child)!
-    if(inherited.device_id==='local') {
+    if(this.isServer(inherited.device_id)) {
       inherited.cwd=this.directories.get(child)??inherited.cwd
       const identity=this.directoryIdentities.get(child)
       if(identity) inherited.cwd_scope_id=identity.identity
     }
   }
 
+  /** 后台只读捕获不创建/覆盖父代理的执行任务；复制已确认授权或唯一可信默认目标。 */
+  captureReadonly(parent: Agent, child: Agent, key: string): void {
+    const previous = this.scopes.get(parent)
+    if (previous) {
+      if (!previous.confirmed || previous.core_session_id !== this.authority) throw new Error('父代理原执行作用域尚待确认。')
+      this.restoreInherited(child, key, previous)
+    } else {
+      const target = this.activeDevice ? this.target(this.activeDevice) : undefined
+      if (!target?.connected) throw new Error('当前没有唯一可信的已授权资料设备。')
+      const cwd = this.isServer(target.device_id) ? this.directories.get(child) ?? target.path : target.path
+      const identity = this.directoryIdentities.get(child)
+      this.restoreInherited(child, key, { ...target, cwd, confirmed:true,
+        ...(this.isServer(target.device_id) && identity && identity.path === cwd ? {cwd_scope_id:identity.identity} : {}) })
+    }
+  }
+
+  /** 固定角色自己保存原授权；冷恢复不借用根或缺席父代理的当前设备。 */
+  snapshot(agent: Agent, activation: string): Record<string, Json> { return { ...this.state(agent, activation) } }
+  restoreInherited(agent: Agent, activation: string, raw: unknown): void {
+    const value = record(raw)
+    const fields = ['core_session_id', 'device_id', 'workspace_id', 'path', 'scope_id', 'cwd']
+    if (fields.some(key => typeof value[key] !== 'string' || !value[key]) || value.confirmed !== true) throw new Error('原受托执行作用域缺失或尚待确认。')
+    const target = this.target(String(value.device_id), String(value.workspace_id))
+    if (!target || value.core_session_id !== this.authority || value.path !== target.path || value.scope_id !== target.scope_id) throw new Error('原受托设备或工作区身份已失效，请由根代理重新委派。')
+    if (this.isServer(target.device_id) && typeof value.cwd_scope_id === 'string') {
+      const info = statSync(String(value.cwd), { bigint:true }), identity = `${info.dev}:${info.ino}`
+      if (identity !== value.cwd_scope_id) throw new Error('原受托目录已被替换，请由根代理重新委派。')
+      this.directoryIdentities.set(agent, { path:String(value.cwd), identity })
+    }
+    this.detached.add(agent)
+    this.scopes.set(agent, { core_session_id:target.core_session_id, activation, device_id:target.device_id,
+      workspace_id:target.workspace_id, path:target.path, scope_id:target.scope_id, cwd:String(value.cwd),
+      ...(typeof value.cwd_scope_id === 'string' ? { cwd_scope_id:value.cwd_scope_id } : {}),
+      source:'inherited', confirmed:true, revision:++this.revision })
+  }
+
   view(agent: Agent, activation: string): Record<string, Json> {
     const scope = this.state(agent, activation)
-    return { ...scope, devices: [...this.devices.values()].map(device => ({ ...device, workspaces: device.workspaces.map(item => ({ ...item })) })),
+    const current = this.target(scope.device_id, scope.workspace_id)
+    const {device_id, ...plain} = scope
+    return { ...plain, ...(current?.host_id ? {host_id:current.host_id} : {device_id}),
+      directory_core_session_id: this.authority ?? '',
+      hosts: this.executionHosts().map(host => ({ host_id:host.host_id!, display_name:host.display_name ?? host.host_id!,
+        connected:host.connected, connection_generation:host.connection_generation, executor_generation:host.executor_generation,
+        capabilities:host.capabilities,
+        workspaces:host.workspaces.map(item => ({ ...item })) })),
+      devices: [...this.devices.values()].map(device => ({ ...device, workspaces: device.workspaces.map(item => ({ ...item })) })),
       available: this.target(scope.device_id, scope.workspace_id)?.connected === true,
-      confirmation_required: !scope.confirmed }
+      confirmation_required: !scope.confirmed || (device_id.startsWith(HOST_PRINCIPAL_PREFIX) && !current?.connected) }
   }
 
   select(agent: Agent, activation: string, deviceId: string, workspaceId?: string): Record<string, Json> {
+    if (workspaceId !== undefined && (!workspaceId.trim() || workspaceId.trim() !== workspaceId)) throw new ExecutionScopeError({ code:'EXECUTION_TARGET_INVALID', executed:false, message:'工作区编号无效。' })
+    deviceId = this.identity(deviceId) ?? ''
     const target = this.target(deviceId, workspaceId)
     if (!target) throw new ExecutionScopeError({ code: 'EXECUTION_TARGET_UNAVAILABLE', executed: false,
       message: '设备或工作区没有唯一有效的登记，不能猜测执行位置。', device_id: deviceId })
-    this.scopes.set(agent, { activation, device_id: deviceId, workspace_id: target.workspace_id, path: target.path, scope_id: target.scope_id,
-      cwd: deviceId === 'local' ? this.directories.get(agent) ?? target.path : target.path,
+    if (this.detached.has(agent)) {
+      const original = this.scopes.get(agent)
+      if (!original || original.device_id !== deviceId || original.workspace_id !== target.workspace_id
+        || original.scope_id !== target.scope_id || original.path !== target.path || original.core_session_id !== this.authority) {
+        throw new ExecutionScopeError({ code:'EXECUTION_TARGET_CONFLICT', executed:false, message:'受托子代理不能改变目标。' })
+      }
+    }
+    this.scopes.set(agent, { core_session_id:this.authority ?? '', activation, device_id: deviceId, workspace_id: target.workspace_id, path: target.path, scope_id: target.scope_id,
+      cwd: this.isServer(deviceId) ? this.directories.get(agent) ?? target.path : target.path,
       source: 'agent_explicit', confirmed: true, revision: ++this.revision })
     const identity=this.directoryIdentities.get(agent)
-    if(deviceId==='local' && identity) this.scopes.get(agent)!.cwd_scope_id=identity.identity
+    if(this.isServer(deviceId) && identity) this.scopes.get(agent)!.cwd_scope_id=identity.identity
     return this.view(agent, activation)
   }
 
-  resolve(agent: Agent, activation: string, deviceId?: string, referenceDevice?: string): ExecutionTarget {
+  resolve(agent: Agent, activation: string, deviceId?: string, referenceDevice?: string, workspaceId?: string): ExecutionTarget {
+    deviceId = this.identity(deviceId); referenceDevice = this.identity(referenceDevice)
     if (deviceId && referenceDevice && deviceId !== referenceDevice) {
       throw new ExecutionScopeError({ code: 'EXECUTION_TARGET_CONFLICT', executed: false, message: '设备字段与原资源归属冲突。' })
     }
     const explicit = deviceId ?? referenceDevice
     const scope = this.state(agent, activation)
     if (!explicit && !scope.confirmed) throw this.confirmation(agent, activation)
-    const target = explicit ? this.target(explicit,explicit===scope.device_id ? scope.workspace_id || undefined : undefined) : this.target(scope.device_id, scope.workspace_id)
+    const target = explicit ? this.target(explicit,workspaceId ?? (explicit===scope.device_id ? scope.workspace_id || undefined : undefined)) : this.target(scope.device_id, workspaceId ?? scope.workspace_id)
     if (!target?.connected) throw new ExecutionScopeError({ code: 'EXECUTION_TARGET_UNAVAILABLE', executed: false,
       device_id: explicit ?? scope.device_id, message: '原执行设备或工作区不可用，不会改投其他设备。' })
-    const cwd=explicit ? explicit === 'local' ? this.directories.get(agent) ?? target.path : target.path : scope.cwd
+    const cwd=explicit || workspaceId ? this.isServer(explicit) ? this.directories.get(agent) ?? target.path : target.path : scope.cwd
     const identity=this.directoryIdentities.get(agent)
-    return { ...target, cwd, ...(target.device_id==='local' && identity?.path===cwd ? {cwd_scope_id:identity.identity}:{}), capabilities: [...target.capabilities] }
+    return { ...target, cwd, ...(this.isServer(target.device_id) && identity?.path===cwd ? {cwd_scope_id:identity.identity}:{}), capabilities: [...target.capabilities] }
   }
 
   deviceSelection(agent: Agent, activation: string, deviceId?: string, reference?: string) {
+    deviceId = this.identity(deviceId); reference = this.identity(reference)
     if (deviceId && reference && deviceId !== reference) throw new ExecutionScopeError({code: 'EXECUTION_TARGET_CONFLICT', executed: false, message: '设备字段与资源引用归属冲突。'})
     const explicit = deviceId ?? reference
     const device = this.devices.get(explicit ?? this.resolve(agent, activation).device_id)
@@ -187,14 +292,14 @@ export class ExecutionContexts {
   directoryChanged(agent: Agent, path: string): void {
     this.directories.set(agent, path)
     const scope = this.scopes.get(agent)
-    if (scope?.device_id === 'local' && scope.cwd !== path) { scope.cwd = path; this.invalidate(scope, '当前代理的工作目录已改变或被自动恢复') }
+    if (scope && this.isServer(scope.device_id) && scope.cwd !== path) { scope.cwd = path; this.invalidate(scope, '当前代理的工作目录已改变或被自动恢复') }
   }
 
   directoryIdentity(agent: Agent, path:string, identity:string): boolean {
     const previous=this.directoryIdentities.get(agent)
     this.directoryIdentities.set(agent,{path,identity})
     const scope=this.scopes.get(agent), changed=previous?.path===path && previous.identity!==identity
-    if(scope?.device_id==='local') {
+    if(scope && this.isServer(scope.device_id)) {
       scope.cwd_scope_id=identity
       if(changed) this.invalidate(scope,'当前工作目录的实际目录已被替换或恢复')
     }
@@ -207,7 +312,7 @@ export class ExecutionContexts {
 
   validate(target: ExecutionTarget, agent?: Agent): void {
     const current = this.target(target.device_id, target.workspace_id)
-    if (!current?.connected || current.path !== target.path || current.scope_id !== target.scope_id || current.connection_generation !== target.connection_generation
+    if (target.core_session_id !== this.authority || !current?.connected || current.path !== target.path || current.scope_id !== target.scope_id || current.connection_generation !== target.connection_generation
       || current.executor_generation !== target.executor_generation
       || agent && target.cwd_scope_id && this.directoryIdentities.get(agent)?.identity!==target.cwd_scope_id) throw new ExecutionScopeError({ executed: false,
       code: 'EXECUTION_TARGET_STALE', message: '原调用的执行设备、工作区或连接代次已经失效，不会重新路由。' })
@@ -230,19 +335,22 @@ export function installExecutionContext(ctx: Context, agent: Agent, contexts: Ex
     return id
   }
   ctx.tools.register(defineTool({ name: 'execution_context',
-    description: '查看或明确选择本任务的执行设备与工作区。空参数只查询，不解除待确认；临时设备覆盖不会改变这里的默认。',
-    parameters: { device_id: { type: 'string', description: '明确选择的已登记设备编号；local 表示核心主机。' },
+    description: '查看或明确选择本任务的执行设备、已准备的独立主机或其工作区。只在已登记工作区内读写。空参数只查询，不解除待确认；临时设备覆盖不会改变这里的默认。',
+    parameters: { host_id: { type: 'string', description: 'host_id（独立执行主机编号），与 device_id（执行设备编号）互斥。仅可选择 hosts（已准备的主机目录）中的主机。' },
+      device_id: { type: 'string', description: '明确选择的已登记设备编号；server（服务端引用）明确选择当前服务端。' },
       workspace_id: { type: 'string', description: '可选的已登记执行工作区编号。' } },
     output: { schema: { type: 'object', additionalProperties: true }, render: (_args, value: Record<string, Json>) =>
       [{ type: 'text', text: JSON.stringify(value) }] },
     async execute(args, exec: ToolRunContext) {
       if (exec.agent !== agent) throw new Error('执行上下文只能由所属 Agent 使用。')
-      if (args.workspace_id !== undefined && args.device_id === undefined) throw new Error('选择工作区时必须明确设备。')
-      if(args.device_id==='local') {
+      if (args.device_id?.startsWith(HOST_PRINCIPAL_PREFIX) || args.device_id !== undefined && args.host_id !== undefined) throw new Error('设备与独立主机不能同时选择，主机只能通过独立主机编号选择。')
+      if (args.host_id !== undefined) return contexts.selectHost(agent, scope(), args.host_id, args.workspace_id)
+      if (args.workspace_id !== undefined && args.device_id === undefined) throw new Error('选择工作区时必须明确设备或独立主机。')
+      if(contexts.isServer(args.device_id)) {
         const directory=await ctx.get('workingDirectory')!.ensure(agent,exec.signal)
         const info=await stat(directory,{bigint:true})
         contexts.directoryChanged(agent,directory);contexts.directoryIdentity(agent,directory,`${info.dev}:${info.ino}`)
-        const target=contexts.resolve(agent,scope(),'local')
+        const target=contexts.resolve(agent,scope(),'server')
         if(directory===target.path) contexts.localIdentity(`${info.dev}:${info.ino}`)
       }
       return args.device_id === undefined ? contexts.view(agent, scope()) : contexts.select(agent, scope(), args.device_id, args.workspace_id)
@@ -250,7 +358,7 @@ export function installExecutionContext(ctx: Context, agent: Agent, contexts: Ex
   ctx.on('working-directory/access', async (request, next) => {
     const target = contexts.invocation.getStore()
     const directory = await next()
-    if (request.agent === agent && target?.device_id === 'local') {
+    if (request.agent === agent && target && contexts.isServer(target.device_id)) {
       const info=await stat(directory,{bigint:true}), identity=`${info.dev}:${info.ino}`
       const changed=contexts.directoryIdentity(agent,directory,identity)
       if(directory===target.path) contexts.localIdentity(identity)

@@ -18,7 +18,9 @@ export async function executionProbe({ctx, api, prefix, llm, temporary, received
   const device = snapshot.devices.find(d=>d.device_id==='execution-check-device')
   assert.equal(device?.connected,true,'真实 Windows 客户端已连接')
   const workspace=device.workspaces[0], remote=device.device_id
-  snapshot={...snapshot, active_device_id:remote}
+  const server=snapshot.server_device_id
+  assert.ok(server && snapshot.core_session_id,'验收快照必须带真实服务端与核心编号')
+  snapshot={...snapshot, interaction_device_id:remote}
   const envelope = extra=>({protocol_version:'2.0',control_generation:0,request_id:randomUUID(),
     voice_session_id:'voice-execution-check', dsh_session_id:'dsh-execution-probe',epoch:1,
     execution_snapshot:snapshot,authorization_window:['voice-execution-check',1],authorization_sequence:1,...extra})
@@ -43,7 +45,7 @@ export async function executionProbe({ctx, api, prefix, llm, temporary, received
     return result.value
   }
   try {
-    for (const name of ['read','read_image','write','edit','glob','grep','pwsh','office_render','office_convert','office_recalculate']) {
+    for (const name of ['read','read_image','write','edit','glob','grep','pwsh','document_render','document_convert','document_recalculate']) {
       const tool=agent.ctx.tools.get(name,agent)
       assert.equal(tool.parameters.properties.device_id.type,'string',`${name} 必须向模型提供单次设备字段`)
       assert.ok(!tool.parameters.required?.includes('device_id'),`${name} 的设备字段必须可省略`)
@@ -92,15 +94,15 @@ export async function executionProbe({ctx, api, prefix, llm, temporary, received
       assert.ok(image.content.some(block=>block.type==='image'),'原生图片投影必须保留')
       await call('skill',{name:'office'})
       const before=JSON.stringify(await call('execution_context',{}))
-      const rendered=await invoke('office_render',{input:names.get('probe.docx'),pages:[1],dpi:72})
+      const rendered=await invoke('document_render',{input:names.get('probe.docx'),pages:[1],dpi:72})
       assert.equal(rendered.isError,false,JSON.stringify(rendered))
       assert.ok(rendered.content.some(block=>block.type==='image'))
       const sourceCalls=()=>received.filter(row=>row.path.endsWith('/device.file') && row.body.action==='read' && row.body.path?.endsWith(names.get('probe.docx')))
-      const converted=await call('office_convert',{input:names.get('probe.docx'),format:'txt'})
+      const converted=await call('document_convert',{input:names.get('probe.docx'),format:'txt'})
       assert.match(converted.file,/voice-output-/u)
       assert.match(JSON.stringify(await call('read',{file_path:converted.file})),/Client document round trip/u)
       assert.ok(sourceCalls().at(-1).body.known_version,'后续文档调用必须验证已知来源版本，缓存不取代访问授权')
-      const recalculated=await call('office_recalculate',{input:names.get('probe.xlsx'),format:'xlsx'})
+      const recalculated=await call('document_recalculate',{input:names.get('probe.xlsx'),format:'xlsx'})
       assert.match(recalculated.file,/voice-output-/u)
       const inspected=await call('pwsh',{command:`$p='${recalculated.file.replaceAll("'","''")}'; if(Test-Path -LiteralPath $p){Write-Output CLIENT_ARTIFACT_AVAILABLE}else{exit 2}`,
         description:'核对客户端已交付的 Office 临时产物'})
@@ -111,31 +113,35 @@ export async function executionProbe({ctx, api, prefix, llm, temporary, received
     // 单次覆盖不改变默认；同名相对路径不得串用另一设备的 cwd。
     const localFile=join(temporary,'workspace','local-probe.txt')
     await writeFile(localFile,'CORE_LOCAL_ONLY')
-    assert.match(JSON.stringify(await call('read',{device_id:'local',file_path:localFile})),/CORE_LOCAL_ONLY/u)
+    assert.match(JSON.stringify(await call('read',{device_id:server,file_path:localFile})),/CORE_LOCAL_ONLY/u)
     assert.equal(JSON.stringify(await call('execution_context',{})),JSON.stringify(initial))
     const coreCwd=ctx.get('workingDirectory').get(agent.session), sub=join(coreCwd,'scope-subdirectory')
     await mkdir(sub);await ctx.get('workingDirectory').set(agent,sub)
-    await call('execution_context',{device_id:'local'})
+    await call('execution_context',{device_id:server})
     await rename(sub,sub+'-before-replacement');await mkdir(sub)
     assert.equal((await invoke('write',{file_path:'MUST_NOT_EXIST_CORE.txt',content:'unsafe'})).isError,true)
     assert.equal((await call('execution_context',{})).confirmation_required,true)
-    await call('execution_context',{device_id:'local'})
+    await call('execution_context',{device_id:server})
     await call('write',{file_path:'core-scope-confirmed.txt',content:'CORE_SCOPE_CONFIRMED'})
     await ctx.get('workingDirectory').set(agent,coreCwd)
     await call('execution_context',{device_id:remote})
-    // 恢复默认跟随，以继续验证非 Agent 的交互设备变化。
+    // 新激活读取当前默认，已确认激活保留原目标。
     await api(prefix+'session.cancel',envelope())
     await agent.whenIdle();activation.activation_id='execution-probe-next'
     await control('execution-binding',{...envelope(),...activation})
     await api(prefix+'wake',envelope(activation))
-    // 非 Agent 默认跟随变更必须持续截断，显式单次覆盖不能解除。
-    snapshot={...snapshot,sequence:snapshot.sequence+1,active_device_id:'local'}
+    snapshot={...snapshot,sequence:snapshot.sequence+1,interaction_device_id:server}
     await api(prefix+'approval.window',envelope())
-    assert.equal((await invoke('write',{file_path:'MUST_NOT_EXIST.txt',content:'bad'})).isError,true)
-    await call('execution_context',{})
-    assert.equal((await invoke('glob',{pattern:'**/*'})).isError,true)
-    await call('read',{device_id:remote,file_path:'roundtrip.txt'})
-    assert.equal((await invoke('glob',{pattern:'**/*'})).isError,true)
+    const retained=await call('execution_context',{})
+    assert.equal(retained.device_id,remote);assert.equal(retained.confirmation_required,false)
+    await call('write',{file_path:'confirmed-remote-target.txt',content:'RETAINED_REMOTE_TARGET'})
+    assert.match(JSON.stringify(await call('read',{device_id:server,file_path:localFile})),/CORE_LOCAL_ONLY/u)
+    assert.equal((await call('execution_context',{})).device_id,remote,'单次服务端读取不改变原任务目标')
+    await api(prefix+'session.cancel',envelope())
+    await agent.whenIdle();activation.activation_id='execution-probe-server-default'
+    await control('execution-binding',{...envelope(),...activation})
+    await api(prefix+'wake',envelope(activation))
+    assert.equal((await call('execution_context',{})).device_id,server,'下一新任务才采用新的交互默认')
     await call('execution_context',{device_id:remote})
     await call('glob',{pattern:'**/*'})
     // 取消后等待原操作真实终态；客户端不以请求已送出冒充停止。
@@ -157,7 +163,7 @@ export async function executionProbe({ctx, api, prefix, llm, temporary, received
     void child.result.catch(()=>undefined)
     const childAgent=ctx.agents.get(child.childId)
     try {
-      await call('execution_context',{device_id:'local'})
+      await call('execution_context',{device_id:server})
       const result=await executeTool(childAgent.ctx.tools,{name:'read',arguments:{file_path:'roundtrip.txt'},agent:childAgent,
         callId:llm.ToolCallId(randomUUID()),signal:new AbortController().signal})
       assert.equal(result.isError,false,JSON.stringify(result));assert.equal(result.value.execution_device,remote)

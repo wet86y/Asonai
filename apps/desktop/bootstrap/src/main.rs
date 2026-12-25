@@ -76,7 +76,7 @@ fn desktop_executable(context: &LaunchContext) -> Result<PathBuf, String> {
     Ok(desktop)
 }
 fn start() -> Result<(), String> {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let mut args: Vec<String> = std::env::args().skip(1).collect();
     if args == ["--verify-package"] {
         return installation::verify_installed(
             std::env::current_exe()
@@ -119,6 +119,21 @@ fn start() -> Result<(), String> {
     }
     let executable = std::env::current_exe().map_err(|e| e.to_string())?;
     let root = executable.parent().ok_or("正式入口缺少工作区目录")?;
+    if args.first().is_some_and(|a| a == "--restart-after") {
+        let pid = args.get(1).and_then(|s| s.parse::<u32>().ok()).ok_or("重启进程编号无效")?;
+        if args.len() != 2 && !(args.len() == 3 && args[2] == "--agent-debug") {
+            return Err("重启参数无效。".into());
+        }
+        let expected = voice_desktop_common::canonical_path(&root.join("app/VoiceTerminalDesktop.exe"))?;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(45);
+        while let Some((_, path)) = workspace::process_identity(pid)? {
+            if path != expected || std::time::Instant::now() >= deadline {
+                return Err("原桌面实例未正常退出，取消重启。".into());
+            }
+            std::thread::sleep(std::time::Duration::from_millis(150));
+        }
+        args.drain(..2);
+    }
     if args == ["--agent-stdio"] {
         return voice_desktop_common::agent_debug::relay(root);
     }
@@ -146,6 +161,10 @@ fn start() -> Result<(), String> {
 
 fn spawn_desktop(context: &LaunchContext, args: &[String]) -> Result<(), String> {
     let mut command = Command::new(desktop_executable(&context)?);
+    #[cfg(windows)]
+    if voice_desktop_common::startup_identity::launch(context, args)?.is_some() {
+        return Ok(());
+    }
     context.configure_command(&mut command);
     // 独立桌面进程不继承调用者管道，正式启动命令与安装器都能完成退出。
     command

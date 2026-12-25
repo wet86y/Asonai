@@ -277,6 +277,7 @@ def _ownership_controller(*, generation=8, owner="asr", output_busy=False):
     controller._settled_turns = set()
     controller._committed_workspaces = {}
     controller.history = SimpleNamespace(
+        root_caused_requests=set(),
         commit_delivery=lambda *_a, **_kw: False,
         has_speech=lambda *_a, **_kw: False,
         conversation=SimpleNamespace(append=lambda *_a, **_kw: None),

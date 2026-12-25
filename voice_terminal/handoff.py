@@ -273,7 +273,7 @@ class PairedArchiveStore:
                 if not inserted:
                     continue
                 data["inserted"] = inserted
-            if kind == "user/message" and source.get("kind") == "plugin:voice-terminal-shadow-bridge":
+            if kind == "user/message" and source.get("kind") in {"plugin:voice-terminal-shadow-bridge", "plugin:voice-checklist"}:
                 continue
             name = (data.get("name") or data.get("tool")) if isinstance(data, dict) else ""
             if name in noise_names:

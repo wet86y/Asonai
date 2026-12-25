@@ -1,6 +1,6 @@
 # LLM JSON Schema 迁移与回滚 Runbook
 
-本文维护 LLM transport（模型传输方式）、输出校验、恢复和回滚；下面的配置与模式示例针对 DeepSeek（深度求索）主语音链。MiniMax（在线模型供应方）的固定思考强度及双后端切换规则见[主语音双后端与共享凭据](../development/inference-backends.md)，不由本页的模式示例覆盖。仍需复验的问题在本机台账维护，入口见[文档写入与保留](../development/documentation.md#写入与保留)。
+本文维护 LLM transport（模型传输方式）、输出校验、恢复和回滚；快速／深度模式同时适用于官方与 MiniMax 托管的 DeepSeek Flash。两家沿用项目原生请求及本地校验流程，地址、凭据、附件和旧会话退役边界见[主语音双后端与共享凭据](../development/inference-backends.md)。仍需复验的问题在本机台账维护，入口见[文档写入与保留](../development/documentation.md#写入与保留)。
 
 ## 当前生产配置
 
@@ -30,7 +30,7 @@ DeepSeek 默认 profile（供应商配置档案）的 `llm.model`（LLM 请求�
 
 需要 `OPENCODE_GO_API_KEY`。调试 profile 的 upstream session 绑定当前 `conversation_id`；`session.clear` 开启新会话时生成新的 upstream session identity，压缩保留原身份。provider 元数据不得进入公共 WebSocket 事件。
 
-`VOICE_LLM_PROVIDER` 可以覆盖进程级 provider。切换必须显式完成，不能让同一个用户轮次自动同时发送到两个 provider。
+`VOICE_LLM_PROVIDER` 可以覆盖进程级 provider。切换必须显式完成，不能让同一个逻辑请求自动同时发送到两个 provider。
 
 ## 思考模式
 
@@ -55,11 +55,13 @@ DeepSeek 默认 profile（供应商配置档案）的 `llm.model`（LLM 请求�
 2. JSON envelope 解析；
 3. `speak` 状态、情绪和 action 参数校验；
 4. 本地 action registry 和权限校验；
-5. 只有完整合法结果才允许进入 Agent/TTS。
+5. `speak`（播报）的合法流式前缀可先进入 TTS（语音合成）文本队列；动作必须等待完整决策及本地参数校验通过。
 
-运行时保留一次有界协议恢复，用于空输出、非法 envelope/action 或因 `max_output_tokens` 导致的 `response.incomplete`。恢复请求必须保留原始 request kind（请求类型：普通事件、`SHADOW_INFORMATION`（影子信息事件）、`final_silence`（最终静默检查）、`kws_wake`（唤醒确认）），不能把系统检查改写成普通用户输入重处理；影子信息恢复只重用当前逻辑请求已认领的本地快照。
+运行时先使用 `protocol_recovery_limit`（即时协议纠正预算，默认一次），用于空输出、非法 envelope（决策信封）或 action（动作），以及 `max_output_tokens`（输出长度上限）导致的 `response.incomplete`（响应未完成）。即时纠正按原逻辑请求计数；传输重试沿用该计数，不重置纠正额度，传输重试本身仍受既有重试上限约束。若已有合法语音被队列受理而完整决策仍失败，保留语音；预算耗尽后只在下一次有效心跳继续一次，仍失败则保留明确原因并结束主动纠正。输入作用域更换或会话结束使旧续作失效。新发言保留给后续评估，恢复仍核对原逻辑请求、动作执行锁和播报事务。续作不重播已受理语音，动作可能已提交时禁止自动重交，只能依据原回执核实。
 
-以下情况不消耗协议修复预算，也不请求模型“自我修复”：
+恢复请求必须保留原始 request kind（请求类型：普通事件、`SHADOW_INFORMATION`（影子信息事件）、`final_silence`（最终静默检查）、`kws_wake`（唤醒确认）），不能把系统检查改写成普通用户输入重处理；影子信息恢复只重用当前逻辑请求已认领的本地快照。反馈包含错误码、可定位的字段路径、已保留语音及动作是否可能提交；原问题与本次纠正失败原因分别保留。
+
+尚未受理语音时，以下故障沿既有终态或有界传输重试路径处理，不请求模型修复服务故障。已经受理语音时，未完成的结果沿上述原预算及一次心跳补齐；内容过滤或流式正文与最终正文矛盾则撤销本次不可信的新播报：
 
 - `response.failed`；
 - `response.incomplete` / content filter；
@@ -69,10 +71,18 @@ DeepSeek 默认 profile（供应商配置档案）的 `llm.model`（LLM 请求�
 
 流式响应在允许的空白、BOM 或单层 JSON code fence 后出现 10 个非空白字符，且正文仍未以 `{` 开始时，可以提前关闭流并进入同一条有界恢复路径。不得把普通 prose 当作语音内容提交，也不得把失败正文写入 assistant 历史。
 
+纠正反馈分别提供 `code`（错误分类）、`reason`（明确原因）、`contract_error`（字段错误）、`retained_speech`（是否保留语音）和 `actions_status`（动作状态）。动作未施加时为 `not_applied`（尚未执行），越过执行边界但缺少确认时为 `result_unknown`（结果未知）；格式纠正成功不能把未知执行结果改成成功。
+
+| 回传错误码及中文说明 | 后续处理 |
+| --- | --- |
+| `LLM_PROTOCOL_RECOVERY_DEFERRED`（协议纠正延后） | 语音已保留，即时预算耗尽，等待原请求之后的下一次有效心跳；旧心跳不能触发续作。 |
+| `LLM_PROTOCOL_RECOVERY_EXHAUSTED`（自动纠正耗尽） | 保留具体原因，结束本次主动纠正；后续正常事件可读取失败背景。 |
+| `DECISION_EXECUTION_UNCONFIRMED`（执行结果未确认） | 动作可能已提交，核实原请求回执，禁止自动重交；主语音可以如实说明未确认状态。 |
+
 ## Schema 兼容规则
 
 - provider schema 使用 strict `json_schema`；本地 parser/validator 始终是最终权威。
-- 每个 object property 必须满足 provider 的 `required` 约束。
+- 外发结构只声明本次实际输出的字段，维持供应方严格结构约束；`observation_note`（关注发现）已从主语音输出及解析中移除，观察代理负责提交发现。
 - 不使用 provider native tools；主 Agent 的业务动作经本地 `actions` 和受控的上下文来源块进入下一请求。
 - `wait`、`cancel` 等异构 speech 状态使用 provider 可接受的中性字段，provider adapter 返回后再由本地 validator 解释；`cancel` 的替换文本与 `revision` 的新尾巴同样只由本地 validator 赋予语义，provider schema 只保证字段存在。
 - action catalog、schema 和 action 可见性在一个 episode 内冻结。
@@ -87,7 +97,7 @@ llm:
   transport: chat_completions
 ```
 
-2026-09-10 的历史回滚基线使用 Chat Completions + `json_object`，原 JSON 存于本机 `.local/reports/archive/docs/testing/llm-protocol-baseline.json`。回滚前确认相应测试和供应方能力仍可用，保持同一用户轮次只走一种传输方式。
+2026-09-10 的历史回滚基线使用 Chat Completions + `json_object`，原 JSON 存于本机 `.local/reports/archive/docs/testing/llm-protocol-baseline.json`。回滚前确认相应测试和供应方能力仍可用，保持同一逻辑请求只走一种传输方式。
 
 回滚后仍必须保留本地 envelope 校验、action registry、错误处理和安全边界。
 
@@ -99,7 +109,7 @@ llm:
 - 本地 envelope 有效率 ≥ 99.5%；
 - 最近 100 次无 schema/local disagreement；
 - 无空白 completed response；
-- 无超过一次的协议恢复链；
+- 即时纠正不超过配置预算；已受理语音后的心跳后处理最多一次，无自行重启的纠正循环；
 - `fast`（快速）、`deep`（深度）和标注 action case（动作用例）全部符合预期；
 - p95 首段安全语音文本延迟不劣化超过 200ms；
 - 至少 50 条代表性决策通过人工语义复核。
@@ -107,7 +117,7 @@ llm:
 指标未达到或样本不足以支持结论时，保留失败、待验范围及供应方限制。自动化先运行受影响的协议、结构校验或思考模式测试，例如：
 
 ```powershell
-.\.local\runtimes\python\python.exe -B -X utf8 scripts/test-backend.py -q tests/test_session_protocol.py tests/test_json_schema_shadow.py tests/test_reasoning_modes.py
+.\.local\runtimes\python\python.exe -B -X utf8 scripts/test-backend.py -q tests/test_main_voice_contract_repair.py tests/test_session_protocol.py tests/test_json_schema_shadow.py tests/test_reasoning_modes.py
 ```
 
 若改动涉及调度、会话或其他调用方，再补对应回归；涉及前端协议消费者才补前端测试和类型检查，需要检验产物闭包时再构建。完整套件与发行验证的选择统一见[测试、启动与现场验收入口](../testing/operations-and-quality.md)，不因本页曾列过完整命令而重复执行全部后端测试和桌面构建。

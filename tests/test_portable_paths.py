@@ -214,15 +214,15 @@ def managed_kws(tmp_path, monkeypatch):
     return config, store, calls
 
 
-def test_product_wake_compiles_in_current_data_and_preserves_models(managed_kws):
+def test_product_wake_persists_in_current_data_and_preserves_models(managed_kws):
     config, store, calls = managed_kws
     original_models = {p.name: p.read_bytes() for p in config.kws_dir.iterdir()}
     saved = asyncio.run(store.save_wake({"enabled": True, "keywords": ["你好七三", "七三七三"], "sensitivity": 75}))
     assert saved["wake"]["keywords"] == ["你好七三", "七三七三"]
-    assert calls == [(('你好七三', '你好七三'), ('七三七三', '七三七三'))]
+    assert not calls
     assert config.kws_keywords_file == config.paths.keywords
-    assert "@你好七三" in config.paths.keywords.read_text("utf-8")
-    assert "七三七三" in config.paths.keywords.with_name("keywords_raw.txt").read_text("utf-8")
+    assert not config.paths.keywords.exists()
+    assert not config.paths.keywords.with_name("keywords_raw.txt").exists()
     reloaded = ProductSettingsStore(path=store.path, config=config)
     assert reloaded.effective_config().wake.keywords == ("你好七三", "七三七三")
     assert {p.name: p.read_bytes() for p in config.kws_dir.iterdir()} == original_models
@@ -230,31 +230,32 @@ def test_product_wake_compiles_in_current_data_and_preserves_models(managed_kws)
 
 
 @pytest.mark.parametrize("existing", [None, b"", b"phones @WRONG\n", b"\xff"])
-def test_enabling_unchanged_wake_repairs_missing_or_invalid_file(managed_kws, existing):
+def test_enabling_unchanged_wake_ignores_missing_or_invalid_legacy_file(managed_kws, existing):
     config, store, calls = managed_kws
     if existing is not None:
         config.paths.keywords.write_bytes(existing)
     payload = {"enabled": True, "keywords": ["hei claw"], "sensitivity": 75}
     asyncio.run(store.save_wake(payload))
-    assert calls == [(('hei claw', 'HEI_CLAW'),)]
-    assert "@HEI_CLAW" in config.paths.keywords.read_text("utf-8")
-    # 已有效的文件可继续复用，调节灵敏度不会重复生成。
+    assert not calls
+    assert store.effective_config().wake.keywords == ("hei claw",)
     asyncio.run(store.save_wake({**payload, "sensitivity": 70}))
-    assert len(calls) == 1
+    assert not calls
+    assert (config.paths.keywords.read_bytes() if config.paths.keywords.is_file() else None) == existing
+    assert ProductSettingsStore(path=store.path, config=config).effective_config().wake.keywords == ("hei claw",)
 
 
 @pytest.mark.parametrize("destination", ["outside", "cache", "models"])
-def test_product_wake_rejects_files_outside_managed_data(managed_kws, destination):
+def test_product_wake_never_writes_files_outside_managed_data(managed_kws, destination):
     config, store, calls = managed_kws
     directories = {"outside": config.paths.install_root / "other", "cache": config.paths.cache / "kws", "models": config.kws_dir}
     target = directories[destination] / "keywords.txt"
     invalid = replace(config, wake=replace(config.wake, keywords_file=target))
     store = ProductSettingsStore(path=store.path, config=invalid)
-    before = store.settings_only()
-    with pytest.raises(ProductSettingsError, match="受管生成资源目录"):
-        asyncio.run(store.save_wake({"enabled": True, "keywords": ["你好七三"], "sensitivity": 75}))
+    saved = asyncio.run(store.save_wake({"enabled": True, "keywords": ["你好七三"], "sensitivity": 75}))
     assert not calls and not target.exists()
-    assert store.settings_only() == before
+    assert store.path.resolve().is_relative_to(config.paths.config.resolve())
+    assert saved["wake"]["keywords"] == ["你好七三"]
+    assert not target.parent.joinpath("keywords_raw.txt").exists()
 
 
 @pytest.mark.parametrize('name', ['CON.txt', 'directory./file', 'path/../other', 'C:/absolute', 'path\\file'])
@@ -336,7 +337,7 @@ def test_desktop_device_helper_rpc_is_scoped_and_matches_one_private_pipe_reply(
 
         control.send = send
         return await control.call_device_helper({
-            "request_id": request_id, "device_id": "local", "operation": "windows",
+            "request_id": request_id, "device_id": "server", "operation": "windows",
             "arguments": {}, "timeout_ms": 1000,
             "connection_generation": 1, "executor_generation": 1,
         })
@@ -344,11 +345,11 @@ def test_desktop_device_helper_rpc_is_scoped_and_matches_one_private_pipe_reply(
     result = asyncio.run(run_valid_call())
     assert result["request_id"] == "task-123"
     assert sent[0][0] == "device_helper_request"
-    assert sent[0][1]["device_id"] == "local"
+    assert sent[0][1]["device_id"] == "server"
     for payload in (
         {"request_id": "task-2", "device_id": "remote", "operation": "windows", "arguments": {}, "timeout_ms": 1000,
          "connection_generation": 1, "executor_generation": 1},
-        {"request_id": "task-3", "device_id": "local", "operation": "powershell", "arguments": {}, "timeout_ms": 1000,
+        {"request_id": "task-3", "device_id": "server", "operation": "powershell", "arguments": {}, "timeout_ms": 1000,
          "connection_generation": 1, "executor_generation": 1},
     ):
         with pytest.raises(ValueError):

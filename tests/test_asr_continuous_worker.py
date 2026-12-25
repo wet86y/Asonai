@@ -104,6 +104,31 @@ async def recognizer():
 
 
 @pytest.mark.asyncio
+async def test_observe_base_without_turn_and_do_not_publish_replay():
+    async with recognizer() as (engine, model, events, identity, send, control, audio, source):
+        stride = engine.chunk_stride_samples
+        await send("stream.start", origin_sample=100)
+        await audio(100, 1)
+        await wait_until(lambda: (s := engine.continuous.streams.get(identity["stream_id"]))
+                         and s.base and s.base.cursor == 100 + stride)
+        assert events.empty()
+        await control("stream.observe")
+        first = await asyncio.wait_for(events.get(), 1)
+        assert first == {"type": "asr.transcript", "stream_id": identity["stream_id"],
+                         "segments": [{"revision": 1, "text_delta": "甲",
+                                       "audio_start_sample": 100, "audio_end_sample": 100 + stride}]}
+        await control("stream.observe")
+        await audio(100 + stride, 2)
+        second = await asyncio.wait_for(events.get(), 1)
+        assert second["segments"][0]["text_delta"] == "乙"
+        assert second["segments"][0]["audio_start_sample"] == 100 + stride
+        await control("stream.claim", turn_id="turn", generation=3, start_sample=100 + stride)
+        replay = await asyncio.wait_for(events.get(), 1)
+        assert replay["type"] == "asr.partial" and replay["text"] == "乙"
+        assert events.empty()
+
+
+@pytest.mark.asyncio
 async def test_source_receives_while_native_is_blocked_and_claim_excludes_prior_audio():
     async with recognizer() as (engine, model, events, identity, send, control, audio, source):
         stride, origin = engine.chunk_stride_samples, 100
@@ -121,7 +146,7 @@ async def test_source_receives_while_native_is_blocked_and_claim_excludes_prior_
 
         model.release.set()
         await wait_until(lambda: state.base.cursor == origin + 2 * stride)
-        assert engine.observation_route(allow_streaming=True) == "streaming"
+        assert not engine.observation_audio_ready()
         await control("stream.prime", start_sample=origin + stride)
         await wait_until(lambda: state.prime_lane is not None and bool(state.prime_lane.spans))
         assert events.empty()
@@ -129,7 +154,7 @@ async def test_source_receives_while_native_is_blocked_and_claim_excludes_prior_
         partial = await asyncio.wait_for(events.get(), 1)
         assert (partial["type"], partial["text"], partial["generation"]) == ("asr.partial", "乙", 3)
         assert partial["segments"][0]["audio_start_sample"] == 0
-        assert engine.observation_route(allow_streaming=True) is None
+        assert not engine.observation_audio_ready()
 
         await audio(origin + 2 * stride, 3)
         assert (await asyncio.wait_for(events.get(), 1))["text"] == "乙丙"

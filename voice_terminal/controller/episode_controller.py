@@ -27,7 +27,7 @@ _FILLERS = frozenset(("嗯", "嗯嗯", "嗯嗯嗯", "啊", "啊啊", "哦", "哦
 
 
 def _filter_filler(text: str, timings: dict) -> bool:
-    """Only match an entire ASR update. Stop scanning as soon as it carries other content."""
+    """仅匹配整段识别文本，遇到其他正文立即放行。"""
     if timings.get("short_reply_in_window"):
         return False
     syllables = []
@@ -41,7 +41,10 @@ def _filter_filler(text: str, timings: dict) -> bool:
     return "".join(syllables) in _FILLERS
 
 
-class EpisodeController(RealtimeController):
+from .dialogue import DialogueMixin
+
+
+class EpisodeController(DialogueMixin, RealtimeController):
     def __init__(self, *, agent_options, persona_config=None,
                  custom_instructions_provider=None, instruction_matcher=None,
                  continuity_document_provider=None, on_user_activity=None,
@@ -49,6 +52,9 @@ class EpisodeController(RealtimeController):
         self.quiet_policy = kwargs.pop("quiet_policy", None)
         self.deferred_capture = kwargs.pop("deferred_capture", None)
         self.deferred_append = kwargs.pop("deferred_append", None)
+        self.session_heartbeat = kwargs.pop("session_heartbeat", None)
+        self.root_request_valid = kwargs.pop("root_request_valid", None)
+        self.root_proposals = kwargs.pop("root_proposals", None)
         super().__init__(**kwargs)
         self.agent_options = agent_options
         self.persona_config = persona_config
@@ -73,9 +79,12 @@ class EpisodeController(RealtimeController):
 
     async def request_early_silence(self) -> str:
         """Queue the final check now; dispatch and KWS handover remain boundary-safe."""
-        if not self.wake_always_on or self.kws is None:
+        if getattr(self, "text_wake", None):
+            if self.state.silenced:
+                return "already_pending"
+        elif not self.wake_always_on or self.kws is None:
             return "kws_disabled"
-        if self.kws.error is not None or not self.kws.running:
+        elif self.kws.error is not None or not self.kws.running:
             return "kws_unavailable"
         if not self.state.listening:
             return "not_listening"
@@ -161,6 +170,7 @@ class EpisodeController(RealtimeController):
         runtime = AgentEpisodeRuntime(self.llm, self.registry, self.output, self._agent_event,
                                       conversation=self.conversation, ledger=self.history,
                                       options=self.agent_options, tools_enabled=True,
+                                       session_heartbeat=self.session_heartbeat, root_request_valid=self.root_request_valid,
                                        shadow_waker=self.shadow_waker,
                                        reasoning_mode=mode, persona_config=self.persona_config,
                                        custom_instructions_provider=self.custom_instructions_provider,
@@ -174,7 +184,9 @@ class EpisodeController(RealtimeController):
                                         on_speaker_heartbeat=self._speaker_heartbeat_pulse,
                                         admit_user_turn=self._speaker_admit_turn,
                                         defer_user_turn=self._speaker_defer_turn)
+        runtime.dialogue_windows = bool(getattr(self, "text_wake", None))
         runtime.floating_display = self.floating_display
+        runtime.root_proposals = self.root_proposals
         runtime.response_latency = self.state.response_latency
         runtime.quiet_policy = self.quiet_policy
         runtime.perception = self.perception
@@ -206,6 +218,8 @@ class EpisodeController(RealtimeController):
             turn = self.speaker_policy.turns.get(item["turn_id"])
             if turn is not None and not turn.filtering:
                 continue
+            if item["turn_id"] in getattr(self, "_shortcut_turns", {}):
+                continue
             if self._speaker_published.get(item["turn_id"]) == item["text"]: continue
             previous_text = self._speaker_published.get(item["turn_id"], "")
             raw_text = item["text"]
@@ -226,7 +240,7 @@ class EpisodeController(RealtimeController):
         if len(self._speaker_published) > 64:
             self._speaker_published = dict(list(self._speaker_published.items())[-64:])
         if changes:
-            # A recovered transcript keeps its original onset even if a later turn is active.
+            # 声纹延后放行时沿用原轮次开口时间，即使下一轮已经开始。
             timings = getattr(self, "_turn_timings", {})
             entries = [item for item in changes
                        if not _filter_filler(item["text"], timings.get(item["turn_id"], {}))]
@@ -472,6 +486,7 @@ class EpisodeController(RealtimeController):
         ws = self.workspace
         owner_candidate = self._owner_barge_start_sample is not None
         barge_id = self._owner_barge_candidate_id if owner_candidate else None
+        barge_output_key = self._owner_barge_output_key if owner_candidate else None
         start_sample = (self._owner_barge_start_sample if owner_candidate
                         else self._speaker_turn_start_sample if ws is not None else None)
         turn_id = ws.turn_id if ws is not None and not owner_candidate else None
@@ -479,6 +494,14 @@ class EpisodeController(RealtimeController):
         activation_id = self.speaker_policy.activation_id
         settings_revision = self.speaker_policy.settings_revision
         started = time.monotonic()
+
+        def owner_candidate_is_current():
+            active_output = getattr(self.output.handle, "workspace", None)
+            return (self._owner_barge_candidate_id == barge_id
+                    and self._owner_barge_start_sample == start_sample
+                    and self._owner_barge_output_key == barge_output_key
+                    and getattr(active_output, "playback_key", None) == barge_output_key)
+
         late = getattr(self, "_speaker_late_result", None)
         self._speaker_late_result = None
         if (late and late[0] == activation_id and late[1] == settings_revision
@@ -493,6 +516,9 @@ class EpisodeController(RealtimeController):
             )
         if activation_id != self.speaker_policy.activation_id or settings_revision != self.speaker_policy.settings_revision:
             return
+        if owner_candidate and not owner_candidate_is_current():
+            logger.info("speaker.analysis_discarded sequence=%s reason=barge_candidate_changed", sequence)
+            return
         elapsed = (time.monotonic() - started) * 1000
         turn_admission = self.speaker_policy.turns.get(turn_id)
         if (elapsed > 100 or snapshot.quality == "unavailable") and turn_admission is None:
@@ -505,16 +531,11 @@ class EpisodeController(RealtimeController):
             return
         if sensor is not self.speaker_sensor:
             return
-        if owner_candidate:
-            if (self._owner_barge_candidate_id != barge_id
-                    or self._owner_barge_start_sample != start_sample):
-                logger.info("speaker.analysis_discarded sequence=%s reason=barge_candidate_changed", sequence)
-                return
-        elif ws is not None:
+        if not owner_candidate and ws is not None:
             if self.workspace is not ws or ws.generation != turn_generation:
                 logger.info("speaker.analysis_discarded sequence=%s reason=input_turn_changed", sequence)
                 return
-        elif self.workspace is not None or self._owner_barge_candidate_id is not None:
+        elif not owner_candidate and (self.workspace is not None or self._owner_barge_candidate_id is not None):
             logger.info("speaker.analysis_discarded sequence=%s reason=candidate_started", sequence)
             return
         if turn_admission is not None:
@@ -547,6 +568,9 @@ class EpisodeController(RealtimeController):
             await self._flush_speaker_admissions()
         elif self._speaker_snapshot is not None:
             # 无新增证据和短静音不会撤销本句已确认身份。
+            return
+        if owner_candidate and not owner_candidate_is_current():
+            logger.info("speaker.analysis_discarded sequence=%s reason=barge_candidate_changed", sequence)
             return
         if turn_admission is None:
             speaker_audit("rolling_observation（独立观察或打断）", turn_id=turn_id,
@@ -688,8 +712,8 @@ class EpisodeController(RealtimeController):
 
         episode = getattr(self, "episode", None)
         state = getattr(self, "state", None)
-        if (episode is None or state is None or not state.listening
-                or state.input_owner != "asr" or self.workspace is not None
+        if (getattr(self, "active_gesture", None) or episode is None or state is None or not state.listening
+                or getattr(state, "silenced", False) or state.input_owner != "asr" or self.workspace is not None
                 or episode.user_speaking is True):
             return False
         return not self._output_is_busy()
@@ -734,7 +758,8 @@ class EpisodeController(RealtimeController):
                 speech_id, str(payload.get("text") or ""), delivery,
                 metadata={key: payload.get(key) for key in (
                     "conversation_id", "request_id", "turn_id", "owner_scope", "kind", "envelope_validated",
-                    "revision_source_turn_id", "revision_request_id", "occurred_at")},  # 修订来源与原播报归属分别持久化。
+                    "revision_source_turn_id", "revision_request_id", "occurred_at")}
+                | {"root_cause": str(payload.get("request_id") or "") in self.history.root_caused_requests},
             )
             # Every settled transaction becomes one conversation line — also a
             # failed or interrupted one, whose status is what the user needs to
@@ -772,10 +797,6 @@ class EpisodeController(RealtimeController):
                     speech_id=str(payload.get("speech_id") or "") or None,
                     latency=payload.get("latency") if isinstance(payload.get("latency"), dict) else None,
                 )
-                if (payload.get("status", "completed") == "completed" and payload.get("envelope_validated") is True
-                        and payload.get("conversation_id") == self.episode.episode_id):
-                    self.episode._track_background_tool(asyncio.create_task(self.episode._notify_research(
-                        f"speech:{payload.get('request_id')}:{speech_id}", "voice_speak_settled"), name="research-speech-opportunity"))
             # The continuity anchor callback is optional, exactly like every
             # other observer this path consults.
             if not late_delivery and callable(getattr(self, "on_silence_anchor", None)):
@@ -804,6 +825,8 @@ class EpisodeController(RealtimeController):
                     outcome=str(payload.get("outcome") or "completed"),
                     request_timing=request_timing,
                 )
+        if getattr(self, "text_wake", None) and kind in {"speech.completed", "agent.turn_settled"}:
+            self.settle_dialogue(payload)
         if kind in {"speech.started", "turn.latency"}:
             # Live projection only; the durable speech record and diagnostic log keep their original payload.
             if update := self.state.response_latency.take_update():
@@ -820,11 +843,17 @@ class EpisodeController(RealtimeController):
 
     async def start_listening(self):
         was_listening = self.state.listening  # was_listening（重复开始保护）：不重置现有静默期限。
+        if getattr(self, "text_wake", None) and not was_listening:
+            if not self.state.assistant_enabled:
+                return
+            self.reset_admission()
+            self.state.silenced = self.state.silenced or self.state.dialogue_mode == "wake"
         if not was_listening and (review := getattr(self, "review_speaker_profile", None)):
             review()
         manual_generation = None
         if self.episode.closed:
             self.episode = self._make_episode()
+            self.episode.dialogue_windows = bool(getattr(self, "text_wake", None))
         else:
             # Retire the previous silence generation before opening dispatch
             # or yielding to ASR health/start.  Stop preserves live output and
@@ -848,7 +877,11 @@ class EpisodeController(RealtimeController):
         if not was_listening and self.state.listening:
             self._ensure_speaker_policy()
             self.speaker_policy.activate("manual")
-        if not was_listening and self.state.listening and self.wake_always_on:
+        if not was_listening and self.state.listening and getattr(self, "text_wake", None):
+            await self.episode.ensure_episode()
+            if self.state.silenced:
+                self.episode.scheduler.disarm()
+        if not was_listening and self.state.listening and self.wake_always_on and not getattr(self.state, "silenced", False):
             if self.quiet_policy is not None:
                 self.quiet_policy.user_interaction = True
             await self.episode.arm_silence_window(
@@ -889,11 +922,15 @@ class EpisodeController(RealtimeController):
 
     async def _detail(self, kind, **payload):
         if kind == "turn.started" and self.workspace is not None:
+            if gesture := getattr(self, "active_gesture", None):
+                gesture.claim(self.workspace)
             self.workspace.timings["short_reply_in_window"] = self.output.accepts_short_reply(
                 self.workspace.started_at, self._activation_generation)
         await super()._detail(kind, **payload)
         ws = self.workspace
         if not ws:
+            return
+        if getattr(ws, "active_gesture", None):
             return
         if kind == "transcript.segment":
             if not self._speaker_admit_turn(ws.turn_id) or self._speaker_defer_turn(ws.turn_id):
@@ -940,28 +977,52 @@ class EpisodeController(RealtimeController):
             # appends, but return VAD ownership to the normal input path once
             # the player's conservative device-tail estimate is empty.
             if self.player and int(progress.get("remaining_ms", 0) or 0) <= 0:
-                self._clear_owner_barge_candidate()
-                self._owner_barge_expired = False
-                self.barge_in_gate.reset()
-                self._barge_trace_state = None
+                self._retire_barge_source("playback_drained")
                 await self.episode.speech_activity(self._admitted_passive_speech(activity))
                 return activity
             protected = self._barge_in_protected_available()
             if not protected:
-                self._clear_owner_barge_candidate()
-                self.barge_in_gate.reset()
+                paused = False
+                # 缺口仍交给计时器处理，不能把回声保护短暂失效当作人声结束。
+                if getattr(self.barge_in_gate, "candidate_started_at", None) is not None:
+                    decision = self._feed_barge_in_gate(
+                        activity, frame, near_voice=None, protected_available=False,
+                        playback_remaining_ms=progress.get("remaining_ms"),
+                    )
+                    paused = decision.candidate
+                    if not paused:
+                        self._clear_owner_barge_candidate()
+                    elif getattr(self, "owner_only_barge_in", False):
+                        await self._observe_owner_barge(activity, frame, handle, progress, decision)
+                else:
+                    self._clear_owner_barge_candidate()
+                    self._asr_barge_start = None
+                    self.barge_in_gate.reset()
+                if getattr(activity, "speech_ended", False):
+                    self._owner_barge_expired = False
+                    if (not activity.is_speech and getattr(self, "_active_input", False)
+                            and getattr(self, "workspace", None) is not None):
+                        await self.episode.speech_activity(False)
+                if paused:
+                    # 暂停已由计时器登记，后续恢复沿用同一候选和开始记录。
+                    return None
                 if getattr(frame, "processing_identity", None) is not None:
                     # The remote device owns both the microphone path and its
                     # AEC playback reference.  Recovering this host's local
                     # processor cannot make the remote frame safe for barge-in;
                     # suppress this candidate and leave audible playback alone.
-                    remote_processing = getattr(frame, "audio_processing", None)
+                    remote_processing = (getattr(self, "_remote_audio_processing", None)
+                                         or getattr(frame, "audio_processing", None))
                     remote_status = getattr(remote_processing, "state", "unavailable")
                     remote_error = getattr(remote_processing, "error", None)
                     remote_marker = (
                         "remote_aec_unavailable", frame.processing_identity,
                         remote_status, getattr(remote_processing, "reverse_generation", None),
                     )
+                    if self._barge_trace_state != remote_marker:
+                        logger.info("barge.remote_reference reference_status=%s reverse_generation=%s "
+                                    "protected_available=False playback_remaining_ms=%s",
+                                    remote_status, remote_marker[-1], progress.get("remaining_ms"))
                     if getattr(self, "owner_only_barge_in", False):
                         if self._barge_trace_state != remote_marker:
                             await self.episode.log("SPEAKER_BARGE_SUPPRESSED", reason="remote_aec_unavailable",
@@ -975,6 +1036,14 @@ class EpisodeController(RealtimeController):
                     self._barge_trace_state = remote_marker
                     return None
                 processor = getattr(self, "audio_processor", None)
+                marker = ("local_aec_unavailable", getattr(processor, "status", None),
+                          getattr(processor, "reference_generation", None))
+                if getattr(self, "_barge_trace_state", None) == marker:
+                    return None
+                self._barge_trace_state = marker
+                logger.info("barge.local_reference reference_status=%s reverse_generation=%s "
+                            "protected_available=False playback_remaining_ms=%s",
+                            marker[1], marker[2], progress.get("remaining_ms"))
                 if getattr(processor, "reference_window_missing", False) is True:
                     return None
                 if getattr(self, "owner_only_barge_in", False):
@@ -985,13 +1054,23 @@ class EpisodeController(RealtimeController):
                 # AEC-unavailable audio is neither trustworthy user speech nor
                 # eligible raw-VAD fallback.
                 return None
-            if self._barge_trace_state and self._barge_trace_state[0] == "remote_aec_unavailable":
+            if self._barge_trace_state and self._barge_trace_state[0] in {"remote_aec_unavailable", "local_aec_unavailable"}:
                 self._barge_trace_state = None
             decision = self._feed_barge_in_gate(activity, frame,
                                                 near_voice=self._near_voice_activity(),
-                                                protected_available=protected)
+                                                protected_available=protected,
+                                                playback_remaining_ms=progress.get("remaining_ms"))
+            settling_input_silence = (self.workspace is not None and self._active_input
+                                     and not activity.is_speech and not activity.speech_started and not decision.confirmed)
             if getattr(self, "owner_only_barge_in", False):
-                return await self._observe_owner_barge(activity, frame, handle, progress, decision)
+                observed = await self._observe_owner_barge(activity, frame, handle, progress, decision)
+                if observed is not None or not settling_input_silence:
+                    return observed
+            if settling_input_silence:
+                # AEC（回声消除）已保护的静默仍属于现有输入；新打断门禁不得吞掉其断句边界。
+                # 未准入的新讲话及主人专属打断仍走原来的判定。
+                await self.episode.speech_activity(False)
+                return activity
             h = handle
             evidence = {"identity": h.identity, "turn_id": h.turn_id, "speech_id": h.speech_id,
                         "output_generation": h.workspace.generation, "vad_speech": bool(activity.is_speech),
@@ -1030,17 +1109,22 @@ class EpisodeController(RealtimeController):
             if self.player:
                 self._record_barge_opening(h, frame, decision)
             await self.episode.speech_activity(True, interrupt_reason="user_interrupted")
-            self.barge_in_gate.reset()
-            self._barge_trace_state = None
+            self._reset_barge("confirmed", keep_onset=True)
         else:
+            if getattr(self, "_barge_source", None) is not None:
+                self._retire_barge_source("playback_finished")
             await self.episode.speech_activity(self._admitted_passive_speech(activity))
         return activity
 
     def _clear_owner_barge_candidate(self) -> None:
+        candidate_id = getattr(self, "_owner_barge_candidate_id", None)
         self._owner_barge_candidate_id = None
         self._owner_barge_start_sample = None
         self._owner_barge_started_at = None
         self._owner_barge_output_key = None
+        if candidate_id is not None and getattr(self, "_speaker_snapshot_barge_id", None) == candidate_id:
+            self._speaker_snapshot = None
+            self._speaker_snapshot_barge_id = None
 
     async def _observe_owner_barge(self, activity, frame, handle, progress, decision):
         """Fail closed until this playback candidate has its own owner proof."""
@@ -1057,7 +1141,7 @@ class EpisodeController(RealtimeController):
         if self._owner_barge_expired:
             if not bool(activity.is_speech):
                 self._owner_barge_expired = False
-                self.barge_in_gate.reset()
+                self._reset_barge("owner_speech_ended")
             return None
         if not decision.candidate:
             if self._owner_barge_candidate_id is not None:
@@ -1082,8 +1166,10 @@ class EpisodeController(RealtimeController):
             candidate_start = self._owner_barge_start_sample
         if candidate_start is None:
             candidate_start = frame.start_sample
+        playback_key = handle.workspace.playback_key
         if (self._owner_barge_candidate_id is not None
-                and self._owner_barge_start_sample != candidate_start):
+                and (self._owner_barge_start_sample != candidate_start
+                     or self._owner_barge_output_key != playback_key)):
             self._clear_owner_barge_candidate()
         if self._owner_barge_candidate_id is None:
             self._owner_barge_candidate_id = uuid4().hex
@@ -1095,7 +1181,7 @@ class EpisodeController(RealtimeController):
                 self._owner_barge_started_at = confirmed_at
             else:
                 self._owner_barge_started_at = frame.captured_at - max(0, frame.end_sample - candidate_start) / 16000
-            self._owner_barge_output_key = handle.workspace.playback_key
+            self._owner_barge_output_key = playback_key
             self._ensure_speaker_policy()
             self.speaker_policy.begin_candidate(self._owner_barge_candidate_id,
                 start_sample=self._owner_barge_start_sample,
@@ -1111,35 +1197,35 @@ class EpisodeController(RealtimeController):
                         candidate_id, elapsed_ms)
             self._owner_barge_expired = True
             self._clear_owner_barge_candidate()
-            self.barge_in_gate.reset()
+            self._reset_barge("owner_deadline")
             return None
-        snapshot = self._speaker_snapshot
+        if (getattr(decision, "reason", None) in {"protected_audio_unavailable", "near_voice_unknown", "not_near_voice"}
+                or not self._barge_in_protected_available()):
+            return None
         self._ensure_speaker_policy()
         granted = self.speaker_policy.grace()
-        if not granted and snapshot is not None and snapshot.identity == RollingSpeakerIdentity.NON_OWNER and snapshot.quality == "ready" and (
-            snapshot.candidate_start_sample == self._owner_barge_start_sample
-            and snapshot.is_fresh()
-        ):
+        snapshot = self._speaker_snapshot
+        current_snapshot = (snapshot if snapshot is not None and snapshot.quality == "ready"
+                            and self._speaker_snapshot_barge_id == candidate_id
+                            and snapshot.is_fresh()
+                            and snapshot.candidate_start_sample == candidate_start
+                            and snapshot.candidate_end_sample is not None
+                            and candidate_start < snapshot.candidate_end_sample <= frame.end_sample
+                            else None)
+        if not granted and current_snapshot is not None and current_snapshot.identity == RollingSpeakerIdentity.NON_OWNER:
             logger.info("speaker.barge_denied candidate_id=%s reason=non_owner score=%s",
-                        candidate_id, snapshot.score)
+                        candidate_id, current_snapshot.score)
             self._owner_barge_expired = True
             self._clear_owner_barge_candidate()
-            self.barge_in_gate.reset()
+            self._reset_barge("non_owner")
             return None
-        verified = bool(snapshot is not None and snapshot.identity == RollingSpeakerIdentity.OWNER
-            and (self.speaker_policy.state(f"barge-{candidate_id}",0) in {SpeakerState.OWNER_CONFIRMED,SpeakerState.OWNER_CONTINUITY}
-                 or (snapshot.score is not None and snapshot.score >= self.speaker_config.confirm_threshold))
-            and snapshot.is_fresh()
-            and snapshot.candidate_start_sample == self._owner_barge_start_sample
-            and self._speaker_snapshot_barge_id == candidate_id
-            and snapshot.candidate_end_sample is not None
-            and snapshot.candidate_end_sample <= frame.end_sample)
+        verified = bool(current_snapshot is not None and current_snapshot.identity == RollingSpeakerIdentity.OWNER
+            and (self.speaker_policy.state(f"barge-{candidate_id}", 0) in {SpeakerState.OWNER_CONFIRMED, SpeakerState.OWNER_CONTINUITY}
+                 or (current_snapshot.score is not None and current_snapshot.score >= self.speaker_config.confirm_threshold)))
         confirmation_matches = (confirmed_at is None or (
             started_at is not None and abs(confirmed_at - started_at) <= 0.5 / 16000
         ))
-        authorized = bool(decision.confirmed and confirmation_matches and (granted or verified)
-                          and self._owner_barge_output_key == handle.workspace.playback_key
-                          and self._barge_in_protected_available())
+        authorized = bool(decision.confirmed and confirmation_matches and (granted or verified))
         if not authorized:
             return None
         start_sample = self._owner_barge_start_sample if self._owner_barge_start_sample is not None else frame.start_sample
@@ -1148,15 +1234,16 @@ class EpisodeController(RealtimeController):
                     start_sample=max(start_sample, f.start_sample))
             for f in self._recent if f.end_sample > start_sample
         )
+        score = current_snapshot.score if current_snapshot is not None else None
         logger.info("speaker.barge_authorized candidate_id=%s speech_id=%s score=%s elapsed_ms=%.1f",
-                    candidate_id, handle.speech_id, snapshot.score if snapshot else None, elapsed_ms)
+                    candidate_id, handle.speech_id, score, elapsed_ms)
         await self.episode.log("SPEAKER_BARGE_AUTHORIZED", candidate_id=candidate_id,
-                               speech_id=handle.speech_id, score=snapshot.score if snapshot else None,
+                               speech_id=handle.speech_id, score=score,
                                elapsed_ms=round(elapsed_ms, 1))
         self._record_barge_opening(handle, frame, decision)
         self._clear_owner_barge_candidate()
         self._owner_barge_expired = False
-        self.barge_in_gate.reset()
+        self._reset_barge("owner_confirmed", keep_onset=True)
         self.turns.invalidate()
         await self._state_event(TerminalState.INTERRUPTING, listening=True, turn_id=handle.turn_id)
         await self.episode.speech_activity(True, interrupt_reason="user_interrupted")
@@ -1170,6 +1257,9 @@ class EpisodeController(RealtimeController):
         """Apply the explicit, non-raw-VAD fallback while audio is audible."""
         policy = getattr(self, "aec_failure_policy", "pause_recover")
         processor = self.audio_processor
+        # 仅参考失效时保持播报；处理器本身故障才走用户原有的设备恢复策略。
+        if getattr(processor, "available", False) is True:
+            policy = "continue_without_barge_in"
         status = getattr(processor, "status", "UNAVAILABLE") if processor else "UNAVAILABLE"
         error = getattr(processor, "error", None) if processor else "processor_missing"
         if policy == "continue_without_barge_in":
@@ -1178,7 +1268,7 @@ class EpisodeController(RealtimeController):
         if policy == "stop_and_listen":
             await self.episode.log("AEC_FAILED", policy=policy, status=status, error=error)
             self.episode._schedule_output_cancel_confirmed("input_unavailable")
-            self.barge_in_gate.reset()
+            self._reset_barge("processor_failed")
             return
         task = self._aec_recovery_task
         if task is not None and not task.done():
@@ -1234,7 +1324,7 @@ class EpisodeController(RealtimeController):
                     except Exception:
                         resumed = False
                 if resumed:
-                    self.barge_in_gate.reset()
+                    self._reset_barge("processor_recovered")
                     await self.episode.log("AEC_RECOVERED", recovery_ms=getattr(processor, "last_recovery_ms", None),
                                            recovery_count=getattr(processor, "recovery_count", None))
                     return
@@ -1242,7 +1332,7 @@ class EpisodeController(RealtimeController):
                                    status=getattr(processor, "status", "FAILED"),
                                    error=getattr(processor, "error", "recovery_timeout"))
             await self.output.cancel_all_confirmed("input_unavailable")
-            self.barge_in_gate.reset()
+            self._reset_barge("recovery_failed")
         finally:
             self._aec_recovery_task = None
 
@@ -1340,6 +1430,23 @@ class EpisodeController(RealtimeController):
                              settings_revision=self.speaker_policy.settings_revision,
                              speaker_summary=turn.summary(), raw_text=turn.text)
         filtered = _filter_filler(ws.final_text, ws.timings)
+        if gesture := getattr(ws, "active_gesture", None):
+            if turn is not None:
+                self.speaker_policy.close_turn(ws.turn_id, completed=True)
+            if filtered:
+                ws.final_text = ""
+            following = getattr(ws, "following_start", None)
+            await self._retire_committed_input(ws)
+            await gesture.final(ws)
+            if (following is not None and self.workspace is None and self.state.listening
+                    and self._last_frame and not getattr(self, '_input_resetting', False)):
+                self._speech_start_sample = following
+                await self._new_turn(self._last_frame)
+                if pending := getattr(self, "active_gesture", None):
+                    await pending.advance(self._last_frame)
+            elif self.workspace is None and self.state.listening:
+                await self._state_event(TerminalState.IDLE, listening=True)
+            return True
         if ws.final_text and not filtered:
             if not any(item.get("kind") == "asr_final" for item in ws.transcript_updates):
                 ws.transcript_updates.append({
@@ -1400,7 +1507,7 @@ class EpisodeController(RealtimeController):
         })
 
     async def _commit_input_workspace(self, ws):
-        """Persist recognition diagnostics even when a filler does not enter model history."""
+        """独立语气词未进入模型历史时，仍保留识别诊断。"""
         generation = getattr(ws, "generation", None)
         provisional = ws.final_text if ws.speaker_mode == "filter" else ws.paraformer_final
         publish_text = bool(ws.final_text)
@@ -1507,7 +1614,7 @@ class EpisodeController(RealtimeController):
                 self._settle_committed_turn(ws.turn_id, outcome="filler_filtered")))
 
     async def _invalidate_dual_refinements(self):
-        # Turning refinement off can retire a worker request before any result arrives.
+        # 关闭精修可能在结果返回前终止请求，需结算等待精修的语气词。
         for ws in getattr(self, "_committed_workspaces", {}).values():
             self._settle_filtered_input(ws)
         await super()._invalidate_dual_refinements()
@@ -1663,6 +1770,10 @@ class EpisodeController(RealtimeController):
                                       text=text, source=source, revision=revision, workspace=ws.snapshot()))
         if ws.speaker_blocked or _filter_filler(text, ws.timings):
             return
+        gesture = getattr(ws, "active_gesture", None)
+        if gesture:
+            gesture.refine(ws, text)
+            return
         updater = getattr(self.history, "update_input_refinement", None)
         if callable(updater):
             updater(ws.turn_id, text, details={"analysis": dict(ws.analysis), "raw_refined_text": raw_text,
@@ -1783,10 +1894,6 @@ class EpisodeController(RealtimeController):
         await self._state_event(TerminalState.IDLE, listening=self.state.listening)
 
     async def _cancel_turn(self, *, reason="stopped", snapshot=None, record=True):
-        self._observation_boundary = None
-        if reason != "completed":
-            self._observation_idle = False
-            self._observation_speech_until = 0.
         if self.workspace is not None and hasattr(self, "speaker_policy"):
             ws = self.workspace
             handle = getattr(ws, "_speaker_first_deadline_handle", None)
@@ -1797,6 +1904,9 @@ class EpisodeController(RealtimeController):
             self.speaker_policy.close_turn(ws.turn_id, completed=reason == "completed" or hard_boundary, reason=reason)
         # Input cleanup never blocks/cancels the independently owned output.
         ws = self.workspace
+        if gesture := getattr(ws, "active_gesture", None):
+            record = False
+            await gesture.final(ws, failed=True)
         if reason != "completed" and ws is not None:
             ws._enhancement_invalidated = True
             self._enhancement_streams = {key: value for key, value in getattr(self, "_enhancement_streams", {}).items()
@@ -1809,7 +1919,7 @@ class EpisodeController(RealtimeController):
                      else ws.final_text or ws.raw_partial) if ws is not None else "")
         if record and ws and not ws.history_committed and admitted.strip():
             await self._ensure_workspace_episode(ws)
-            self.history.commit_input(ws.turn_id, admitted)
+            self.history.commit_input(ws.turn_id, admitted, details={"input_stage": "cancelled"})
             record = self.history.append_record({
                 "turn_id": ws.turn_id, "transcript": admitted,
                 "delivery": {"termination": reason, "status": "none"},
@@ -1830,7 +1940,7 @@ class EpisodeController(RealtimeController):
         self.workspace = None
         self.turns.invalidate()
         self._active_input = False
-        if reason not in {"completed", "stopped"}:
+        if reason not in {"completed", "stopped", "silenced"}:
             # Dropping the active Agent request belongs to lifecycle boundaries
             # (reset/failed/close/confirmed barge-in).  ``stopped`` is the
             # microphone boundary: a reply that is already being generated or
@@ -1862,6 +1972,11 @@ class EpisodeController(RealtimeController):
         self.output.playback_started(key)
 
     async def _handle_asr_disconnect(self):
+        if gesture := getattr(self, "active_gesture", None):
+            if not self.workspace:
+                gesture.failures.append("语音识别连接中断")
+            if gesture.edge is not None or gesture.release_time is not None:
+                await gesture.release()
         self._revoke_asr_stream()
         self._cancel_tts_hold_fallback()
         await self.episode.speech_activity(None, interrupt_reason="input_unavailable")
@@ -1879,6 +1994,10 @@ class EpisodeController(RealtimeController):
         await super()._error(code, message, recoverable=recoverable, turn_id=turn_id)
 
     async def stop_listening(self):
+        self.shortcut_generation = getattr(self, "shortcut_generation", 0) + 1
+        self._shortcut_turns = set()
+        while gesture := getattr(self, "active_gesture", None):
+            gesture.cancel()
         self.state.listening = False  # 先撤销输入准入，再等待原生任务退出。
         self.state.response_latency.clear()
         await self._stop_enhancements()
@@ -1949,7 +2068,7 @@ class EpisodeController(RealtimeController):
         if callable(close_tts):
             await close_tts()
         self._endpoint_context = None
-        self.barge_in_gate.reset()
+        self._reset_barge("session_reset")
         if self.vad is not None:
             self.vad.reset()
         if self.audio_processor is not None:

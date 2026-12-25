@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{fs, io::Read, path::Path};
 
-pub const SCHEMA_VERSION: u32 = 3; // SCHEMA_VERSION（设备配置格式版本）。
+pub const SCHEMA_VERSION: u32 = 4; // SCHEMA_VERSION（支持多个服务端登记的设备配置格式版本）。
 const MAX_BYTES: u64 = 64 * 1024; // MAX_BYTES（配置大小上限）。
 
 /// Role（期望角色）：实际角色只能在目标模式准备完成后变更。
@@ -57,6 +57,24 @@ pub struct HostTrust {
     pub transport_credential_ref: Option<String>, // transport_credential_ref（可选 SSH 登录凭据引用；缺省沿用设备身份）。
 }
 
+impl HostTrust {
+    /// same_identity（同一认证主机）：名称和发现公告不具备更换身份的权力。
+    pub fn same_identity(&self, other: &Self) -> bool {
+        self.host_id == other.host_id && self.host_key_sha256 == other.host_key_sha256
+            && self.credential_ref == other.credential_ref && self.transport_credential_ref == other.transport_credential_ref
+            && self.username == other.username && self.port == other.port
+    }
+}
+
+/// SavedHost（非当前服务端登记）：切换时一并保留该目标的重连暂停原因。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SavedHost {
+    pub host: HostTrust, // host（已验证的服务端身份）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reconnect_suspended_reason: Option<String>, // reconnect_suspended_reason（该服务端的重连暂停原因）。
+}
+
 /// DeviceConfig（设备配置）：不保存会话台账或临时授权。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -79,6 +97,8 @@ pub struct DeviceConfig {
     pub audio_mode: AudioMode, // audio_mode（音频模式）。
     #[serde(rename = "paired_host", alias = "host")]
     pub host: Option<HostTrust>, // paired_host（已配对服务端身份、地址及非秘密凭据引用）。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub other_paired_hosts: Vec<SavedHost>, // other_paired_hosts（已登记且当前未选中的服务端）。
 }
 
 fn default_true() -> bool {
@@ -149,7 +169,55 @@ pub fn credential_reference_for_device(device_id: &str) -> Result<String, String
     Ok(format!("VoiceTerminal/device/{suffix}"))
 }
 
+/// credential_reference_for_pair（每对设备独立凭据）：同一系统账户上的多个服务端分别登记公钥。
+pub fn credential_reference_for_pair(device_id: &str, host_id: &str) -> Result<String, String> {
+    if !valid_identifier(device_id, 128) || !valid_identifier(host_id, 128) {
+        return Err("配对设备编号无效。".into());
+    }
+    let digest = Sha256::digest(format!("VoiceTerminal/pair\0{device_id}\0{host_id}").as_bytes());
+    Ok(format!("VoiceTerminal/device/{digest:x}"))
+}
+
+impl HostTrust {
+    pub fn valid_identity_reference(&self, device_id: &str) -> Result<bool, String> {
+        if self.credential_ref == credential_reference_for_device(device_id)? {
+            return Ok(true);
+        }
+        match self.host_id.as_deref() {
+            Some(id) => Ok(self.credential_ref == credential_reference_for_pair(device_id, id)?),
+            None => Ok(false),
+        }
+    }
+}
+
 impl DeviceConfig {
+    /// same_target（同一设备连接目标）：显示名、广播与其他登记不影响在途操作。
+    pub fn same_target(&self, other: &Self) -> bool {
+        self.device_id == other.device_id && self.mode == other.mode
+            && self.reconnect_suspended_reason == other.reconnect_suspended_reason
+            && match (&self.host, &other.host) {
+                (Some(left),Some(right)) => left.same_identity(right),
+                (None,None) => true,
+                _ => false,
+            }
+    }
+
+    pub fn find_host(&self, id: &str) -> Option<&HostTrust> {
+        self.host.iter().chain(self.other_paired_hosts.iter().map(|saved| &saved.host))
+            .find(|host| host.host_id.as_deref() == Some(id))
+    }
+
+    /// activate_host（切换当前目标）：在同一份配置中交换登记，保留其他服务端及暂停意图。
+    pub fn activate_host(&mut self, host: HostTrust, reason: Option<String>) {
+        self.other_paired_hosts.retain(|saved| saved.host.host_id != host.host_id);
+        let previous_reason = std::mem::replace(&mut self.reconnect_suspended_reason, reason);
+        let id = host.host_id.clone();
+        if let Some(previous) = self.host.replace(host) {
+            if previous.host_id.is_some() && previous.host_id != id {
+                self.other_paired_hosts.push(SavedHost { host: previous, reconnect_suspended_reason: previous_reason });
+            }
+        }
+    }
     /// server_display_name（服务端公开名称）：发现公告和配对回执使用同一名称，不改变稳定编号。
     pub fn server_display_name(&self) -> String {
         if !self.server_name.is_empty() {
@@ -200,8 +268,17 @@ impl DeviceConfig {
         if self.mode == RunMode::Remote && self.broadcast_enabled {
             return Err("远程配对模式不能启用本地广播".into());
         }
-        if let Some(host) = &self.host {
-            let expected_credential = credential_reference_for_device(&self.device_id)?;
+        let mut seen = std::collections::HashSet::new();
+        for (host, saved_entry) in self.host.iter().map(|host| (host, None))
+            .chain(self.other_paired_hosts.iter().map(|saved| (&saved.host, Some(saved)))) {
+            if let Some(saved) = saved_entry {
+                if host.host_id.is_none() || saved.reconnect_suspended_reason.as_ref().is_some_and(|reason| !valid_identifier(reason, 256)) {
+                    return Err("非当前服务端的身份或重连暂停原因无效。".into());
+                }
+            }
+            if !seen.insert(&host.host_id) {
+                return Err("服务端登记编号重复。".into());
+            }
             let discovery_identity_valid = match (&host.host_id, &host.display_name) {
                 (Some(host_id), Some(display_name)) => {
                     valid_identifier(host_id, 128)
@@ -232,7 +309,7 @@ impl DeviceConfig {
                     byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-' | b'\\')
                 })
                 || !valid_identifier(&host.credential_ref, 256)
-                || host.credential_ref != expected_credential
+                || !host.valid_identity_reference(&self.device_id)?
                 || !host
                     .credential_ref
                     .strip_prefix("VoiceTerminal/device/")
@@ -321,6 +398,10 @@ pub fn load(path: &Path) -> LoadResult {
             raw["host"] = serde_json::Value::Null;
         }
     }
+    // v3（单服务端登记）只提升内存中的版本号，原凭据引用、主机指纹和暂停状态原样沿用。
+    if raw.get("schema_version").and_then(serde_json::Value::as_u64) == Some(3) {
+        raw["schema_version"] = serde_json::json!(SCHEMA_VERSION);
+    }
     let value: DeviceConfig = match serde_json::from_value(raw) {
         Ok(value) => value,
         Err(_) => return LoadResult::Invalid("设备配置格式无效或不受支持；原件已保留".into()),
@@ -357,20 +438,29 @@ pub fn remove_paired_host(
     if config.mode != RunMode::Remote {
         return Err("请在远程配对模式下移除服务端。".into());
     }
-    let host = config.host.clone().ok_or("该配对条目已不存在。")?;
-    if host.host_id.as_deref() != Some(expected_host_id) {
-        return Err("配对服务端已变化，未删除其他服务端的资料。".into());
+    let host = config.find_host(expected_host_id).cloned().ok_or("配对条目已变化，未删除其他服务端的资料。")?;
+    let is_current = config.host.as_ref() == Some(&host);
+    let removing = Some("正在移除服务端配对".to_owned());
+    if is_current {
+        config.reconnect_suspended_reason = removing;
+    } else if let Some(saved) = config.other_paired_hosts.iter_mut().find(|saved| saved.host == host) {
+        saved.reconnect_suspended_reason = removing;
     }
-    config.reconnect_suspended_reason = Some("正在移除服务端配对".into());
     save(data_root, &config)?;
-    delete_key(&host.credential_ref)?;
-    if let Some(reference) = host.transport_credential_ref.as_deref() {
-        if reference != host.credential_ref {
+    if is_current {
+        config.host = None;
+        config.reconnect_suspended_reason = None;
+    } else {
+        config.other_paired_hosts.retain(|saved| saved.host != host);
+    }
+    for reference in std::iter::once(host.credential_ref.as_str())
+        .chain(host.transport_credential_ref.as_deref().filter(|key| *key != host.credential_ref)) {
+        let shared = config.host.iter().chain(config.other_paired_hosts.iter().map(|saved| &saved.host))
+            .any(|other| other.credential_ref == reference || other.transport_credential_ref.as_deref() == Some(reference));
+        if !shared {
             delete_key(reference)?;
         }
     }
-    config.host = None;
-    config.reconnect_suspended_reason = None;
     save(data_root, &config)
 }
 
@@ -382,6 +472,10 @@ pub fn save_with_recovery(
 ) -> Result<RuntimeSnapshot, String> {
     config.validate()?;
     let value = serde_json::to_value(config).map_err(|_| "设备配置编码失败。".to_string())?;
+    let bytes = serde_json::to_vec_pretty(&value).map_err(|_| "设备配置编码失败。")?;
+    if bytes.len() as u64 > MAX_BYTES {
+        return Err("设备配置超过大小限制，已有配对资料保留。".into());
+    }
     let path = crate::workspace::safe_path(data_root, "config/device-runtime.json")?;
     let mut archive = None;
     if let LoadResult::Invalid(error) = load(&path) {
@@ -402,7 +496,7 @@ pub fn save_with_recovery(
             .map_err(|error| format!("无法归档无效设备配置原件，未覆盖：{error}"))?;
         archive = Some(archive_path);
     }
-    if let Err(error) = crate::workspace::atomic_json(&path, &value) {
+    if let Err(error) = crate::workspace::atomic_bytes(&path, &bytes) {
         if let Some(archive) = archive.as_ref() {
             let _ = fs::remove_file(&path);
             if fs::rename(archive, &path).is_err() {
@@ -439,7 +533,7 @@ pub fn inspect(data_root: &Path) -> RuntimeSnapshot {
     match load(&path) {
         LoadResult::Missing => RuntimeSnapshot {
             config_state: "missing",
-            device_id: Some("local".into()),
+            device_id: None, // 尚无持久登记时不伪造设备身份；正式配置沿用程序稳定编号。
             mode: Some(RunMode::Local),
             broadcast_enabled: false,
             desired_role: Some(Role::Standalone),
@@ -571,6 +665,7 @@ mod tests {
             assert_eq!(fs::read_to_string(&path).unwrap(), content);
         }
         let valid = DeviceConfig {
+            other_paired_hosts: Vec::new(),
             schema_version: SCHEMA_VERSION,
             device_id: "device-1".into(),
             server_name: String::new(),
@@ -657,6 +752,7 @@ mod tests {
     #[test]
     fn validates_role_host_and_credential_reference() {
         let mut config = DeviceConfig {
+            other_paired_hosts: Vec::new(),
             schema_version: SCHEMA_VERSION,
             device_id: "device-1".into(),
             server_name: String::new(),
@@ -699,7 +795,7 @@ mod tests {
     #[test]
     fn server_name_is_optional_unicode_and_never_changes_device_identity() {
         let raw = serde_json::json!({
-            "schema_version": 3, "device_id": "device-123456", "mode": "local",
+            "schema_version": SCHEMA_VERSION, "device_id": "device-123456", "mode": "local",
             "broadcast_enabled": false, "client_online_tts_local": true, "audio_compression": false,
             "desired_role": "standalone", "audio_mode": "pcm", "paired_host": null
         });
@@ -719,12 +815,64 @@ mod tests {
     }
 
     #[test]
+    fn multiple_registrations_keep_the_old_identity_and_remove_only_the_selected_keys() {
+        let parent = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../.local/tmp");
+        let root = parent.join(format!("multi-pair-{}", crate::workspace::new_id()));
+        let legacy_key = credential_reference_for_device("client").unwrap();
+        let old_host = HostTrust {
+            host_id: Some("main".into()), display_name: Some("主线".into()),
+            addresses: vec!["192.168.1.20".into()], address: "192.168.1.20".into(),
+            port: 22, username: "tester".into(), host_key_sha256: format!("SHA256:{}",
+                base64::engine::general_purpose::STANDARD_NO_PAD.encode([7_u8; 32])),
+            credential_ref: legacy_key.clone(), transport_credential_ref: None,
+        };
+        let path = root.join("config/device-runtime.json");
+        crate::workspace::atomic_json(&path, &serde_json::json!({
+            "schema_version":3,"device_id":"client","mode":"remote","desired_role":"remote_client",
+            "audio_mode":"pcm","paired_host":old_host,"reconnect_suspended_reason":"host_key_changed"
+        })).unwrap();
+        let LoadResult::Valid(mut config) = load(&path) else { panic!("应兼容原单主机登记") };
+        let new_key = credential_reference_for_pair("client", "evaluation").unwrap();
+        let new_host = HostTrust { host_id: Some("evaluation".into()), credential_ref: new_key.clone(), ..old_host.clone() };
+        config.activate_host(new_host.clone(), None);
+        save(&root, &config).unwrap();
+        assert_eq!(load(&path), LoadResult::Valid(config.clone()));
+        assert_eq!(config.other_paired_hosts[0].reconnect_suspended_reason.as_deref(), Some("host_key_changed"));
+        assert_ne!(legacy_key, new_key);
+        let mut wrong_key = config.clone();
+        wrong_key.other_paired_hosts[0].host.credential_ref = new_key.clone();
+        assert!(wrong_key.validate().is_err());
+        let mut duplicate = config.clone();
+        duplicate.other_paired_hosts[0].host = new_host.clone();
+        assert!(duplicate.validate().is_err());
+        config.activate_host(old_host.clone(), Some("user_disconnected".into()));
+        assert_eq!(config.other_paired_hosts.len(), 1);
+        assert_eq!(config.other_paired_hosts[0].host, new_host);
+        save(&root, &config).unwrap();
+        let mut deleted = Vec::new();
+        remove_paired_host(&root, "evaluation", |key| { deleted.push(key.to_owned()); Ok(()) }).unwrap();
+        assert_eq!(deleted, vec![new_key]);
+        let LoadResult::Valid(mut config) = load(&path) else { panic!("主线登记应保留") };
+        assert_eq!(config.host.as_ref(), Some(&old_host));
+        assert_eq!(config.reconnect_suspended_reason.as_deref(), Some("user_disconnected"));
+        // 若已有资料引用同一旧密钥，清理一个登记不能使另一个失效。
+        config.activate_host(HostTrust { credential_ref: legacy_key.clone(), ..new_host }, None);
+        save(&root, &config).unwrap();
+        remove_paired_host(&root, "evaluation", |_| panic!("不能删除仍由主线登记使用的密钥")).unwrap();
+        let LoadResult::Valid(config) = load(&path) else { panic!("未选择服务端时也应保留列表") };
+        assert!(config.host.is_none());
+        assert_eq!(config.find_host("main"), Some(&old_host));
+        crate::workspace::remove_owned(&root, &parent).unwrap();
+    }
+
+    #[test]
     fn pairing_removal_validates_target_and_keeps_retry_metadata_until_keys_are_deleted() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../../.local/tmp").join(format!("pairing-remove-{}", crate::workspace::new_id()));
         let identity = credential_reference_for_device("client-remove").unwrap();
         let transport = format!("VoiceTerminal/ssh-transport/{}", "b".repeat(64));
         let config = DeviceConfig {
+            other_paired_hosts: Vec::new(),
             schema_version: SCHEMA_VERSION, device_id: "client-remove".into(), server_name: String::new(),
             mode: RunMode::Remote, broadcast_enabled: false, client_online_tts_local: true,
             audio_compression: false, reconnect_suspended_reason: None, desired_role: Role::RemoteClient,
@@ -762,6 +910,7 @@ mod tests {
             .join("../../../.local/tmp")
             .join(format!("device-config-save-{}", crate::workspace::new_id()));
         let valid = DeviceConfig {
+            other_paired_hosts: Vec::new(),
             schema_version: SCHEMA_VERSION,
             device_id: "local-save-test".into(),
             server_name: String::new(),
@@ -808,6 +957,7 @@ mod tests {
         let path = root.join("config/device-runtime.json");
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         let remote = DeviceConfig {
+            other_paired_hosts: Vec::new(),
             schema_version: SCHEMA_VERSION,
             device_id: "remote-device".into(),
             server_name: String::new(),
@@ -895,5 +1045,21 @@ mod tests {
                 .unwrap()
                 .contains("只有已选择远端客户端角色")
         );
+    }
+
+    #[test]
+    fn names_and_discovery_addresses_do_not_replace_authenticated_host_identity() {
+        let original=HostTrust {host_id:Some("host-stable".into()),display_name:Some("书房".into()),
+            addresses:vec!["192.168.1.10".into()],address:"192.168.1.10".into(),port:22,username:"user".into(),
+            host_key_sha256:"SHA256:identity-a".into(),credential_ref:"credential-a".into(),transport_credential_ref:None};
+        let mut renamed=original.clone();renamed.display_name=Some("客厅".into());
+        renamed.address="192.168.1.20".into();renamed.addresses=vec![renamed.address.clone()];
+        assert!(original.same_identity(&renamed));
+        for changed in ["host","key","credential"] {
+            let mut another=renamed.clone();
+            match changed {"host"=>another.host_id=Some("other-host".into()),"key"=>another.host_key_sha256="SHA256:other".into(),
+                _=>another.credential_ref="other-credential".into()}
+            assert!(!original.same_identity(&another));
+        }
     }
 }

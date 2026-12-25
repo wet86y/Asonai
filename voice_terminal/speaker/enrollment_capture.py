@@ -63,6 +63,7 @@ class CapturedSegment:
     rms_dbfs: float
     clipped_ratio: float
     processed: bool
+    voiced_ranges: tuple[tuple[int, int], ...] | None = None  # voiced_ranges（已处理音频的原生人声采样区间）。
 
 
 def _dbfs(rms: float) -> float:

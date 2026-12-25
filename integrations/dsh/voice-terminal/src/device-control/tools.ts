@@ -1,3 +1,4 @@
+import { executionId } from '../shared/execution-identity.js'
 /** Device tools（设备工具）：仅向当前已绑定的根代理登记，并固定设备与代次。 */
 import { createHash, randomUUID } from 'node:crypto'
 import { defineTool } from '@deepseek-ai/dsh-tools'
@@ -7,7 +8,7 @@ import { AttachmentId, type FileAttachmentRef } from '@deepseek-ai/dsh-attachmen
 import type { Context } from '../shared/services.js'
 import type { Json } from '../shared/protocol.js'
 import { compactModelRows } from '../shared/json-record.js'
-import type { SubmitApprovalJob } from '../shared/approval-job.js'
+import type { SubmitDeviceOperation } from '../shared/device-operation.js'
 import type { DeviceAttachmentCallback, DeviceToolBinding, DeviceToolCallback } from './types.js'
 import { CallbackError } from '../shared/callback.js'
 import { DeviceActionError, DeviceActionExecutor, type DeviceActionBackend, type WindowAction, type WindowActionName } from './executor.js'
@@ -16,25 +17,49 @@ import type { DeviceTarget, WindowSnapshot } from './types.js'
 import { sanitizePath, sanitizeVisible } from './sanitize.js'
 import { installAuxiliaryTools } from './auxiliary.js'
 import { prepareWindowImage, type PreparedWindowImage } from './window-image.js'
+import { checkTarget } from './target-check.js'
 import { mapImageArguments } from './coordinates.js'
+import { nativeControlArguments, nativeEvidence, nativePatterns } from './native-control.js'
 
-const OBSERVATION_CONFIG = {
+// 只使用已冻结的操作类别，窗口标题等不可信内容不作为指令或用户授权。
+function desktopSummary(records: ObservationRecord[],steps: {kind:string,input:unknown}[], foreground:boolean) {
+  const labels: Record<string,string>={activate:'切换前台',show:'显示窗口',close:'关闭窗口',maximize:'最大化',minimize:'最小化',
+    restore:'恢复窗口',resize:'调整大小',move:'移动',click:'点击',type:'填写文字',paste:'覆盖剪贴板并粘贴',
+    key:'发送按键',scroll:'滚动',invoke:'调用控件',probe:'核实目标'}
+  const apps=[...new Set(records.map(r=>r.executablePath?.split(/[\\/]/).pop()?.replace(/\.exe$/i,'')||'目标窗口'))]
+  const kinds=[...new Set(steps.map(step=>{
+    const input=asObject(step.input)
+    if (input?.drag || input?.toX!==undefined) return '拖动'
+    return labels[String(input?.action??step.kind)]??'操作窗口'
+  }))]
+  return '将对'+apps.join('、')+'执行'+kinds.join('、')+'。'+
+    (foreground?'需要前台输入。':'')+'窗口控制包含后台操作和系统键鼠。'
+}
+
+export const OBSERVATION_CONFIG = {
   maxCachedObservations: 64,
   maxObservationAgeMs: 30_000,
-  staleCheckTree: true,
-  staleCheckPixels: true,
+  staleCheckTree: false,
+  staleCheckPixels: false,
   staleCheckPixelsExemptMatchers: [] as readonly RegExp[],
 }
-const ACTION_NAMES = new Set<WindowActionName>([
-  'click', 'type', 'scroll', 'key', 'move', 'window_control', 'invoke', 'multi_action',
-])
-
 function asObject(value: unknown): Record<string, unknown> | undefined {
   return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined
 }
 
 /** sanitizeAuxiliaryTask（辅助任务脱敏）：直接结果与后续原任务查询使用相同展示边界。 */
 function sanitizeAuxiliaryTask(task: Record<string, unknown> | undefined): void {
+  if (task?.operation === 'cua.apps') {
+    task.result = { notice: '请使用 device_application（设备应用）重新发现并取得本执行范围的应用引用。' }
+    return
+  }
+  if (task?.operation === 'cua.launch' || task?.operation === 'cua.control') {
+    const data = asObject(task.result)
+    if (data) task.result = Object.fromEntries(Object.entries(data)
+      .filter(([key]) => ['name', 'running', 'dispatched', 'state', 'delivered', 'foregroundChanged', 'targetForeground', 'error', 'code', 'message'].includes(key))
+      .map(([key, item]) => [key, typeof item === 'string' ? sanitizeVisible(item, 240) : item]))
+    return
+  }
   if (task?.operation === 'window.capture') {
     const result = asObject(task.result)
     const image = asObject(result?.image)
@@ -180,6 +205,7 @@ function visibleElements(value: unknown): Record<string, Json>[] {
       automation_id: sanitizeVisible(row.automationId, 120),
       rect: { x: Number(rect.x), y: Number(rect.y), width: Number(rect.width), height: Number(rect.height) },
       enabled: row.enabled,
+      ...(Array.isArray(row.actions) ? { native_actions: nativePatterns(row.actions) } : {}),
       patterns: row.patterns.filter((pattern): pattern is string => typeof pattern === 'string').slice(0, 16),
       fields: { element_id: 'UI Automation 运行时元素编号', control_type: '控件类型', name: '可见控件名称，已脱敏',
         automation_id: '自动化编号', rect: '屏幕坐标边界', enabled: '控件是否可操作', patterns: '支持的 UI Automation 模式' },
@@ -226,16 +252,20 @@ function normalizeActionArguments(name: WindowActionName, value: unknown): Recor
     }
   }
   switch (name) {
+    case 'native_control': return nativeControlArguments(row)
     case 'click': {
-      requireFields(['elementId', 'x', 'y', 'button', 'selectionMode', 'coordinate_space'], [])
+      requireFields(['elementId', 'x', 'y', 'button', 'clickCount', 'modifiers', 'holdMs', 'coordinate_space'], [])
       const byElement = typeof row.elementId === 'string' && !!row.elementId
       const byPoint = row.x !== undefined && row.y !== undefined
       if (byElement === byPoint || (row.elementId !== undefined && !byElement)) throw new Error('点击必须指定 elementId（元素编号）或 x/y 坐标之一。')
       if (byPoint) { integer('x'); integer('y') }
-      if (row.button !== undefined && row.button !== 'left' && row.button !== 'right') throw new Error('button 只允许 left 或 right。')
-      if (row.selectionMode !== undefined && !['select', 'add', 'remove', 'toggle'].includes(String(row.selectionMode))) {
-        throw new Error('selectionMode（选择模式）无效。')
-      }
+      if (row.button !== undefined && !['left','right','middle'].includes(String(row.button))) throw new Error('鼠标键仅支持左、右和中键。')
+      if (row.clickCount !== undefined && (row.clickCount !== 2 || row.button !== undefined && row.button !== 'left'))
+        throw new Error('双击仅支持左键。')
+      if (row.holdMs!==undefined) integer('holdMs',1,500)
+      if (row.modifiers!==undefined && (!Array.isArray(row.modifiers) || !row.modifiers.length ||
+          new Set(row.modifiers).size!==row.modifiers.length || row.modifiers.some(key=>!['ctrl','shift','alt'].includes(key))))
+        throw new Error('点击修饰键须非空且不重复。')
       return { ...row, button: row.button ?? 'left' }
     }
     case 'type':
@@ -284,89 +314,110 @@ function normalizeActionArguments(name: WindowActionName, value: unknown): Recor
       requireFields(['elementId', 'pattern', 'value'], ['elementId', 'pattern'])
       if (typeof row.elementId !== 'string' || !row.elementId
         || !['invoke', 'toggle', 'expand', 'collapse', 'select', 'addToSelection', 'removeFromSelection',
-          'scrollIntoView', 'setValue', 'setRangeValue'].includes(String(row.pattern))) throw new Error('UI Automation 模式或元素编号无效。')
+          'scrollIntoView', 'setValue', 'setRangeValue','transform_move','transform_resize','transform_rotate','scroll_percent'].includes(String(row.pattern))) throw new Error('UI Automation 模式或元素编号无效。')
       if (row.pattern === 'setValue' && typeof row.value !== 'string') throw new Error('setValue 模式要求文本 value。')
       if (row.pattern === 'setRangeValue' && (typeof row.value !== 'number' || !Number.isFinite(row.value))) throw new Error('setRangeValue 模式要求有限数值。')
       return { ...row }
     case 'multi_action': {
-      requireFields(['steps', 'continueOnError'], ['steps'])
-      if (!Array.isArray(row.steps) || row.steps.length < 1 || row.steps.length > 32
-        || (row.continueOnError !== undefined && typeof row.continueOnError !== 'boolean')) throw new Error('批量动作必须包含 1 至 32 步。')
-      const steps = row.steps.map((value, index) => {
-        const step = asObject(value)
-        if (!step || (step.kind !== 'click' && step.kind !== 'type')) throw new Error(`批量动作第 ${index + 1} 步类型无效。`)
-        if (step.kind === 'click') return { kind: 'click', ...normalizeActionArguments('click', Object.fromEntries(Object.entries(step).filter(([key]) => key !== 'kind'))) }
-        return { kind: 'type', ...normalizeActionArguments('type', Object.fromEntries(Object.entries(step).filter(([key]) => key !== 'kind'))) }
-      })
-      return { steps, continueOnError: row.continueOnError === true }
-    }
-  }
-}
+      requireFields(['steps'], ['steps'])
+      if (!Array.isArray(row.steps) || !row.steps.length || row.steps.length>32) throw new Error('批次要求 1 至 32 步。')
+      return { steps:row.steps.map((value,index) => {
+        const { kind, based_on, windowStep, ...step } = asObject(value) ?? {}
+        if (typeof based_on!=='string' || typeof kind!=='string' ||
+            !['click','type','move','scroll','key','window_control','invoke','probe','native_control'].includes(kind))
+          throw new Error('批量动作第 '+(index+1)+' 步类型无效。')
+        if (kind === 'probe') {
+          const matched = step.condition === 'window' && typeof step.title === 'string'
+            || step.condition === 'control' && typeof step.name === 'string' && typeof step.role === 'string'
+            || step.condition === 'value' && typeof step.value === 'string' && typeof step.elementId === 'string'
+          if (!matched && (Object.keys(step).length !== 3 || typeof step.elementId !== 'string' || !step.elementId
+            || !['enabled','disabled','focused','gone','read'].includes(String(step.condition)))
+            || typeof step.timeoutMs !== 'number' || !Number.isInteger(step.timeoutMs)
+            || (step.condition === 'read' ? step.timeoutMs !== 0 : step.timeoutMs < 1 || step.timeoutMs > 10000))
+            throw new Error('局部复核参数无效。')
+          return {kind,based_on,windowStep,input:step}
+        }
+        return {kind, based_on, windowStep, input:normalizeActionArguments(kind as WindowActionName,step)}
+      }) }
 
-function helperAction(action: WindowAction, windowId: number): { operation: string; arguments: Record<string, unknown> } {
-  const input = action.arguments
-  const request = { ...input, windowId, hardware: false }
-  switch (action.name) {
-    case 'click': return { operation: 'click', arguments: { request, focusFallback: false } }
-    case 'type': return { operation: 'type', arguments: { request: { ...request, rollback: true }, focusFallback: false } }
-    case 'scroll': return { operation: 'scroll', arguments: { request, focusFallback: false } }
-    case 'key': return { operation: 'key', arguments: { request, focusFallback: false } }
-    case 'move': return { operation: 'move', arguments: { request, focusFallback: false } }
-    case 'window_control': return { operation: 'windowControl', arguments: { request, focusFallback: false } }
-    case 'invoke': return { operation: 'invokePattern', arguments: { request, focusFallback: false } }
-    case 'multi_action': return { operation: 'multi_action', arguments: {
-      window_id: windowId, steps: input.steps, continue_on_error: input.continueOnError === true,
-    } }
+    }
   }
 }
 
 /** installDeviceTools（登记设备工具）：只对已绑定根代理提供设备清单、观察和受宿主权限策略保护的动作。 */
-export function installDeviceTools(agentCtx: Context, binding: DeviceToolBinding, callback: DeviceToolCallback,
-  receiveAttachment: DeviceAttachmentCallback, submitApproval: SubmitApprovalJob, register: (tool: ToolDefinition) => void = tool => agentCtx.tools.register(tool)): void {
-  const observations = new ObservationStore(OBSERVATION_CONFIG)
+export function createDeviceOperations(agentCtx: Context, binding: DeviceToolBinding, callback: DeviceToolCallback,
+  receiveAttachment: DeviceAttachmentCallback, submitOperation: SubmitDeviceOperation, register: (tool: ToolDefinition) => void,
+  refreshExpired?: (record: ObservationRecord, exec: ToolRunContext) => Promise<Record<string, Json>>,
+  projectFeedback?: (data: Record<string, Json>, taskId: string) => Record<string, Json>,
+  observations = new ObservationStore(OBSERVATION_CONFIG)) {
+  let imageRoute: string | undefined
+  const evidenceByRef = new WeakMap<ObservationRecord,Record<string,unknown>>()
   const targets = new Map<string, DeviceTarget>()
   const ensure = (exec: ToolRunContext): string => {
     const rootId = binding.handle?.agent?.id
-    if (binding.state !== 'active' || !binding.activationId || !rootId || (exec.agent?.id !== rootId && !binding.executionAgent?.(exec.agent?.id))) {
+    const id = executionId(binding)
+    if (binding.state !== 'active' || !id || !rootId || (exec.agent?.id !== rootId && !binding.executionAgent?.(exec.agent?.id))) {
       throw new Error('设备工具只允许当前绑定的根代理调用。')
     }
-    return binding.activationId
+    return id
   }
   const callbackValues = async (exec: ToolRunContext, activationId: string,
     values: Record<string, Json>, requestId: string): Promise<Record<string, Json>> => {
-    if (ensure(exec) !== activationId) throw new Error('设备操作所属激活已更换。')
+    if (ensure(exec) !== activationId) throw new Error('设备操作所属执行范围已更换。')
     return {
       request_id: requestId, voice_session_id: binding.voiceSessionId, dsh_session_id: binding.dshSessionId,
       epoch: binding.epoch, context_revision: binding.revision, activation_id: activationId, ...values,
     }
   }
   const post = async (path: string, exec: ToolRunContext, activationId: string,
-    values: Record<string, Json>, requestId: string = randomUUID(), signal = exec.signal): Promise<Record<string, Json>> => {
+    values: Record<string, Json>, requestId: string = randomUUID(), signal = exec.signal,
+    guard?: () => void): Promise<Record<string, Json>> => {
     const payload = await callbackValues(exec, activationId, values, requestId)
     signal.throwIfAborted()
+    guard?.()
     const result = await callback(path, payload, signal)
-    if (ensure(exec) !== activationId) throw new Error('设备操作返回时激活已失效。')
+    if (ensure(exec) !== activationId) throw new Error('设备操作返回时执行范围已失效。')
     return result
   }
-  const rememberTargets = (devices: unknown) => {
-    if (!Array.isArray(devices)) return
-    for (const item of devices) {
-      const row = asObject(item)
-      if (row?.connected === true) {
-        try { const target = targetOf(row); targets.set(target.deviceId, target) } catch { /* 无效设备不进入缓存。 */ }
-      }
+  function rememberWindow(result: Record<string, Json>, snapshot: WindowSnapshot, target: DeviceTarget,
+    limits: {maxElements:number,maxDepth:number}, evidence?: ReturnType<typeof nativeEvidence>,
+    image: PreparedWindowImage | null = null, imageError = ''): Record<string, Json> {
+    const elements = visibleElements(result.elements)
+    const structureStatus = String(result.structure_status ?? 'available')
+    if (['empty', 'unavailable'].includes(structureStatus) && !image) {
+      throw new Error('目标窗口没有可读控件或可用图片，请重新观察。' + (imageError || sanitizeVisible(String(result.image_error ?? ''), 160)))
     }
+    const record = observations.record(snapshot, target, limits,
+      structureStatus === 'unavailable' || structureStatus === 'empty' || image !== null && elements.length === 0, image)
+    evidenceByRef.set(record,{elements:result.elements,preview:result.target_preview,shotHash:snapshot.shotHash})
+    targets.set(target.deviceId, target)
+    return { result: 'accepted', observation_id: record.id, observed_at: record.observedAt, device_id: target.deviceId,
+      connection_generation: target.connectionGeneration, executor_generation: target.executorGeneration,
+      snapshot: visibleSnapshot(snapshot), elements, ...(snapshot.origin ? {seed:snapshot.origin} : {}),
+      ...(evidence ? { cua: Object.fromEntries(Object.entries(evidence).filter(([key])=>key!=='origin')) } : {}),
+      structure_status: structureStatus,
+      structure_error: sanitizeVisible(String(result.structure_error ?? ''), 240), window_image: record.image?.value ?? null,
+      image_error: imageError || sanitizeVisible(String(result.image_error ?? ''), 240),
+      fields: { observation_id: '短期观察编号；动作必须引用该观察', device_id: '观察目标设备编号',
+        connection_generation: '观察时设备连接代次', executor_generation: '观察时桌面执行器代次',
+        snapshot: '观察时窗口身份、矩形及内容摘要', elements: '脱敏后的界面控件树',
+        structure_status: 'available（结构可用）、empty（结构为空）或 unavailable（结构不可用）',
+        structure_error: '结构失败或视觉降级原因', window_image: '仅目标窗口图片；编码不进入文本上下文',
+        image_error: '目标窗口图片不可用的原因' } }
   }
-  const actionBackend = (exec: ToolRunContext, activationId: string): DeviceActionBackend => ({
+
+  const actionBackend = (exec: ToolRunContext, activationId: string, steps: ObservationRecord[] = [],
+    beforeSend?: () => void, foreground?: Set<ObservationRecord>, actions:Record<string,unknown>[]=[]): DeviceActionBackend => ({
     currentTarget: (deviceId: string) => targets.get(deviceId),
-    async observe(record: ObservationRecord, signal: AbortSignal): Promise<WindowSnapshot> {
+    async observe(record: ObservationRecord, signal: AbortSignal, checkPixels = true): Promise<WindowSnapshot> {
       if (signal.aborted) throw new DeviceActionError('CANCELLED', '设备操作已取消。')
       const result = await post('/api/internal/dsh-bridge/device.observe', exec, activationId, {
         device_id: record.target.deviceId, window_id: record.windowId,
         max_elements: record.limits.maxElements, max_depth: record.limits.maxDepth,
         include_pixels: false, connection_generation: record.target.connectionGeneration,
         executor_generation: record.target.executorGeneration,
-        include_image: false, visual_only: record.visualOnly,
+        // 省略图片请求时执行端只读结构。坐标、键盘及纯视觉复核仍保留同帧像素摘要。
+        ...(checkPixels || record.visualOnly ? {include_image:false,...(checkPixels && record.image ? {target_preview:true} : {})} : {}), visual_only: record.visualOnly,
       }, randomUUID(), signal)
       const target = targetOf(result)
       targets.set(target.deviceId, target)
@@ -375,22 +426,48 @@ export function installDeviceTools(agentCtx: Context, binding: DeviceToolBinding
         || target.executorGeneration !== record.target.executorGeneration) {
         throw new DeviceActionError('STALE_DEVICE', '设备连接或执行器代次已变化。')
       }
-      return snapshotOf(result.snapshot)
+      const fresh = snapshotOf(result.snapshot)
+      if (foreground?.has(record) && !fresh.foreground) throw new DeviceActionError('STALE_IDENTITY','目标未处于前台，系统输入未执行。')
+      const evidence = nativeEvidence(result.cua, fresh.windowId)
+      if (evidence) fresh.cuaGeneration = String(evidence.generation)
+      const prior=evidenceByRef.get(record)
+      if (prior && fresh.title===record.title && fresh.processId===record.processId && fresh.cuaGeneration===record.cuaGeneration) {
+        const reason=checkTarget(prior,{elements:result.elements,preview:result.target_preview,shotHash:fresh.shotHash},
+          actions.filter((_,i)=>steps[i]===record))
+        if(reason) throw new DeviceActionError('STALE_IDENTITY',reason)
+      }
+      return fresh
     },
     async execute(action: WindowAction, observation: ObservationRecord, target: DeviceTarget,
       signal: AbortSignal): Promise<unknown> {
-      const helper = helperAction(action, observation.windowId)
+      const route = exec.agent?.options
+      // 复用观察时已获准的图片能力。模型变化后，在下一次确认之前只交付结构。
+      const images = binding.attachments && (!route?.provider || !route.model ||
+        imageRoute === JSON.stringify([route.provider,route.model]))
+      if (signal.aborted) throw new DeviceActionError('CANCELLED','批次已取消，操作没有派发。')
+      const helper = {operation:'desktop.batch', arguments:{feedback:images?'auto':'structure',
+        steps:(action.arguments.steps as Record<string, unknown>[]).map((step,index)=>({
+          ...step, window:{...asObject(step.window),origin:steps[index]!.origin},
+        }))}}
+      const expires = Math.min(observation.observedAt,...steps.map(ref=>ref.observedAt)) + OBSERVATION_CONFIG.maxObservationAgeMs
       const result = await post('/api/internal/dsh-bridge/device.action', exec, activationId, {
         device_id: target.deviceId, connection_generation: target.connectionGeneration,
         executor_generation: target.executorGeneration, operation: helper.operation,
-        arguments: helper.arguments as Json, timeout_ms: 30_000,
-      }, action.requestId, signal)
+        arguments: helper.arguments as Json, timeout_ms: 30_000, observation_expires_ms: expires,
+      }, action.requestId, signal, beforeSend).catch((error:unknown) => {
+        if (error instanceof CallbackError && error.status === 409 && error.code === 'OBSERVATION_EXPIRED')
+          throw new DeviceActionError('PRE_DISPATCH_EXPIRED', error.detail)
+        if (error instanceof CallbackError && [403,409,503].includes(error.status) && error.code === 'DEVICE_NOT_DISPATCHED')
+          throw new DeviceActionError('NOT_DISPATCHED', '操作未派发。' + error.detail)
+        throw error
+      })
       const task = asObject(result.task)
       if (!task || task.request_id !== action.requestId || typeof task.status !== 'string'
         || task.device_id !== undefined && task.device_id !== target.deviceId
         || task.operation !== undefined && task.operation !== helper.operation) {
         throw new DeviceActionError('OUTCOME_UNKNOWN', '设备任务回执无效，请查询原任务。')
       }
+      if (task.status === 'unknown' && helper.operation === 'desktop.batch' && asObject(task.result)?.code === 'DESKTOP_OUTCOME_UNKNOWN') return task
       if (task.status === 'unknown') throw new DeviceActionError('OUTCOME_UNKNOWN', '设备任务结果未知，请使用 device_task_query 查询原任务。')
       return task
     },
@@ -398,23 +475,28 @@ export function installDeviceTools(agentCtx: Context, binding: DeviceToolBinding
 
   installAuxiliaryTools(register, async (request, toolName, exec) => {
     const activationId = ensure(exec)
+    const selected = binding.executionTarget?.(exec, request.deviceId)
+    const deviceId = selected?.deviceId ?? request.deviceId // deviceId（统一解析后的真实设备编号）。
     const requestId = randomUUID()
     const input: Record<string, Json> = { ...request.arguments }
     let target: DeviceTarget
     if (request.basedOn) {
       const record = observations.get(request.basedOn)
       if (!record) throw new Error('观察不存在或已被回收，请重新观察。')
-      if (record.target.deviceId !== request.deviceId) throw new Error('观察不属于指定设备。')
-      const fresh = await actionBackend(exec, activationId).observe(record, exec.signal)
-      target = targets.get(request.deviceId)!
+      if (record.target.deviceId !== deviceId) throw new Error('观察不属于指定设备。')
+      const fresh = await actionBackend(exec, activationId).observe(record, exec.signal, false)
+      target = targets.get(deviceId)!
       const verdict = observations.verify(record, fresh, target, Date.now(), false, false)
       if (!verdict.ok) throw new DeviceActionError(verdict.code, verdict.detail)
       input.windowId = record.windowId
+      if (record.origin) input.origin = record.origin
+    } else if (selected) {
+      target = selected
     } else {
       const current = await post('/api/internal/dsh-bridge/device.list', exec, activationId, {})
       // 只使用本次快照，不能将缓存中的旧设备误认为当前仍然在线。
       const devices = Array.isArray(current.devices) ? current.devices : []
-      const device = devices.find(value => asObject(value)?.device_id === request.deviceId && asObject(value)?.connected === true)
+      const device = devices.find(value => asObject(value)?.device_id === deviceId && asObject(value)?.connected === true)
       if (!device) throw new Error('指定设备未连接；不会改投本机。')
       target = targetOf(device)
     }
@@ -456,240 +538,300 @@ export function installDeviceTools(agentCtx: Context, binding: DeviceToolBinding
         metadataTruncated: '标题、路径或每应用窗口数是否截断；完整窗口使用设备窗口清单', windowsTruncated: '该应用超过十六个窗口',
         shown: '通知已提交给系统，不表示用户已阅读', error: '执行错误', code: '错误代码', message: '错误或通知正文' } }
     }
-    if (request.approval) return submitApproval(exec, {
-      deviceId: target.deviceId, category: request.operation === 'process' ? 'process_control' : 'file_write',
+    if (request.mutating) return submitOperation(exec, {
+      deviceId: target.deviceId,
       toolName, requestId, serialKey: 'desktop:' + target.deviceId,
       operation: { device_id: target.deviceId, connection_generation: target.connectionGeneration,
         executor_generation: target.executorGeneration, operation: request.operation, arguments: input },
+      ...(request.operation==='clipboard'?{voiceSummary:'将替换并保留剪贴板内容。'}:
+          request.operation==='process'?{voiceSummary:(input.force?'强制终止':'终止')+'进程 '+String(input.pid)+'，未保存的内容可能丢失。'}:{}),
       reason: `请求在设备 ${target.deviceId} 执行 ${toolName}；参数 ${sanitizeVisible(JSON.stringify(input), 2400)}。`,
       execute,
     })
     return execute(exec.signal)
   })
 
-  register(defineTool({
-    name: 'device_list',
-    description: '列出核心主机当前登记设备、能力和活跃语音交互设备；local（本机别名）表示核心主机本机。',
-    parameters: {},
-    output: { schema: { type: 'object' as const, additionalProperties: true as const },
-      render: (_args: unknown, value: Record<string, Json>) => [{ type: 'text' as const, text: JSON.stringify(value) }] },
-    async execute(args, exec: ToolRunContext) {
-      if (!args || typeof args !== 'object' || Array.isArray(args) || Object.keys(args).length) {
-        throw new Error('设备列表不接受参数。')
-      }
-      const activationId = ensure(exec)
-      const result = await post('/api/internal/dsh-bridge/device.list', exec, activationId, {})
-      if (result.result !== 'accepted' || !Array.isArray(result.devices)) throw new Error('设备列表返回无效。')
-      rememberTargets(result.devices)
-      return result
-    },
-  }))
+  async function windows(args:unknown,exec:ToolRunContext):Promise<Record<string,Json>> {
+    const row = exactArgs(args, ['device_id'])
+    if (typeof row.device_id !== 'string') throw new Error('device_id（设备编号）必须为文本。')
+    const activationId = ensure(exec)
+    const result = await post('/api/internal/dsh-bridge/device.windows', exec, activationId,
+      { device_id: row.device_id })
+    const target = targetOf(result)
+    targets.set(target.deviceId, target)
+    return { result: 'accepted', target: { device_id: target.deviceId,
+      connection_generation: target.connectionGeneration, executor_generation: target.executorGeneration },
+      windows: visibleWindows(result.windows),
+      fields: { target: '固定设备与连接、执行器代次', windows: '窗口清单；标题与程序路径已截断或脱敏' } }
+  }
 
-  register(defineTool({
-    name: 'device_windows',
-    description: '列出明确选择设备上的可见窗口、标题和所属程序；窗口内容读取请使用 device_observe。',
-    parameters: { device_id: { type: 'string', description: '固定执行设备编号；请先用 device_list 查看。', required: true } },
-    output: { schema: { type: 'object' as const, additionalProperties: true as const },
-      render: (_args: unknown, value: Record<string, Json>) => [{ type: 'text' as const, text: JSON.stringify(value) }] },
-    async execute(args, exec: ToolRunContext) {
-      const row = exactArgs(args, ['device_id'])
-      if (typeof row.device_id !== 'string') throw new Error('device_id（设备编号）必须为文本。')
-      const activationId = ensure(exec)
-      const result = await post('/api/internal/dsh-bridge/device.windows', exec, activationId,
-        { device_id: row.device_id })
-      const target = targetOf(result)
-      targets.set(target.deviceId, target)
-      return { result: 'accepted', target: { device_id: target.deviceId,
-        connection_generation: target.connectionGeneration, executor_generation: target.executorGeneration },
-        windows: visibleWindows(result.windows),
-        fields: { target: '固定设备与连接、执行器代次', windows: '窗口清单；标题与程序路径已截断或脱敏' } }
-    },
-  }))
-
-  register(defineTool({
-    name: 'device_observe',
-    description: '观察明确设备和窗口，默认同时返回有界控件树及该窗口图片；结构读取失败时保留视觉观察。图片不含全局桌面，不保证结构与图片为原子快照；返回观察编号供后续动作引用。',
-    parameters: {
-      device_id: { type: 'string', description: '固定执行设备编号；必须明确指定。', required: true },
-      window_id: { type: 'integer', description: '来自 device_windows 的 Windows 窗口句柄。', required: true },
-      connection_generation: { type: 'integer', description: '插件内部固定的连接代次。' },
-      executor_generation: { type: 'integer', description: '插件内部固定的执行器代次。' },
-      max_elements: { type: 'integer', description: '界面树元素数量上限，1 至 100；默认 100。' },
-      max_depth: { type: 'integer', description: '界面树递归深度上限，1 至 16；默认 16。' },
-      include_image: { type: 'boolean', description: 'include_image（附带目标窗口图片）：默认开启；模型须支持图片，关闭时仅返回结构和窗口状态。' },
-    },
-    output: { schema: { type: 'object' as const, additionalProperties: true as const },
-      render: (_args: unknown, value: Record<string, Json>) => {
-        const picture = asObject(value.window_image)
-        return [{ type: 'text' as const, text: JSON.stringify(value) },
-          ...(picture?.attachment ? contentBlocks({ presentation: 'image', attachment: picture.attachment as Json }) : [])]
-      } },
-    async execute(args, exec: ToolRunContext) {
-      const row = asObject(args)
-      const allowed = ['device_id', 'window_id', 'max_elements', 'max_depth', 'include_image', 'connection_generation', 'executor_generation']
-      if (!row || Object.keys(row).some(key => !allowed.includes(key)) || typeof row.device_id !== 'string'
-        || typeof row.window_id !== 'number' || !Number.isSafeInteger(row.window_id)
-        || row.include_image !== undefined && typeof row.include_image !== 'boolean') throw new Error('观察设备编号、窗口句柄或图像开关无效。')
-      const activationId = ensure(exec)
-      let includeImage = row.include_image !== false && binding.attachments !== undefined
-      let imageError = row.include_image !== false && !binding.attachments ? '窗口图片附件服务不可用。' : ''
-      const route = (exec.agent as { options?: { provider?: string; model?: string } } | undefined)?.options
-      if (includeImage && route?.provider && route.model) {
-        const model = await agentCtx.llm.resolveModelInfo(route.provider, route.model, exec.signal)
-        if (model.inputModalities !== undefined && !model.inputModalities.includes('image')) {
-          includeImage = false
-          imageError = '当前模型不支持图片，已保留结构及窗口状态。'
-        }
-      }
-      const limits = { maxElements: row.max_elements === undefined ? 100 : Number(row.max_elements),
-        maxDepth: row.max_depth === undefined ? 16 : Number(row.max_depth) }
-      const request: Record<string, Json> = { device_id: row.device_id, window_id: Number(row.window_id),
-        max_elements: limits.maxElements, max_depth: limits.maxDepth, include_pixels: false, include_image: includeImage }
-      if (row.connection_generation !== undefined) {
-        request.connection_generation = Number(row.connection_generation)
-        request.executor_generation = Number(row.executor_generation)
-      }
-      let result: Record<string, Json>
-      try {
-        result = await post('/api/internal/dsh-bridge/device.observe', exec, activationId, request)
-      } catch (error) {
-        // 旧桥接协议以这条 409 回执报告树读取超时后执行器被替换。只对新观察恢复一次纯图像读取。
-        if (!includeImage || !request.connection_generation || !(error instanceof Error)
-          || error.message !== 'callback rejected (409): 动作复核期间设备代次变化。') throw error
-        const list = await post('/api/internal/dsh-bridge/device.list', exec, activationId, {})
-        const live = Array.isArray(list.devices) ? list.devices.map(asObject).find(item =>
-          item?.device_id === row.device_id && item?.connected === true) : undefined
-        const next = live && targetOf(live)
-        if (!next || next.connectionGeneration !== request.connection_generation
-          || next.executorGeneration <= Number(request.executor_generation)) throw error
-        request.executor_generation = next.executorGeneration
-        result = await post('/api/internal/dsh-bridge/device.observe', exec, activationId, { ...request, visual_only: true })
-      }
-      const target = targetOf(result)
-      const snapshot = snapshotOf(result.snapshot)
-      if (target.deviceId !== row.device_id || snapshot.windowId !== row.window_id
-        || request.connection_generation !== undefined && (target.connectionGeneration !== request.connection_generation
-          || target.executorGeneration !== request.executor_generation)) throw new Error('目标设备、窗口或连接已变化，请重新查看。')
-      let image: PreparedWindowImage | null = null
-      try { if (includeImage) image = await prepareWindowImage(binding, result.window_image, snapshot) }
-      catch (error) { imageError = error instanceof Error ? error.message : '目标窗口图片入库失败。' }
-      if (ensure(exec) !== activationId) throw new Error('窗口图片返回时所属激活已失效。')
-      const elements = visibleElements(result.elements)
-      const shellOnly = elements.length > 0 && elements.every(el =>
-        ['Window', 'Pane', 'Group', 'Custom'].includes(String(el.control_type))
-        && (!el.name || el.name === sanitizeVisible(snapshot.title, 240))
-        && Array.isArray(el.patterns) && el.patterns.length === 0)
-      const structureStatus = shellOnly ? 'empty' : String(result.structure_status ?? 'available')
-      if (['empty', 'unavailable'].includes(structureStatus) && !image) {
-        throw new Error('目标窗口没有可读控件或可用图片，请重新观察。' + (imageError || sanitizeVisible(String(result.image_error ?? ''), 160)))
-      }
-      const record = observations.record(snapshot, target, limits,
-        structureStatus === 'unavailable' || structureStatus === 'empty' || image !== null && elements.length === 0, image)
-      targets.set(target.deviceId, target)
-      return { result: 'accepted', observation_id: record.id, device_id: target.deviceId,
-        connection_generation: target.connectionGeneration, executor_generation: target.executorGeneration,
-        snapshot: visibleSnapshot(snapshot), elements: shellOnly ? [] : elements,
-        structure_status: structureStatus,
-        structure_error: sanitizeVisible(String(result.structure_error ?? ''), 240), window_image: record.image?.value ?? null,
-        image_error: imageError || sanitizeVisible(String(result.image_error ?? ''), 240),
-        fields: { observation_id: '短期观察编号；动作必须引用该观察', device_id: '观察目标设备编号',
-          connection_generation: '观察时设备连接代次', executor_generation: '观察时桌面执行器代次',
-          snapshot: '观察时窗口身份、矩形及内容摘要', elements: '脱敏后的界面控件树',
-          structure_status: 'available（结构可用）、empty（结构为空）或 unavailable（结构不可用）',
-          structure_error: '结构失败或视觉降级原因', window_image: '仅目标窗口图片；编码不进入文本上下文',
-          image_error: '目标窗口图片不可用的原因' } }
-    },
-  }))
-
-  register(defineTool({
-    name: 'device_observation_image',
-    description: '只读查看同一观察已保留的 original（未标注原图）或 annotated（标注图）；不重新截图，不延长观察有效期。',
-    parameters: {
-      device_id: { type: 'string', description: '观察所属设备编号。', required: true },
-      based_on: { type: 'string', description: '已有 observation_id（观察编号）。', required: true },
-      variant: { type: 'string', enum: ['original', 'annotated'], description: 'original（同帧未标注图）或 annotated（参考标注图）。', required: true },
-    },
-    output: { schema: { type: 'object' as const, additionalProperties: true as const },
-      render: (_args: unknown, value: Record<string, Json>) => {
-        const picture = asObject(value.window_image)
-        return [{ type: 'text' as const, text: JSON.stringify(value) },
-          ...(picture?.attachment ? contentBlocks({ presentation: 'image', attachment: picture.attachment as Json }) : [])]
-      } },
-    async execute(args, exec: ToolRunContext) {
-      const row = exactArgs(args, ['device_id', 'based_on', 'variant'])
-      ensure(exec)
-      if (typeof row.based_on !== 'string' || typeof row.device_id !== 'string'
-        || !['original', 'annotated'].includes(String(row.variant))) throw new Error('观察图片参数无效。')
-      const record = observations.get(row.based_on)
-      if (!record || Date.now() < record.observedAt || Date.now() - record.observedAt > OBSERVATION_CONFIG.maxObservationAgeMs) {
-        throw new Error('观察不存在或已过期，请重新观察。')
-      }
-      if (record.target.deviceId !== row.device_id) throw new Error('观察不属于指定设备。')
-      if (!record.image) throw new Error('该观察没有保留可用图片，请附带图片重新观察。')
-      const route = (exec.agent as { options?: { provider?: string; model?: string } } | undefined)?.options
-      if (route?.provider && route.model) {
-        const model = await agentCtx.llm.resolveModelInfo(route.provider, route.model, exec.signal)
-        if (model.inputModalities !== undefined && !model.inputModalities.includes('image')) throw new Error('当前模型不支持图片。')
-        ensure(exec)
-      }
-      const image = record.image.value
-      const original = row.variant === 'original'
-      return { result: 'accepted', observation_id: record.id, device_id: record.target.deviceId, observed_at: record.observedAt,
-        window_image: { ...image, attachment: (original ? image.original_attachment : image.attachment) ?? null,
-          image_variant: original ? 'original' : image.image_variant ?? null,
-          content_rect: original ? { x: 0, y: 0, width: image.reference_width ?? null, height: image.reference_height ?? null } : image.content_rect ?? null },
-        fields: { observation_id: '原观察编号，未重新采集或延长有效期', device_id: '观察设备编号',
-          observed_at: '原观察记录时间，毫秒时间戳', window_image: '同一帧图片；内容坐标仍使用原参考宽高' } }
-    },
-  }))
-
-  register(defineTool({
-    name: 'device_control',
-    description: '引用 device_observe 返回的 observation_id，在窗口和进程身份复核后提交一次设备动作。DSH danger-full-access（危险全权限）模式下直接后台执行；其他权限模式需要本次审批。使用 approval_job_result 读取结果；回执丢失时查询原任务。',
-    parameters: {
-      device_id: { type: 'string', description: '观察中固定的设备编号。', required: true },
-      based_on: { type: 'string', description: 'device_observe 返回的 observation_id（观察编号）。', required: true },
-      action: { type: 'string', enum: [...ACTION_NAMES], description: '窗口动作类型。', required: true },
-      arguments: { type: 'object', description: '与动作类型匹配的参数。坐标点击或移动可设 coordinate_space=image_content（参考截图内容坐标），x/y（横纵坐标）读取标尺、不计外侧留白；拖动 toX/toY（终点横纵坐标）使用同一坐标系。省略或 screen（物理屏幕）保留旧语义。', additionalProperties: true, required: true },
-    },
-    output: { schema: { type: 'object' as const, additionalProperties: true as const },
-      render: (_args: unknown, value: Record<string, Json>) => [{ type: 'text' as const, text: JSON.stringify(value) }] },
-    async execute(args, exec: ToolRunContext) {
-      const row = exactArgs(args, ['device_id', 'based_on', 'action', 'arguments'])
-      if (typeof row.device_id !== 'string' || typeof row.based_on !== 'string'
-        || typeof row.action !== 'string' || !ACTION_NAMES.has(row.action as WindowActionName)
-        || !asObject(row.arguments)) throw new Error('设备动作参数无效。')
-      const activationId = ensure(exec)
-      const name = row.action as WindowActionName
-      const normalized = normalizeActionArguments(name, row.arguments)
-      const observation = observations.get(row.based_on)
-      if (!observation) throw new DeviceActionError('UNKNOWN_OBSERVATION', '观察不存在或已经过期。')
-      if (observation.target.deviceId !== row.device_id) throw new DeviceActionError('STALE_DEVICE', '观察不属于指定设备。')
-      const argsForAction = mapImageArguments(name, normalized, observation.image?.mapping)
-      // 辅助进程按元素编号重新定位，纯窗口动作只依赖窗口身份。
-      const checkContent = name !== 'window_control' && (Array.isArray(argsForAction.steps)
-        ? argsForAction.steps.some(step => typeof asObject(step)?.elementId !== 'string')
-        : typeof argsForAction.elementId !== 'string' || asObject(argsForAction.drag)?.toX !== undefined)
-      const action: WindowAction = { requestId: randomUUID(), basedOn: row.based_on, deviceId: row.device_id,
-        name, arguments: argsForAction, checkContent }
-      const executor = new DeviceActionExecutor(observations, actionBackend(exec, activationId))
-      const prepared = executor.prepare(action, exec.signal)
-      const operation = { device_id: action.deviceId, observation_id: action.basedOn,
-        action: action.name, arguments: action.arguments as Json }
-      return submitApproval(exec, {
-        toolName: 'device_control', requestId: action.requestId, operation, serialKey: 'desktop:' + action.deviceId,
-        category: 'window_control', deviceId: action.deviceId,
-        reason: `请求在设备 ${action.deviceId} 的窗口「${sanitizeVisible(prepared.record.title, 160)}」执行 ${action.name}。操作参数：${JSON.stringify(action.arguments)}`,
-        async execute(signal) {
-          const result = await executor.executeApproved(prepared, signal)
-          return { result: 'accepted', action: action.name, device_id: action.deviceId,
-            request_id: action.requestId, outcome: result as Json,
-            fields: { action: '设备动作名称', device_id: '固定执行设备编号', request_id: '持久原任务编号',
-              outcome: '按宿主权限策略并经观察复核后的设备任务结果；unknown（未知）必须查询原任务' } }
-        },
+  async function observe(args:unknown,exec:ToolRunContext):Promise<Record<string,Json>> {
+    const row = asObject(args)
+    const allowed = ['device_id', 'window_id', 'max_elements', 'max_depth', 'include_image', 'auto_image', 'visual_only', 'connection_generation', 'executor_generation', 'show_diff']
+    if (!row || Object.keys(row).some(key => !allowed.includes(key)) || typeof row.device_id !== 'string'
+      || typeof row.window_id !== 'number' || !Number.isSafeInteger(row.window_id)
+      || row.show_diff !== undefined && typeof row.show_diff !== 'boolean'
+      || row.visual_only !== undefined && typeof row.visual_only !== 'boolean'
+      || row.include_image !== undefined && typeof row.include_image !== 'boolean') throw new Error('观察设备编号、窗口句柄或图像开关无效。')
+    const activationId = ensure(exec)
+    let includeImage = row.include_image !== false && binding.attachments !== undefined
+    let imageError = row.include_image !== false && !binding.attachments ? '窗口图片附件服务不可用。' : ''
+    const route = (exec.agent as { options?: { provider?: string; model?: string } } | undefined)?.options
+    if (includeImage && route?.provider && route.model) {
+      const model = await agentCtx.llm.resolveModelInfo(route.provider, route.model, exec.signal).catch(() => {
+        exec.signal.throwIfAborted()
+        return undefined
       })
-    },
-  }))
+      includeImage = !!model && model.inputModalities?.includes('image') !== false
+      imageRoute = includeImage ? JSON.stringify([route.provider,route.model]) : undefined
+      if (!includeImage) imageError = model ? '当前模型不支持图片，已保留结构及窗口状态。' : '未能确认模型图片能力，已禁用本次图像读取。'
+    }
+    const limits = { maxElements: row.max_elements === undefined ? 100 : Number(row.max_elements),
+      maxDepth: row.max_depth === undefined ? 16 : Number(row.max_depth) }
+    const request: Record<string, Json> = { device_id: row.device_id, window_id: Number(row.window_id),
+      max_elements: limits.maxElements, max_depth: limits.maxDepth, include_pixels: false, include_image: includeImage }
+    if (row.auto_image === true && includeImage) request.auto_image = true
+    if (row.visual_only === true) {
+      if (!includeImage) throw new Error(imageError || '纯图片观察需要图片能力。')
+      request.visual_only = true
+    }
+    if (row.show_diff === true) request.show_diff = true
+    if (row.connection_generation !== undefined) {
+      request.connection_generation = Number(row.connection_generation)
+      request.executor_generation = Number(row.executor_generation)
+    }
+    let result: Record<string, Json>
+    try {
+      result = await post('/api/internal/dsh-bridge/device.observe', exec, activationId, request)
+    } catch (error) {
+      // 仅对同一连接的新观察恢复一次纯图像读取，原操作的执行器代次不变。
+      if (!includeImage || !request.connection_generation || !(error instanceof CallbackError)
+        || error.code !== 'EXECUTOR_CHANGED') throw error
+      const list = await post('/api/internal/dsh-bridge/device.list', exec, activationId, {})
+      const live = Array.isArray(list.devices) ? list.devices.map(asObject).find(item =>
+        item?.device_id === row.device_id && item?.connected === true) : undefined
+      const next = live && targetOf(live)
+      if (!next || next.connectionGeneration !== request.connection_generation
+        || next.executorGeneration <= Number(request.executor_generation)) throw error
+      request.executor_generation = next.executorGeneration
+      result = await post('/api/internal/dsh-bridge/device.observe', exec, activationId, { ...request, visual_only: true })
+    }
+    const target = targetOf(result)
+    const snapshot = snapshotOf(result.snapshot)
+    const evidence = nativeEvidence(result.cua, snapshot.windowId)
+    if (evidence) snapshot.cuaGeneration = String(evidence.generation)
+    if (typeof evidence?.origin === 'string') snapshot.origin = evidence.origin
+    if (target.deviceId !== row.device_id || snapshot.windowId !== row.window_id
+      || request.connection_generation !== undefined && (target.connectionGeneration !== request.connection_generation
+        || target.executorGeneration !== request.executor_generation)) throw new Error('目标设备、窗口或连接已变化，请重新查看。')
+    let image: PreparedWindowImage | null = null
+    try { if (includeImage) image = await prepareWindowImage(binding, result.window_image, snapshot) }
+    catch (error) { imageError = error instanceof Error ? error.message : '目标窗口图片入库失败。' }
+    if (ensure(exec) !== activationId) throw new Error('窗口图片返回时所属执行范围已失效。')
+    return rememberWindow(result, snapshot, target, limits, evidence, image, imageError)
+  }
+
+  async function image(args:unknown,exec:ToolRunContext):Promise<Record<string,Json>> {
+    const row = exactArgs(args, ['device_id', 'based_on', 'variant'])
+    ensure(exec)
+    if (typeof row.based_on !== 'string' || typeof row.device_id !== 'string'
+      || !['original', 'annotated'].includes(String(row.variant))) throw new Error('观察图片参数无效。')
+    const record = observations.get(row.based_on)
+    if (!record || Date.now() < record.observedAt || Date.now() - record.observedAt > OBSERVATION_CONFIG.maxObservationAgeMs) {
+      throw new Error('观察不存在或已过期，请重新观察。')
+    }
+    if (record.target.deviceId !== row.device_id) throw new Error('观察不属于指定设备。')
+    if (!record.image) throw new Error('该观察没有保留可用图片，请附带图片重新观察。')
+    const route = (exec.agent as { options?: { provider?: string; model?: string } } | undefined)?.options
+    if (route?.provider && route.model) {
+      const model = await agentCtx.llm.resolveModelInfo(route.provider, route.model, exec.signal)
+      imageRoute = model.inputModalities?.includes('image') === false ? undefined : JSON.stringify([route.provider,route.model])
+      if (model.inputModalities !== undefined && !model.inputModalities.includes('image')) throw new Error('当前模型不支持图片。')
+      ensure(exec)
+    }
+    const image = record.image.value
+    const original = row.variant === 'original'
+    return { result: 'accepted', observation_id: record.id, device_id: record.target.deviceId, observed_at: record.observedAt,
+      window_image: { ...image, attachment: (original ? image.original_attachment : image.attachment) ?? null,
+        image_variant: original ? 'original' : image.image_variant ?? null,
+        content_rect: original ? { x: 0, y: 0, width: image.reference_width ?? null, height: image.reference_height ?? null } : image.content_rect ?? null },
+      fields: { observation_id: '原观察编号，未重新采集或延长有效期', device_id: '观察设备编号',
+        observed_at: '原观察记录时间，毫秒时间戳', window_image: '同一帧图片；内容坐标仍使用原参考宽高' } }
+  }
+
+  async function control(args:unknown,exec:ToolRunContext):Promise<Record<string,Json>> {
+    const row = exactArgs(args, ['device_id','steps'])
+    const activationId = ensure(exec)
+    const inputRevision = binding.revision
+    const normalized = normalizeActionArguments('multi_action',{steps:row.steps})
+    const first = asObject((row.steps as unknown[])[0])!
+    const basedOn = String(first.based_on)
+    const observation = observations.get(basedOn)
+    if (!observation) throw new DeviceActionError('UNKNOWN_OBSERVATION', '观察不存在或已经过期。')
+    if (observation.target.deviceId !== row.device_id) throw new DeviceActionError('STALE_DEVICE', '观察不属于指定设备。')
+    let paste = false, system = false, typing = false
+    const foreground = new Set<ObservationRecord>()
+    const records = new Map<ObservationRecord,boolean>()
+    const ordered: ObservationRecord[] = []
+    const argsForAction = { steps:(normalized.steps as {kind:WindowActionName|'probe';based_on:string;windowStep?:number;input:Record<string,unknown>}[]).map(step=>{
+        const ref=observations.get(step.based_on)
+        if (!ref || ref.target.deviceId!==observation.target.deviceId ||
+          ref.target.connectionGeneration!==observation.target.connectionGeneration ||
+          ref.target.executorGeneration!==observation.target.executorGeneration ||
+          ref.cuaGeneration!==observation.cuaGeneration) throw new Error('批次目标已过期或来自不同设备代次。')
+        const native = step.kind==='native_control'
+        const args=step.kind==='probe' ? step.input : mapImageArguments(native?'move':step.kind,step.input,ref.image?.mapping)
+        const visibility = native && ['show','activate'].includes(String(args.action))
+        const window = { ...(step.windowStep ? {fromStep:step.windowStep}:{}),windowId:ref.windowId,processId:ref.processId,
+          executablePath:ref.executablePath,title:ref.title,className:ref.className,rect:ref.rect }
+        if (native) {
+          if (!ref.cuaGeneration || !ref.executablePath) throw new Error('缺少原生窗口身份，请重新观察。')
+          if (!visibility) {
+            if (!ref.foreground) throw new Error('前台输入要求目标窗口已在前台，请先激活并重新观察。')
+            foreground.add(ref)
+            system=true
+            paste ||= args.action === 'paste'
+            typing ||= args.action === 'type'
+          }
+        }
+        ordered.push(ref)
+        records.set(ref,!!records.get(ref) || !visibility && step.kind!=='window_control' && step.kind!=='probe' && typeof args.elementId!=='string')
+        const {drag,...input} = args
+        return {kind:step.kind, input:native?{...input,...asObject(drag)}:args,
+          window:native?{...window,generation:ref.cuaGeneration}:window}
+      }) }
+    if (Buffer.byteLength(JSON.stringify(argsForAction))>240*1024) throw new Error('批次超过设备消息容量。')
+    const action: WindowAction = { requestId: randomUUID(), basedOn, deviceId: observation.target.deviceId,
+      name:'multi_action', arguments:argsForAction, checkContent:records.get(observation)! }
+    let checkDispatch: (() => void) | undefined
+    const backend = actionBackend(exec, activationId, ordered, () => checkDispatch?.(), foreground,argsForAction.steps)
+    const executor = new DeviceActionExecutor(observations, backend)
+    const prepared = executor.prepare(action, exec.signal)
+    const operation = { device_id: action.deviceId, observation_id: action.basedOn,
+      action: action.name, arguments: action.arguments as Json }
+    return submitOperation(exec, {
+      toolName: 'device_control', requestId: action.requestId, operation, serialKey: 'desktop:' + action.deviceId,
+      deviceId: action.deviceId,
+      voiceSummary: desktopSummary(ordered,argsForAction.steps,system),
+      reason: `请求在设备 ${action.deviceId} 的窗口「${sanitizeVisible(prepared.record.title, 160)}」执行 ${ordered.length} 步操作。`
+        + (paste ? '替换并保留剪贴板内容，向前台窗口发送粘贴按键消息。' : '')
+        + (typing ? '向前台窗口的焦点控件投递字符消息，输入效果需读回核对。' : '')
+        + (system ? '使用真实系统键鼠输入。' : '') + JSON.stringify(action.arguments),
+      async execute(signal, _requestId, valid) {
+        // 每次异步等待后都要复查整个批次。只在派发前处理过期，绝不把派发后的异常当作可重试。
+        const references = [...new Set([prepared.record, ...records.keys()])]
+        const expired = () => {
+          const now = Date.now()
+          return references.filter(ref => observations.expired(ref, now))
+        }
+        const guard = () => {
+          signal.throwIfAborted()
+          if (valid && !valid()) throw new DeviceActionError('CANCELLED', '窗口操作所需授权已撤销，未派发。')
+          if (ensure(exec) !== activationId) throw new DeviceActionError('CANCELLED', '原任务已结束。')
+          if (references.some(ref => !observations.get(ref.id)))
+            throw new DeviceActionError('UNKNOWN_OBSERVATION', '原观察已回收，请重新查看目标，操作未派发。')
+          if (expired().length) throw new DeviceActionError('EXPIRED', observations.expiryDetail())
+        }
+        let result: unknown
+        let dispatching = false
+        try {
+          guard()
+          for (const [ref,check] of records) {
+            if (ref===prepared.record) continue
+            const fresh=await backend.observe(ref,signal,check)
+            const current=backend.currentTarget(ref.target.deviceId)
+            if (!current) throw new DeviceActionError('STALE_DEVICE','批次设备已换代。')
+            const verdict=observations.verify(ref,fresh,current,Date.now(),check,check)
+            if(!verdict.ok) throw new DeviceActionError(verdict.code,verdict.detail)
+            guard()
+          }
+          checkDispatch = () => { guard(); dispatching = true }
+          result = await executor.executeApproved(prepared, signal, guard)
+        } catch (error) {
+          if (!refreshExpired || !(error instanceof DeviceActionError)
+              || error.code !== 'PRE_DISPATCH_EXPIRED' && (dispatching || error.code !== 'EXPIRED')) throw error
+          const snapshots: Record<string, Json>[] = []
+          // 只续做单一、能用原生票据及唯一目标交叉证明的未派发动作。
+          // 不跨轮、不改参数，不用旧观察续期，不重放有前缀的批次。
+          const original = prepared.record
+          const only = argsForAction.steps[0]
+          const old = evidenceByRef.get(original)
+          if (only && ordered.length===1 && original.origin && old && binding.revision===inputRevision &&
+              ['click','invoke','move','scroll'].includes(only.kind) && !dispatching) {
+            const renewed=await observe({device_id:original.target.deviceId,window_id:original.windowId,
+              connection_generation:original.target.connectionGeneration,executor_generation:original.target.executorGeneration,
+              include_image:!!original.image,visual_only:original.visualOnly}, {...exec,signal})
+            const next=observations.get(String(renewed.observation_id))
+            const proof=next && evidenceByRef.get(next)
+            const fields=only.input as Record<string,unknown>
+            const unique=(e:Record<string,unknown>)=>Array.isArray(e.elements) &&
+              e.elements.filter(el=>el.elementId===fields.elementId && el.enabled && el.name).length===1
+            const uniqueHit=(e:Record<string,unknown>)=>Array.isArray(e.elements) && e.elements.filter(el=>
+              el.name && el.enabled && !['Window','Group','Pane','Document','Text'].includes(el.controlType) &&
+              el.rect.x<=Number(fields.x) && Number(fields.x)<el.rect.x+el.rect.width &&
+              el.rect.y<=Number(fields.y) && Number(fields.y)<el.rect.y+el.rect.height).length===1
+            const same=next && next.origin && next.origin!==original.origin && proof && next.processId===original.processId &&
+              next.windowId===original.windowId && next.title===original.title && next.className===original.className &&
+              next.executablePath===original.executablePath && next.cuaGeneration===original.cuaGeneration &&
+              JSON.stringify(next.rect)===JSON.stringify(original.rect) && !checkTarget(old,proof,[only]) &&
+              (fields.elementId ? unique(old)&&unique(proof) : !!old.preview && !!proof.preview && uniqueHit(old) && uniqueHit(proof))
+            if (same && next) {
+              references[0]=next
+              ordered[0]=next
+              const resumeGuard=()=>{
+                guard()
+                if(binding.revision!==inputRevision) throw new DeviceActionError('CANCELLED','用户上下文已变化，停止自动恢复。')
+              }
+              checkDispatch=resumeGuard
+              const resumed=await executor.executeApproved({record:next,action:{...action,basedOn:next.id}},signal,resumeGuard)
+              return {result:'accepted',action:action.name,device_id:action.deviceId,request_id:action.requestId,
+                outcome:resumed as Json,recovered:true}
+            }
+            return {status:'not_dispatched',executed:false,device_id:action.deviceId,
+              error:{code:'EXPIRED',message:'已重新观察，目标无法唯一确认，请重新定位。'},observation:projectFeedback?.(renewed,action.requestId)??{}}
+          }
+          const pending = new Map(expired().map(ref => [ref.windowId, ref]))
+          if (!pending.size) throw error
+          // 一轮内每个失效窗口至多刷新一次，同窗多个引用共用新快照。
+          for (const ref of pending.values()) {
+            signal.throwIfAborted()
+            if (ensure(exec) !== activationId) throw new Error('原任务已结束。')
+            snapshots.push(await refreshExpired(ref, {...exec, signal}))
+          }
+          return {status:'not_dispatched', executed:false, device_id:action.deviceId,
+            error:{code:'EXPIRED', message:'原观察已过期，操作没有派发。'},
+            next_action:'请根据新快照决定是否提交新操作。同轮有效授权继续复用。',
+            observation:snapshots[0]!, ...(snapshots.length > 1 ? {observations:snapshots} : {})}
+        }
+        const task = asObject(result)
+        const feedback = asObject(asObject(task?.result)?.observation)
+        let extra: Record<string, Json> = {}
+        if (projectFeedback && feedback && (task?.status === 'succeeded' || task?.status === 'failed')) {
+          try {
+            const snapshot = snapshotOf(feedback.snapshot)
+            const evidence = nativeEvidence(feedback.cua as Json, snapshot.windowId)
+            if (!evidence?.origin || evidence.generation !== observation.cuaGeneration || ensure(exec) !== activationId)
+              throw new Error('批次反馈所属执行范围或组件已变化。')
+            snapshot.origin = String(evidence.origin)
+            snapshot.cuaGeneration = String(evidence.generation)
+            const previous = ordered.find(ref=>ref.windowId===snapshot.windowId && ref.image && ref.shotHash===snapshot.shotHash)
+            const image = feedback.window_image ? previous?.image ?? await prepareWindowImage(binding, feedback.window_image, snapshot) : null
+            if (ensure(exec)!==activationId) throw new Error('激活已结束。')
+            const data = rememberWindow(feedback as Record<string, Json>, snapshot, observation.target,
+              {maxElements:100, maxDepth:16}, evidence, image)
+            if (image && previous) data.reused = true
+            extra = { observation: projectFeedback(data, action.requestId) }
+          } catch {
+            extra = { next_action: '操作回执已保留，新的控件引用不可用，请重新观察。' }
+          }
+        }
+        return { ...extra, result: 'accepted', action: action.name, device_id: action.deviceId,
+          request_id: action.requestId, outcome: result as Json,
+          fields: { action: '设备动作名称', device_id: '固定执行设备编号', request_id: '持久原任务编号',
+            outcome: '按宿主权限策略并经观察复核后的设备任务结果；unknown（未知）必须查询原任务' } }
+      },
+    })
+  }
 
   register(defineTool({
     name: 'device_task_query',
@@ -712,77 +854,8 @@ export function installDeviceTools(agentCtx: Context, binding: DeviceToolBinding
   }))
 
   register(defineTool({
-    name: 'device_terminal',
-    description: '在明确设备上创建受管命令会话，输入固定只读命令配置，并读取增量输出、查询状态、取消或关闭；不提供任意 shell、PowerShell 或脚本入口。DSH danger-full-access（危险全权限）模式下命令直接后台执行；其他权限模式需本次审批。通过 approval_job_result 查询。',
-    parameters: {
-      action: { type: 'string', enum: ['create', 'input', 'output', 'status', 'cancel', 'close'],
-        description: '受管终端操作：create（创建）、input（输入固定只读命令配置）、output（取增量输出）、status（查询）、cancel（取消）、close（关闭）。', required: true },
-      device_id: { type: 'string', description: '固定执行设备编号；必须明确指定。', required: true },
-      terminal_id: { type: 'string', description: 'create 之外操作所需的设备终端会话编号。' },
-      command_id: { type: 'string', enum: ['hostname', 'identity', 'processes', 'network'],
-        description: 'input 时必须选择固定只读命令：hostname（主机名）、identity（当前账户）、processes（进程清单）、network（网络接口信息）。' },
-      offset: { type: 'integer', description: 'output 的输出字节偏移；首次读取使用 0，后续使用返回的 next_offset（下一偏移）。' },
-    },
-    output: { schema: { type: 'object' as const, additionalProperties: true as const },
-      render: (_args: unknown, value: Record<string, Json>) => [{ type: 'text' as const, text: JSON.stringify(value) }] },
-    async execute(args, exec: ToolRunContext) {
-      const row = asObject(args)
-      if (!row || Object.keys(row).some(key => !['action', 'device_id', 'terminal_id', 'command_id', 'offset'].includes(key))
-        || typeof row.action !== 'string' || !['create', 'input', 'output', 'status', 'cancel', 'close'].includes(row.action)
-        || typeof row.device_id !== 'string' || !row.device_id) throw new Error('设备终端参数无效。')
-      const action = row.action as 'create' | 'input' | 'output' | 'status' | 'cancel' | 'close'
-      if (action === 'create') {
-        if ('terminal_id' in row || 'command_id' in row || 'offset' in row) throw new Error('create 只接受 action 和 device_id。')
-      } else if (typeof row.terminal_id !== 'string' || !row.terminal_id) {
-        throw new Error('terminal_id（终端会话编号）必填。')
-      }
-      if (action === 'input') {
-        if (typeof row.command_id !== 'string' || !['hostname', 'identity', 'processes', 'network'].includes(row.command_id)
-          || 'offset' in row) throw new Error('input 必须选择一个固定只读命令配置。')
-      } else if ('command_id' in row) throw new Error('command_id 只允许用于 input 操作。')
-      if (action === 'output') {
-        if (typeof row.offset !== 'number' || !Number.isSafeInteger(row.offset) || row.offset < 0) {
-          throw new Error('output 必须提供非负整数 offset。')
-        }
-      } else if ('offset' in row) throw new Error('offset 只允许用于 output 操作。')
-
-      const activationId = ensure(exec)
-      const terminalId = action === 'create' ? randomUUID() : String(row.terminal_id)
-      const values: Record<string, Json> = { device_id: row.device_id, action, terminal_id: terminalId }
-      if (action === 'input') values.command_id = row.command_id as string
-      if (action === 'output') values.offset = row.offset as number
-      const execute = async (signal: AbortSignal, requestId: string): Promise<Record<string, Json>> => {
-        let result: Record<string, Json>
-        try {
-          result = await post('/api/internal/dsh-bridge/device.terminal', exec, activationId, values, requestId, signal)
-        } catch (error) {
-          if (error instanceof Error && error.message.includes(requestId)) throw error
-          const detail = error instanceof Error ? error.message : '未取得设备终端回执。'
-          throw new Error(`${detail} 原任务编号 ${requestId}，请查询原任务确认状态。`, { cause: error })
-        }
-        const task = asObject(result.task)
-        if (!task || task.request_id !== requestId || task.device_id !== row.device_id || typeof task.status !== 'string') {
-          throw new Error(`设备终端原任务回执无效，请查询原任务 ${requestId}，不要重放。`)
-        }
-        if (task.status === 'unknown') throw new Error(`设备终端结果未知；请用 device_task_query 查询原任务 ${requestId}，不要重放。`)
-        return { result: 'accepted', action, device_id: values.device_id!, terminal_id: terminalId,
-          request_id: requestId, task: task as Json,
-          fields: { action: '受管终端操作名称', device_id: '固定执行设备编号', terminal_id: '绑定连接与执行器代次的终端会话编号',
-            request_id: '可通过 device_task_query 查询的原任务编号', task: '原设备终端会话/命令回执；未知结果必须查询且不能重放' } }
-      }
-      if (action !== 'input') return execute(exec.signal, randomUUID())
-      return submitApproval(exec, {
-        toolName: 'device_terminal',
-        operation: values, serialKey: 'terminal:' + terminalId,
-        reason: `请求在设备 ${row.device_id} 的受管终端会话 ${terminalId} 中运行固定只读命令 ${row.command_id}。`,
-        execute,
-      })
-    },
-  }))
-
-  register(defineTool({
     name: 'device_file',
-    description: '在明确设备上列出目录，或导入／导出原始文件附件。新建目标不覆盖已有文件。普通文本和图片请使用 read／read_image；目录与导出为普通权限，越出授权范围的导入按文件写入类处理。大文件沿用摘要校验及独立文件通道。',
+    description: '在明确设备上列出目录，或导入／导出原始文件附件。新建目标不覆盖已有文件。普通文本和图片请使用 read／read_image；目录与导出为普通权限，越出工作区时请用户开启完全权限。大文件沿用摘要校验及独立文件通道。',
     parameters: {
       action: { type: 'string', enum: ['list', 'read', 'write'], description: '文件操作：list（列出目录）、read（读取文件）、write（写入已登记的 DSH 文件附件）。', required: true },
       device_id: { type: 'string', description: '固定执行设备编号；必须明确指定。', required: true },
@@ -832,26 +905,35 @@ export function installDeviceTools(agentCtx: Context, binding: DeviceToolBinding
         fileRef = { attachmentId: AttachmentId(attachment.attachmentId), name: attachment.name, bytes: attachment.bytes }
       }
       const activationId = ensure(exec)
-      const { device_id: deviceId, path } = row
-      const target = binding.executionTarget ? binding.executionTarget(exec, deviceId as string) : await (async () => {
+      const { device_id: requestedDeviceId, path } = row
+      const frozen = binding.internalFileTarget?.()
+      if (frozen) {
+        if (frozen.activationId !== activationId || frozen.target.device_id !== requestedDeviceId || !binding.validateFileTarget) throw new Error('内部文件操作原绑定无效。')
+        binding.validateFileTarget(frozen)
+      }
+      const target = frozen ? {deviceId:frozen.target.device_id, connectionGeneration:frozen.target.connection_generation,
+        executorGeneration:frozen.target.executor_generation} : binding.executionTarget ? binding.executionTarget(exec, requestedDeviceId as string) : await (async () => {
         const devices = await post('/api/internal/dsh-bridge/device.list', exec, activationId, {})
         const selected = Array.isArray(devices.devices) && devices.devices.find(item =>
-          asObject(item)?.device_id === deviceId && asObject(item)?.connected === true)
+          asObject(item)?.device_id === requestedDeviceId && asObject(item)?.connected === true)
         return targetOf(selected)
       })()
+      const deviceId = target.deviceId
       const attachmentHash = fileRef?.attachmentId.slice('sha256:'.length)
       const values: Record<string, Json> = { device_id: deviceId, action, path,
         connection_generation: target.connectionGeneration, executor_generation: target.executorGeneration }
       if (binding.rawFileTransfer?.()) for (const key of ['known_version', '_execution_context']) if (row[key] !== undefined) values[key] = row[key] as Json
+      if (frozen) values._execution_context = {workspace_id:frozen.target.workspace_id, scope_id:frozen.target.scope_id}
       if (action === 'list') values.limit = (row.limit as number | undefined) ?? 100
       else if (action === 'read') values.max_bytes = (row.max_bytes as number | undefined) ?? 128 * 1024
       else values.attachment = { attachment_id: fileRef!.attachmentId, name: fileRef!.name, bytes: fileRef!.bytes }
       const reason = action === 'write'
         ? `请求在设备 ${deviceId} 新建文件「${path}」，内容来自附件 ${fileRef!.name}（${fileRef!.bytes} 字节，SHA-256 ${attachmentHash}）；已存在目标不会覆盖。`
         : `请求在设备 ${deviceId} 上${action === 'list' ? '列出目录' : '读取文件'}「${path}」${action === 'read' ? `，最多读取 ${values.max_bytes} 字节` : ''}。`
-      return submitApproval(exec, {
+      return submitOperation(exec, {
         toolName: 'device_file', operation: values, reason, render: contentBlocks,
-        category: 'file_write', deviceId, requiresApproval: action === 'write' && (binding.fileWriteNeedsApproval?.(exec, deviceId as string, path as string) ?? true),
+        ...(action === 'write' ? { voiceSummary: '使用附件新建文件「'+String(path).split(/[\\/]/).pop()+'」，不覆盖已有文件。' } : {}),
+        deviceId, outsideWorkspace: !frozen && action === 'write' && (binding.fileWriteOutsideWorkspace?.(exec, deviceId as string, path as string) ?? true),
         ...(action === 'list' ? { projectNoticeOutcome: compactDirectory } : {}),
         serialKey: 'file:' + deviceId + ':' + path,
         async execute(signal, requestId) {
@@ -870,7 +952,8 @@ export function installDeviceTools(agentCtx: Context, binding: DeviceToolBinding
               || ticket.bytes !== fileRef!.bytes || ticket.sha256 !== attachmentHash
               || typeof ticket.transfer_id !== 'string' || !/^[0-9a-f]{32}$/u.test(ticket.transfer_id)
               || typeof ticket.connection_generation !== 'number' || !Number.isSafeInteger(ticket.connection_generation)
-              || typeof ticket.executor_generation !== 'number' || !Number.isSafeInteger(ticket.executor_generation)) {
+              || typeof ticket.executor_generation !== 'number' || !Number.isSafeInteger(ticket.executor_generation)
+              || ticket.connection_generation !== target.connectionGeneration || ticket.executor_generation !== target.executorGeneration) {
               throw new Error('设备文件暂存票据与已审批附件不匹配。')
             }
             if (!binding.attachments) throw new Error('DSH 原生文件附件服务未挂载。')
@@ -908,7 +991,7 @@ export function installDeviceTools(agentCtx: Context, binding: DeviceToolBinding
                 finished = await transferCall('finish_upload', { expected_bytes: fileRef!.bytes,
                   expected_sha256: attachmentHash! }, 'finish')
               } catch (error) {
-                if (deviceId !== 'local') throw error
+                if (!binding.isServer?.(deviceId)) throw error
                 return { result: 'accepted', device_id: deviceId, request_id: requestId,
                   task: { request_id: requestId, device_id: deviceId, operation: 'file.write', status: 'unknown',
                     result: { detail: '写入结果待确认，请用本机原任务编号查询。' } } }
@@ -962,23 +1045,24 @@ export function installDeviceTools(agentCtx: Context, binding: DeviceToolBinding
               || typeof data.bytes !== 'number' || !Number.isSafeInteger(data.bytes) || data.bytes <= 128 * 1024
               || data.bytes > 4 * 1024 * 1024 * 1024 || typeof data.sha256 !== 'string' || !/^[0-9a-f]{64}$/u.test(data.sha256)
               || typeof data.connection_generation !== 'number' || !Number.isSafeInteger(data.connection_generation)
-              || typeof data.executor_generation !== 'number' || !Number.isSafeInteger(data.executor_generation)) {
+              || typeof data.executor_generation !== 'number' || !Number.isSafeInteger(data.executor_generation)
+              || data.connection_generation !== target.connectionGeneration || data.executor_generation !== target.executorGeneration) {
               throw new Error('设备大文件读取票据格式无效。')
             }
             const attachments = binding.attachments
             if (!attachments) throw new Error('DSH 原生文件附件服务未挂载。')
             const { bytes, sha256, name } = data
             const payload = await callbackValues(exec, activationId, {
-              device_id: deviceId, connection_generation: data.connection_generation,
-              executor_generation: data.executor_generation, parent_request_id: requestId,
+              device_id: deviceId, connection_generation: target.connectionGeneration,
+              executor_generation: target.executorGeneration, parent_request_id: requestId,
               transfer_id: data.transfer_id, action: 'read_stream',
             }, randomUUID())
             const file = await receiveAttachment('/api/internal/dsh-bridge/device.file.transfer', payload,
               async (body, transferSignal) => {
-                if (ensure(exec) !== activationId) throw new Error('设备文件读取所属激活已失效。')
+                if (ensure(exec) !== activationId) throw new Error('设备文件读取所属执行范围已失效。')
                 return attachments.saveFileStream({ data: body.verifiedStream(bytes, sha256), signal: transferSignal ?? signal, name })
               }, signal)
-            if (ensure(exec) !== activationId) throw new Error('设备文件返回时激活已失效。')
+            if (ensure(exec) !== activationId) throw new Error('设备文件返回时执行范围已失效。')
             if (file.attachmentId !== `sha256:${sha256}` || file.bytes !== bytes) {
               throw new Error('DSH 附件服务返回的内容标识与设备文件摘要不匹配。')
             }
@@ -1006,4 +1090,5 @@ export function installDeviceTools(agentCtx: Context, binding: DeviceToolBinding
       })
     },
   }))
+  return { windows, observe, image, control }
 }

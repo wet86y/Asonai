@@ -20,6 +20,9 @@ _current: ContextVar[RequestAudit | None] = ContextVar("request_audit", default=
 _attempt: ContextVar[ModelAttempt | None] = ContextVar("model_attempt_audit", default=None)
 
 FIELD_LABELS = {
+    "translation_count": "本批新增译文数", "translation_unmatched": "未匹配来源的译文数",
+    "algorithm": "实际观察算法", "method": "选帧策略", "source_bounds": "原始裁切边界",
+    "cell_count": "拼图单格数", "region_revision": "观察区域配置版本",
     "record_type": "记录类型", "version": "记录版本", "at": "墙钟时间戳秒",
     "at_monotonic": "本机单调时钟秒", "pid": "进程编号",
     "contains_conversation_content": "是否包含交互正文", "conversation_id": "逻辑会话编号",
@@ -63,7 +66,7 @@ FIELD_LABELS = {
     "capture_from": "最早采集时间戳秒", "capture_to": "最晚采集时间戳秒",
     "request_sent": "是否已发起供应方网络调用", "context": "本次模型上下文计量",
     "context_token_estimate": "同代次最近就绪的软预算（官方用量优先，非本次预检）",
-    "image_count": "图片内容块数量", "wire_bytes": "请求正文字节数",
+    "image_count": "图片内容块数量", "wire_bytes": "兼容排序后的比较正文字节数（非实发字节）",
     "lane_text_chars": "各层实际文本字符数", "history_text_chars": "历史实际文本字符数",
     "interaction": "用户和助手交互正文", "observation": "观察说明正文", "system": "系统语义事实",
     "history": "累计历史", "summary": "历史摘要", "static_instructions": "固定顶层指令",
@@ -92,12 +95,15 @@ VALUE_LABELS = {
     "request_started": "供应方调用开始（与用量回执配对）",
     "speech_metrics": "独立播报计时", "tts_submission": "合成文本提交计量",
     "observation_batch": "观察批次入库或消费", "observation_ready": "代表帧确认水位",
+    "observation_dispatch": "观察批次提交模型队列", "observation_display": "浮窗设备回执",
+    "observation_result": "模型提交译文与实际来源核对完成",
     "submitted": "发送成功但尚非扣费回执", "unconfirmed": "发送结果未确认，费用未知",
     "USER_INPUT_FINALIZED": "用户输入定稿", "USER_SEGMENT_UPDATED": "用户分段更新",
     "USER_INPUT_REFINED": "用户识别精修", "SCREEN_OBSERVATION_READY": "屏幕重大变化确认",
+    "OBSERVATION_FINDING_READY": "观察发现请求主语音调度",
     "SYSTEM_CHECK": "系统检查", "LLM_RETRY": "模型传输重试", "EXCEPTION_RECOVERY": "模型协议恢复",
     "SCREEN_CAPTURE_READY": "按需截图就绪", "OBSERVATION_QUERY_READY": "观察召回结果就绪",
-    "normal": "普通调度", "context_summary": "上下文摘要", "secondary_mailbox": "二等信箱检查",
+    "normal": "普通调度", "context_summary": "上下文摘要", "secondary_mailbox": "继续倾听到期",
     "final_silence": "最终静默检查", "responses": "结构化响应接口", "chat_completions": "聊天补全接口",
     "deepseek": "深度求索", "minimax": "在线语音合成供应方",
 }
@@ -137,19 +143,32 @@ def normalize_usage(value) -> dict:
     value = value if isinstance(value, dict) else {}
     def number(*candidates):
         return next((item for item in candidates if type(item) is int and item >= 0), None)
-    inputs = value.get("input_tokens_details") or value.get("prompt_tokens_details") or {}
+    inputs = value.get("input_tokens_details") or {}
+    legacy_inputs = value.get("prompt_tokens_details") or {}
     outputs = value.get("output_tokens_details") or value.get("completion_tokens_details") or {}
     inputs = inputs if isinstance(inputs, dict) else {}
+    legacy_inputs = legacy_inputs if isinstance(legacy_inputs, dict) else {}
     outputs = outputs if isinstance(outputs, dict) else {}
     result = {
         "input_tokens": number(value.get("input_tokens"), value.get("prompt_tokens")),
-        "cached_tokens": number(value.get("cached_tokens"), inputs.get("cached_tokens"), value.get("prompt_cache_hit_tokens")),
+        "cached_tokens": number(value.get("cached_tokens"), inputs.get("cached_tokens"), legacy_inputs.get("cached_tokens"), value.get("prompt_cache_hit_tokens")),
         "cache_miss_tokens": number(value.get("cache_miss_tokens"), value.get("prompt_cache_miss_tokens")),
         "output_tokens": number(value.get("output_tokens"), value.get("completion_tokens")),
         "reasoning_tokens": number(outputs.get("reasoning_tokens"), value.get("reasoning_tokens")),
         "total_tokens": number(value.get("total_tokens")),
         "derived_fields": [],
     }
+    # 缓存分解必须与总输入一致；无效回执保持未知，不能修成零或超过100%。
+    total_input = result["input_tokens"]
+    if total_input is not None:
+        invalid_cache = any(result[key] is not None and result[key] > total_input
+                            for key in ("cached_tokens", "cache_miss_tokens"))
+        if (invalid_cache or result["cached_tokens"] is not None and result["cache_miss_tokens"] is not None
+                and result["cached_tokens"] + result["cache_miss_tokens"] != total_input):
+            result["cached_tokens"] = result["cache_miss_tokens"] = None
+    if (result["reasoning_tokens"] is not None and result["output_tokens"] is not None
+            and result["reasoning_tokens"] > result["output_tokens"]):
+        result["reasoning_tokens"] = None
     if result["cache_miss_tokens"] is None and result["input_tokens"] is not None and result["cached_tokens"] is not None:
         if result["cached_tokens"] <= result["input_tokens"]:
             result["cache_miss_tokens"] = result["input_tokens"] - result["cached_tokens"]
@@ -163,9 +182,11 @@ def normalize_usage(value) -> dict:
 def response_scope(events, prompt_kind="normal") -> str:
     if prompt_kind in {"secondary_mailbox", "final_silence"}:
         return "system_check"
-    if set(events).intersection({"USER_SEGMENT_UPDATED", "USER_INPUT_FINALIZED", "USER_INPUT_REFINED", "USER_INPUT_RELEASED_BATCH"}):
+    kinds = set(events)
+    if kinds.intersection({"USER_SEGMENT_UPDATED", "USER_INPUT_FINALIZED", "USER_INPUT_REFINED", "USER_INPUT_RELEASED_BATCH",
+                           "REGION_SELECTION", "REGION_ATTACHMENT"}):
         return "user"
-    if "SCREEN_OBSERVATION_READY" in events:
+    if kinds.intersection({"SCREEN_OBSERVATION_READY", "OBSERVATION_FINDING_READY"}):
         return "observation"
     return "wake" if prompt_kind == "kws_wake" else "background"
 

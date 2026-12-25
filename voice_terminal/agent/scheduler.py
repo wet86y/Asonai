@@ -12,7 +12,7 @@ class AgentDecisionScheduler:
     state and never creates an asyncio task of its own.
     """
 
-    SECONDARY_INTERVAL_MS = 4000  # 二等信箱检查间隔，复用单一心跳。
+    LISTENING_INTERVAL_MS = 4000  # 继续倾听的预约间隔，复用单一心跳。
     FINAL_WINDOW = 75
     TTS_EVENTS = frozenset({
         "TTS_STARTED", "TTS_COMPLETED", "TTS_CANCELLED", "TTS_REPLACED",
@@ -32,9 +32,9 @@ class AgentDecisionScheduler:
             math.ceil(float(getattr(options, "final_silence_ms", 30000))
                       / max(1, int(options.scheduler_tick_ms))),
         )
-        self.secondary_interval_windows = max(1, math.ceil(
-            self.SECONDARY_INTERVAL_MS / 1000.0 / self.interval
-        ))  # 每次二等检查跨过的本地心跳窗口数。
+        self.listening_interval_windows = max(1, math.ceil(
+            self.LISTENING_INTERVAL_MS / 1000.0 / self.interval
+        ))  # 每次倾听预约跨过的本地心跳窗口数。
         self.last_tick = 0.0
         self.next_heartbeat = None
         self.anchor_monotonic = None
@@ -42,8 +42,9 @@ class AgentDecisionScheduler:
         self.anchor_turn_id: str | None = None
         self.anchor_source: str | None = None
         self.window_index = 0
-        self._secondary_anchor: dict | None = None
-        self.secondary_window_index = 0
+        self._listening_anchor: float | None = None
+        self.last_input_wall_time = None
+        self.listening_window_index = 0
         self.armed = False
         self.final_pending = False
         self.final_pending_since: float | None = None
@@ -95,6 +96,7 @@ class AgentDecisionScheduler:
         now = time.monotonic() if now is None else float(now)
         if self.next_heartbeat is None:
             self.next_heartbeat = now + self.interval
+            self._start_listening(now)
         return self.next_heartbeat
 
     def heartbeat_delay(self, now=None):
@@ -148,15 +150,11 @@ class AgentDecisionScheduler:
         self._reset_ladder()
         self.armed = True
 
-    def _start_secondary(self, now, *, wall_time=None, turn_id=None, anchor_source=None):
-        # 二等检查沿有效输入推进，不随最终静默等待播放或重新起算。
-        self._secondary_anchor = {
-            "monotonic": now,
-            "wall_time": time.time() if wall_time is None else float(wall_time),
-            "turn_id": turn_id,
-            "source": anchor_source,
-        }
-        self.secondary_window_index = 0
+    def _start_listening(self, now):
+        # 固定节拍只计算到期，不作为用户发言或静默的时间依据。
+        if self._listening_anchor is None:
+            self._listening_anchor = now
+            self.listening_window_index = 0
 
     def arm(self, now=None, *, wall_time=None, turn_id=None, anchor_source=None):
         """Arm a new ladder from a meaningful finalized/refined input."""
@@ -167,10 +165,9 @@ class AgentDecisionScheduler:
             now, wall_time=wall_time, turn_id=turn_id,
             anchor_source=anchor_source,
         )
-        self._start_secondary(
-            self.anchor_monotonic, wall_time=self.anchor_wall_time,
-            turn_id=turn_id, anchor_source=anchor_source,
-        )
+        self._start_listening(self.anchor_monotonic)
+        if turn_id and anchor_source in {None, "user_input", "user_silence"}:
+            self.last_input_wall_time = self.anchor_wall_time
         return self.generation
 
     def defer(self, now=None, *, wall_time=None, turn_id=None):
@@ -183,8 +180,9 @@ class AgentDecisionScheduler:
         """
 
         now = time.monotonic() if now is None else float(now)
-        self._start_secondary(now, wall_time=wall_time, turn_id=turn_id,
-                              anchor_source="user_input")
+        self._start_listening(now)
+        if turn_id:
+            self.last_input_wall_time = time.time() if wall_time is None else float(wall_time)
         self._reset_ladder()
         self.armed = False
         self.anchor_monotonic = None
@@ -225,10 +223,10 @@ class AgentDecisionScheduler:
         """
 
         now = time.monotonic() if now is None else float(now)
-        if self._secondary_anchor is not None:
-            elapsed = max(0.0, now - self._secondary_anchor["monotonic"])
-            self.secondary_window_index = max(
-                self.secondary_window_index, int(math.floor((elapsed + 1e-9) / self.interval)),
+        if self._listening_anchor is not None:
+            elapsed = max(0.0, now - self._listening_anchor)
+            self.listening_window_index = max(
+                self.listening_window_index, int(math.floor((elapsed + 1e-9) / self.interval)),
             )
         if not self.armed or self.anchor_monotonic is None:
             return None
@@ -244,23 +242,23 @@ class AgentDecisionScheduler:
         return self.forced_due(now=now)
 
     @property
-    def secondary_active(self) -> bool:
-        return self._secondary_anchor is not None and not self.final_pending and not self.final_dispatched
+    def listening_active(self) -> bool:
+        return self._listening_anchor is not None
 
-    def secondary_due(self, previous_window: int) -> bool:
-        """输入后的独立计时跨过4秒检查点；暂停后只评估当前状态，不补发。"""
+    def listening_due(self, previous_window: int) -> bool:
+        """只供已申请的继续倾听机会判断到期。暂停后不补发。"""
         return bool(
-            self.secondary_active
-            and self.secondary_window_index // self.secondary_interval_windows
-            > previous_window // self.secondary_interval_windows
+            self.listening_active
+            and self.listening_window_index // self.listening_interval_windows
+            > previous_window // self.listening_interval_windows
         )
 
-    def secondary_candidate(self, *, now=None):
-        """构建 secondary_mailbox（二等信箱评估）候选；最终静默优先。"""
-        if not self.secondary_active:
+    def listening_candidate(self, *, now=None):
+        """构建倾听到期候选，沿用旧存档的场景标识。"""
+        if not self.listening_active:
             return None
         return self._descriptor(
-            "secondary_mailbox", self.secondary_window_index,
+            "secondary_mailbox", self.listening_window_index,
             time.monotonic() if now is None else float(now),
         )
 
@@ -333,8 +331,10 @@ class AgentDecisionScheduler:
         self.anchor_wall_time = None
         self.anchor_turn_id = None
         self.anchor_source = None
-        self._secondary_anchor = None
-        self.secondary_window_index = 0
+        if not preserve_heartbeat:
+            self._listening_anchor = None
+            self.last_input_wall_time = None
+        self.listening_window_index = 0
         self.final_pending = False
         self.final_pending_since = None
         self.final_dispatched = final_dispatched
@@ -348,28 +348,25 @@ class AgentDecisionScheduler:
             self.last_resolution = None
 
     def _descriptor(self, prompt_kind, window_index, now):
-        anchor = self._secondary_anchor if prompt_kind == "secondary_mailbox" else {
-            "monotonic": self.anchor_monotonic,
-            "wall_time": self.anchor_wall_time,
-            "turn_id": self.anchor_turn_id,
-            "source": self.anchor_source,
-        }
-        elapsed = 0.0
-        if anchor["monotonic"] is not None:
-            elapsed = max(0.0, now - anchor["monotonic"])
+        elapsed = None
+        if self.anchor_monotonic is not None:
+            elapsed = int(round(max(0.0, now - self.anchor_monotonic) * 1000))
         descriptor = {
             "prompt_kind": prompt_kind,
             "dispatch_kind": prompt_kind,
             "window_index": int(window_index),
-            "silence_elapsed_ms": int(round(elapsed * 1000)),
-            "anchor_wall_time": anchor["wall_time"],
+            "silence_elapsed_ms": elapsed,
+            "anchor_wall_time": self.anchor_wall_time,
+            "user_event_wall_time": self.last_input_wall_time,
             "generation": self.generation,
         }
-        if anchor["source"] is not None:
-            descriptor["anchor_source"] = anchor["source"]
-        if anchor["turn_id"] is not None:
-            descriptor["anchor_turn_id"] = anchor["turn_id"]
-            descriptor["speech_turn_id"] = anchor["turn_id"]
+        if self.anchor_source is not None:
+            descriptor["anchor_source"] = self.anchor_source
+        if prompt_kind == "secondary_mailbox":
+            descriptor["source_id"] = f"mailbox-{window_index}"
+        elif self.anchor_turn_id is not None:
+            descriptor["anchor_turn_id"] = self.anchor_turn_id
+            descriptor["speech_turn_id"] = self.anchor_turn_id
         return descriptor
 
     def snapshot(self, now=None):

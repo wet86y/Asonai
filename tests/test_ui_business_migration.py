@@ -145,6 +145,11 @@ def test_capture_cancel_and_late_response_cannot_restore_enrollment():
         runtime.state = RuntimeState()
         runtime.config = AppConfig()
         runtime.audio_processor = None
+        from voice_terminal.devices.manager import Devices
+        runtime.devices = Devices(listening=lambda:runtime.state.listening)
+        runtime.devices.connect("server")
+        runtime.devices.commit_switch(runtime.devices.select("server",runtime.devices.generation))
+        runtime._local_audio = lambda: None
         runtime._speaker_enrollment = {'enroll': {'segments': {}}}
         entered = asyncio.Event()
         def capture(**kwargs):

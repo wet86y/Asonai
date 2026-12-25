@@ -70,7 +70,7 @@ impl Fixture {
         fs::create_dir_all(self.root.join("runtimes/python")).unwrap();
         fs::write(&self.context.python, b"interpreter-fixture").unwrap();
         atomic_json(&self.root.join("runtimes/python/runtime.json"), &json!({"schema":2,"profile":"cpu-private",
-            "lock_sha256":file_hash(&lock).unwrap(),"groups":["voice-core","torch-cpu","onnx-cpu","sherpa-cpu","modelscope-download","onnx-vad"]})).unwrap();
+            "lock_sha256":file_hash(&lock).unwrap(),"groups":["voice-core","torch-cpu","onnx-cpu","modelscope-download","onnx-vad"]})).unwrap();
     }
 }
 impl Drop for Fixture {
@@ -121,7 +121,7 @@ fn device_runtime_v2_migration_archives_the_original_and_requires_remote_repairi
     else {
         panic!("迁移后的设备配置应可读")
     };
-    assert_eq!(config.schema_version, 3);
+    assert_eq!(config.schema_version, crate::device_config::SCHEMA_VERSION);
     assert_eq!(config.mode, crate::device_config::RunMode::Remote);
     assert!(config.host.is_none());
     let archives = fs::read_dir(fixture.context.data.join("archives/compatibility"))
@@ -283,6 +283,7 @@ fn invalid_or_unprepared_device_role_is_a_preserved_startup_compatibility_blocke
 
     use crate::device_config::{AudioMode, DeviceConfig, HostTrust, Role, RunMode};
     let remote = DeviceConfig {
+        other_paired_hosts: Vec::new(),
         schema_version: crate::device_config::SCHEMA_VERSION,
         device_id: "remote-device".into(),
         server_name: String::new(),

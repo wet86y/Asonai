@@ -139,6 +139,11 @@ class WebTests(unittest.TestCase):
         path.write_text(json.dumps(value), encoding="utf-8")
         standalone = ApplicationHost(Path(self.directory.name))
         self.assertTrue(standalone._shared_host_role_is_saved())
+        multi = {**value, "schema_version": 4, "other_paired_hosts": [{"host": {"host_id": "second"}}]}
+        path.write_text(json.dumps(multi), encoding="utf-8")
+        self.assertTrue(standalone._shared_host_role_is_saved())
+        path.write_text(json.dumps({**multi, "other_paired_hosts": "invalid"}), encoding="utf-8")
+        self.assertFalse(standalone._shared_host_role_is_saved())
         path.write_text(json.dumps({**value, "broadcast_enabled": False}), encoding="utf-8")
         self.assertFalse(standalone._shared_host_role_is_saved())
 
@@ -154,7 +159,7 @@ class WebTests(unittest.TestCase):
         with patch.object(self.app, "http", AsyncMock(return_value={"enabled": True, "ready": True})) as http:
             result = asyncio.run(self.app.set_device_gateway(True))
         self.assertTrue(result["ready"])
-        self.assertEqual(http.await_args.kwargs["payload"], {"enabled": True, "host_id": "host-a"})
+        self.assertEqual(http.await_args.kwargs["payload"], {"enabled": True, "host_id": "host-a", "name":"书房服务端"})
         self.assertEqual(json.loads(path.read_text(encoding="utf-8")), value)
 
     def test_server_name_compatibility_accepts_only_the_native_character_boundaries(self):
@@ -406,7 +411,7 @@ class WebTests(unittest.TestCase):
             report.assert_called_once_with({})
 
     def test_internal_device_helper_requires_bearer_and_replies_over_private_host_bridge(self):
-        payload = {"request_id": "task-1", "device_id": "local", "operation": "windows",
+        payload = {"request_id": "task-1", "device_id": "server", "operation": "windows",
                    "arguments": {}, "timeout_ms": 1000,
                    "connection_generation": 1, "executor_generation": 1}
         helper_response = {"protocol_version": 1, "request_id": "task-1", "ok": True, "result": []}

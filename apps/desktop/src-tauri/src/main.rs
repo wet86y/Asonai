@@ -1,6 +1,10 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 #[cfg(feature = "ssh-device")]
 mod observation_channel;
+#[cfg(feature="ssh-device")]
+mod window_preview;
+#[cfg(feature = "ssh-device")]
+mod speaker_capture;
 include!("commands.rs");
 // desktop_handler（正式命令分发）：与构建期权限及调试目录共用注册表。
 macro_rules! desktop_handler {
@@ -12,6 +16,8 @@ mod agent_debug;
 mod floating_geometry;
 mod floating_motion;
 mod floating_windows;
+#[cfg(feature = "ssh-device")]
+mod region_selection;
 mod integrity_commands;
 mod lan_update;
 use lan_update::{device_version_check, device_version_sync};
@@ -35,6 +41,8 @@ mod environment_commands;
 mod initialization;
 #[cfg(feature = "qualification")]
 mod qualification;
+#[cfg(feature = "privilege-fixture")]
+mod privilege_fixture;
 mod remote_import;
 #[cfg(feature = "ssh-device")]
 mod remote_management;
@@ -136,9 +144,12 @@ struct RemoteDeviceTaskChannel {
     stop: Arc<AtomicBool>,      // stop（停止标记）：只在当前设备通道退出时读取。
     running: Arc<AtomicBool>,   // running（轮询任务是否仍在运行）。
     device_id: String,          // device_id（本机登记到服务端的稳定设备编号）。
+    core_session_id: String,    // core_session_id（固定服务端核心运行身份）。
     connection_generation: u64, // connection_generation（主机授予的管理连接代次）。
     executor_generation: u64,   // executor_generation（主机授予的客户端执行器代次）。
     desktop_control: Result<(), String>, // desktop_control（登记时的桌面辅助能力及失败原因）。
+    desktop_materials: bool, // desktop_materials（独立桌面资料就绪状态）。
+    desktop_cua: bool, // desktop_cua（经主机协商并登记的原生电脑操控能力）。
     task: tauri::async_runtime::JoinHandle<()>, // task（受管异步轮询任务）。
 }
 
@@ -154,10 +165,13 @@ fn remote_device_task_status(
     serde_json::json!({
         "state": if running { "running" } else if error.is_some() { "error" } else { "stopped" },
         "device_id": channel.map(|channel| &channel.device_id),
+        "core_session_id": channel.map(|channel| &channel.core_session_id),
         "connection_generation": channel.map(|channel| channel.connection_generation),
         "executor_generation": channel.map(|channel| channel.executor_generation),
         "error": error,
         "desktop_control": desktop_control.map(Result::is_ok),
+        "desktop_materials": channel.filter(|_| running).map(|channel| channel.desktop_materials),
+        "desktop_cua": channel.filter(|_| running).map(|channel| channel.desktop_cua),
         "desktop_control_error": desktop_control.and_then(|status| status.as_ref().err()),
         "fields": {
             "state": "受管远端任务通道状态",
@@ -166,7 +180,9 @@ fn remote_device_task_status(
             "executor_generation": "主机授予的客户端执行器代次",
             "error": "最近一次任务通道错误",
             "desktop_control": "当前任务通道是否已登记桌面控制能力；空值表示通道未运行",
-            "desktop_control_error": "桌面能力登记失败原因"
+            "desktop_control_error": "桌面能力登记失败原因",
+            "desktop_materials": "是否登记桌面资料读取能力",
+            "desktop_cua": "是否已登记当前版本的原生电脑操控能力"
         }
     })
 }
@@ -176,6 +192,7 @@ struct RemoteDeviceMediaChannel {
     stop: Arc<AtomicBool>,       // stop（停止媒体发送与接收的信号）。
     running: Arc<AtomicBool>,    // running（媒体通道是否仍在运行）。
     capture_active: Arc<AtomicBool>, // capture_active（远端物理麦克风是否实际启动）。
+    core_session_id: String, // core_session_id（媒体通道固定核心身份）。
     device_id: String,           // device_id（当前选为语音设备的本机编号）。
     stream_id: String,           // stream_id（当前连续音频流编号）。
     connection_generation: u64,  // connection_generation（主机登记的设备连接代次）。
@@ -498,6 +515,7 @@ fn frontend_capability(
     if mode == FrontendMode::Product {
         if let Some(permissions) = capability["permissions"].as_array_mut() {
             permissions.push(serde_json::json!("allow-agent-debug-set-allowed"));
+            permissions.push(serde_json::json!("allow-desktop-startup-identity"));
             permissions.push(serde_json::json!("allow-agent-debug-trace-native"));
             permissions.push(serde_json::json!("allow-device-config-status"));
             permissions.push(serde_json::json!("allow-device-config-save"));
@@ -572,6 +590,7 @@ fn floating_publisher_capability(normalized_origin: &str, epoch: u64) -> serde_j
 }
 
 struct Desktop {
+    privilege: Arc<voice_desktop_common::device_privilege::DevicePrivilegeService>, // privilege（本桌面实例唯一的设备权限服务）。
     context: Mutex<Option<LaunchContext>>, // context（产品模式的业务启动上下文）；预览模式不读取。
     initialization: Mutex<serde_json::Value>, // initialization（启动画面状态）。
     initialization_cancel: Arc<AtomicBool>, // initialization_cancel（本体展开取消信号）。
@@ -585,6 +604,10 @@ struct Desktop {
     service: Mutex<Option<Service>>,
     #[cfg(feature = "ssh-device")]
     device_receipt_journal: Mutex<Option<(PathBuf, Arc<voice_desktop_common::device_receipts::DeviceTaskReceiptJournal>)>>,
+    #[cfg(feature = "ssh-device")]
+    speaker_capture: Mutex<Option<Arc<speaker_capture::Recording>>>,
+    #[cfg(feature = "ssh-device")]
+    speaker_intents: Mutex<HashMap<String, speaker_capture::Intent>>, // speaker_capture（设备独占声纹录音）。
     device_worker: Mutex<Option<voice_desktop_common::device_worker::ManagedWorker>>, // device_worker（设备工作进程）：独立于核心服务的受管生命周期。
     #[cfg(feature = "ssh-device")]
     window_capture: voice_desktop_common::native_screen::WindowCaptureRuntime,
@@ -618,8 +641,6 @@ struct Desktop {
         std::collections::HashMap<String, voice_desktop_common::device_discovery::DiscoveredDevice>,
     >, // discovery_targets（最近一次 mDNS 搜索结果，原生连接会回查此表）。
     discovery_search_expires_at_ms: AtomicU64, // discovery_search_expires_at_ms（最近一次发现结果的有限有效期）。
-    #[cfg(feature = "ssh-device")]
-    device_terminal: voice_desktop_common::device_terminal::DeviceTerminalManager, // device_terminal（设备终端）：受限命令任务与增量输出。
     device_execution: voice_desktop_common::device_execution::DeviceExecutionManager,
     #[cfg(feature = "ssh-device")]
     screen_observation: voice_desktop_common::observation_client::ObservationManager, // screen_observation（当前客户端持续观察周期）。
@@ -750,6 +771,7 @@ impl Desktop {
 
     fn stop_service(&self) -> Result<(), String> {
         let epoch = self.service_epoch.fetch_add(1, Ordering::SeqCst) + 1;
+        self.privilege.local_epoch(epoch);
         #[cfg(feature = "ssh-device")]
         self.service_endpoints.begin_gateway_epoch(epoch);
         let _ = self.send(serde_json::json!({"protocol":1,"kind":"shutdown","budget_ms":14000}));
@@ -832,8 +854,7 @@ impl Desktop {
         if let Some(debug) = app.try_state::<Arc<agent_debug::AgentDebug>>() {
             debug.revoke();
         }
-        #[cfg(feature = "ssh-device")]
-        self.device_terminal.shutdown();
+        self.privilege.closing();
         self.device_execution.shutdown();
         #[cfg(feature = "ssh-device")]
         self.screen_observation.shutdown();
@@ -886,6 +907,7 @@ impl Desktop {
                     helper.take();
                 }
             }
+            state.privilege.shutdown();
             let _ = state.stop_service();
             if let Ok(mut worker) = state.device_worker.lock() {
                 worker.take();
@@ -1397,6 +1419,16 @@ async fn device_worker_start(
     }).await.map_err(|error| error.to_string())?
 }
 
+fn ensure_device_worker(state: &Desktop) -> Result<voice_desktop_common::device_worker::WorkerClient, String> {
+    let mut slot = state.device_worker.lock().map_err(|error| error.to_string())?;
+    if state.stopping.load(Ordering::Acquire) { return Err("应用正在退出".into()); }
+    if slot.is_none() {
+        let helper = state.context().and_then(|context| packaged_device_helper_path(&context));
+        *slot = Some(voice_desktop_common::device_worker::ManagedWorker::start_with_helper_path(helper.as_deref())?);
+    }
+    Ok(slot.as_ref().expect("工作进程已建立").client())
+}
+
 fn device_worker_client(state: &Desktop) -> Result<Option<voice_desktop_common::device_worker::WorkerClient>, String> {
     Ok(state.device_worker.lock().map_err(|error| error.to_string())?.as_ref().map(|worker| worker.client()))
 }
@@ -1410,17 +1442,20 @@ fn retire_device_worker_if_current(state: &Desktop, client: &voice_desktop_commo
     Ok(())
 }
 
-/// packaged_device_helper_path（已安装桌面辅助脚本）：只接受应用内受管插件包中的普通文件。
+/// packaged_device_helper_path（已安装原生桌面组件）：只接受应用内受管插件包中的普通文件。
 fn packaged_device_helper_path(context: &LaunchContext) -> Option<PathBuf> {
     let root = context.installed_program();
     let candidate = root.join(
-        "config/dsh/profile/bundles/voice-terminal/native/win32/device-helper.ps1",
+        "tools/dsh-cua/win-x64/dsh-cua-windows.exe",
     );
     let relative = candidate.strip_prefix(&root).ok()?;
     let mut current = root.clone();
     for component in relative.components() {
         current.push(component);
-        let metadata = fs::symlink_metadata(&current).ok()?;
+        let metadata = match fs::symlink_metadata(&current) {
+            Ok(metadata) => metadata,
+            Err(_) => return None,
+        };
         if is_reparse_point(&metadata) {
             return None;
         }
@@ -1674,8 +1709,9 @@ async fn device_config_save(
     window: WebviewWindow,
     app: tauri::AppHandle,
     state: tauri::State<'_, Arc<Desktop>>,
-    config: voice_desktop_common::device_config::DeviceConfig, // config（设备角色、音频档及已确认主机身份）。
+    mut config: voice_desktop_common::device_config::DeviceConfig, // config（设备角色、音频档及已确认主机身份）。
     preserve_invalid: Option<bool>, // preserve_invalid（明确确认后归档未知或损坏原件再修复）。
+    select_host_id: Option<String>, // select_host_id（显式切换到已登记的服务端编号）。
 ) -> Result<serde_json::Value, String> {
     trusted(&window, &state)?;
     if state.mode != FrontendMode::Product {
@@ -1705,15 +1741,35 @@ async fn device_config_save(
     };
     #[cfg(feature = "ssh-device")]
     let publish_client = config.mode == voice_desktop_common::device_config::RunMode::Remote;
-    let outcome = save_device_config_inner(
-        app,
-        state.inner().clone(),
-        config,
-        preserve_invalid,
-        &operation,
-        false,
-    )
-    .await;
+    let outcome = async {
+        let context = state.context().ok_or("缺少正式工作区")?;
+        let stored = voice_desktop_common::device_config::load_from_root(&context.data);
+        if config.schema_version == 3 && config.other_paired_hosts.is_empty() {
+            config.schema_version = voice_desktop_common::device_config::SCHEMA_VERSION;
+        }
+        if let Some(id) = select_host_id {
+            if !matches!(&stored, voice_desktop_common::device_config::LoadResult::Valid(current) if current == &config)
+                || config.mode != voice_desktop_common::device_config::RunMode::Remote {
+                return Err("服务端配置已变化，请刷新后再切换。".into());
+            }
+            let selected = config.other_paired_hosts.iter().find(|entry| entry.host.host_id.as_ref() == Some(&id))
+                .cloned().ok_or("所选服务端已不在登记列表中。")?;
+            config.activate_host(selected.host, selected.reconnect_suspended_reason);
+        } else if let voice_desktop_common::device_config::LoadResult::Valid(current) = stored {
+            if current.other_paired_hosts != config.other_paired_hosts || current.host != config.host {
+                return Err("服务端登记已变化，请刷新设备设置后重试。".into());
+            }
+        }
+        save_device_config_inner(
+            app,
+            state.inner().clone(),
+            config,
+            preserve_invalid,
+            &operation,
+            false,
+        )
+        .await
+    }.await;
     operation.finish(outcome.as_ref().err().cloned());
     #[cfg(feature = "ssh-device")]
     if outcome.is_ok() && publish_client {
@@ -1747,18 +1803,18 @@ async fn device_pairing_remove(
             state.device_operation.begin("remote", false)?
         };
         let outcome = async {
-            if state.ssh_device.connected().await || state.remote_client_connected.load(Ordering::Acquire) {
-                return Err("请先断开服务端，再移除配对。".into());
-            }
             let context = state.context().ok_or("缺少正式工作区")?;
-            if !matches!(voice_desktop_common::device_config::load_from_root(&context.data),
-                voice_desktop_common::device_config::LoadResult::Valid(ref config)
-                    if config.mode == voice_desktop_common::device_config::RunMode::Remote
-                    && config.host.as_ref().and_then(|host| host.host_id.as_deref()) == Some(expected_host_id.as_str()))
-            {
+            let voice_desktop_common::device_config::LoadResult::Valid(config) =
+                voice_desktop_common::device_config::load_from_root(&context.data) else {
+                return Err("配对资料不可读，请刷新后重试。".into());
+            };
+            if config.mode != voice_desktop_common::device_config::RunMode::Remote || config.find_host(&expected_host_id).is_none() {
                 return Err("配对服务端已变化，未移除其他服务端的资料。".into());
             }
-            stop_remote_device_runtime(state.inner()).await?;
+            if config.host.as_ref().and_then(|host| host.host_id.as_ref()) == Some(&expected_host_id) {
+                if state.ssh_device.connected().await { return Err("请先断开服务端，再移除配对。".into()); }
+                stop_remote_device_runtime(state.inner()).await?;
+            }
             operation.phase("removing_pairing", "正在清理该服务端的本机密钥与连接资料");
             let snapshot = voice_desktop_common::device_config::remove_paired_host(
                 &context.data, &expected_host_id,
@@ -1789,7 +1845,7 @@ fn device_core_restart_required(
                 old.mode != next.mode
                     || old.device_id != next.device_id
                     || next.mode == voice_desktop_common::device_config::RunMode::Remote
-                        && old.host != next.host
+                        && !old.same_target(next)
             },
         )
 }
@@ -1801,7 +1857,7 @@ fn remote_audio_preference_changes(
 ) -> (bool, bool) {
     use voice_desktop_common::device_config::RunMode;
     let Some(old) = previous.filter(|old| old.mode == RunMode::Remote && next.mode == RunMode::Remote
-        && old.device_id == next.device_id && old.host == next.host) else { return (false, false); };
+        && old.same_target(next)) else { return (false, false); };
     let task = old.client_online_tts_local != next.client_online_tts_local;
     let media = task || old.audio_compression != next.audio_compression || old.audio_mode != next.audio_mode;
     (task, media)
@@ -1962,6 +2018,20 @@ async fn set_local_device_gateway(state: &Arc<Desktop>, enabled: bool) -> Result
             .filter(|value| !value.is_empty())
             .unwrap_or("设备网关监听尚未就绪。")
             .into());
+    }
+    Ok(())
+}
+
+#[cfg(feature = "ssh-device")]
+async fn publish_device_name(state: &Arc<Desktop>, config: &voice_desktop_common::device_config::DeviceConfig) -> Result<(), String> {
+    let target = state.remote_task_channel.lock().map_err(|_| "设备通道状态不可用")?.as_ref()
+        .filter(|channel| channel.running.load(Ordering::Acquire))
+        .map(|channel|(channel.core_session_id.clone(),channel.connection_generation,channel.executor_generation));
+    if let Some((core, connection, executor)) = target {
+        let host = config.host.as_ref().and_then(|host|host.host_id.as_deref()).ok_or("缺少服务端身份")?;
+        let id:String = rand::random::<[u8;16]>().iter().map(|byte|format!("{byte:02x}")).collect();
+        remote_core_management_request(state,host,&id,connection,&core,executor,"product.devices.name",
+            serde_json::json!({"value":{"name":config.server_display_name()}})).await?;
     }
     Ok(())
 }
@@ -2171,6 +2241,14 @@ async fn save_device_config_inner(
         }
         // 广播是应用入口的开关。长期网络许可和设备授权继续保留，重新开启只读复核后复用。
         // stop_local_remote_services（关闭本轮入口）已清除广播检查快照，不保留过期网络状态。
+    }
+    #[cfg(feature = "ssh-device")]
+    if name_only_change && !runtime_change {
+        if config.mode == voice_desktop_common::device_config::RunMode::Remote {
+            publish_device_name(&state,&config).await?;
+        } else if !config.broadcast_enabled && state.service_epoch.load(Ordering::Acquire) > 0 {
+            set_local_device_gateway(&state,false).await?;
+        }
     }
     *state
         .broadcast_error
@@ -2714,7 +2792,7 @@ async fn device_pairing_connect(
             voice_desktop_common::device_config::LoadResult::Valid(config)
                 if config.mode == voice_desktop_common::device_config::RunMode::Remote =>
             {
-                Some(config)
+                config
             }
             voice_desktop_common::device_config::LoadResult::Valid(_) => {
                 return Err("请先切换到远程配对模式。".into())
@@ -2729,9 +2807,6 @@ async fn device_pairing_connect(
             .is_some_and(|manager| manager.has_active_jobs())
         {
             return Err("组件任务正在运行，暂不能切换到远程配对。".into());
-        }
-        if state.ssh_device.connected().await {
-            return Err("当前已经连接到服务端；请先断开当前连接，再配对另一台设备。".into());
         }
         let now_ms = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -2751,20 +2826,8 @@ async fn device_pairing_connect(
         if !target.compatible || target.state == "unavailable" {
             return Err("服务端协议版本不兼容或当前不可用；请更新服务端或重新搜索。".into());
         }
-        let device_id = previous
-            .as_ref()
-            .map(|config| config.device_id.clone())
-            .unwrap_or_else(|| format!("remote-{}", voice_desktop_common::workspace::new_id()));
-        let identity = match voice_desktop_common::ssh_device::device_identity_status_in(
-            Some(&state.context().ok_or("缺少正式工作区")?.data),
-            &device_id,
-        )? {
-            Some(identity) => identity,
-            None => voice_desktop_common::ssh_device::create_device_identity_in(
-                Some(&state.context().ok_or("缺少正式工作区")?.data),
-                &device_id,
-            )?,
-        };
+        let device_id = previous.device_id.clone();
+        let identity = voice_desktop_common::ssh_device::pairing_identity(&context.data, &previous, &host_id)?;
         let mut addresses = target
             .addresses
             .iter()
@@ -2779,8 +2842,6 @@ async fn device_pairing_connect(
         if addresses.is_empty() {
             return Err("服务端没有可用的私有局域网地址；没有尝试其他网络地址。".into());
         }
-        let device_for_signature = device_id.clone();
-        let signing_data_root = context.data.clone();
         let (server, connected_address) =
             voice_desktop_common::device_pairing::connect_pairing_with_address(
                 &addresses,
@@ -2788,13 +2849,7 @@ async fn device_pairing_connect(
                 &pairing_code,
                 &device_id,
                 &identity.public_key,
-                move |challenge| {
-                    voice_desktop_common::ssh_device::sign_device_pairing_challenge_in(
-                        Some(&signing_data_root),
-                        &device_for_signature,
-                        challenge,
-                    )
-                },
+                |challenge| identity.sign(challenge),
             )
             .await?;
         if server.host_id != target.host_id || server.ssh_port != target.ssh_port {
@@ -2802,25 +2857,12 @@ async fn device_pairing_connect(
         }
         if state.stopping.load(Ordering::Acquire)
             || !matches!(voice_desktop_common::device_config::load_from_root(&context.data),
-                voice_desktop_common::device_config::LoadResult::Valid(ref current) if previous.as_ref() == Some(current))
-                && previous.is_some()
+                voice_desktop_common::device_config::LoadResult::Valid(ref current) if current == &previous)
         {
             return Err("配对期间设备配置已变化或应用正在退出；未覆盖新的设置。".into());
         }
-        let mut config = previous.unwrap_or(voice_desktop_common::device_config::DeviceConfig {
-            schema_version: voice_desktop_common::device_config::SCHEMA_VERSION,
-            device_id: device_id.clone(),
-            server_name: String::new(),
-            mode: voice_desktop_common::device_config::RunMode::Remote,
-            broadcast_enabled: false,
-            client_online_tts_local: true,
-            audio_compression: false,
-            reconnect_suspended_reason: None,
-            desired_role: voice_desktop_common::device_config::Role::RemoteClient,
-            audio_mode: voice_desktop_common::device_config::AudioMode::Pcm,
-            host: None,
-        });
-        config.host = Some(voice_desktop_common::device_config::HostTrust {
+        let mut config = previous;
+        config.activate_host(voice_desktop_common::device_config::HostTrust {
             host_id: Some(server.host_id.clone()),
             display_name: Some(server.display_name.clone()),
             addresses: addresses.iter().map(ToString::to_string).collect(),
@@ -2830,34 +2872,15 @@ async fn device_pairing_connect(
             host_key_sha256: server.host_key_sha256,
             credential_ref: identity.credential_ref.clone(),
             transport_credential_ref: None,
-        });
-        config.reconnect_suspended_reason = None;
+        }, None);
+        config.validate()?;
+        identity.persist(&context.data)?;
+        // 新目标已通过一次性配对验证，此时才交接旧会话；失败的配对保留旧连接。
+        stop_remote_device_runtime(state.inner()).await?;
         voice_desktop_common::device_config::save(&context.data, &config)?;
         operation.phase("connecting", "配对身份已保存，正在连接已验证的服务端。");
-        let mut connection_error = None;
-        if !state.remote_client_connected.load(Ordering::Acquire) {
-            let host = config.host.as_ref().ok_or("配对后缺少已验证服务端身份。")?;
-            let ssh_target = voice_desktop_common::ssh_device::SshDeviceTarget {
-                address: host.address.clone(),
-                port: host.port,
-                username: host.username.clone(),
-                host_key_sha256: host.host_key_sha256.clone(),
-                gateway_port: voice_desktop_common::ssh_device::DEFAULT_GATEWAY_PORT,
-            };
-            if let Err(error) = state
-                .ssh_device
-                .connect(
-                    &identity.credential_ref,
-                    None,
-                    &device_id,
-                    ssh_target,
-                    std::time::Duration::from_secs(15),
-                )
-                .await
-            {
-                connection_error = Some(error);
-            }
-        }
+        let host = config.host.as_ref().ok_or("配对后缺少已验证服务端身份。")?;
+        let connection_error = state.ssh_device.connect_paired(host, &device_id, Duration::from_secs(15)).await.err();
         let connected = connection_error.is_none();
         state
             .remote_client_connected
@@ -3158,7 +3181,6 @@ async fn stop_remote_device_runtime(state: &Arc<Desktop>) -> Result<(), String> 
     #[cfg(feature = "ssh-device")]
     {
         let _discovery = state.discovery_transition.lock().await;
-        state.device_terminal.shutdown();
         state.device_execution.shutdown();
         state
             .discovery_search_expires_at_ms
@@ -3518,15 +3540,7 @@ async fn device_ssh_connect(
             .host
             .clone()
             .ok_or("远端客户端配置缺少已确认主机身份")?;
-        let identity_credential_ref = host.credential_ref.clone();
         let transport_credential_ref = host.transport_credential_ref.clone();
-        let target = voice_desktop_common::ssh_device::SshDeviceTarget {
-            address: host.address.clone(),
-            port: host.port,
-            username: host.username,
-            host_key_sha256: host.host_key_sha256.clone(),
-            gateway_port: voice_desktop_common::ssh_device::DEFAULT_GATEWAY_PORT,
-        };
         state
             .remote_client_connected
             .store(false, Ordering::Release);
@@ -3542,26 +3556,20 @@ async fn device_ssh_connect(
         }
         let connected = state
             .ssh_device
-            .connect(
-                &identity_credential_ref,
-                transport_credential_ref.as_deref(),
-                &device_id,
-                target,
-                std::time::Duration::from_millis(timeout),
-            )
+            .connect_paired(&host, &device_id, std::time::Duration::from_millis(timeout))
             .await;
         if let Err(error) = connected {
             let reason = ssh_trust_failure_reason(&error);
             if let Some(reason) = reason {
-                require_remote_request_context(state.inner(), &context.data, &config)?;
-                let mut paused = config.clone(); paused.reconnect_suspended_reason = Some(reason.into());
+                let mut paused = require_remote_request_context(state.inner(), &context.data, &config)?;
+                paused.reconnect_suspended_reason = Some(reason.into());
                 voice_desktop_common::device_config::save(&context.data, &paused)?;
                 return Err(format!("{error} 已保留旧配对资料，请在远程配对区域输入有效配对码重新配对。"));
             }
             return Err(error);
         }
         if !matches!(voice_desktop_common::device_config::load_from_root(&context.data),
-            voice_desktop_common::device_config::LoadResult::Valid(ref current) if current == &config)
+            voice_desktop_common::device_config::LoadResult::Valid(ref current) if current.same_target(&config))
         {
             let _ = state.ssh_device.disconnect().await;
             return Err("远端客户端配置在 SSH 认证期间发生变化；连接已关闭。".into());
@@ -3702,6 +3710,7 @@ const REMOTE_BUSINESS_OPERATIONS: &[&str] = &[
         "system.ssh.enable",
         "product.devices.select",
         "settings.screen_capture.save",
+        "settings.observation_policy.save",
         "screen_observation.control",
         "product.snapshot",
         "product.devices",
@@ -3709,8 +3718,8 @@ const REMOTE_BUSINESS_OPERATIONS: &[&str] = &[
         "product.compute_status.refresh",
         "product.dsh_status",
         "approval.decide",
-        "approval.revoke",
         "dsh.approval.decide",
+        "dsh.permissions.set",
         "product.wake_tasks",
         "wake_task.create",
         "wake_task.update",
@@ -3794,6 +3803,12 @@ async fn device_ssh_management_request(
     operation: String,            // operation（服务端固定业务操作编号）。
     arguments: serde_json::Value, // arguments（与操作编号对应的 JSON 参数）。
     request_id: Option<String>, // request_id（可重试业务沿用的稳定请求编号；缺省时由原生层生成）。
+    expected_host_id: Option<String>, // expected_host_id（发起操作时固定服务端）。
+    expected_core_session_id: Option<String>, // expected_core_session_id（提交时固定业务核心）。
+    expected_connection_generation: Option<u64>, // expected_connection_generation（固定任务连接代次）。
+    expected_executor_generation: Option<u64>, // expected_executor_generation（固定执行器代次）。
+    expected_management_generation: Option<u64>, // expected_management_generation（固定管理代次）。
+    expected_native_instance_id: Option<String>, // expected_native_instance_id（固定原生程序启动身份）。
 ) -> Result<serde_json::Value, String> {
     trusted(&window, &state)?;
     if state.mode != FrontendMode::Product || state.stopping.load(Ordering::Acquire) {
@@ -3831,6 +3846,9 @@ async fn device_ssh_management_request(
         let expected_config = config.clone();
         let host = config.host.ok_or("远程配置缺少配对服务端身份。")?;
         let host_id = host.host_id.ok_or("配对服务端身份缺少稳定设备编号。")?;
+        if expected_host_id.as_deref().is_some_and(|expected| expected != host_id) {
+            return Err("所选服务端已切换，本次操作已取消。".into());
+        }
         if !state.ssh_device.connected().await {
             return Err("SSH 服务端连接已断开，请重新连接后重试。".into());
         }
@@ -3851,6 +3869,9 @@ async fn device_ssh_management_request(
             || operation.starts_with("resource.")
             || operation.starts_with("system.ssh.")
         {
+            if operation != "management.status" && (expected_management_generation.is_none() || expected_native_instance_id.is_none()) {
+                return Err("管理操作缺少原服务程序绑定，已取消发送。".into());
+            }
             let response_result = state
                 .ssh_device
                 .management_request(
@@ -3858,23 +3879,30 @@ async fn device_ssh_management_request(
                     &host_id,
                     &operation,
                     arguments,
-                    Duration::from_secs(60),
-                )
+                    Duration::from_secs(60), expected_management_generation.zip(expected_native_instance_id.clone()))
                 .await;
             let response = match response_result {
                 Ok(response) => response,
                 Err(error) => {
+                    if operation == "management.status" && require_remote_request_context(state.inner(), &context.data, &expected_config).is_ok() {
+                        state.remote_client_connected.store(false, Ordering::Release);
+                    }
                     if let Some(reason) = ssh_trust_failure_reason(&error) {
-                        require_remote_request_context(state.inner(), &context.data, &expected_config)?;
-                        let mut paused = expected_config.clone(); paused.reconnect_suspended_reason = Some(reason.into());
+                        let transition = state.device_operation.begin("remote", false)?;
+                        let mut paused = require_remote_request_context(state.inner(), &context.data, &expected_config)?;
+                        paused.reconnect_suspended_reason = Some(reason.into());
                         voice_desktop_common::device_config::save(&context.data, &paused)?;
                         stop_remote_device_runtime(state.inner()).await?;
+                        transition.finish(None);
                         return Err(format!("{error} 已保留旧配对资料，请输入有效配对码重新配对。"));
                     }
                     return Err(error);
                 }
             };
             require_remote_request_context(state.inner(), &context.data, &expected_config)?;
+            if operation == "management.status" {
+                state.remote_client_connected.store(response.status == 200, Ordering::Release);
+            }
             if consume_connection_notice(state.inner(), &context.data, &expected_config, &response).await? {
                 return Err(if response.status == 410 { "服务端已移除此配对，本机旧配对资料已清理，请重新配对。" }
                     else { "服务端已断开连接，自动重连已暂停；可手动连接恢复。" }.into());
@@ -3898,7 +3926,7 @@ async fn device_ssh_management_request(
                 }
             }));
         }
-        let (connection_generation, executor_generation) = {
+        let (connection_generation, executor_generation, core_session_id) = {
             let channel = state
                 .remote_task_channel
                 .lock()
@@ -3907,20 +3935,38 @@ async fn device_ssh_management_request(
                 .as_ref()
                 .filter(|channel| channel.running.load(Ordering::Acquire))
                 .ok_or("服务端业务操作需要就绪的任务通道。")?;
-            (channel.connection_generation, channel.executor_generation)
+            if expected_connection_generation != Some(channel.connection_generation)
+                || expected_executor_generation != Some(channel.executor_generation)
+                || expected_core_session_id.as_deref() != Some(channel.core_session_id.as_str()) {
+                return Err("业务目标或代次已变化，原请求在发送前取消。".into());
+            }
+            (channel.connection_generation, channel.executor_generation, channel.core_session_id.clone())
         };
+        let _speaker_intent = if matches!(operation.as_str(), "speaker.enrollment.capture" | "speaker.test.capture") {
+            let id = arguments["value"]["capture_id"].as_str().ok_or("客户端录音需要本次采集编号")?;
+            Some(speaker_capture::register_intent(state.inner().clone(), &core_session_id, connection_generation, executor_generation, id)?)
+        } else { None };
+        if matches!(operation.as_str(), "speaker.enrollment.capture_stop" | "speaker.test.capture_stop") && arguments["value"]["cancel"] == true {
+            if let Some(id) = arguments["value"]["capture_id"].as_str() {
+                speaker_capture::cancel_intent(state.inner(), &core_session_id, connection_generation, executor_generation, id);
+            }
+        }
         let request = serde_json::json!({
             "protocol_version": 1,
             "request_id": request_id,
             "target_host_id": host_id,
             "session_generation": connection_generation,
+            "core_session_id": core_session_id,
+            "executor_generation": executor_generation,
             "operation": operation,
             "arguments": arguments,
             "fields": {
                 "protocol_version": "兼容业务代理协议版本",
                 "request_id": "本次远程业务操作的唯一编号",
                 "target_host_id": "目标服务端稳定设备编号",
-                "session_generation": "本次核心任务连接代次；只用于依赖核心的业务代理",
+                "session_generation": "本次核心任务连接代次",
+                "core_session_id": "操作提交时固定的核心运行编号",
+                "executor_generation": "操作提交时固定的设备执行器代次",
                 "operation": "固定服务端业务操作编号",
                 "arguments": "与固定操作对应的类型化参数",
             }
@@ -3934,7 +3980,7 @@ async fn device_ssh_management_request(
             return Ok(serde_json::json!({
                 "request_id":request_id,"target_host_id":host_id,"session_kind":"task",
                 "session_generation":connection_generation,"connection_generation":connection_generation,
-                "executor_generation":executor_generation,"operation":operation,
+                "executor_generation":executor_generation,"core_session_id":core_session_id,"operation":operation,
                 "status": gateway.status,
                 "body": gateway.body,
                 "fields": {"status": "核心业务管理代理状态码", "body": "服务端核心网关返回的明确错误"},
@@ -3945,6 +3991,8 @@ async fn device_ssh_management_request(
             || body["request_id"] != request_id
             || body["target_host_id"] != host_id
             || body["session_generation"] != connection_generation
+            || body["core_session_id"] != core_session_id
+            || body["executor_generation"] != executor_generation
             || body["operation"] != operation
             || body["status"]
                 .as_u64()
@@ -3960,6 +4008,7 @@ async fn device_ssh_management_request(
             "session_kind": "task",
             "connection_generation": connection_generation,
             "executor_generation": executor_generation,
+            "core_session_id": core_session_id,
             "operation": operation,
             "status": body["status"],
             "body": body["body"],
@@ -3989,15 +4038,14 @@ fn require_remote_request_context(
     state: &Arc<Desktop>,
     data: &std::path::Path,
     config: &voice_desktop_common::device_config::DeviceConfig,
-) -> Result<(), String> {
-    if state.stopping.load(Ordering::Acquire)
-        || !state.context().is_some_and(|current| current.data == data)
-        || !matches!(voice_desktop_common::device_config::load_from_root(data),
-            voice_desktop_common::device_config::LoadResult::Valid(ref current) if current == config)
-    {
-        return Err("远程请求期间工作区或设备配置已切换，已丢弃旧回执。".into());
+) -> Result<voice_desktop_common::device_config::DeviceConfig, String> {
+    if !state.stopping.load(Ordering::Acquire) && state.context().is_some_and(|current| current.data == data) {
+        if let voice_desktop_common::device_config::LoadResult::Valid(current) = voice_desktop_common::device_config::load_from_root(data) {
+            // 非当前目标的登记清理不影响当前业务请求；写回时保留最新的其他登记。
+            if current.same_target(config) { return Ok(current); }
+        }
     }
-    Ok(())
+    Err("远程请求期间工作区或设备配置已切换，已丢弃旧回执。".into())
 }
 
 /// consume_connection_notice（消费固定主机的已认证通知）：普通错误、广播公告和其他设备回执不具备清理权限。
@@ -4012,14 +4060,13 @@ async fn consume_connection_notice(
     let Some(notice) = ConnectionNotice::from_response(response, host_id, &expected.device_id)? else { return Ok(false); };
     let operation = state.device_operation.begin("remote", false)?;
     let result = async {
-        require_remote_request_context(state, data, expected)?;
-        let mut paused = expected.clone();
+        let mut paused = require_remote_request_context(state, data, expected)?;
         paused.reconnect_suspended_reason = Some(if notice.action == ConnectionAction::Remove { "server_removed_pairing" } else { "server_disconnected" }.into());
         device_config::save(data, &paused)?;
         // 管理回执已通过固定 SSH 主机身份和完整信封验证；确认只声明持久暂停成功。
         let ack_id: String = rand::random::<[u8; 16]>().iter().map(|byte| format!("{byte:02x}")).collect();
         let ack = state.ssh_device.management_request(&ack_id, host_id, "management.connection.ack",
-            serde_json::to_value(&notice).map_err(|_| "连接通知确认编码失败。")?, Duration::from_secs(5)).await;
+            serde_json::to_value(&notice).map_err(|_| "连接通知确认编码失败。")?, Duration::from_secs(5), None).await;
         stop_remote_device_runtime(state).await?;
         if notice.action == ConnectionAction::Disconnect && !ack.is_ok_and(|reply| reply.status == 200 && reply.body["acknowledged"] == true) {
             return Err("已保存暂停重连并断开；服务端确认回执未完成，请刷新后重试。".into());
@@ -4049,6 +4096,8 @@ async fn remote_core_management_request(
     target_host_id: &str,
     request_id: &str,
     connection_generation: u64,
+    core_session_id: &str, // core_session_id（原业务核心）。
+    executor_generation: u64, // executor_generation（原客户端执行器）。
     operation: &str,
     arguments: serde_json::Value,
 ) -> Result<serde_json::Value, String> {
@@ -4056,9 +4105,10 @@ async fn remote_core_management_request(
         || !voice_desktop_common::device_management_contract::valid_host_id(target_host_id)
         || !matches!(
             operation,
-            "tts.assets.import.prepare"
+            "product.devices.name" | "tts.assets.import.prepare"
                 | "tts.assets.import.commit"
                 | "tts.assets.import.abort"
+                | "screen.selection.prepare"
         )
     {
         return Err("远程 TTS 文件操作编号、服务端目标或固定操作无效。".into());
@@ -4072,7 +4122,7 @@ async fn remote_core_management_request(
             .as_ref()
             .filter(|channel| channel.running.load(Ordering::Acquire))
             .ok_or("远程 TTS 资产操作需要就绪的服务端任务通道。")?;
-        if channel.connection_generation != connection_generation {
+        if channel.connection_generation != connection_generation || channel.executor_generation != executor_generation || channel.core_session_id != core_session_id {
             return Err("远程 TTS 资产请求连接代次已变化，请重新连接服务端。".into());
         }
     }
@@ -4081,13 +4131,15 @@ async fn remote_core_management_request(
         "request_id": request_id,
         "target_host_id": target_host_id,
         "session_generation": connection_generation,
+        "core_session_id": core_session_id,"executor_generation":executor_generation,
         "operation": operation,
         "arguments": arguments,
         "fields": {
             "protocol_version": "设备网关协议版本",
             "request_id": "本次远程 TTS 文件业务操作编号",
             "target_host_id": "固定配对服务端设备编号",
-            "session_generation": "当前任务通道连接代次",
+            "session_generation": "原任务通道连接代次",
+            "core_session_id":"原核心运行编号","executor_generation":"原设备执行器代次",
             "operation": "服务端固定 TTS 文件操作枚举",
             "arguments": "与固定操作对应的类型化参数",
         },
@@ -4216,6 +4268,10 @@ async fn device_ssh_tts_asset_import(
     state: tauri::State<'_, Arc<Desktop>>,
     model_id: String, // model_id（服务端固定 TTS 音色库编号）。
     purpose: String,  // purpose（asset、source 或 source_and_asset 固定导入用途）。
+    expected_host_id: Option<String>, // expected_host_id（提交时固定服务端）。
+    expected_core_session_id: Option<String>, // expected_core_session_id（提交时固定核心）。
+    expected_connection_generation: Option<u64>, // expected_connection_generation（原连接代次）。
+    expected_executor_generation: Option<u64>, // expected_executor_generation（原执行器代次）。
 ) -> Result<serde_json::Value, String> {
     #[cfg(feature = "ssh-device")]
     {
@@ -4251,7 +4307,7 @@ async fn device_ssh_tts_asset_import(
         if !state.ssh_device.connected().await {
             return Err("服务端连接已断开；音频文件未选择或上传。".into());
         }
-        let (connection_generation, executor_generation) = {
+        let (connection_generation, executor_generation, core_session_id) = {
             let channel = state
                 .remote_task_channel
                 .lock()
@@ -4260,7 +4316,12 @@ async fn device_ssh_tts_asset_import(
                 .as_ref()
                 .filter(|channel| channel.running.load(Ordering::Acquire))
                 .ok_or("TTS 文件导入需要就绪的服务端文件传输通道。")?;
-            (channel.connection_generation, channel.executor_generation)
+            if expected_core_session_id.as_deref() != Some(channel.core_session_id.as_str())
+                || expected_connection_generation != Some(channel.connection_generation) || expected_executor_generation != Some(channel.executor_generation)
+                || config.host.as_ref().and_then(|host|host.host_id.as_ref()) != expected_host_id.as_ref() {
+                return Err("音频导入目标已切换，已取消文件选择".into());
+            }
+            (channel.connection_generation, channel.executor_generation, channel.core_session_id.clone())
         };
         let selected =
             tauri::async_runtime::spawn_blocking(voice_desktop_common::native_ui::choose_tts_asset)
@@ -4312,7 +4373,7 @@ async fn device_ssh_tts_asset_import(
             state.inner(),
             &target_host_id,
             &parent_request_id,
-            connection_generation,
+            connection_generation, &core_session_id, executor_generation,
             "tts.assets.import.prepare",
             serde_json::json!({
                 "model_id":model_id,
@@ -4403,7 +4464,7 @@ async fn device_ssh_tts_asset_import(
             state.inner(),
             &target_host_id,
             &commit_request_id,
-            connection_generation,
+            connection_generation, &core_session_id, executor_generation,
             "tts.assets.import.commit",
             arguments.clone(),
         )
@@ -4413,7 +4474,7 @@ async fn device_ssh_tts_asset_import(
                 state.inner(),
                 &target_host_id,
                 &commit_request_id,
-                connection_generation,
+                connection_generation, &core_session_id, executor_generation,
                 "tts.assets.import.commit",
                 arguments,
             )
@@ -4445,6 +4506,9 @@ async fn device_ssh_import_start(
     app: tauri::AppHandle,
     state: tauri::State<'_, Arc<Desktop>>,
     resource_id: Option<String>, // resource_id（服务端目标组件编号；空值表示批量导入）。
+    expected_host_id: Option<String>, // expected_host_id（选择文件前固定主机）。
+    expected_management_generation: Option<u64>, // expected_management_generation（提交时管理代次）。
+    expected_native_instance_id: Option<String>, // expected_native_instance_id（固定原生程序启动身份）。
 ) -> Result<serde_json::Value, String> {
     #[cfg(feature = "ssh-device")]
     {
@@ -4468,6 +4532,9 @@ async fn device_ssh_import_start(
             }
             voice_desktop_common::device_config::LoadResult::Invalid(error) => return Err(error),
         };
+        if config.host.as_ref().and_then(|host|host.host_id.as_deref()) != expected_host_id.as_deref() || expected_management_generation.is_none() {
+            return Err("资源导入目标已切换，已取消文件选择".into());
+        }
         if !state.ssh_device.connected().await {
             return Err("服务端连接已断开；文件未选择或上传。".into());
         }
@@ -4495,6 +4562,7 @@ async fn device_ssh_import_start(
         })
         .await
         .map_err(|_| "客户端资源来源选择器无法启动。")??;
+        require_remote_request_context(state.inner(), &context.data, &config)?;
         if sources.is_empty() {
             return Ok(
                 serde_json::json!({"cancelled":true,"fields":{"cancelled":"用户取消客户端本机文件或文件夹选择"}}),
@@ -4517,8 +4585,7 @@ async fn device_ssh_import_start(
                 &host_id,
                 "resource.import.source.reserve",
                 serde_json::json!({"resource_id":resource_id.clone()}),
-                Duration::from_secs(60),
-            )
+                Duration::from_secs(60), expected_management_generation.zip(expected_native_instance_id.clone()))
             .await?;
         if reservation.status != 201 {
             return Err(reservation.body["message"]
@@ -4557,8 +4624,7 @@ async fn device_ssh_import_start(
                     &host_id,
                     "resource.import.source.abort",
                     serde_json::json!({"source_id":source_id}),
-                    Duration::from_secs(20),
-                )
+                    Duration::from_secs(20), expected_management_generation.zip(expected_native_instance_id.clone()))
                 .await;
             return Err("同时进行的客户端远程导入已达上限。".into());
         }
@@ -4573,41 +4639,42 @@ async fn device_ssh_import_start(
             let progress_id = transfer_id.clone();
             let progress_resource = transfer_resource_id.clone();
             let progress_app = transfer_app.clone();
+            let progress_host_id = transfer_host_id.clone();
             let transfer_result = desktop.ssh_device.upload_remote_import(
             &transfer_source_id, &transfer_request_id, &sources, &cancel,
             move |progress| {
                 let _ = progress_app.emit("desktop://resource-progress", serde_json::json!({
-                    "job_id":progress_id,
+                    "target_host_id":progress_host_id,"job_id":progress_id,
                     "resource_id":progress_resource,
                     "state":"running",
                     "phase":format!("正在上传第 {} / {} 个文件（{} / {} 字节）", progress.files_completed + 1, progress.total_files, progress.transferred_bytes, progress.total_bytes),
                     "completed_bytes":progress.transferred_bytes,
                     "total_bytes":progress.total_bytes,
                     "can_cancel":true,
-                    "fields":{"job_id":"客户端本次远程文件传输编号","resource_id":"服务端目标资源编号","state":"文件传输状态","phase":"服务端确认的有界分块上传进度","completed_bytes":"服务端确认接收的原始字节数","total_bytes":"已校验客户端来源清单的总字节数","can_cancel":"文件传输是否可取消"}
+                    "fields":{"target_host_id":"原任务服务端编号","job_id":"客户端本次远程文件传输编号","resource_id":"服务端目标资源编号","state":"文件传输状态","phase":"服务端确认的有界分块上传进度","completed_bytes":"服务端确认接收的原始字节数","total_bytes":"已校验客户端来源清单的总字节数","can_cancel":"文件传输是否可取消"}
                 }));
             },
         ).await;
             match transfer_result {
                 Ok(receipt) => {
                     let _ = transfer_app.emit("desktop://resource-progress", serde_json::json!({
-                    "job_id":transfer_id,
+                    "target_host_id":transfer_host_id,"job_id":transfer_id,
                     "resource_id":transfer_resource_id,
                     "state":"complete",
                     "phase":"文件已在服务端通过长度与 SHA-256 校验并提交导入任务",
                     "completed_bytes":receipt.total_bytes,
                     "total_bytes":receipt.total_bytes,
                     "can_cancel":false,
-                    "fields":{"job_id":"客户端本次远程文件传输编号","resource_id":"服务端目标资源编号","state":"服务端文件通道完成状态","phase":"服务端完成摘要复核并接受后续原有导入任务","completed_bytes":"服务端复核通过的实际原始字节数","total_bytes":"本次上传原始字节数","can_cancel":"文件传输已完成"}
+                    "fields":{"target_host_id":"原任务服务端编号","job_id":"客户端本次远程文件传输编号","resource_id":"服务端目标资源编号","state":"服务端文件通道完成状态","phase":"服务端完成摘要复核并接受后续原有导入任务","completed_bytes":"服务端复核通过的实际原始字节数","total_bytes":"本次上传原始字节数","can_cancel":"文件传输已完成"}
                 }));
                     if let Some(job_id) = receipt.result["job_id"].as_str() {
                         let _ = transfer_app.emit("desktop://resource-progress", serde_json::json!({
-                        "job_id":job_id,
+                        "target_host_id":transfer_host_id,"job_id":job_id,
                         "resource_id":receipt.result["resource_id"].as_str().unwrap_or(&transfer_resource_id),
                         "state":receipt.result["state"].as_str().unwrap_or("queued"),
                         "phase":receipt.result["phase"].as_str().unwrap_or("已提交服务端资源导入任务"),
                         "can_cancel":true,
-                        "fields":{"job_id":"服务端正式资源导入任务编号","resource_id":"服务端导入的资源编号","state":"服务端任务状态","phase":"服务端原有导入处理阶段","can_cancel":"是否可取消服务端导入任务"}
+                        "fields":{"target_host_id":"原任务服务端编号","job_id":"服务端正式资源导入任务编号","resource_id":"服务端导入的资源编号","state":"服务端任务状态","phase":"服务端原有导入处理阶段","can_cancel":"是否可取消服务端导入任务"}
                     }));
                     }
                 }
@@ -4622,17 +4689,16 @@ async fn device_ssh_import_start(
                             &transfer_host_id,
                             "resource.import.source.abort",
                             serde_json::json!({"source_id":transfer_source_id}),
-                            Duration::from_secs(20),
-                        )
+                            Duration::from_secs(20), expected_management_generation.zip(expected_native_instance_id.clone()))
                         .await;
                     let _ = transfer_app.emit("desktop://resource-progress", serde_json::json!({
-                    "job_id":transfer_id,
+                    "target_host_id":transfer_host_id,"job_id":transfer_id,
                     "resource_id":transfer_resource_id,
                     "state":if cancel.load(Ordering::Acquire){"cancelled"}else{"failed"},
                     "phase":"客户端来源上传未完成",
                     "error":error,
                     "can_cancel":false,
-                    "fields":{"job_id":"客户端本次远程文件传输编号","resource_id":"服务端目标资源编号","state":"上传失败或取消","phase":"尚未提交服务端正式导入任务","error":"受限错误原因，不包含客户端或服务端绝对路径","can_cancel":"传输已终止"}
+                    "fields":{"target_host_id":"原任务服务端编号","job_id":"客户端本次远程文件传输编号","resource_id":"服务端目标资源编号","state":"上传失败或取消","phase":"尚未提交服务端正式导入任务","error":"受限错误原因，不包含客户端或服务端绝对路径","can_cancel":"传输已终止"}
                 }));
                 }
             }
@@ -4641,12 +4707,12 @@ async fn device_ssh_import_start(
             }
         });
         Ok(serde_json::json!({
-            "job_id":response_transfer_id,
+            "target_host_id":host_id,"job_id":response_transfer_id,
             "resource_id":resource_id.unwrap_or_else(|| "batch".into()),
             "state":"queued",
             "phase":"等待客户端受管 FILE 上传",
             "can_cancel":true,
-            "fields":{"job_id":"本次客户端远程文件传输任务编号","resource_id":"服务端目标组件编号；batch 表示批量导入","state":"文件上传任务状态","phase":"来源已在客户端选择并在服务端预留","can_cancel":"上传期间可请求取消"}
+            "fields":{"target_host_id":"原任务服务端编号","job_id":"本次客户端远程文件传输任务编号","resource_id":"服务端目标组件编号；batch 表示批量导入","state":"文件上传任务状态","phase":"来源已在客户端选择并在服务端预留","can_cancel":"上传期间可请求取消"}
         }))
     }
     #[cfg(not(feature = "ssh-device"))]
@@ -4739,9 +4805,7 @@ async fn device_ssh_status(
     #[cfg(feature = "ssh-device")]
     {
         let connected = state.ssh_device.connected().await;
-        state
-            .remote_client_connected
-            .store(connected, Ordering::Release);
+        if !connected { state.remote_client_connected.store(false, Ordering::Release); }
         Ok(
             serde_json::json!({"state":if connected{"connected"}else{"disconnected"},"connected":connected,
             "fields":{"state":"原生 SSH 设备连接状态","connected":"连接对象是否仍由本机原生层持有"}}),
@@ -4755,7 +4819,7 @@ async fn device_ssh_status(
 }
 
 #[cfg(feature = "ssh-device")]
-async fn ensure_remote_desktop_helper(state: Arc<Desktop>) -> Result<(), String> {
+async fn ensure_remote_desktop_helper(state: Arc<Desktop>) -> Result<bool, String> {
     let result = remote_desktop_helper_call(
         state, "remote-health".into(), "health".into(), serde_json::json!({}), 5_000,
     ).await?;
@@ -4763,7 +4827,18 @@ async fn ensure_remote_desktop_helper(state: Arc<Desktop>) -> Result<(), String>
     if result["ok"] != true || session_id.is_none_or(|session_id| session_id == 0) {
         return Err("远端桌面辅助进程没有可用的交互用户会话。".into());
     }
-    Ok(())
+    Ok(result.pointer("/result/materials_ready").and_then(serde_json::Value::as_bool) == Some(true))
+}
+
+#[cfg(feature = "ssh-device")]
+async fn remote_cua_ready(state: Arc<Desktop>) -> bool {
+    // 独立原生服务在当前交互会话完成加载后才登记，普通桌面与媒体不依赖其可用性。
+    remote_desktop_helper_call(state, "remote-cua-health".into(), "cua.health".into(),
+        serde_json::json!({}), 25_000).await.is_ok_and(|response|
+        response["ok"] == true && response["result"]["version"].as_u64() == Some(1)
+            && response.get("outcome_unknown").is_none_or(|unknown| unknown == false)
+            && response["result"]["generation"].as_str().is_some_and(|value|
+                !value.is_empty() && value.chars().count() <= 128 && !value.contains('\0')))
 }
 
 #[cfg(feature = "ssh-device")]
@@ -4774,24 +4849,38 @@ async fn remote_desktop_helper_call(
     arguments: serde_json::Value,
     timeout_ms: u32,
 ) -> Result<serde_json::Value, String> {
+    remote_desktop_call_guarded(state, request_id, operation, arguments, timeout_ms, None, voice_desktop_common::device_privilege::Owner::Probe).await
+}
+
+#[cfg(feature = "ssh-device")]
+async fn remote_desktop_call_guarded(
+    state: Arc<Desktop>, request_id: String, operation: String,
+    arguments: serde_json::Value, timeout_ms: u32,
+    guard: Option<voice_desktop_common::device_helper::BatchGuard>,
+    owner: voice_desktop_common::device_privilege::Owner,
+) -> Result<serde_json::Value, String> {
     if state.stopping.load(Ordering::Acquire) {
         return Err("应用正在退出，远端桌面任务结果未知。".into());
     }
     let context = state.context().ok_or("缺少正式工作区")?;
-    let helper_path = packaged_device_helper_path(&context).ok_or("缺少已安装桌面辅助脚本。")?;
+    let helper_path = packaged_device_helper_path(&context).ok_or("缺少已安装原生桌面组件。")?;
     tauri::async_runtime::spawn_blocking(move || {
+        if voice_desktop_common::device_privilege::DevicePrivilegeService::manages(&operation) {
+            return state.privilege.call(&helper_path,owner,&request_id,&operation,&arguments,
+                Duration::from_millis(timeout_ms.into()),guard.as_ref());
+        }
         let mut slot = state.remote_desktop_helper.lock().map_err(|error| error.to_string())?;
         if slot.is_none() {
             *slot = Some(voice_desktop_common::device_helper::DeviceHelper::start(&helper_path)?);
         }
         let helper = slot.as_mut().expect("远端桌面辅助进程已建立");
-        let response = helper.call(
-            &request_id, &operation, &arguments, Duration::from_millis(timeout_ms.into()),
+        let response = helper.call_guarded(
+            &request_id, &operation, &arguments, Duration::from_millis(timeout_ms.into()), guard.as_ref(),
         );
         if response.is_err() {
             slot.take();
         }
-        response
+        if operation=="desktop.identity" {response.map(|r|state.privilege.identity(r))} else {response}
     }).await.map_err(|error| error.to_string())?
 }
 
@@ -4866,10 +4955,21 @@ async fn collect_remote_device_material(state: Arc<Desktop>, task: &voice_deskto
 }
 
 #[cfg(feature = "ssh-device")]
+fn unknown_desktop_result() -> voice_desktop_common::ssh_device::RemoteDeviceTaskResult {
+    voice_desktop_common::ssh_device::RemoteDeviceTaskResult { material: None, succeeded: false,
+        result: serde_json::json!({"code":"DESKTOP_OUTCOME_UNKNOWN",
+            "error":"桌面操作未取得可靠回执，需查询原任务，不可重做。"}) }
+}
+
+#[cfg(feature = "ssh-device")]
 async fn execute_remote_device_task(
     state: Arc<Desktop>,
+    owner: voice_desktop_common::device_privilege::Owner,
     task: voice_desktop_common::ssh_device::RemoteDeviceTask,
 ) -> Result<voice_desktop_common::ssh_device::RemoteDeviceTaskResult, String> {
+    if matches!(task.operation.as_str(), "audio.record" | "audio.record.stop") {
+        return Ok(speaker_capture::execute(state, &task).await);
+    }
     if task.operation == "desktop.material" {
         return Ok(collect_remote_device_material(state, &task).await.unwrap_or_else(|error|
             voice_desktop_common::ssh_device::RemoteDeviceTaskResult {
@@ -4908,37 +5008,25 @@ async fn execute_remote_device_task(
         return voice_desktop_common::device_execution::execute_remote_task(
             state.device_execution.clone(), state.ssh_device.clone(), task).await;
     }
-    if task.operation.starts_with("terminal.") {
-        let outcome = tauri::async_runtime::spawn_blocking(move || state.device_terminal.execute(
-            &task.operation,
-            &task.arguments,
-            task.connection_generation,
-            task.executor_generation,
-        )).await.map_err(|error| error.to_string())?;
-        return Ok(voice_desktop_common::ssh_device::RemoteDeviceTaskResult { material: None,
-            succeeded: outcome.is_ok(),
-            result: match outcome {
-                Ok(value) => value,
-                Err(error) => {
-                    serde_json::json!({"error":error,"fields":{"error":"受限终端任务拒绝或失败原因"}})
-                }
-            },
-        });
-    }
-    if task.operation != "multi_action" {
+    {
         let timeout_ms = match task.operation.as_str() {
             "windows" | "apps" => 15_000,
-            "tree" | "snapshot" | "shot" => 20_000,
+            "tree" => 20_000,
+            "desktop.execute" => 60_000,
             _ => 30_000,
         };
-        let response = remote_desktop_helper_call(
-            state,
-            task.task_id,
-            task.operation,
-            task.arguments,
-            timeout_ms,
-        )
-        .await?;
+        let batch = task.operation == "desktop.execute";
+        let native = task.operation.starts_with("cua.") || batch;
+        let response = match remote_desktop_call_guarded(
+            state, task.task_id, task.operation, task.arguments, timeout_ms, task.batch_guard,
+            owner,
+        ).await {
+            Ok(reply) if reply["outcome_unknown"] != true => reply,
+            Ok(reply) if batch && reply["ok"] == false && reply["error"]["code"] == "DESKTOP_OUTCOME_UNKNOWN"
+                && reply["error"]["generation"].is_string() => reply,
+            Err(error) if !native => return Err(error),
+            _ => return Ok(unknown_desktop_result()),
+        };
         let succeeded = response["ok"].as_bool().unwrap_or(false);
         let result = if succeeded {
             response
@@ -4950,95 +5038,6 @@ async fn execute_remote_device_task(
         };
         return Ok(voice_desktop_common::ssh_device::RemoteDeviceTaskResult { material: None, succeeded, result });
     }
-
-    let steps = task
-        .arguments
-        .get("steps")
-        .and_then(serde_json::Value::as_array)
-        .ok_or("远端批量桌面任务缺少 steps（步骤列表）。")?;
-    let window_id = task
-        .arguments
-        .get("window_id")
-        .and_then(serde_json::Value::as_u64)
-        .ok_or("远端批量桌面任务缺少有效窗口编号。")?;
-    let continue_on_error = task
-        .arguments
-        .get("continue_on_error")
-        .and_then(serde_json::Value::as_bool)
-        .unwrap_or(false);
-    if !(1..=32).contains(&steps.len()) || window_id == 0 {
-        return Err("远端批量桌面任务超过范围或窗口编号无效。".into());
-    }
-    let mut completed = Vec::new();
-    for (index, step) in steps.iter().enumerate() {
-        let kind = step
-            .get("kind")
-            .and_then(serde_json::Value::as_str)
-            .ok_or("远端批量任务步骤缺少操作类型。")?;
-        if !matches!(kind, "click" | "type") {
-            return Err("远端批量桌面任务包含不支持的步骤。".into());
-        }
-        let mut request = serde_json::Map::new();
-        request.insert("windowId".into(), serde_json::json!(window_id));
-        if kind == "click" {
-            for key in ["elementId", "x", "y", "button", "selectionMode"] {
-                if let Some(value) = step.get(key) {
-                    request.insert(key.into(), value.clone());
-                }
-            }
-            let by_element = request
-                .get("elementId")
-                .and_then(serde_json::Value::as_str)
-                .is_some_and(|value| !value.is_empty());
-            let by_point = request.contains_key("x") && request.contains_key("y");
-            if by_element == by_point {
-                return Err("批量点击必须指定元素编号或坐标。".into());
-            }
-        } else {
-            let element_id = step
-                .get("elementId")
-                .and_then(serde_json::Value::as_str)
-                .ok_or("批量输入缺少界面元素编号。")?;
-            let text = step
-                .get("text")
-                .and_then(serde_json::Value::as_str)
-                .ok_or("批量输入缺少文本。")?;
-            request.insert("elementId".into(), serde_json::json!(element_id));
-            request.insert("text".into(), serde_json::json!(text));
-            request.insert("rollback".into(), serde_json::Value::Bool(true));
-        }
-        let helper_arguments = serde_json::json!({"request":request,"focusFallback":false});
-        let helper_id = format!("{}:{}", task.task_id, index + 1);
-        let response = remote_desktop_helper_call(
-            state.clone(),
-            helper_id,
-            kind.to_string(),
-            helper_arguments,
-            30_000,
-        )
-        .await?;
-        let succeeded = response["ok"].as_bool() == Some(true);
-        completed.push(serde_json::json!({
-            "index": index,
-            "ok": succeeded,
-            "result": if succeeded { response.get("result").cloned().unwrap_or(serde_json::Value::Null) }
-                     else { response.get("error").cloned().unwrap_or(serde_json::Value::Null) },
-        }));
-        if !succeeded && !continue_on_error {
-            break;
-        }
-    }
-    let succeeded =
-        completed.iter().all(|step| step["ok"] == true) && completed.len() == steps.len();
-    Ok(voice_desktop_common::ssh_device::RemoteDeviceTaskResult { material: None,
-        succeeded,
-        result: serde_json::json!({
-            "completed_steps": completed,
-            "completed_count": completed.iter().filter(|step| step["ok"] == true).count(),
-            "total_steps": steps.len(),
-            "continued_after_failure": continue_on_error,
-        }),
-    })
 }
 
 #[cfg(feature = "ssh-device")]
@@ -6216,14 +6215,17 @@ async fn stop_remote_device_task_channel(state: &Arc<Desktop>) -> Result<bool, S
         .map_err(|error| error.to_string())?
         .take();
     let Some(channel) = channel else {
+        *state.remote_task_channel_error.lock().map_err(|error| error.to_string())? = None;
         return Ok(false);
     };
     channel.stop.store(true, Ordering::Release);
     let observer = state.clone();
     let generations = (channel.connection_generation, channel.executor_generation);
+    speaker_capture::cancel(state, &channel.core_session_id, generations.0, generations.1);
     tauri::async_runtime::spawn_blocking(move || observer.screen_observation.shutdown_generation(generations))
         .await.map_err(|error| error.to_string())?;
     channel.task.await.map_err(|error| error.to_string())?;
+    *state.remote_task_channel_error.lock().map_err(|error| error.to_string())? = None;
     Ok(true)
 }
 
@@ -6327,9 +6329,9 @@ async fn remote_task_channel_action(
     if config.desired_role != voice_desktop_common::device_config::Role::RemoteClient {
         return Err("只有远端客户端角色可以开启桌面任务通道。".into());
     }
-    let desktop_control = ensure_remote_desktop_helper(desktop.clone())
-        .await
-        .map_err(|error| error.chars().take(240).collect::<String>());
+    let helper = ensure_remote_desktop_helper(desktop.clone()).await;
+    let materials_ready = matches!(helper, Ok(true));
+    let desktop_control = helper.map(|_| ()).map_err(|error| error.chars().take(240).collect::<String>());
     let mut capabilities = vec![
         "audio_stream".to_owned(),
         "file_transfer".to_owned(),
@@ -6337,6 +6339,13 @@ async fn remote_task_channel_action(
     ];
     if desktop_control.is_ok() {
         capabilities.push("desktop_control".to_owned());
+        if desktop.context().is_some_and(|context|voice_desktop_common::app_cast::available(&context.installed_program())) {capabilities.push("window_preview_v2".to_owned());}
+        capabilities.push("desktop_identity_v1".to_owned()); // 只读桌面身份查询，注册前与主机协商。
+        if remote_cua_ready(desktop.clone()).await {
+            capabilities.push(voice_desktop_common::desktop_contract::CUA_CAPABILITY.to_owned());
+        }
+    }
+    if materials_ready {
         capabilities.push("desktop_materials".to_owned());
     }
     if voice_desktop_common::native_screen::interactive_session() {
@@ -6346,6 +6355,7 @@ async fn remote_task_channel_action(
     if remote_client_tts_playback_enabled(&config) {
         capabilities.push("client_tts".to_owned());
     }
+    capabilities.push("speaker_capture".to_owned());
     capabilities.sort();
     let workspaces = voice_desktop_common::execution_workspace::snapshot(&context.install, &context.workspace_id)?;
     let lease = desktop
@@ -6355,7 +6365,14 @@ async fn remote_task_channel_action(
             workspaces.clone(),
             std::time::Duration::from_secs(10),
         )
-        .await?;
+        .await.map_err(|error| {
+            if require_remote_request_context(&desktop, &context.data, &config).is_ok() {
+                if let Ok(mut slot) = desktop.remote_task_channel_error.lock() {
+                    *slot = Some(error.chars().take(240).collect());
+                }
+            }
+            error
+        })?;
     let connection_generation = lease.connection_generation;
     let executor_generation = lease.executor_generation;
     let retention_journal = receipt_journal.clone();
@@ -6369,14 +6386,21 @@ async fn remote_task_channel_action(
         .map_err(|error| error.to_string())? = None;
     let stop = Arc::new(AtomicBool::new(false));
     let task_stop = stop.clone();
+    let privilege_owner=desktop.privilege.activate_remote(connection_generation,executor_generation,stop.clone());
     let running = Arc::new(AtomicBool::new(true));
     let task_running = running.clone();
     let task_state = desktop.clone();
     let task_receipt_journal = receipt_journal.clone();
     let task_app = app;
     let task_device_id = lease.device_id.clone();
+    let task_core_session_id = lease.core_session_id.clone();
+    let desktop_cua = lease.capabilities.iter().any(|item| item == voice_desktop_common::desktop_contract::CUA_CAPABILITY);
+    let desktop_materials = lease.capabilities.iter().any(|item| item == "desktop_materials");
     let loop_handle = tauri::async_runtime::spawn(async move {
         let executor_state = task_state.clone();
+        let preview = lease.capabilities.iter().any(|v|v=="window_preview_v2").then(|| {
+            tauri::async_runtime::spawn(window_preview::remote(task_state.clone(),task_app.clone(),privilege_owner,lease.core_session_id.clone()))
+        });
         let outcome = task_state
             .ssh_device
             .run_remote_device_task_channel_for_lease_with_receipts(
@@ -6385,13 +6409,15 @@ async fn remote_task_channel_action(
                 &task_receipt_journal,
                 move |task| {
                     let state = executor_state.clone();
-                    async move { execute_remote_device_task(state, task).await }
+                    async move { execute_remote_device_task(state, privilege_owner, task).await }
                 },
             )
             .await;
+        if let Some(handle)=preview { handle.abort(); }
         let error = outcome
             .err()
             .map(|error| error.chars().take(240).collect::<String>());
+        task_state.privilege.retire_remote(privilege_owner);
         task_state.device_execution.shutdown();
         let state_name = if error.is_some() { "error" } else { "stopped" };
         // Preserve the original terminal cause before supervision can replace
@@ -6403,6 +6429,10 @@ async fn remote_task_channel_action(
         let observer = task_state.clone();
         let _ = tauri::async_runtime::spawn_blocking(move || {
             observer.screen_observation.shutdown_generation((connection_generation, executor_generation));
+            // 仅结束连接持有的脚本与单次辅助。下一个执行来源使用前重置原生引用。
+            if let Ok(mut helper) = observer.remote_desktop_helper.lock() {
+                helper.take();
+            }
         }).await;
         task_stop.store(true, Ordering::Release);
         task_running.store(false, Ordering::Release);
@@ -6420,10 +6450,13 @@ async fn remote_task_channel_action(
     let channel = RemoteDeviceTaskChannel {
         stop,
         running,
-        device_id: config.device_id,
+        device_id: config.device_id.clone(),
+        core_session_id: task_core_session_id,
         connection_generation,
         executor_generation,
         desktop_control,
+        desktop_materials,
+        desktop_cua,
         task: loop_handle,
     };
     let response = remote_device_task_status(Some(&channel), None);
@@ -6431,6 +6464,7 @@ async fn remote_task_channel_action(
         .remote_task_channel
         .lock()
         .map_err(|error| error.to_string())? = Some(channel);
+    publish_device_name(&desktop,&config).await?;
     Ok(response)
 }
 
@@ -6727,6 +6761,7 @@ async fn remote_media_channel_action(
                 }
             });
             *slot = Some(RemoteDeviceMediaChannel {
+                core_session_id: core_session_id.clone(),
                 stop, running, capture_active: capture_active.clone(),
                 device_id: device_id.clone(), stream_id: stream_id.clone(),
                 connection_generation, executor_generation, interaction_generation, task,
@@ -7127,11 +7162,45 @@ fn workspace_info(
     trusted(&window, &state)?;
     let context = state.context().ok_or("缺少产品工作区")?;
     let allow_external_debug = voice_desktop_common::agent_debug::allowed(&context.data).unwrap_or(false);
+    let desktop_elevated = state.privilege.startup();
+    let permission = state.privilege.snapshot();
     Ok(
         serde_json::json!({"root":context.install,"data_dir":context.data,
         "version":env!("CARGO_PKG_VERSION"),"can_manage":true,"allow_external_debug":allow_external_debug,
-        "fields":{"root":"当前工作区根目录","data_dir":"用户数据目录","version":"程序版本","can_manage":"允许管理工作区","allow_external_debug":"允许外部调试"}}),
+        "desktop_elevated":desktop_elevated,"permission":permission,
+        "administrator_startup":voice_desktop_common::startup_identity::preferred(&context.data).ok(),
+        "fields":{"root":"当前工作区根目录","data_dir":"用户数据目录","version":"程序版本","can_manage":"允许管理工作区","allow_external_debug":"允许外部调试","permission":"设备执行权限快照","desktop_elevated":"本机桌面程序是否以管理员权限运行，空值表示无法确认","administrator_startup":"下次正式启动是否请求系统管理员授权"}}),
     )
+}
+#[tauri::command]
+fn desktop_startup_identity(
+    window: WebviewWindow,
+    app: tauri::AppHandle,
+    state: tauri::State<Arc<Desktop>>,
+    administrator: bool,
+    restart: bool,
+) -> Result<(), String> {
+    trusted(&window, &state)?;
+    if state.mode != FrontendMode::Product || state.stopping.load(Ordering::Acquire) {
+        return Err("当前实例不能修改启动身份。".into());
+    }
+    let context = state.context().ok_or("缺少产品工作区")?;
+    if !restart {
+        return voice_desktop_common::startup_identity::save(&context.data, administrator);
+    }
+    if context.dev || !administrator || !voice_desktop_common::startup_identity::preferred(&context.data)?
+        || voice_desktop_common::system_maintenance::elevated()? {
+        return Err("请从工作区入口重新启动，以应用新的运行身份。".into());
+    }
+    let entry = voice_desktop_common::workspace::safe_path(&context.install, "VoiceTerminal.exe")?;
+    let mut launch = std::process::Command::new(entry);
+    launch.current_dir(&context.install).arg("--restart-after").arg(std::process::id().to_string());
+    if std::env::args().any(|arg| arg == "--agent-debug") {
+        launch.arg("--agent-debug");
+    }
+    launch.spawn().map_err(|error| format!("无法重启桌面程序：{error}"))?;
+    state.inner().shutdown(&app);
+    Ok(())
 }
 #[tauri::command]
 fn agent_debug_set_allowed(
@@ -8021,6 +8090,7 @@ fn start_service_for(
         #[cfg(feature = "ssh-device")]
         state.ssh_device.set_key_root(&context.data)?;
         *state.error.lock().unwrap() = None;
+        ensure_device_identity_for_start(&context.data)?;
         let device_snapshot = voice_desktop_common::device_config::inspect(&context.data);
         if product_startup_kind(device_snapshot.mode) == ProductStartupKind::RemoteClient {
             let build = voice_desktop_common::resources::load(&context.installed_program().join("release.json")).ok()
@@ -8167,6 +8237,7 @@ fn start_service_for(
         {
             if device_config.mode == voice_desktop_common::device_config::RunMode::Local {
                 command.env("VOICE_TERMINAL_HOST_ID", &device_config.device_id);
+                command.env("VOICE_TERMINAL_DEVICE_NAME", device_config.server_display_name());
             }
         }
         command
@@ -8216,6 +8287,7 @@ fn start_service_for(
         return Ok(());
     }
     let epoch = state.service_epoch.fetch_add(1, Ordering::SeqCst) + 1;
+    state.privilege.local_epoch(epoch);
     #[cfg(feature = "ssh-device")]
     state.service_endpoints.begin_gateway_epoch(epoch);
     {
@@ -8274,13 +8346,19 @@ fn start_service_for(
                 return;
             }
             let Ok(line) = line else { break };
-            if line.len() > MAX_DESKTOP_CONTROL_MESSAGE_BYTES {
+            if line.len() > voice_desktop_common::device_helper::PROGRAM_REQUEST_BYTES + 4096 {
                 *read_state.error.lock().unwrap() = Some("服务入口协议消息过长。".into());
                 break;
             }
             let Ok(message) = serde_json::from_str::<serde_json::Value>(&line) else {
                 continue;
             };
+            if line.len() > MAX_DESKTOP_CONTROL_MESSAGE_BYTES
+                && !(message["kind"] == "device_helper_request" && message["operation"] == "desktop.execute")
+            {
+                *read_state.error.lock().unwrap() = Some("服务入口协议消息过长。".into());
+                break;
+            }
             if message["protocol"] != 1 {
                 continue;
             }
@@ -8443,6 +8521,7 @@ fn start_service_for(
                     }
                 }
                 Some("device_helper_request") => {
+                    let preview_app = read_app.clone();
                     let request_id = message["request_id"].as_str().unwrap_or("").to_owned();
                     let device_id = message["device_id"].as_str().unwrap_or("").to_owned();
                     let operation = message["operation"].as_str().unwrap_or("").to_owned();
@@ -8472,7 +8551,7 @@ fn start_service_for(
                     let valid = read_state.mode == FrontendMode::Product
                         && exact
                         && valid_device_rpc_id(&request_id)
-                        && device_id == "local"
+                        && device_id == "server"
                         && !operation.is_empty()
                         && arguments.is_object()
                         && timeout_ms.is_some_and(|value| (1..=600_000).contains(&value))
@@ -8484,6 +8563,24 @@ fn start_service_for(
                             Err("桌面设备请求字段、设备目标或时限无效。".to_owned())
                         } else if response_state.stopping.load(Ordering::Acquire) {
                             Err("应用正在退出。".to_owned())
+                        } else if operation == "preview.connect" {
+                            #[cfg(feature="ssh-device")]
+                            {
+                                let owner=voice_desktop_common::device_privilege::Owner::Local(connection_generation.unwrap(),executor_generation.unwrap(),epoch);
+                                tauri::async_runtime::spawn(window_preview::local(preview_app,owner,arguments));
+                                Ok(serde_json::json!({"protocol_version":1,"request_id":request_id,"ok":true,"result":{}}))
+                            }
+                            #[cfg(not(feature="ssh-device"))]
+                            { Err("当前版本不支持窗口预览".to_owned()) }
+                        } else if voice_desktop_common::device_privilege::DevicePrivilegeService::manages(&operation) {
+                            (||{
+                                let context=response_state.context().ok_or("缺少正式工作区")?;
+                                let helper=packaged_device_helper_path(&context).ok_or("缺少已安装桌面辅助组件")?;
+                                let owner=voice_desktop_common::device_privilege::Owner::Local(
+                                    connection_generation.unwrap_or_default(),executor_generation.unwrap_or_default(),epoch);
+                                response_state.privilege.call(&helper,owner,&request_id,&operation,&arguments,
+                                    Duration::from_millis(timeout_ms.unwrap_or(10_000).into()),None)
+                            })()
                         } else if operation == "material.cursor" {
                             #[cfg(feature = "ssh-device")]
                             {
@@ -8511,38 +8608,20 @@ fn start_service_for(
                                 executor_generation.unwrap_or_default(),
                             ).map(|result| serde_json::json!({"protocol_version":1,"request_id":request_id,
                                 "ok":true,"result":result,"fields":{"result":"本机受限文件任务结果"}}))
-                        } else if operation.starts_with("terminal.") {
-                            #[cfg(feature = "ssh-device")]
-                            {
-                                response_state.device_terminal.execute(
-                                    &operation, &arguments, connection_generation.unwrap_or_default(),
-                                    executor_generation.unwrap_or_default(),
-                                ).map(|result| serde_json::json!({"protocol_version":1,"request_id":request_id,
-                                    "ok":true,"result":result,"fields":{"result":"本机受限终端任务结果"}}))
-                            }
-                            #[cfg(not(feature = "ssh-device"))]
-                            {
-                                Err("本机构建未包含受限终端任务能力。".to_owned())
-                            }
                         } else {
                             (|| {
-                                let context = response_state.context().ok_or("缺少正式工作区")?;
-                                let helper = packaged_device_helper_path(&context);
-                                let mut slot = response_state
-                                    .device_worker
-                                    .lock()
-                                    .map_err(|error| error.to_string())?;
-                                if slot.is_none() {
-                                    *slot=Some(voice_desktop_common::device_worker::ManagedWorker::start_with_helper_path(helper.as_deref())?);
-                                }
-                                slot.as_mut()
-                                    .expect("设备工作进程已建立")
-                                    .desktop_helper_call(
-                                        &request_id,
-                                        &operation,
-                                        &arguments,
-                                        timeout_ms.unwrap_or(10_000),
-                                    )
+                                // 仅在取得工作进程客户端时持锁。桌面回复由独立队列处理，
+                                // 原生初始化和长操作不得阻塞录放音控制、查询或停止。
+                                response_state.context().ok_or("缺少正式工作区")?;
+                                let client = ensure_device_worker(&response_state)?;
+                                client.desktop_helper_call(
+                                    &request_id,
+                                    &operation,
+                                    &arguments,
+                                    timeout_ms.unwrap_or(10_000),
+                                ).map(|reply|if operation=="desktop.identity" {
+                                    response_state.privilege.identity(reply)
+                                }else{reply})
                             })()
                         };
                         let response = match result {
@@ -8712,6 +8791,11 @@ fn create_window(
             || (available && navigation_state.allows_frontend_url(url))
     })
     .on_page_load(move |window, payload| {
+        if payload.event() == PageLoadEvent::Started {
+            if let Some(floating) = window.try_state::<Arc<floating_windows::FloatingWindows>>() {
+                floating.stop_selection();
+            }
+        }
         #[cfg(feature = "qualification")]
         qualification::page_loaded(&window, &page_state, payload.event(), payload.url());
         // 首个受控窗口即可交接，管理页与产品页共用确认，不等待业务服务。
@@ -8836,6 +8920,34 @@ fn apply_launch_mode_override(data_root: &Path, args: &[String]) -> Result<(), S
     Ok(())
 }
 
+/// default_device_config（默认设备配置）：启动和显式模式选择共用既有稳定编号生成方式。
+fn default_device_config() -> voice_desktop_common::device_config::DeviceConfig {
+    use voice_desktop_common::device_config::{self, AudioMode, DeviceConfig, Role, RunMode};
+    DeviceConfig {
+        other_paired_hosts: Vec::new(),
+        schema_version: device_config::SCHEMA_VERSION,
+        device_id: format!("device-{}", voice_desktop_common::workspace::new_id()),
+        server_name: String::new(),
+        mode: RunMode::Local,
+        broadcast_enabled: false,
+        client_online_tts_local: true,
+        audio_compression: false,
+        reconnect_suspended_reason: None,
+        desired_role: Role::Standalone,
+        audio_mode: AudioMode::Pcm,
+        host: None,
+    }
+}
+
+/// ensure_device_identity_for_start（启动前持久化设备身份）：仅补缺失配置，无效原件仍由原启动门禁处理。
+fn ensure_device_identity_for_start(data_root: &Path) -> Result<(), String> {
+    use voice_desktop_common::device_config::{self, LoadResult};
+    if matches!(device_config::load_from_root(data_root), LoadResult::Missing) {
+        device_config::save(data_root, &default_device_config())?;
+    }
+    Ok(())
+}
+
 fn launch_device_config(
     data_root: &Path,
     args: &[String],
@@ -8845,25 +8957,11 @@ fn launch_device_config(
         return Ok(None);
     }
 
-    use voice_desktop_common::device_config::{
-        self, AudioMode, DeviceConfig, LoadResult, Role, RunMode,
-    };
+    use voice_desktop_common::device_config::{self, LoadResult, Role, RunMode};
     let mut config = match device_config::load_from_root(data_root) {
         LoadResult::Valid(config) => config,
         LoadResult::Invalid(error) => return Err(format!("无法安全应用启动模式：{error}")),
-        LoadResult::Missing => DeviceConfig {
-            schema_version: device_config::SCHEMA_VERSION,
-            device_id: format!("device-{}", voice_desktop_common::workspace::new_id()),
-            server_name: String::new(),
-            mode: RunMode::Local,
-            broadcast_enabled: false,
-            client_online_tts_local: true,
-            audio_compression: false,
-            reconnect_suspended_reason: None,
-            desired_role: Role::Standalone,
-            audio_mode: AudioMode::Pcm,
-            host: None,
-        },
+        LoadResult::Missing => default_device_config(),
     };
     if let Some(mode) = requested_mode {
         config.mode = match mode {
@@ -8945,6 +9043,13 @@ fn run() -> Result<(), String> {
         voice_desktop_common::prepare_webview_access_paths(&data, None)?;
         (None, FrontendMode::UiPreview, program, data, None)
     } else {
+        #[cfg(feature = "privilege-fixture")]
+        let context = if args.as_slice() == ["--privilege-fixture-startup"] {
+            LaunchContext::from_executable(&std::env::current_exe().map_err(|e| e.to_string())?, &[])?
+        } else {
+            LaunchContext::from_args()?
+        };
+        #[cfg(not(feature = "privilege-fixture"))]
         let context = LaunchContext::from_args()?;
         if agent_mode && (!voice_desktop_common::agent_debug::allowed(&context.data)?
             || voice_desktop_common::agent_debug::session_id()? == 0 || context.diagnostic || exit_requested)
@@ -8980,7 +9085,9 @@ fn run() -> Result<(), String> {
         instance_identifier.push_str(".floating");
     }
     let development = preview || context.as_ref().is_some_and(|value| value.dev);
+    let privilege=Arc::new(voice_desktop_common::device_privilege::DevicePrivilegeService::default());
     let state = Arc::new(Desktop {
+        privilege:privilege.clone(),
         context: Mutex::new(context),
         initialization: Mutex::new(
             serde_json::json!({"phase":"正在检查工作区","completed_bytes":0,"total_bytes":0}),
@@ -8996,6 +9103,10 @@ fn run() -> Result<(), String> {
         service: Mutex::new(None),
         #[cfg(feature = "ssh-device")]
         device_receipt_journal: Mutex::new(None),
+        #[cfg(feature = "ssh-device")]
+        speaker_capture: Mutex::new(None),
+        #[cfg(feature = "ssh-device")]
+        speaker_intents: Mutex::new(HashMap::new()),
         device_worker: Mutex::new(None),
         #[cfg(feature = "ssh-device")]
         window_capture: Default::default(),
@@ -9021,9 +9132,7 @@ fn run() -> Result<(), String> {
         #[cfg(feature = "ssh-device")]
         discovery_targets: Mutex::new(std::collections::HashMap::new()),
         discovery_search_expires_at_ms: AtomicU64::new(0),
-        #[cfg(feature = "ssh-device")]
-        device_terminal: voice_desktop_common::device_terminal::DeviceTerminalManager::default(),
-        device_execution: voice_desktop_common::device_execution::DeviceExecutionManager::default(),
+        device_execution: voice_desktop_common::device_execution::DeviceExecutionManager::new(privilege),
         #[cfg(feature = "ssh-device")]
         screen_observation: voice_desktop_common::observation_client::ObservationManager::default(),
         #[cfg(feature = "ssh-device")]
@@ -9095,6 +9204,11 @@ fn run() -> Result<(), String> {
         ),
         floating_menu: Mutex::new(None),
     });
+    #[cfg(feature = "privilege-fixture")]
+    if std::env::var_os("VOICE_PRIVILEGE_FIXTURE").as_deref()==Some(std::ffi::OsStr::new("1"))
+        || args.iter().any(|arg| arg == "--privilege-fixture-startup") {
+        return privilege_fixture::run(state);
+    }
     // qualification-exit（验收正常退出）只接受独立验收配置，沿用实例自己的退出流程。
     let qualification_control = cfg!(feature = "qualification")
         && state
@@ -9393,6 +9507,7 @@ mod tests {
         };
         let root = isolated_launch_mode_root();
         let remote = DeviceConfig {
+            other_paired_hosts: Vec::new(),
             schema_version: device_config::SCHEMA_VERSION,
             device_id: "device-launch-test".into(),
             server_name: String::new(),
@@ -9472,6 +9587,52 @@ mod tests {
     }
 
     #[test]
+    fn startup_device_identity_is_stable_before_the_first_broadcast() {
+        use voice_desktop_common::device_config::{self, LoadResult, RunMode};
+        let root = isolated_launch_mode_root();
+        super::ensure_device_identity_for_start(&root).unwrap();
+        let before = match device_config::load_from_root(&root) {
+            LoadResult::Valid(config) => config,
+            other => panic!("首次启动必须先保存真实设备身份：{other:?}"),
+        };
+        assert_eq!(before.mode, RunMode::Local);
+        assert!(!before.broadcast_enabled);
+        assert!(before.device_id.starts_with("device-"));
+        let path = root.join("config/device-runtime.json");
+        let original = std::fs::read(&path).unwrap();
+        super::ensure_device_identity_for_start(&root).unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), original);
+        apply_launch_mode_override(&root, &["--broadcast".into(), "on".into()]).unwrap();
+        let after = match device_config::load_from_root(&root) {
+            LoadResult::Valid(config) => config,
+            other => panic!("首次开启广播应保留原设备身份：{other:?}"),
+        };
+        assert_eq!(after.device_id, before.device_id);
+        assert!(!super::device_core_restart_required(Some(&before), &after, false));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn startup_device_identity_preserves_saved_pairing_and_invalid_originals() {
+        use voice_desktop_common::device_config::{self, Role, RunMode};
+        let root = isolated_launch_mode_root();
+        let mut config = super::default_device_config();
+        config.mode = RunMode::Remote;
+        config.desired_role = Role::RemoteClient;
+        config.server_name = "已有设备名称".into();
+        device_config::save(&root, &config).unwrap();
+        let path = root.join("config/device-runtime.json");
+        let original = std::fs::read(&path).unwrap();
+        super::ensure_device_identity_for_start(&root).unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), original);
+        std::fs::write(&path, b"{invalid-original").unwrap();
+        super::ensure_device_identity_for_start(&root).unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"{invalid-original");
+        assert!(device_config::startup_block_reason(&device_config::inspect(&root)).is_some());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn native_local_resource_gate_rejects_remote_config_and_allows_local_default() {
         use voice_desktop_common::device_config::{self, AudioMode, DeviceConfig, Role, RunMode};
         let root = isolated_launch_mode_root();
@@ -9481,6 +9642,7 @@ mod tests {
         );
 
         let remote = DeviceConfig {
+            other_paired_hosts: Vec::new(),
             schema_version: device_config::SCHEMA_VERSION,
             device_id: "device-remote-gate".into(),
             server_name: String::new(),
@@ -9640,6 +9802,7 @@ mod tests {
         };
 
         let mut config = DeviceConfig {
+            other_paired_hosts: Vec::new(),
             schema_version: SCHEMA_VERSION,
             device_id: "device-client-tts".into(),
             server_name: String::new(),
@@ -9795,9 +9958,12 @@ mod tests {
                 stop: Arc::new(AtomicBool::new(false)),
                 running: Arc::new(AtomicBool::new(true)),
                 device_id: "device-test".into(),
+                core_session_id: "core-test".into(),
                 connection_generation: 2,
                 executor_generation: 3,
                 desktop_control: Err("当前没有交互用户会话。".into()),
+                desktop_materials: false,
+                desktop_cua: false,
                 task: tauri::async_runtime::spawn(async {}),
             };
             let limited = super::remote_device_task_status(Some(&channel), None);
@@ -9809,6 +9975,8 @@ mod tests {
             channel.desktop_control = Ok(());
             let ready = super::remote_device_task_status(Some(&channel), None);
             assert_eq!(ready["desktop_control"], true);
+            assert_eq!(ready["desktop_materials"], false);
+            assert_eq!(ready["desktop_cua"], false);
             assert!(ready["desktop_control_error"].is_null());
             channel.running.store(false, Ordering::Release);
             let stopped = super::remote_device_task_status(Some(&channel), None);
@@ -9841,7 +10009,7 @@ mod tests {
             models: None, webview2: None, dsh: None, node: None, dev: false, diagnostic: false,
         });
         let identity = voice_desktop_common::ssh_device::create_device_identity_in(Some(&data), "notice-client").unwrap();
-        let config = DeviceConfig { schema_version: 3, device_id: "notice-client".into(), server_name: String::new(),
+        let config = DeviceConfig { other_paired_hosts: Vec::new(), schema_version: voice_desktop_common::device_config::SCHEMA_VERSION, device_id: "notice-client".into(), server_name: String::new(),
             mode: RunMode::Remote, broadcast_enabled: false, client_online_tts_local: true, audio_compression: false,
             reconnect_suspended_reason: None, desired_role: Role::RemoteClient, audio_mode: AudioMode::Pcm,
             host: Some(HostTrust { host_id: Some("notice-host".into()), display_name: Some("测试服务端".into()),
@@ -9886,7 +10054,9 @@ mod tests {
     fn replacement_test_desktop_with_manager(
         ssh_device: voice_desktop_common::ssh_device::SshDeviceManager,
     ) -> Arc<super::Desktop> {
+        let privilege=std::sync::Arc::new(voice_desktop_common::device_privilege::DevicePrivilegeService::default());
         Arc::new(super::Desktop {
+            privilege:privilege.clone(),
             context: std::sync::Mutex::new(None),
             initialization: std::sync::Mutex::new(serde_json::json!({"phase":"test"})),
             initialization_cancel: Arc::new(AtomicBool::new(false)),
@@ -9900,6 +10070,10 @@ mod tests {
             service: std::sync::Mutex::new(None),
             #[cfg(feature = "ssh-device")]
             device_receipt_journal: std::sync::Mutex::new(None),
+            #[cfg(feature = "ssh-device")]
+            speaker_capture: std::sync::Mutex::new(None),
+            #[cfg(feature = "ssh-device")]
+            speaker_intents: std::sync::Mutex::new(std::collections::HashMap::new()),
             device_worker: std::sync::Mutex::new(None),
             #[cfg(feature = "ssh-device")]
             window_capture: Default::default(),
@@ -9918,9 +10092,7 @@ mod tests {
             remote_import_transfers: std::sync::Mutex::new(std::collections::HashMap::new()),
             discovery_targets: std::sync::Mutex::new(std::collections::HashMap::new()),
             discovery_search_expires_at_ms: std::sync::atomic::AtomicU64::new(0),
-            device_execution: voice_desktop_common::device_execution::DeviceExecutionManager::default(),
-            device_terminal: voice_desktop_common::device_terminal::DeviceTerminalManager::default(
-            ),
+            device_execution: voice_desktop_common::device_execution::DeviceExecutionManager::new(privilege),
             screen_observation: voice_desktop_common::observation_client::ObservationManager::default(),
             remote_task_channel: std::sync::Mutex::new(None),
             remote_task_channel_starting: AtomicBool::new(false),
@@ -10326,9 +10498,9 @@ mod tests {
             assert_eq!(task.operation,"file.stat");
             let mut unsupported=task.clone();
             unsupported.operation="unregistered-operation".into();
-            assert!(super::execute_remote_device_task(desktop.clone(),unsupported).await.is_err());
+            assert!(super::execute_remote_device_task(desktop.clone(),voice_desktop_common::device_privilege::Owner::Probe,unsupported).await.is_err());
 
-            let outcome = super::execute_remote_device_task(desktop.clone(), task.clone())
+            let outcome = super::execute_remote_device_task(desktop.clone(),voice_desktop_common::device_privilege::Owner::Probe, task.clone())
                 .await
                 .unwrap();
             assert!(outcome.succeeded);
@@ -10474,6 +10646,7 @@ mod tests {
                 journal
                     .record(
                         &RemoteDeviceTask {
+                            batch_guard: None,
                             request_id: id.clone(),
                             device_id: "other-device".into(),
                             core_session_id: "prior-core".into(),
@@ -11723,7 +11896,8 @@ mod broadcast_lifecycle_tests {
     fn broadcast_and_local_preferences_do_not_restart_the_core() {
         use voice_desktop_common::device_config::*;
         let local = DeviceConfig {
-            schema_version: 3,
+            other_paired_hosts: Vec::new(),
+            schema_version: SCHEMA_VERSION,
             device_id: "host-a".into(),
             server_name: String::new(),
             mode: RunMode::Local,

@@ -100,7 +100,7 @@ struct Process {
 }
 
 fn output_arguments() -> Vec<String> {
-    ["-an","-sn","-vf", "scale=1050:600:force_original_aspect_ratio=decrease:flags=area,pad=1050:600:(ow-iw)/2:(oh-ih)/2:color=black,format=rgb24,settb=expr=1/1000000,showinfo=checksum=0",
+    ["-an","-sn","-vf", "scale=1260:720:force_original_aspect_ratio=decrease:flags=area,pad=1260:720:(ow-iw)/2:(oh-ih)/2:color=black,format=rgb24,settb=expr=1/1000000,showinfo=checksum=0",
         "-fps_mode","passthrough","-threads","1","-c:v","rawvideo","-pix_fmt","rgb24","-f","rawvideo","pipe:1"].map(str::to_owned).to_vec()
 }
 
@@ -495,6 +495,7 @@ impl CaptureSource for FfmpegCapture {
         self.target = Some(target.clone());
         Ok(Some(ObservationFrame {
             rgb: sample.rgb,
+            original: None,
             captured_at: sample.wall_us as f64 / 1e6,
             device_time_us,
             monitor_key: format!("{}:{}", target.1, self.engine),
@@ -711,7 +712,7 @@ mod tests {
         assert_eq!(first.rgb.len(), FRAME_BYTES);
         // 4:3 输入等比放入标准画布：左右填黑，中间保持红色。
         assert_eq!(&first.rgb[..3], &[0, 0, 0]);
-        let center = (300 * OBSERVATION_WIDTH + 525) * 3;
+        let center = (OBSERVATION_HEIGHT / 2 * OBSERVATION_WIDTH + OBSERVATION_WIDTH / 2) * 3;
         assert!(
             first.rgb[center] > 240 && first.rgb[center + 1] < 10 && first.rgb[center + 2] < 10
         );

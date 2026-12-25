@@ -104,9 +104,20 @@ def test_native_companion_observes_static_covered_window_and_visible_desktop(tmp
         return hwnd, channels
 
     async def check(window, expected, region=None):
-        transport = NativeObservationTransport(host, tmp_path, window=window, region=region)
+        from types import SimpleNamespace
+        transport = NativeObservationTransport(host, tmp_path, window=window, region=region, capture_audio=False)
+        frames = []
+        received = asyncio.Event()
+        async def receive_image(sequence, metadata, pixels):
+            # 观察流接管后由传输层确认，验证最新一份原图即可。
+            frames[:] = [(sequence, metadata["frames"][-1]["monitor_bounds"], pixels)]
+            received.set()
+        transport.bind(SimpleNamespace(
+            archive=SimpleNamespace(storage=SimpleNamespace(capacity_revision=0)),
+            audio=None, state={}, receive_image=receive_image, receive_state=transport.state.update))
         try:
             await transport.open(uuid4().hex)
+            transport.activate_receivers()
             deadline = time.monotonic() + 8
             while True:
                 state = await transport.request("poll")
@@ -121,6 +132,8 @@ def test_native_companion_observes_static_covered_window_and_visible_desktop(tmp
                 state = await transport.request("poll")
                 assert not state.get("error") and state.get("gaps") == 0, state.get("error")
             if region is not None:
+                await asyncio.wait_for(received.wait(), 8)
+                old = frames[0][1]
                 # 测试操作来自异步工作线程，必须与建窗线程使用相同的物理像素口径。
                 dpi = user.SetThreadDpiAwarenessContext(w.HANDLE(-4))
                 try:
@@ -134,12 +147,11 @@ def test_native_companion_observes_static_covered_window_and_visible_desktop(tmp
                 finally:
                     user.SetThreadDpiAwarenessContext(w.HANDLE(dpi))
                 # 移动且分别改变宽高，要求原周期恢复并且输出新映射后的选区。
-                old = state["monitor_bounds"]
                 cycle = state["cycle_id"]
                 deadline = time.monotonic() + 6
                 while True:
                     state = await transport.request("poll")
-                    rect = state["monitor_bounds"]
+                    rect = frames[0][1]
                     if rect[2] - rect[0] > old[2] - old[0] + 40:
                         break
                     assert time.monotonic() < deadline, (old, rect, state.get("error"))
@@ -149,20 +161,19 @@ def test_native_companion_observes_static_covered_window_and_visible_desktop(tmp
                 assert rect != old and state["gaps"] == 0
                 assert state["cycle_id"] == cycle and not state.get("error"), state
             await transport.request("pause")
-            request = uuid4().hex
-            frames = await transport.freeze(request, 1)
+            await asyncio.wait_for(received.wait(), 8)
             assert len(frames) == 1
-            _, png = frames[0]
+            sequence, bounds, png = frames[0]
+            assert sequence == transport.received["image"] and not transport.state.get("error")
             with Image.open(io.BytesIO(png)) as image:
                 x, y = image.width // 2, image.height // 2
                 if window is None:
-                    left, top, right, bottom = state["monitor_bounds"]
+                    left, top, right, bottom = bounds
                     scale = min(image.width / (right-left), image.height / (bottom-top))
                     x = round(x + (center[0] - (left+right)/2) * scale)
                     y = round(y + (center[1] - (top+bottom)/2) * scale)
                 actual = image.getpixel((x, y))
-                assert max(abs(a-b) for a, b in zip(actual, expected)) < 5, (state["capture_engine"], actual, expected)
-            await transport.request("acknowledge", request_id=request)
+                assert max(abs(a-b) for a, b in zip(actual, expected)) < 5, (state.get("capture_engine"), actual, expected)
         finally:
             await transport.close()
 

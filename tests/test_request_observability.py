@@ -23,6 +23,67 @@ def records(caplog, kind):
             and (value := json.loads(row.getMessage()))["record_type"] == kind]
 
 
+@pytest.mark.parametrize('raw,cached,missed', [
+    ({'prompt_tokens': 100, 'prompt_tokens_details': {'cached_tokens': 70}}, 70, 30),
+    ({'input_tokens': 100, 'input_tokens_details': {}, 'prompt_tokens_details': {'cached_tokens': 0}}, 0, 100),
+    ({'input_tokens': 100, 'cached_tokens': True}, None, None),
+    ({'input_tokens': 100, 'cached_tokens': -1}, None, None),
+    ({'input_tokens': 30, 'cached_tokens': 31, 'cache_miss_tokens': 0}, None, None),
+    ({'input_tokens': 10, 'cached_tokens': 2, 'cache_miss_tokens': 11}, None, None),
+    ({'input_tokens': 100, 'cached_tokens': 70, 'cache_miss_tokens': 40}, None, None),
+    ({'input_tokens': 100, 'cached_tokens': 70, 'cache_miss_tokens': 40,
+      'input_tokens_details': {'cached_tokens': 60}}, None, None),
+    ({'input_tokens': 100}, None, None),
+])
+def test_usage_normalization_agrees_across_audit_and_live_provider(raw, cached, missed):
+    usage = request_audit.normalize_usage(raw)
+    projected = DeepSeekClient._normalize_usage(raw)
+    assert usage['cached_tokens'] == projected.get('cached_tokens') == cached
+    assert usage['cache_miss_tokens'] == projected.get('cache_miss_tokens') == missed
+    assert request_audit.normalize_usage(projected)['cached_tokens'] == cached
+    assert request_audit.normalize_usage(projected)['cache_miss_tokens'] == missed
+
+
+def test_inconsistent_usage_is_not_reported_complete(caplog):
+    with caplog.at_level(logging.INFO, logger=request_audit.logger.name):
+        with request_audit.bind(request_audit.RequestAudit('c', 'r', 't', 'user')):
+            with request_audit.model_attempt(SimpleNamespace(provider='test', model='test'), 'responses') as attempt:
+                attempt.note_usage({'input_tokens': 30, 'cached_tokens': 31, 'cache_miss_tokens': 0, 'output_tokens': 5})
+    row, = records(caplog, 'request_usage')
+    assert row['usage_status'] == 'partial'
+
+
+def test_call_without_usage_clears_previous_live_cache_metrics():
+    from tests.test_json_schema_shadow import _runtime
+
+    class Provider:
+        supports_decision_schema = True
+        transport = 'responses'
+        calls = 0
+
+        async def stream_events(self, _messages, **_options):
+            self.calls += 1
+            if self.calls == 1:
+                yield {'type': 'usage', 'usage': {'input_tokens': 100, 'cached_tokens': 80}}
+            yield {'type': 'content', 'text': '{"speak":{"state":"wait","controls":[],"text":""},"actions":[]}'}
+            yield {'type': 'finish', 'reason': 'completed'}
+
+    async def scenario():
+        provider = Provider()
+        runtime = _runtime(provider)
+        runtime.inputs['turn-a'] = {'text': '完整测试输入', 'final': True}
+        for index in range(2):
+            identity = (runtime.episode_id, f'usage-{index}')
+            runtime._identity_turns[identity] = 'turn-a'
+            assert await runtime._step(identity, {'USER_INPUT_FINALIZED'}) == 'completed'
+            assert provider.calls == index + 1
+            expected = (100, 80, 20, .8) if index == 0 else (None, None, None, None)
+            assert (runtime.provider_input_tokens, runtime.provider_cached_tokens,
+                    runtime.provider_cache_miss_tokens, runtime.provider_cache_hit_ratio) == expected
+
+    asyncio.run(scenario())
+
+
 def test_live_first_response_samples_each_stage_once_and_clears_at_the_input_boundary():
     from voice_terminal.core.state import RuntimeState, TerminalState
 
@@ -345,6 +406,13 @@ def test_closing_a_partially_consumed_generator_records_one_attempt_in_the_same_
     asyncio.run(run())
 
 
+def test_delegated_observation_usage_keeps_user_and_system_check_priority():
+    events = {"OBSERVATION_FINDING_READY"}
+    assert request_audit.response_scope(events) == "observation"
+    assert request_audit.response_scope(events | {"USER_INPUT_FINALIZED"}) == "user"
+    assert request_audit.response_scope(events, "secondary_mailbox") == "system_check"
+
+
 @pytest.mark.parametrize("origin", ["user", "observation", "system_check"])
 def test_recovery_inherits_original_scope_even_with_a_new_identity(origin):
     from tests.test_observation_main_voice_requests import main_voice
@@ -482,10 +550,10 @@ def test_main_voice_keeps_prepare_phases_and_official_usage_distinct_from_estima
     assert first["counters"].get("image_upload_attempts", 0) == 0
     assert second["counters"].get("image_upload_attempts", 0) == 0
     assert "image_prepare" not in first["phases"] and "image_upload" not in first["phases"]
-    assert first["phases"]["observation_freeze"]["finished"] <= first["milestones"]["context_ready"]
+    assert all("observation_freeze" not in row["phases"] for row in metrics)
     assert first["milestones"]["context_ready"] <= usages[0]["milestones"]["model_started"]
     assert first["request_attempt_id"] == usages[0]["request_attempt_id"]
-    assert first["context"]["image_count"] == 1
+    assert all(row["context"]["image_count"] == 0 for row in metrics)
     assert first["context"]["context_token_estimate"] != usages[0]["usage"]["input_tokens"]
     assert second["context"]["context_token_estimate"] == usages[0]["usage"]["input_tokens"]
     assert all("context_budget" not in record["phases"] for record in metrics)

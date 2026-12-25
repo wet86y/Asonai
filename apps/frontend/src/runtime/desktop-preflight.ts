@@ -62,7 +62,8 @@ export function locateNativeInvoker(target: Window | undefined = typeof window =
       }
       try {
         const value = await native.invoke<T>(command, input?.replacement ?? args)
-        report('result', value)
+        // 动态预览帧只在界面消费，调试回执仅记录长度。
+        report('result', value instanceof ArrayBuffer ? { byteLength: value.byteLength } : value)
         return value
       } catch (error) {
         report('error', typeof error === 'string' ? error : null)

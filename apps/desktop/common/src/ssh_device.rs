@@ -46,47 +46,10 @@ const FILE_BRIDGE_MARKER: &str = "voice-terminal-v1-file"; // FILE_BRIDGE_MARKER
 const MAX_REQUEST_BYTES: usize = 1_048_576; // MAX_REQUEST_BYTES（控制请求体上限，字节）。
 const MAX_RESPONSE_BYTES: usize = 2_097_152; // MAX_RESPONSE_BYTES（控制回执体上限，字节）。
 const MAX_TASK_RECEIPT_BYTES: usize = 256 * 1024; // MAX_TASK_RECEIPT_BYTES（设备任务回执完整请求上限）。
+const MAX_READINESS_RECEIPTS: usize = 64; // MAX_READINESS_RECEIPTS（辅助回执上限，与主机单设备在途上限一致）。
 const MAX_HEADER_BYTES: usize = 16_384; // MAX_HEADER_BYTES（HTTP 响应头上限，字节）。
 const MAX_MEDIA_MESSAGE_BYTES: usize = 270_336; // MAX_MEDIA_MESSAGE_BYTES（WebSocket 单消息上限，字节）。
-const REMOTE_DEVICE_OPERATIONS: &[&str] = &[
-    "execution.run", "execution.cancel",
-    "windows",
-    "apps",
-    "snapshot",
-    "shot",
-    "screen.capture_file",
-    "desktop.material",
-    "window.capture",
-    "observation.control",
-    "tree",
-    "click",
-    "type",
-    "scroll",
-    "key",
-    "move",
-    "windowControl",
-    "invokePattern",
-    "readText",
-    "readTable",
-    "clipboard",
-    "process",
-    "displays",
-    "cursorPosition",
-    "audio",
-    "notify",
-    "multi_action",
-    "terminal.create",
-    "terminal.input",
-    "terminal.output",
-    "terminal.status",
-    "terminal.cancel",
-    "terminal.close",
-    "file.list",
-    "file.read",
-    "file.stat",
-    "file.sftp.upload",
-    "file.sftp.download",
-]; // 普通设备任务格式白名单；未知操作不予接纳。
+use crate::desktop_contract::{CUA_CAPABILITY, CUA_VERSION, NATIVE_LEASE, REMOTE_DEVICE_OPERATIONS};
 
 /// SshDeviceTarget（SSH 目标）：只含可公开的主机身份与 SSH 登录名。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -171,6 +134,8 @@ pub struct DshConsoleLease {
 /// RemoteDeviceTask（远端设备任务）：绑定设备、核心及两类代次的有界桌面命令。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RemoteDeviceTask {
+    #[serde(skip)]
+    pub batch_guard: Option<crate::device_helper::BatchGuard>, // 批次中止标记，仅在当前设备内存中传递。
     pub request_id: String,           // request_id（核心控制请求编号）。
     pub device_id: String,            // device_id（固定执行设备编号）。
     pub core_session_id: String,      // core_session_id（权威核心运行编号）。
@@ -180,6 +145,12 @@ pub struct RemoteDeviceTask {
     pub sequence: u64,                // sequence（当前连接内的递增任务序号）。
     pub operation: String,            // operation（白名单桌面操作编号）。
     pub arguments: serde_json::Value, // arguments（JSON 桌面任务参数）。
+}
+
+// 同屏预览只对两种只读请求省略持久回执。输入和普通工具仍写原任务台账。
+fn transient_receipt(task: &RemoteDeviceTask) -> bool {
+    matches!(task.operation.as_str(), "cua.visual" | "cua.watch" | "desktop.material" | "audio.record" | "audio.record.stop")
+        || (task.request_id.starts_with("scene-") && matches!(task.operation.as_str(), "tree" | "window.capture"))
 }
 
 /// RemoteDeviceTaskPoll（远端设备任务轮询）：无任务时 task（任务）为空。
@@ -216,9 +187,44 @@ impl std::fmt::Debug for RemoteTaskMaterial {
     }
 }
 impl RemoteDeviceTaskResult {
-    pub fn with_material(bytes: Vec<u8>, mut result: serde_json::Value) -> Result<Self, String> {
+    /// large_program_result（大程序结果）：动作证明留在控制回执，正文走已有材料通道。
+    fn large_program_result(self, task: &RemoteDeviceTask) -> Result<Self, String> {
+        if task.operation != "desktop.execute" || self.material.is_some() { return Ok(self); }
+        let bytes = serde_json::to_vec(&self.result).map_err(|_| "电脑程序结果编码失败。")?;
+        if bytes.len() + 2048 <= MAX_TASK_RECEIPT_BYTES { return Ok(self); }
+        fn proof(value: &serde_json::Value) -> serde_json::Value {
+            let mut out = serde_json::Map::new();
+            for name in ["status","total_steps","completed_count","continued_after_failure","generation",
+                "code","native_code","outcome_unknown","dispatched","executed","index","appHandle","windowId"] {
+                if let Some(item) = value.get(name) { out.insert(name.into(), item.clone()); }
+            }
+            if let Some(steps) = value["completed_steps"].as_array() {
+                out.insert("completed_steps".into(), steps.iter().map(|step| {
+                    let mut item = proof(step);
+                    item["result"] = serde_json::json!({"feedback_unavailable":true,"code":"RESULT_BODY_UNAVAILABLE"}); item
+                }).collect::<Vec<_>>().into());
+            }
+            serde_json::Value::Object(out)
+        }
+        let mut result = proof(&self.result);
+        for name in ["value","evidence"] { if self.result.get(name).is_some() { result[name] = proof(&self.result[name]); } }
+        result["feedback_unavailable"] = serde_json::json!(true);
+        let Some(transfer) = task.arguments["transfer_id"].as_str().filter(|v|valid_dsh_transfer_id(v))
+            .filter(|_| bytes.len() <= crate::device_helper::PROGRAM_RESPONSE_BYTES) else {
+            return Ok(Self {material:None,succeeded:self.succeeded,result});
+        };
+        result["format"] = serde_json::json!("desktop-execute-json-v1");
+        result["transfer_id"] = serde_json::json!(transfer);
+        let mut material = Self::material_with_limit(bytes, result, crate::device_helper::PROGRAM_RESPONSE_BYTES as u64)?;
+        material.succeeded = self.succeeded;
+        Ok(material)
+    }
+    pub fn with_material(bytes: Vec<u8>, result: serde_json::Value) -> Result<Self, String> {
+        Self::material_with_limit(bytes, result, crate::business_send::DELIVERY_BYTES)
+    }
+    fn material_with_limit(bytes: Vec<u8>, mut result: serde_json::Value, limit: u64) -> Result<Self, String> {
         use sha2::{Digest, Sha256};
-        if bytes.len() as u64 > crate::business_send::DELIVERY_BYTES || !result.is_object()
+        if bytes.len() as u64 > limit || !result.is_object()
             || !result["transfer_id"].as_str().is_some_and(valid_dsh_transfer_id) {
             return Err("即时材料超过单次业务交付范围。".into());
         }
@@ -252,7 +258,7 @@ fn bounded_task_receipt(
     }
     if matches!(
         task.operation.as_str(),
-        "windows" | "apps" | "snapshot" | "tree" | "shot" | "window.capture" | "readText" | "readTable" | "displays"
+        "windows" | "apps" | "tree" | "window.capture" | "readText" | "readTable" | "displays"
             | "cursorPosition" | "file.list" | "file.read" | "file.stat"
     ) {
         return Ok(RemoteDeviceTaskResult { material: None,
@@ -264,6 +270,24 @@ fn bounded_task_receipt(
         });
     }
     Err("设备任务回执超过大小限制，操作结果未知。".into())
+}
+
+// 就绪查询只返回当前代次的短状态，不交付材料或普通动作的副作用证据。
+fn readiness_receipt(task: &RemoteDeviceTask, outcome: Result<RemoteDeviceTaskResult, String>) -> RemoteDeviceTaskResult {
+    let generation = task.arguments["generation"].as_str().unwrap_or_default();
+    let value = match outcome {
+        Ok(receipt) if receipt.succeeded && receipt.material.is_none()
+            && !generation.is_empty() && receipt.result["generation"] == generation => match receipt.result["value"].as_str() {
+                Some("ready") => "ready",
+                Some("pending") => "pending",
+                Some("listening") => "listening",
+                Some("changed") => "changed",
+                _ => "unavailable",
+            },
+        _ => "unavailable",
+    };
+    RemoteDeviceTaskResult { material: None, succeeded: true,
+        result: serde_json::json!({"generation":generation,"value":value}) }
 }
 
 /// SshDeviceIdentity（SSH 设备身份）：私钥由当前项目目录加密维护，界面仅接收公钥。
@@ -436,6 +460,13 @@ pub struct SshObservationChannel {
 }
 pub struct SshObservationGuard { _owner: Arc<ConnectedDeviceSession> }
 impl SshObservationChannel {
+    /// 预览独占帧预算，不修改音频和观察流的分帧上限。
+    pub fn into_preview(self) -> (SshMediaReader,SshMediaWriter,SshObservationGuard) {
+        let (mut reader,mut writer,guard)=self.into_parts();
+        reader.maximum=2*1024*1024;
+        writer.maximum=reader.maximum;
+        (reader,writer,guard)
+    }
     pub fn into_parts(self) -> (SshMediaReader, SshMediaWriter, SshObservationGuard) {
         let (reader,writer)=self.websocket.into_parts();
         (reader,writer,SshObservationGuard{_owner:self.owner})
@@ -1100,7 +1131,7 @@ fn encode_websocket_upgrade_request(
     if path_and_query.len() > 2048
         || !(path_and_query.starts_with("/v1/media?") || path_and_query.starts_with("/v1/voice?")
             || path_and_query.starts_with("/v1/dsh-console?")
-            || path_and_query.starts_with("/v1/observation?")
+            || path_and_query.starts_with("/v1/observation?") || path_and_query.starts_with("/v1/window-preview?")
             || path_and_query.starts_with("/v2/control?") || path_and_query.starts_with("/v2/files?"))
         || !path_and_query.bytes().all(|byte| {
             byte.is_ascii_alphanumeric()
@@ -1275,10 +1306,50 @@ pub fn sign_device_pairing_challenge_in(
     device_id: &str,
     message: &[u8],
 ) -> Result<String, String> {
-    let credential_ref = device_credential_reference(device_id)?;
-    let private_key_text = crate::credentials::load_device_ssh_key_at(data, &credential_ref)?;
-    let private_key = PrivateKey::from_openssh(private_key_text.as_str())
-        .map_err(|_| "本机设备 SSH 私钥无法读取。".to_string())?;
+    let text = crate::credentials::load_device_ssh_key_at(data, &device_credential_reference(device_id)?)?;
+    let key = PrivateKey::from_openssh(text.as_str()).map_err(|_| "本机设备 SSH 私钥无法读取。".to_owned())?;
+    sign_pairing_challenge(&key, message)
+}
+
+pub struct PairingKey {
+    pub credential_ref: String, // credential_ref（已登记或即将登记到此服务端的凭据引用）。
+    pub public_key: String, // public_key（发送给所选服务端的公钥）。
+    key: PrivateKey, // key（本轮原生配对持有的签名密钥）。
+    new_key: bool, // new_key（收到配对成功回执后才持久保存新密钥）。
+}
+
+impl PairingKey {
+    pub fn sign(&self, message: &[u8]) -> Result<String, String> {
+        sign_pairing_challenge(&self.key, message)
+    }
+
+    pub fn persist(&self, data: &Path) -> Result<(), String> {
+        if self.new_key {
+            let text = self.key.to_openssh(LineEnding::LF).map_err(|_| "设备私钥编码失败。")?;
+            crate::credentials::store_device_ssh_key_at(Some(data), &self.credential_ref, text.as_str())?;
+        }
+        Ok(())
+    }
+}
+
+/// pairing_identity（配对身份）：旧登记继续使用其原密钥，新登记按客户端和服务端共同派生引用。
+pub fn pairing_identity(data: &Path, config: &crate::device_config::DeviceConfig, host_id: &str) -> Result<PairingKey, String> {
+    let reference = match config.find_host(host_id) {
+        Some(host) => host.credential_ref.clone(),
+        None => crate::device_config::credential_reference_for_pair(&config.device_id, host_id)?,
+    };
+    let exists = crate::credentials::has_device_ssh_key_at(Some(data), &reference)?;
+    let key = if exists {
+        let text = crate::credentials::load_device_ssh_key_at(Some(data), &reference)?;
+        PrivateKey::from_openssh(text.as_str()).map_err(|_| "本机配对私钥无法读取。")?
+    } else {
+        PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519).map_err(|_| "无法生成服务端独立密钥。")?
+    };
+    let public_key = key.public_key().to_openssh().map_err(|_| "配对公钥编码失败。")?;
+    Ok(PairingKey { key, public_key, credential_ref: reference, new_key: !exists })
+}
+
+fn sign_pairing_challenge(private_key: &PrivateKey, message: &[u8]) -> Result<String, String> {
     if private_key.algorithm() != Algorithm::Ed25519 || private_key.is_encrypted() {
         return Err("本机配对身份必须是未加密的 Ed25519 设备密钥。".into());
     }
@@ -1857,6 +1928,7 @@ impl SshDeviceConnection {
         proposed_open: &RemoteManagementOpenRequest,
         request: &RemoteManagementRequest,
         timeout: Duration,
+        expected_generation: Option<(u64, String)>,
     ) -> Result<RemoteManagementResponse, String> {
         request.validate()?;
         if timeout.is_zero() || timeout > Duration::from_secs(600) {
@@ -1908,6 +1980,9 @@ impl SshDeviceConnection {
                 ));
                 (stream, opened)
             };
+            if expected_generation.as_ref().is_some_and(|(generation, instance)| *generation != opened.session_generation || instance != &opened.native_instance_id) {
+                return Err("管理会话代次已变化，原写入在发送前取消。".into());
+            }
             let mut operation_request = request.clone();
             operation_request.session_generation = opened.session_generation;
             write_management_line(&mut *stream, &operation_request, MAX_REQUEST_BYTES).await?;
@@ -2075,7 +2150,7 @@ impl SshDeviceManager {
     }
 
     async fn control_channel(
-        &self, session: &Arc<ConnectedDeviceSession>, path: &str, timeout: Duration,
+        &self, session: &Arc<ConnectedDeviceSession>, path: &str, timeout: Duration, readiness: bool,
     ) -> Result<Result<Arc<BusinessChannelLease>, GatewayResponse>, String> {
         let pool = {
             let mut slot = session.control.lock().await;
@@ -2086,6 +2161,7 @@ impl SshDeviceManager {
         };
         let general = pool.general_order();
         let eligible: &[usize] = match path {
+            "/v1/session/complete" if readiness => &[5],
             "/v1/status" | "/v1/session/heartbeat" | "/v1/session/close" | "/v1/interaction/abort" => &[3],
             "/v1/session/complete" | "/v1/session/reconcile" => &[2],
             "/v1/session/event" => &[4],
@@ -2132,6 +2208,15 @@ impl SshDeviceManager {
     }
     pub async fn open_observation_channel(&self, cycle:&str, generations:(u64,u64), timeout:Duration)
         -> Result<SshObservationChannel,String> {
+        self.open_visual_channel("/v1/observation",cycle,generations,timeout).await
+    }
+    /// 仅开通独立预览信道，复用现有设备认证身份。
+    pub async fn open_window_preview(&self, generations:(u64,u64), timeout:Duration)
+        -> Result<SshObservationChannel,String> {
+        self.open_visual_channel("/v1/window-preview","window_preview_v2",generations,timeout).await
+    }
+    async fn open_visual_channel(&self,endpoint:&str,cycle:&str,generations:(u64,u64),timeout:Duration)
+        -> Result<SshObservationChannel,String> {
         if cycle.is_empty() || cycle.len()>128 || !cycle.bytes().all(|b|b.is_ascii_alphanumeric()||b==b'-'||b==b'_')
             || generations.0==0 || generations.1==0 {return Err("观察通道作用域无效".into());}
         let session=self.current_session().await?;
@@ -2140,11 +2225,12 @@ impl SshDeviceManager {
             return Err("观察通道不属于当前认证执行器".into());
         }
         drop(lease);
-        let body=serde_json::json!({"protocol_version":1,"cycle_id":cycle,
+        let version=if cycle=="window_preview_v2" {2} else {1};
+        let body=serde_json::json!({"protocol_version":version,"cycle_id":cycle,
             "connection_generation":generations.0,"executor_generation":generations.1});
-        let (challenge,auth)=self.authorize_gateway(&session,&session.connection,"GET","/v1/observation",&body,timeout)
+        let (challenge,auth)=self.authorize_gateway(&session,&session.connection,"GET",endpoint,&body,timeout)
             .await?.map_err(|_|"主机拒绝观察通道认证".to_owned())?;
-        let path=format!("/v1/observation?protocol_version=1&cycle_id={cycle}&connection_generation={}&executor_generation={}",generations.0,generations.1);
+        let path=format!("{endpoint}?protocol_version={version}&cycle_id={cycle}&connection_generation={}&executor_generation={}",generations.0,generations.1);
         let websocket=session.connection.open_websocket(&path,&auth,timeout).await?;
         let current=self.current_session().await?;
         if !Arc::ptr_eq(&session,&current){return Err("观察通道所属连接已更换".into());}
@@ -2227,6 +2313,24 @@ impl SshDeviceManager {
         if identity_credential_ref != expected_identity_ref {
             return Err("产品设备身份凭据引用与当前设备编号不匹配。".into());
         }
+        self.connect_identity(identity_credential_ref, transport_credential_ref, device_id, target, timeout, None).await
+    }
+
+    /// connect_paired（连接指定登记）：发布会话前须收到所选服务端本体的身份回执。
+    pub async fn connect_paired(&self, host: &crate::device_config::HostTrust, device_id: &str, timeout: Duration) -> Result<(), String> {
+        let host_id = host.host_id.as_deref().ok_or("已登记服务端缺少设备编号。")?;
+        if !host.valid_identity_reference(device_id)? {
+            return Err("服务端配对凭据与本次连接目标不匹配。".into());
+        }
+        let target = SshDeviceTarget {
+            address: host.address.clone(), port: host.port, username: host.username.clone(),
+            host_key_sha256: host.host_key_sha256.clone(), gateway_port: DEFAULT_GATEWAY_PORT,
+        };
+        self.connect_identity(&host.credential_ref, host.transport_credential_ref.as_deref(), device_id, target, timeout, Some(host_id)).await
+    }
+
+    async fn connect_identity(&self, identity_credential_ref: &str, transport_credential_ref: Option<&str>,
+        device_id: &str, target: SshDeviceTarget, timeout: Duration, host_id: Option<&str>) -> Result<(), String> {
         {
             let signing_private_key = self.load_key(identity_credential_ref)?;
             let signing_private_key = PrivateKey::from_openssh(signing_private_key.as_str())
@@ -2244,6 +2348,22 @@ impl SshDeviceManager {
             return Err("SSH 登录凭据必须引用本机产品身份或已导入的传输密钥。".into());
         }
         let login_private_key = self.load_key(login_credential_ref)?;
+        if let Some(id) = host_id {
+            // 文件桥接与后续业务通道必须分别使用系统 SSH 连接，避免沿用前一条强制命令。
+            let probe = SshDeviceConnection::connect(target.clone(), login_private_key.as_str(), timeout).await?;
+            let verified = tokio::time::timeout(timeout, async {
+                let mut stream = probe.open_fixed_bridge(FILE_BRIDGE_MARKER).await?;
+                let response = crate::lan_update::exchange(stream.as_mut(),
+                    crate::lan_update::Operation::Status { version: env!("CARGO_PKG_VERSION").into() }, &AtomicBool::new(false)).await?;
+                response.validate(id)?;
+                if response.state != "status" { return Err("目标服务端未提供本体状态。".to_owned()); }
+                Ok(())
+            }).await;
+            let verification = verified.unwrap_or_else(|_| Err("等待目标服务端本体确认超时。".into()))
+                .map_err(|error| format!("已通过系统 SSH 认证，目标服务端程序未就绪：{}", probe.bridge_failure(&error)));
+            let _ = probe.close().await;
+            verification?;
+        }
         let connection =
             SshDeviceConnection::connect(target.clone(), login_private_key.as_str(), timeout)
                 .await?;
@@ -2321,6 +2441,7 @@ impl SshDeviceManager {
         operation: &str,
         arguments: serde_json::Value,
         timeout: Duration,
+        expected_generation: Option<(u64, String)>, // expected_generation（提交时的独立管理代次）。
     ) -> Result<RemoteManagementResponse, String> {
         if !crate::device_management_contract::valid_request_id(request_id)
             || !crate::device_management_contract::valid_host_id(target_host_id)
@@ -2370,7 +2491,7 @@ impl SshDeviceManager {
             *slot = Some(SshDeviceConnection::connect(target, login_private_key.as_str(), timeout).await?);
         }
         let management = slot.as_mut().ok_or("独立管理 SSH 连接不可用。")?;
-        let result = management.management_exchange(&open_request, &request, timeout).await;
+        let result = management.management_exchange(&open_request, &request, timeout, expected_generation).await;
         if let Ok(mut native) = self.native_release.lock() {
             *native = if result.is_ok() { management.management_release.clone() } else { None };
         }
@@ -2549,6 +2670,12 @@ impl SshDeviceManager {
         body: &serde_json::Value,
         timeout: Duration,
     ) -> Result<GatewayResponse, String> {
+        self.post_control_json(path, body, timeout, false).await
+    }
+
+    async fn post_control_json(
+        &self, path: &str, body: &serde_json::Value, timeout: Duration, readiness: bool,
+    ) -> Result<GatewayResponse, String> {
         if !matches!(
             path,
             "/v1/status"
@@ -2568,7 +2695,7 @@ impl SshDeviceManager {
         }
         let session = self.current_session().await?;
         tokio::time::timeout(timeout, async {
-            let lane=match self.control_channel(&session,path,timeout).await? {
+            let lane=match self.control_channel(&session,path,timeout,readiness).await? {
                 Ok(lane)=>lane, Err(response)=>return Ok(response),
             };
             lane.request(serde_json::json!({"path":path,"body":body})).await
@@ -2873,6 +3000,16 @@ impl SshDeviceManager {
             .map_err(|_|"截图材料交付超时，原任务结果应按原编号查询。".to_string())?
     }
 
+    /// 固定核心身份的主动框选上传；多个服务端相同的数字代次不能互相替代。
+    pub async fn device_file_upload_bytes_for_core(&self, bytes:Vec<u8>, transfer_id:&str, parent_request_id:&str,
+        connection_generation:u64, executor_generation:u64, core_session_id:&str, timeout:Duration)->Result<SftpTransferReceipt,String>{
+        tokio::time::timeout(timeout,async {
+            let (lane,transfer)=self.prepare_device_file_transfer_for_core("file.sftp.upload",transfer_id,parent_request_id,
+                connection_generation,executor_generation,bytes.len() as u64,None,true,timeout,Some(core_session_id)).await?;
+            crate::business_files::upload_bytes(lane,transfer,bytes).await
+        }).await.map_err(|_|"框选材料交付超时，请重新框选。".to_string())?
+    }
+
     /// 小文件把正文与原任务结果一起交付；大文件保留流式读源与最终磁盘提交。
     pub async fn execute_file_upload_task(&self, task: &RemoteDeviceTask, path: &Path,
         transfer_id: &str, parent: &str, maximum_bytes: u64, timeout: Duration)
@@ -2921,6 +3058,13 @@ impl SshDeviceManager {
     async fn prepare_device_file_transfer(&self, operation:&str, transfer_id:&str, parent_request_id:&str,
         connection_generation:u64, executor_generation:u64, maximum_bytes:u64, expected_sha256:Option<&str>, urgent:bool, timeout:Duration)
         ->Result<(Arc<BusinessChannelLease>,crate::business_files::Transfer),String>{
+        self.prepare_device_file_transfer_for_core(operation,transfer_id,parent_request_id,connection_generation,
+            executor_generation,maximum_bytes,expected_sha256,urgent,timeout,None).await
+    }
+
+    async fn prepare_device_file_transfer_for_core(&self, operation:&str, transfer_id:&str, parent_request_id:&str,
+        connection_generation:u64, executor_generation:u64, maximum_bytes:u64, expected_sha256:Option<&str>, urgent:bool,
+        timeout:Duration, expected_core:Option<&str>) ->Result<(Arc<BusinessChannelLease>,crate::business_files::Transfer),String>{
         if !matches!(operation,"file.sftp.upload"|"file.sftp.download") || !valid_dsh_transfer_id(transfer_id)
             || !valid_dsh_request_id(parent_request_id) || connection_generation==0 || executor_generation==0
             || connection_generation>(1_u64<<53)-1 || executor_generation>(1_u64<<53)-1
@@ -2928,7 +3072,8 @@ impl SshDeviceManager {
             || operation=="file.sftp.download" && !expected_sha256.is_some_and(|v|validate_sha256(v).is_ok())
             || operation=="file.sftp.upload" && expected_sha256.is_some(){return Err("文件票据、代次或传输范围无效。".into());}
         let lease=self.active_lease.lock().await.clone().ok_or("没有活动设备任务租约。")?;
-        if lease.connection_generation!=connection_generation || lease.executor_generation!=executor_generation {
+        if lease.connection_generation!=connection_generation || lease.executor_generation!=executor_generation
+            || expected_core.is_some_and(|core|core!=lease.core_session_id) {
             return Err("文件任务不属于原设备执行器。".into());
         }
         let session=self.current_session().await?;
@@ -2947,7 +3092,6 @@ impl SshDeviceManager {
             vec![
                 "desktop_control".into(),
                 "file_transfer".into(),
-                "terminal_control".into(),
             ],
             timeout,
         )
@@ -2965,50 +3109,49 @@ impl SshDeviceManager {
 
     pub async fn open_remote_device_session_with_workspaces(
         &self,
-        capabilities: Vec<String>,
+        mut capabilities: Vec<String>,
         workspaces: Vec<crate::execution_workspace::ExecutionWorkspace>,
         timeout: Duration,
     ) -> Result<RemoteDeviceSessionLease, String> {
-        let valid_capabilities = !capabilities.is_empty()
-            && capabilities.len() <= 8
-            && capabilities.windows(2).all(|pair| pair[0] < pair[1])
-            && capabilities.iter().all(|value| {
-                matches!(
-                    value.as_str(),
-                    "audio_stream"
-                        | "client_tts"
-                        | "desktop_control" | "desktop_materials"
-                        | "file_transfer"
-                        | "screen_capture"
-                        | "terminal_control"
-                        | "execution_v1"
-                )
-            });
+        let valid_capabilities = valid_device_capabilities(&capabilities);
         if !valid_capabilities {
             return Err("远端设备能力列表必须是固定清单中的排序子集。".into());
+        }
+        if capabilities.iter().any(|value| value == CUA_CAPABILITY || value == "desktop_identity_v1" || value == "window_preview_v2") {
+            let status = self.post_json("/v1/status", &serde_json::json!({"protocol_version":1}),
+                timeout.min(Duration::from_secs(5))).await;
+            if capabilities.iter().any(|value| value == CUA_CAPABILITY) && !status.as_ref().is_ok_and(desktop_cua_supported) {
+                return Err("电脑操控协议版本不匹配，请同步升级服务端和客户端。".into());
+            }
+            if !status.as_ref().is_ok_and(|s|s.status==200 && s.body["window_preview_v2"]==true) {
+                capabilities.retain(|c|c!="window_preview_v2");
+            }
+            // 旧服务端拒绝未登记能力，仅在双方均支持时声明只读身份查询。
+            if !status.is_ok_and(|s| s.status == 200 && s.body["desktop_identity_version"] == 1) {
+                capabilities.retain(|c| c != "desktop_identity_v1");
+            }
         }
         let mut registration = serde_json::json!({"protocol_version":1,"capabilities":capabilities});
         if capabilities.iter().any(|value| value == "execution_v1") {
             registration["workspaces"] = serde_json::to_value(workspaces).map_err(|e| e.to_string())?;
         }
-        let mut response = self
+        let response = self
             .post_json(
                 "/v1/session/open",
                 &registration,
                 timeout,
             )
             .await?;
-        // Older cores reject an unknown capability before creating a session.
-        if response.status == 422 && response.body["detail"] == "远端设备能力或编号无效。"
-            && capabilities.iter().any(|c| c == "desktop_materials") {
-            let compatible: Vec<_> = capabilities.iter().filter(|c| c.as_str() != "desktop_materials").collect();
-            response = self.post_json("/v1/session/open",
-                &serde_json::json!({"protocol_version":1,"capabilities":compatible}), timeout).await?;
-        }
         if response.status != 200 {
+            // 网关的固定诊断可显示给用户；其他响应可能包含请求内容或内部异常。
+            let detail = match response.body.get("detail").and_then(serde_json::Value::as_str) {
+                Some(reason @ ("主机设备信任服务不可用。" | "语音核心仍在启动。"
+                    | "远端设备任务通道暂不可用。" | "远端设备能力或编号无效。"
+                    | "设备请求未获授权或挑战已过期。" | "设备授权已经失效。")) => reason,
+                _ => "",
+            };
             return Err(format!(
-                "主机拒绝远端设备会话注册，HTTP 状态码 {}。",
-                response.status
+                "主机拒绝远端设备会话注册，HTTP 状态码 {}。{detail}", response.status
             ));
         }
         let lease: RemoteDeviceSessionLease = serde_json::from_value(response.body)
@@ -3018,6 +3161,9 @@ impl SshDeviceManager {
         let session = slot.as_ref().ok_or("当前没有已认证的 SSH 主机连接。")?;
         if lease.device_id != session.device_id {
             return Err("主机返回的会话租约属于其他设备。".into());
+        }
+        if lease.capabilities.iter().any(|value| !capabilities.contains(value)) {
+            return Err("主机租约包含客户端未登记的能力。".into());
         }
         drop(slot);
         *self.active_lease.lock().await = Some(lease.clone());
@@ -3085,10 +3231,11 @@ impl SshDeviceManager {
             return Err("远端设备操作结果超过大小限制。".into());
         }
         let response = self
-            .post_json(
+            .post_control_json(
                 "/v1/session/complete",
                 &payload,
                 timeout,
+                crate::device_privilege::is_readiness_query(&task.operation, &task.arguments),
             )
             .await?;
         if response.status != 200 {
@@ -3379,57 +3526,129 @@ impl SshDeviceManager {
             self.file_channel(session,lease,false,Duration::from_secs(10)),
             self.file_channel(session,lease,false,Duration::from_secs(10)),
             self.file_channel(session,lease,true,Duration::from_secs(10)),
-            self.control_channel(session,"/v1/session/poll",Duration::from_secs(10)),
-            self.control_channel(session,"/v1/session/poll",Duration::from_secs(10)),
-            self.control_channel(session,"/v1/session/complete",Duration::from_secs(10)),
-            self.control_channel(session,"/v1/session/heartbeat",Duration::from_secs(10))
+            self.control_channel(session,"/v1/session/poll",Duration::from_secs(10),false),
+            self.control_channel(session,"/v1/session/poll",Duration::from_secs(10),false),
+            self.control_channel(session,"/v1/session/complete",Duration::from_secs(10),false),
+            self.control_channel(session,"/v1/session/heartbeat",Duration::from_secs(10),false)
         );
     }
 
-    async fn run_remote_device_tasks<F, Fut>(&self, lease:&RemoteDeviceSessionLease, stop:&AtomicBool,
+    async fn run_remote_device_tasks<F, Fut>(&self, lease:&RemoteDeviceSessionLease, stop:&Arc<AtomicBool>,
         journal:Option<&DeviceTaskReceiptJournal>, execute:&tokio::sync::Mutex<F>)->Result<(),String>
     where F:FnMut(RemoteDeviceTask)->Fut, Fut:Future<Output=Result<RemoteDeviceTaskResult,String>> {
         use futures_util::{stream::FuturesUnordered, StreamExt};
         let desktop=tokio::sync::Mutex::new(());
+        let mut batches = crate::device_helper::BatchSession::new(stop.clone());
         let mut running=FuturesUnordered::new();
+        // 断线后只等待已在桌面执行的批次写回本地日志，不拖住文件、媒体和网络任务。
+        let mut desktop_batches=FuturesUnordered::new();
+        // 辅助查询使用独立上限，不占桌面队列和普通在途作业，也不参与断线后的回执归档。
+        let mut readiness=FuturesUnordered::new();
+        let (connected, closed) = tokio::sync::watch::channel(());
+        let capture_tasks=std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0)); // capture_tasks（仍需独立停录的采集数量）。
         let mut poll=None;
         let mut renewal: Option<futures_util::future::BoxFuture<'_, Result<(), String>>>=None;
         let mut heartbeat=tokio::time::interval(Duration::from_secs(20));
         heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         heartbeat.tick().await;
-        loop {
-            if stop.load(Ordering::Acquire) && running.is_empty() && poll.is_none(){return Ok(());}
-            if !stop.load(Ordering::Acquire) && running.len()<16 && poll.is_none(){
-                if let Some(journal)=journal {journal.ensure_room()?;}
-                poll=Some(Box::pin(self.poll_remote_device_task(lease,1000,Duration::from_secs(8))));
-            }
-            tokio::select! {
-                Some(result)=running.next(),if !running.is_empty()=>result?,
-                result=async{match poll.as_mut(){Some(poll)=>poll.as_mut().await,None=>std::future::pending().await}}=>{
-                    poll=None;
-                    let Some(task)=result? else{continue;};
-                    let independent=matches!(task.operation.as_str(),"screen.capture_file"|"window.capture"|"desktop.material")
-                        || task.operation.starts_with("file.")
-                        || task.operation.starts_with("execution.")
-                        || task.operation.starts_with("terminal.");
-                    let future=(execute.lock().await)(task.clone());
-                    let desktop=&desktop;
-                    running.push(async move{
-                        let guard=if independent{None}else{Some(desktop.lock().await)};
-                        let result=future.await;
-                        drop(guard);
-                        self.complete_remote_task_execution(lease,journal,&task,result).await
-                    });
-                },
-                result=async{match renewal.as_mut(){Some(renewal)=>renewal.as_mut().await,None=>std::future::pending().await}}=>{
-                    renewal=None;
-                    result?;
-                },
-                _=heartbeat.tick(),if renewal.is_none()=>{
-                    renewal=Some(Box::pin(self.heartbeat_remote_device_session(lease,Duration::from_secs(8))));
+        let channel = async {
+            loop {
+                let active = running.len() + desktop_batches.len();
+                if stop.load(Ordering::Acquire) && active == 0 && poll.is_none(){return Ok(());}
+                // 第十七槽只为控制或明确的忙回执保留，停录无需等待十六笔长作业结束。
+                if !stop.load(Ordering::Acquire) && active<17 && poll.is_none(){
+                    if let Some(journal)=journal {
+                        if let Err(error)=journal.ensure_room() {
+                            if capture_tasks.load(Ordering::Acquire)==0 {return Err(error);}
+                        }
+                    }
+                    poll=Some(Box::pin(self.poll_remote_device_task(lease,1000,Duration::from_secs(8))));
+                }
+                tokio::select! {
+                    Some(result)=running.next(),if !running.is_empty()=>result?,
+                    Some(result)=desktop_batches.next(),if !desktop_batches.is_empty()=>result?,
+                    Some(())=readiness.next(),if !readiness.is_empty()=>{},
+                    result=async{match poll.as_mut(){Some(poll)=>poll.as_mut().await,None=>std::future::pending().await}}=>{
+                        poll=None;
+                        let Some(mut task)=result? else{continue;};
+                        if task.operation == "desktop.cancel" {
+                            // 原任务的控制信号，无需新槽位、桌面锁或第二份回执。
+                            batches.cancel(&task.task_id, task.sequence);
+                            continue;
+                        }
+                        if task.operation == "desktop.execute" {
+                            task.batch_guard = Some(batches.register(&task.task_id, task.sequence));
+                        }
+                        if crate::device_privilege::is_readiness_query(&task.operation, &task.arguments) {
+                            if readiness.len() < MAX_READINESS_RECEIPTS {
+                                let future = (execute.lock().await)(task.clone());
+                                readiness.push(async move {
+                                    self.complete_remote_readiness(lease, &task, future.await).await;
+                                });
+                            }
+                            continue;
+                        }
+                        let control=task.operation=="audio.record.stop";
+                        let admitted=control || active<16;
+                        if admitted && !transient_receipt(&task) {
+                            if let Some(journal)=journal {journal.ensure_room()?;}
+                        }
+                        let independent=matches!(task.operation.as_str(),"desktop.identity"|"screen.capture_file"|"window.capture"|"cua.visual"|"cua.watch"|"desktop.material"|"audio.record"|"audio.record.stop")
+                            || task.operation.starts_with("file.")
+                            || task.operation.starts_with("execution.");
+                        let future=if admitted{Some((execute.lock().await)(task.clone()))}else{None};
+                        let recording=admitted && task.operation=="audio.record";
+                        let captures=capture_tasks.clone();
+                        if recording {captures.fetch_add(1,Ordering::AcqRel);}
+                        let desktop=&desktop;
+                        let queue = if task.batch_guard.is_some() { &mut desktop_batches } else { &mut running };
+                        let mut closed = closed.clone();
+                        queue.push(async move{
+                            let guard=if independent{None}else{Some(desktop.lock().await)};
+                            let result=match future {
+                                Some(_) if closed.has_changed().is_err() => {
+                                    // 已领取但尚在排队。只保存未派发事实，不启动设备执行。
+                                    Ok(RemoteDeviceTaskResult {material:None, succeeded:false,
+                                        result:crate::device_privilege::cancelled_program(&task.arguments, "已领取任务在排队时断线，未派发。")})
+                                }
+                                Some(future)=>future.await,None=>Ok(RemoteDeviceTaskResult {
+                                material:None,succeeded:false,result:serde_json::json!({"code":"DEVICE_BUSY","error":"设备已有十六笔在途作业，本次未执行。",
+                                    "fields":{"code":"忙状态代码","error":"明确未执行的原因"}})})};
+                            if recording {captures.fetch_sub(1,Ordering::AcqRel);}
+                            drop(guard);
+                            self.complete_remote_task_execution(lease,journal,&task,result,&mut closed).await
+                        });
+                    },
+                    result=async{match renewal.as_mut(){Some(renewal)=>renewal.as_mut().await,None=>std::future::pending().await}}=>{
+                        renewal=None;
+                        result?;
+                    },
+                    _=heartbeat.tick(),if renewal.is_none()=>{
+                        renewal=Some(Box::pin(self.heartbeat_remote_device_session(lease,Duration::from_secs(8))));
+                    }
                 }
             }
+        }.await;
+        stop.store(true,Ordering::Release);
+        drop(batches);
+        drop(connected);
+        drop(running);
+        drop(readiness);
+        let mut result = channel;
+        while let Some(receipt) = desktop_batches.next().await {
+            result = result.and(receipt);
         }
+        result
+    }
+
+    async fn complete_remote_readiness(
+        &self, lease: &RemoteDeviceSessionLease, task: &RemoteDeviceTask,
+        outcome: Result<RemoteDeviceTaskResult, String>,
+    ) {
+        let receipt = readiness_receipt(task, outcome);
+        // 查询或回执失败只失去该次辅助反馈，普通会话继续。
+        let _ = self.complete_remote_device_task(lease, task, receipt.succeeded,
+            receipt.result, Duration::from_secs(10)).await;
     }
 
     async fn complete_remote_task_execution(
@@ -3438,10 +3657,15 @@ impl SshDeviceManager {
         journal: Option<&DeviceTaskReceiptJournal>,
         task: &RemoteDeviceTask,
         execution: Result<RemoteDeviceTaskResult, String>,
+        closed: &mut tokio::sync::watch::Receiver<()>,
     ) -> Result<(), String> {
         // Reference samples are read-only and live only in the current voice session.
-        let journal = journal.filter(|_| task.operation != "desktop.material");
-        let mut outcome = bounded_task_receipt(task, execution?)?;
+        let journal = journal.filter(|_| !transient_receipt(task));
+        let mut outcome = bounded_task_receipt(task, execution?.large_program_result(task)?)?;
+        // 批次的确认前缀须保留到服务端确认收存。重连只补交该证据，服务端保持原任务未知。
+        let partial = task.operation == "desktop.execute" && (outcome.result["generation"].is_string()
+            || outcome.result["evidence"]["completed_steps"].is_array());
+        let journal = journal.filter(|_| partial || outcome.succeeded || outcome.result["code"] != "DESKTOP_OUTCOME_UNKNOWN");
         #[cfg(test)]
         let measured = std::time::Instant::now();
         #[cfg(test)]
@@ -3453,7 +3677,14 @@ impl SshDeviceManager {
         let journal_ms = measured.elapsed().as_secs_f64() * 1000.0;
         if let Some(material) = outcome.material.take() {
             match material {
-                RemoteTaskMaterial::Upload(bytes) => self.deliver_task_material(lease, task, &outcome, &bytes).await?,
+                RemoteTaskMaterial::Upload(bytes) => {
+                    if let Err(error) = self.deliver_task_material(lease, task, &outcome, &bytes).await {
+                        if task.operation != "desktop.execute" { return Err(error); }
+                        // 图片交付断线也补交同一动作证明；台账与重连回执始终使用相同描述符。
+                        self.complete_remote_device_task(lease, task,
+                            outcome.succeeded, outcome.result.clone(), Duration::from_secs(10)).await?;
+                    }
+                },
                 RemoteTaskMaterial::Download(received) => {
                     validate_remote_device_task(task, lease)?;
                     let response = tokio::time::timeout(Duration::from_secs(10), received.lane().request(serde_json::json!({
@@ -3471,9 +3702,14 @@ impl SshDeviceManager {
                 },
             }
         } else {
-            self.complete_remote_device_task(
-                lease, task, outcome.succeeded, outcome.result, Duration::from_secs(10),
-            ).await?;
+            // 任务通道退出后仍要收存原始回执，只取消网络交付。
+            tokio::select! {
+                biased;
+                _ = closed.changed() => return Ok(()),
+                result = self.complete_remote_device_task(
+                    lease, task, outcome.succeeded, outcome.result, Duration::from_secs(10),
+                ) => { result?; },
+            }
         }
         #[cfg(test)]
         let confirmed_ms = measured.elapsed().as_secs_f64() * 1000.0;
@@ -3752,7 +3988,7 @@ fn device_request_proof_message_for_method(
                 | "/v1/file-transfer"
                 | "/v1/dsh-console"
         ))
-        || (method == "GET" && matches!(path, "/v1/media" | "/v1/voice" | "/v1/dsh-console" | "/v1/observation" | "/v2/control" | "/v2/files"));
+        || (method == "GET" && matches!(path, "/v1/media" | "/v1/voice" | "/v1/dsh-console" | "/v1/observation" | "/v1/window-preview" | "/v2/control" | "/v2/files"));
     if !device_id_ok || !target_ok || !session_ok || !challenge_ok {
         return Err("设备业务请求签名字段无效。".into());
     }
@@ -3804,10 +4040,28 @@ fn validate_sha256(value: &str) -> Result<(), String> {
     Ok(())
 }
 
+// desktop_cua_v8（原生电脑操控第八版）要求旧桌面能力和主机已认证的版本声明。
+fn valid_device_capabilities(capabilities: &[String]) -> bool {
+    !capabilities.is_empty()
+        && capabilities.len() <= 11
+        && capabilities.windows(2).all(|pair| pair[0] < pair[1])
+        && capabilities.iter().all(|value| matches!(value.as_str(),
+            "audio_stream" | "client_tts" | "speaker_capture" | "desktop_control" | "desktop_materials"
+            | CUA_CAPABILITY | "desktop_identity_v1" | "window_preview_v2" | "file_transfer" | "screen_capture" | "execution_v1"))
+        && (!capabilities.iter().any(|value| value == CUA_CAPABILITY || value == "desktop_identity_v1" || value == "window_preview_v2")
+            || capabilities.iter().any(|value| value == "desktop_control"))
+}
+
+fn desktop_cua_supported(response: &GatewayResponse) -> bool {
+    response.status == 200 && response.body["ready"] == true
+        && response.body["protocol_version"].as_u64() == Some(1)
+        && response.body["desktop_cua_version"].as_u64() == Some(CUA_VERSION)
+}
+
 fn validate_remote_session_lease(lease: &RemoteDeviceSessionLease) -> Result<(), String> {
     let device_id_ok = !lease.device_id.is_empty()
         && lease.device_id.len() <= 128
-        && lease.device_id != "local"
+        && lease.device_id != "server"
         && lease
             .device_id
             .bytes()
@@ -3817,21 +4071,7 @@ fn validate_remote_session_lease(lease: &RemoteDeviceSessionLease) -> Result<(),
             .core_session_id
             .bytes()
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte));
-    let capabilities_valid = !lease.capabilities.is_empty()
-        && lease.capabilities.len() <= 8
-        && lease.capabilities.windows(2).all(|pair| pair[0] < pair[1])
-        && lease.capabilities.iter().all(|value| {
-            matches!(
-                value.as_str(),
-                "audio_stream"
-                    | "client_tts"
-                    | "desktop_control" | "desktop_materials"
-                    | "file_transfer"
-                    | "screen_capture"
-                    | "terminal_control"
-                    | "execution_v1"
-            )
-        });
+    let capabilities_valid = valid_device_capabilities(&lease.capabilities);
     if lease.protocol_version != 1
         || lease.result != "accepted"
         || !device_id_ok
@@ -3863,8 +4103,14 @@ fn validate_remote_device_task(
         || task.executor_generation != lease.executor_generation
         || task.sequence == 0
         || !REMOTE_DEVICE_OPERATIONS.contains(&task.operation.as_str())
+        || matches!(task.operation.as_str(), "desktop.identity") && (!lease.capabilities.iter().any(|v| v == "desktop_identity_v1")
+            || !task.arguments.as_object().is_some_and(|fields| fields.is_empty()))
+        || NATIVE_LEASE.contains(&task.operation.as_str()) && !lease.capabilities.iter().any(|v| v == CUA_CAPABILITY)
         || !task.arguments.is_object()
-        || serde_json::to_vec(&task.arguments).map_or(true, |encoded| encoded.len() > 256 * 1024)
+        || serde_json::to_vec(&task.arguments).map_or(true, |encoded| {
+            let limit = if task.operation == "desktop.execute" { crate::device_helper::PROGRAM_REQUEST_BYTES } else { 256 * 1024 };
+            encoded.len() > limit
+        })
     {
         return Err("远端桌面任务与固定设备、代次或操作白名单不匹配。".into());
     }
@@ -4056,6 +4302,79 @@ mod tests {
     include!("ssh_latency_simulation.rs");
     use super::*;
 
+    fn readiness_task_fixture() -> RemoteDeviceTask {
+        RemoteDeviceTask { batch_guard: None, request_id: "probe".into(), device_id: "test".into(),
+            core_session_id: "a".repeat(32), task_id: "probe".into(), connection_generation: 1,
+            executor_generation: 1, sequence: 1, operation: "desktop.execute".into(),
+            arguments: serde_json::json!({"method":"programReady","owner":"fixture","generation":"native-g",
+                "params":{"ticket":"b".repeat(32),"kind":"edit","title":""}}) }
+    }
+
+    #[test]
+    fn remote_readiness_receipt_normalizes_invalid_outcomes() {
+        let task = readiness_task_fixture();
+        // 缺省监听时长的旧查询也必须走辅助任务分支。
+        assert!(crate::device_privilege::is_readiness_query(&task.operation, &task.arguments));
+        let result = |generation: &str, value: &str, succeeded: bool| RemoteDeviceTaskResult {
+            material: None, succeeded, result: serde_json::json!({"generation":generation,"value":value})
+        };
+        for value in ["ready", "pending", "listening", "changed", "unavailable"] {
+            let receipt = readiness_receipt(&task, Ok(result("native-g", value, true)));
+            assert!(receipt.succeeded);
+            assert_eq!(receipt.result, serde_json::json!({"generation":"native-g","value":value}));
+        }
+        for outcome in [Err("模拟查询传输中断".into()), Ok(result("other-g", "ready", true)),
+            Ok(result("native-g", "ready", false)), Ok(result("native-g", "invalid", true))] {
+            let receipt = readiness_receipt(&task, outcome);
+            assert!(receipt.succeeded);
+            assert_eq!(receipt.result, serde_json::json!({"generation":"native-g","value":"unavailable"}));
+        }
+    }
+
+    #[tokio::test]
+    async fn remote_readiness_receipt_failures_are_optional() {
+        let task = readiness_task_fixture();
+        let lease = RemoteDeviceSessionLease { protocol_version: 1, result: "accepted".into(),
+            device_id: task.device_id.clone(), core_session_id: task.core_session_id.clone(),
+            connection_generation: task.connection_generation, executor_generation: task.executor_generation,
+            capabilities: vec!["desktop_control".into(), CUA_CAPABILITY.into()] };
+        let manager = SshDeviceManager::default();
+        let mut action = task.clone();
+        action.arguments["method"] = serde_json::json!("typeText");
+        assert!(!crate::device_privilege::is_readiness_query(&action.operation, &action.arguments));
+        // 同样的回执传输失败仍须暴露给普通设备任务。辅助查询主动丢弃该次反馈。
+        assert!(manager.complete_remote_device_task(&lease, &action, true, serde_json::json!({}),
+            Duration::from_secs(10)).await.is_err());
+        manager.complete_remote_readiness(&lease, &task, Err("模拟原生查询超时".into())).await;
+        assert!(manager.complete_remote_device_task(&lease, &action, true, serde_json::json!({}),
+            Duration::from_secs(10)).await.is_err());
+    }
+
+    #[test]
+    fn large_program_keeps_native_outcome_and_prefix_with_or_without_material() {
+        for unknown in [false,true] { for material in [false,true] {
+            let task = RemoteDeviceTask {batch_guard:None,request_id:"large".into(),device_id:"test".into(),
+                core_session_id:"core".into(),task_id:"large".into(),connection_generation:1,executor_generation:1,
+                sequence:1,operation:"desktop.execute".into(),arguments:if material {
+                    serde_json::json!({"transfer_id":"00000000000000000000000000000000"})
+                } else {serde_json::json!({})}};
+            let native=serde_json::json!({"generation":"native-g","code":if unknown {"DESKTOP_OUTCOME_UNKNOWN"} else {"OK"},
+                "evidence":{"status":if unknown {"unknown"}else{"succeeded"},"total_steps":2,"completed_steps":[
+                    {"index":0,"status":"succeeded","dispatched":true,"result":{"data":"b".repeat(if material && !unknown { 11 * 1024 * 1024 } else { 600_000 })}}]}});
+            let result=RemoteDeviceTaskResult {material:None,succeeded:!unknown,result:native.clone()}
+                .large_program_result(&task).unwrap();
+            let result=bounded_task_receipt(&task,result).unwrap();
+            assert_eq!(result.succeeded,!unknown);
+            assert_eq!(result.result["generation"],"native-g");
+            assert_eq!(result.result["evidence"]["completed_steps"][0]["dispatched"],true);
+            assert!(serde_json::to_vec(&result.result).unwrap().len()<2048);
+            assert_eq!(result.material.is_some(),material);
+            if let Some(RemoteTaskMaterial::Upload(bytes))=result.material {
+                assert_eq!(serde_json::from_slice::<serde_json::Value>(&bytes).unwrap(),native);
+            }
+        }}
+    }
+
     #[test]
     fn task_material_bytes_stay_out_of_control_receipts_and_diagnostics() {
         let outcome = RemoteDeviceTaskResult::with_material(vec![33; 256], serde_json::json!({
@@ -4216,8 +4535,7 @@ mod tests {
                     "server-a",
                     if connection_notice && id == 2 { "management.connection.ack" } else { "management.status" },
                     if connection_notice && id == 2 { serde_json::json!({"control_id":"b".repeat(32),"host_id":"server-a","client_device_id":"test-device","action":"disconnect"}) } else { serde_json::json!({}) },
-                    Duration::from_secs(5),
-                )
+                    Duration::from_secs(5), None)
                 .await
                 .unwrap();
             assert_eq!(result.session_generation, if id == 3 { 8 } else { 7 });
@@ -4463,8 +4781,7 @@ mod tests {
                 "server-a",
                 "management.status",
                 serde_json::json!({}),
-                Duration::from_secs(5),
-            )
+                Duration::from_secs(5), None)
             .await
             .unwrap();
         assert_eq!(management_result.status, 200);
@@ -4702,29 +5019,49 @@ mod tests {
         };
         assert_eq!(config.mode, crate::device_config::RunMode::Remote);
         let host = config.host.expect("真实客户端尚未配对");
-        let host_id = host.host_id.expect("配对目标缺少设备编号");
+        let host_id = host.host_id.as_deref().expect("配对目标缺少设备编号");
         let manager = SshDeviceManager::default();
         manager.set_key_root(&data).unwrap();
-        manager.connect(&host.credential_ref, host.transport_credential_ref.as_deref(),
-            &config.device_id, SshDeviceTarget { address: host.address, port: host.port,
-                username: host.username, host_key_sha256: host.host_key_sha256,
-                gateway_port: DEFAULT_GATEWAY_PORT }, Duration::from_secs(10)).await.unwrap();
-        let result = manager.lan_version_status(&host_id, env!("CARGO_PKG_VERSION")).await;
+        manager.connect_paired(&host, &config.device_id, Duration::from_secs(10)).await.unwrap();
+        let result = manager.lan_version_status(host_id, env!("CARGO_PKG_VERSION")).await;
         manager.disconnect().await.unwrap();
         let response = result.unwrap_or_else(|error| panic!("真实固定桥接版本预检失败：{error}"));
         assert_eq!(response.version, env!("CARGO_PKG_VERSION"));
         println!("真实配对客户端版本预检通过：{}", response.version);
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn paired_device_keys_are_independent_and_only_saved_after_confirmation() {
+        let parent = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../.local/tmp");
+        let root = parent.join(format!("pair-keys-{}", crate::workspace::new_id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let config = serde_json::from_value(serde_json::json!({
+            "schema_version":crate::device_config::SCHEMA_VERSION,"device_id":crate::workspace::new_id(),
+            "mode":"remote","desired_role":"remote_client","audio_mode":"pcm","paired_host":null
+        })).unwrap();
+        let first = pairing_identity(&root, &config, "first").unwrap();
+        let second = pairing_identity(&root, &config, "second").unwrap();
+        assert_ne!(first.public_key, second.public_key);
+        assert!(!crate::credentials::has_device_ssh_key_at(Some(&root), &first.credential_ref).unwrap());
+        first.persist(&root).unwrap();
+        assert!(!crate::credentials::has_device_ssh_key_at(Some(&root), &second.credential_ref).unwrap());
+        let reloaded = pairing_identity(&root, &config, "first").unwrap();
+        assert_eq!(reloaded.public_key, first.public_key);
+        assert_eq!(reloaded.sign(b"pair-test").unwrap(), first.sign(b"pair-test").unwrap());
+        crate::workspace::remove_owned(&root, &parent).unwrap();
+    }
+
     #[tokio::test]
     async fn fixed_bridge_rejection_reports_bounded_stderr_without_treating_it_as_protocol_data() {
         struct RejectingBridge {
             channel: Option<russh::Channel<russh::server::Msg>>, // channel（保留到固定命令处理完成的测试通道）。
+            reply_host: Arc<Mutex<Option<String>>>, // reply_host（模拟离线、同机其他工作区或目标本体）。
         }
         impl russh::server::Server for RejectingBridge {
             type Handler = Self;
             fn new_client(&mut self, _peer: Option<std::net::SocketAddr>) -> Self {
-                Self { channel: None }
+                Self { channel: None, reply_host: self.reply_host.clone() }
             }
         }
         impl russh::server::Handler for RejectingBridge {
@@ -4744,6 +5081,24 @@ mod tests {
                 session: &mut russh::server::Session) -> Result<(), Self::Error> {
                 assert_eq!(command, FILE_BRIDGE_MARKER.as_bytes());
                 session.channel_success(channel)?;
+                if let Some(host) = self.reply_host.lock().unwrap().clone() {
+                    let mut stream = self.channel.take().unwrap().into_stream();
+                    tokio::spawn(async move {
+                        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+                        let size = stream.read_u32().await.unwrap();
+                        assert!(size < 4096);
+                        let mut bytes = vec![0; size as usize];
+                        stream.read_exact(&mut bytes).await.unwrap();
+                        let request: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+                        assert_eq!(request["type"], "application_update");
+                        let reply = crate::lan_update::Response::new(&host, env!("CARGO_PKG_VERSION"), "status");
+                        let bytes = serde_json::to_vec(&reply).unwrap();
+                        stream.write_u32(bytes.len() as u32).await.unwrap();
+                        stream.write_all(&bytes).await.unwrap();
+                        stream.shutdown().await.unwrap();
+                    });
+                    return Ok(());
+                }
                 let message = format!("固定桥接身份已失效。{}", "x".repeat(8192));
                 session.extended_data(channel, 1, message.into_bytes())?;
                 session.exit_status_request(channel, 1)?;
@@ -4758,9 +5113,11 @@ mod tests {
             auth_rejection_time: Duration::ZERO, auth_rejection_time_initial: Some(Duration::ZERO),
             ..Default::default() });
         let (ready, address) = tokio::sync::oneshot::channel();
+        let reply_host = Arc::new(Mutex::new(None));
+        let server_reply = reply_host.clone();
         let server = tokio::spawn(async move {
             let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-            let mut handler = RejectingBridge { channel: None };
+            let mut handler = RejectingBridge { channel: None, reply_host: server_reply };
             let running = russh::server::Server::run_on_socket(&mut handler, config, &listener);
             let _ = ready.send((listener.local_addr().unwrap(), running.handle()));
             running.await
@@ -4771,12 +5128,37 @@ mod tests {
         let manager = SshDeviceManager::default();
         manager.connect_with_test_credentials("test-device", SshDeviceTarget {
             address: "127.0.0.1".into(), port: address.port(), username: "test-device".into(),
-            host_key_sha256: fingerprint, gateway_port: DEFAULT_GATEWAY_PORT,
+            host_key_sha256: fingerprint.clone(), gateway_port: DEFAULT_GATEWAY_PORT,
         }, &key, &key, Duration::from_secs(5)).await.unwrap();
         let error = manager.lan_version_status("test-host", "1.0.0").await.err().unwrap();
         assert!(error.contains("固定桥接身份已失效。"), "{error}");
         assert!(error.len() < 1700, "错误说明必须有界");
         manager.disconnect().await.unwrap();
+        #[cfg(windows)]
+        {
+            let parent = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../.local/tmp");
+            let data = parent.join(format!("application-offline-{}", crate::workspace::new_id()));
+            std::fs::create_dir_all(&data).unwrap();
+            manager.set_key_root(&data).unwrap();
+            let device_id = crate::workspace::new_id();
+            let credential_ref = crate::device_config::credential_reference_for_pair(&device_id, "test-host").unwrap();
+            crate::credentials::store_device_ssh_key_at(Some(&data), &credential_ref, key.as_str()).unwrap();
+            let host = crate::device_config::HostTrust { host_id: Some("test-host".into()),
+                display_name: Some("离线服务端".into()), addresses: vec![], address: address.ip().to_string(),
+                port: address.port(), username: "test-device".into(), host_key_sha256: fingerprint,
+                credential_ref, transport_credential_ref: None };
+            let error = manager.connect_paired(&host, &device_id, Duration::from_secs(5)).await.unwrap_err();
+            assert!(error.contains("目标服务端程序未就绪"), "{error}");
+            assert!(!manager.connected().await, "只有系统认证不能发布应用连接");
+            *reply_host.lock().unwrap() = Some("other-workspace".into());
+            assert!(manager.connect_paired(&host, &device_id, Duration::from_secs(5)).await.is_err());
+            assert!(!manager.connected().await, "同机另一服务端的回执不能发布连接");
+            *reply_host.lock().unwrap() = Some("test-host".into());
+            manager.connect_paired(&host, &device_id, Duration::from_secs(5)).await.unwrap();
+            assert!(manager.connected().await);
+            manager.disconnect().await.unwrap();
+            crate::workspace::remove_owned(&data, &parent).unwrap();
+        }
         shutdown.shutdown("bridge diagnostic completed".into());
         server.await.unwrap().unwrap();
     }
@@ -5097,8 +5479,14 @@ mod tests {
         let mut ordinary = Vec::new();
         for _ in 0..32 { ordinary.push(pool.acquire(&[0, 1]).await.unwrap().1); }
         assert_eq!(manager.post_json("/v1/status", &status_body, Duration::from_secs(5)).await.unwrap().status, 200);
-        let receipt_lane = manager.control_channel(&session, "/v1/session/complete", Duration::from_secs(5)).await.unwrap();
+        let probe_lane = manager.control_channel(&session, "/v1/session/complete", Duration::from_secs(5), true)
+            .await.unwrap().ok().unwrap();
+        for _ in 0..15 { ordinary.push(pool.acquire(&[5]).await.unwrap().1); }
+        let receipt_lane = tokio::time::timeout(Duration::from_secs(5),
+            manager.control_channel(&session, "/v1/session/complete", Duration::from_secs(5), false)).await.unwrap().unwrap();
         assert!(receipt_lane.is_ok());
+        assert!(!Arc::ptr_eq(&probe_lane.channel, &receipt_lane.as_ref().ok().unwrap().channel));
+        drop(probe_lane);
         drop((ordinary, receipt_lane));
         let verified = call_python_gateway_test_route("GET", "/__test__/stream-files-verify").await;
         assert_eq!(verified.status, 200, "{verified:?}");
@@ -5357,6 +5745,41 @@ mod tests {
                 .unwrap(),
             "already_completed"
         );
+        // 复用同一条回环隧道，模拟设备已执行首步、后续步骤尚未开始时会话中断。
+        let capabilities = vec!["desktop_control".to_owned(), "desktop_cua_v8".to_owned()];
+        let lease = manager.open_remote_device_session_with_capabilities(
+            capabilities.clone(), Duration::from_secs(10)).await.unwrap();
+        let queued = call_python_gateway_test_route("POST", "/__test__/dispatch-batch").await;
+        assert_eq!(queued.status, 200, "{queued:?}");
+        let failed = tokio::time::timeout(Duration::from_secs(15),
+            manager.run_remote_device_task_channel_for_lease_with_receipts(
+                lease, Arc::new(AtomicBool::new(false)), &receipt_journal, |task| async move {
+                    assert_eq!(task.task_id, "batch-disconnect");
+                    let guard = task.batch_guard.unwrap();
+                    assert!(!guard.stopped());
+                    let close = call_python_gateway_test_route("POST", "/__test__/disconnect-batch").await;
+                    assert_eq!(close.status, 200);
+                    while !guard.stopped() {
+                        tokio::time::sleep(Duration::from_millis(10)).await;
+                    }
+                    Ok(RemoteDeviceTaskResult {material:None, succeeded:false, result:serde_json::json!({
+                        "total_steps":2,"completed_count":1,"completed_steps":[
+                            {"index":0,"ok":true,"result":{"dispatched":true}},
+                            {"index":1,"ok":false,"executed":false,"error":{"code":"BATCH_CANCELLED"}}]
+                    })})
+                })).await.unwrap();
+        assert!(failed.is_err());
+        let pending = receipt_journal.pending_for_device("test-device").unwrap();
+        assert_eq!(pending.len(), 1);
+        assert_eq!(pending[0].task_id, "batch-disconnect");
+        let lease = manager.open_remote_device_session_with_capabilities(
+            capabilities, Duration::from_secs(10)).await.unwrap();
+        manager.run_remote_device_task_channel_for_lease_with_receipts(lease,
+            Arc::new(AtomicBool::new(true)), &receipt_journal, |_| async { panic!("禁止重放原批次") }).await.unwrap();
+        assert!(receipt_journal.pending_for_device("test-device").unwrap().is_empty());
+        let restored = call_python_gateway_test_route("GET", "/__test__/batch-status").await;
+        assert_eq!(restored.body["state"], "failed");
+        assert_eq!(restored.body["result"], pending[0].result);
         manager.disconnect().await.unwrap();
         ssh_handle.shutdown("receipt reconciliation test completed".into());
         ssh_task.await.unwrap().unwrap();
@@ -6107,6 +6530,7 @@ mod tests {
         };
         validate_remote_session_lease(&lease).unwrap();
         let task = RemoteDeviceTask {
+            batch_guard: None,
             request_id: "task-1".into(),
             device_id: lease.device_id.clone(),
             core_session_id: lease.core_session_id.clone(),
@@ -6117,13 +6541,73 @@ mod tests {
             operation: "tree".into(),
             arguments: serde_json::json!({"target":{"windowId":7}}),
         };
-        validate_remote_device_task(&task, &lease).unwrap();
+        assert!(validate_remote_device_task(&task, &lease).is_err());
         let mut injected = task.clone();
+        let mut permission = task.clone();
+        permission.operation = "desktop.permission".into();
+        permission.arguments = serde_json::json!({"action":"accept","connection":2,"ticket":7});
+        assert!(validate_remote_device_task(&permission, &lease).is_err());
+        let mut identified = lease.clone();
+        identified.capabilities.push("desktop_identity_v1".into());
+        assert!(validate_remote_device_task(&permission, &identified).is_err());
+        permission.arguments["connection"] = 1.into();
+        assert!(validate_remote_device_task(&permission, &identified).is_err());
+        injected.operation = "cua.control".into();
+        assert!(validate_remote_device_task(&injected, &lease).is_err());
+        let mut native = lease.clone();
+        native.capabilities.push("desktop_cua_v8".into());
+        validate_remote_session_lease(&native).unwrap();
+        for name in ["tree","readText","readTable"] {
+            let mut read=task.clone();
+            read.operation=name.into();
+            assert!(validate_remote_device_task(&read,&lease).is_err());
+            validate_remote_device_task(&read,&native).unwrap();
+        }
+        assert!(validate_remote_device_task(&injected, &native).is_err());
+        injected.operation = "desktop.batch".into();
+        assert!(validate_remote_device_task(&injected, &native).is_err());
+        injected.operation = "desktop.execute".into();
+        assert!(validate_remote_device_task(&injected, &lease).is_err());
+        validate_remote_device_task(&injected, &native).unwrap();
+        for retired in ["terminal.create","terminal.input","terminal.output","terminal.status","terminal.cancel","terminal.close",
+                        "click","key","type","move","scroll","invokePattern","windowControl","snapshot","shot"] {
+            injected.operation = retired.into();
+            assert!(validate_remote_device_task(&injected,&native).is_err());
+        }
+        assert!(!valid_device_capabilities(&["terminal_control".to_owned()]));
+        injected.operation = "cua.health".into();
+        assert!(validate_remote_device_task(&injected, &native).is_err());
         injected.operation = "powershell".into();
         assert!(validate_remote_device_task(&injected, &lease).is_err());
         let mut old_generation = task;
         old_generation.connection_generation += 1;
-        assert!(validate_remote_device_task(&old_generation, &lease).is_err());
+        assert!(validate_remote_device_task(&old_generation, &native).is_err());
+    }
+
+    #[test]
+    fn desktop_control_registration_requires_authenticated_ready_version() {
+        let mut status = GatewayResponse { status: 200, body: serde_json::json!({"ready":true,"protocol_version":1}) };
+        assert!(!desktop_cua_supported(&status));
+        status.body["desktop_cua_version"] = 2.into();
+        assert!(!desktop_cua_supported(&status));
+        status.body["desktop_cua_version"] = 3.into();
+        assert!(!desktop_cua_supported(&status));
+        status.body["desktop_cua_version"] = 4.into();
+        assert!(!desktop_cua_supported(&status));
+        status.body["desktop_cua_version"] = 5.into();
+        assert!(!desktop_cua_supported(&status));
+        status.body["desktop_cua_version"] = (CUA_VERSION - 1).into();
+        assert!(!desktop_cua_supported(&status));
+        status.body["desktop_cua_version"] = CUA_VERSION.into();
+        assert!(desktop_cua_supported(&status));
+        status.status = 401;
+        assert!(!desktop_cua_supported(&status));
+        status.status = 200;
+        status.body["desktop_cua_version"] = (CUA_VERSION + 1).into();
+        assert!(!desktop_cua_supported(&status));
+        assert!(!valid_device_capabilities(&["desktop_cua_v8".to_owned()]));
+        assert!(!valid_device_capabilities(&["desktop_identity_v1".into()]));
+        assert!(valid_device_capabilities(&["desktop_control".into(), "desktop_identity_v1".into()]));
     }
 
     #[test]

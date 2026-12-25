@@ -154,8 +154,11 @@ export function readConversationEntry(payload: unknown, envelopeTurnId?: string 
   return {
     seq,
     kind,
+    ...(kind === 'user_turn' && Array.isArray(value.text_inputs)
+      ? { text_inputs: value.text_inputs.filter(item => item && typeof item.id === 'string' && typeof item.text === 'string') } : {}),
+    ...(kind === 'screen_capture' && value.capture_scope === 'selection' ? { capture_scope: 'selection' as const } : {}),
     ...(Array.isArray(value.attachments) ? { attachments: value.attachments.filter(a => a && typeof a.attachment_id === 'string'
-      && ['global', 'local'].includes(a.role) && ['image/jpeg', 'image/png'].includes(a.mime_type)
+      && ['global', 'local', 'window'].includes(a.role) && ['image/jpeg', 'image/png'].includes(a.mime_type)
       && Number.isInteger(a.width) && a.width > 0 && Number.isInteger(a.height) && a.height > 0
       && Number.isInteger(a.bytes) && a.bytes > 0 && typeof a.sha256 === 'string')
       .map(a => ({ ...a, conversation_id: readString(value, 'conversation_id') ?? '' })) } : {}),

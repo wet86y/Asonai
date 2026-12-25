@@ -281,6 +281,7 @@ class ProductSettingsRuntimeMixin:
             labels = {"dual_pass": "双路精修", "emotion": "情绪背景", "acoustic_events": "声学事件", "asr_fast_mode": "识别快速模式"}
             label = "、".join(labels[key] for key in labels if getattr(new, key) != getattr(old, key))
             async with runtime_operation(self, "audio_enhancements", label, pause=pause_input) as operation:
+                self._switching_dual = dual_changed
                 self._enhancement_switching = pause_input
                 saving_started = False
                 try:
@@ -316,9 +317,14 @@ class ProductSettingsRuntimeMixin:
                             raise RuntimeError(f"音频增强切换失败且恢复原模型失败：{rollback_error}") from failure
                     raise
                 finally:
+                    self._switching_dual = False
                     self._enhancement_switching = False
                     if not self._enhancement_resume_requested:
                         operation.prevent_resume()
+            if dual_changed:
+                observation = getattr(getattr(self, "history", None), "screen_observation", None)
+                if observation is not None:
+                    observation.refresh_audio()
             return new.snapshot()
 
     async def apply_product_settings(self, settings: Mapping[str, Any], *, label: str = "运行设置") -> bool:
@@ -360,18 +366,11 @@ class ProductSettingsRuntimeMixin:
             if updates:
                 self.config = replace(self.config, **updates)
         wake_changed = next_config.wake != previous.wake
-        old_worker = self.kws
-        candidate = old_worker
-        old_compute = dict(self._compute_models.get("kws", {}))
+        old_matcher = getattr(self.controller, "text_wake", None)
         try:
-            # 旧工作线程在新模型成功加载前继续服务；原生构造在后台执行。
             if wake_changed:
-                candidate = (await self._load_measured_model("kws", self._build_kws_worker, next_config)
-                             if next_config.wake.enabled else None)
-            if (wake_changed and not next_config.wake.enabled and self.controller is not None
-                    and self.state.listening and self.state.input_owner == "kws"):
-                if not await self.controller._ensure_asr_ready(preserve_listening=True):
-                    raise ValueError("语音识别尚未就绪，无法从关键词待机切换为直接监听。")
+                from ..asr.wake_match import TranscriptWake
+                candidate = await self._load_native(TranscriptWake, next_config.wake.keywords)
             if next_config.speaker != previous.speaker:
                 await self.set_speaker_settings(vars(next_config.speaker))
             self.history.screen_capture.configure(next_config.screen_capture)
@@ -385,23 +384,12 @@ class ProductSettingsRuntimeMixin:
             if observation is not None and not next_config.screen_observation.enabled:
                 observation.invalidate()
             self.quiet_policy.config = self.config.quiet_hours
-            self.state.wake_always_on = bool(next_config.wake.enabled)
-            self.kws = candidate
             if self.controller is not None:
                 self.controller.set_agent_options(self.config.agent)
                 if wake_changed:
-                    await self.controller.set_wake_settings(candidate, next_config.wake)
+                    self.controller.configure_text_wake(next_config.wake, candidate)
             if wake_changed:
-                self.state.set_service("kws", ("RUNNING" if self.state.listening and self.state.input_owner == "kws"
-                                               else "READY") if candidate is not None else "DISABLED")
-                if candidate is None:
-                    self._compute_models["kws"] = {"requested_device": previous.compute.devices.get("kws", "cpu"),
-                                                   "device": None, "service": "DISABLED", "load_error": None}
-            if wake_changed and old_worker is not None:
-                try:
-                    await asyncio.to_thread(old_worker.close)
-                except Exception:
-                    logger.warning("product.old_kws_cleanup_failed", exc_info=True)
+                self.state.set_service("kws", "DISABLED")
             if self._pending_product_settings is pending:
                 self._pending_product_settings = None
             self.startup_errors = [item for item in self.startup_errors if not str(item).startswith("product_settings:")]
@@ -409,18 +397,13 @@ class ProductSettingsRuntimeMixin:
         except Exception as exc:
             logger.exception("product.settings_apply_failed")
             self.history.screen_capture.configure(previous.screen_capture)
-            if candidate is not None and candidate is not old_worker:
-                await asyncio.to_thread(candidate.close)
             if self.config is not previous:
                 merge_live_config(previous)
             self.quiet_policy.config = self.config.quiet_hours
-            self.kws = old_worker
-            self._compute_models["kws"] = old_compute
-            self.state.wake_always_on = bool(previous.wake.enabled)
             if self.controller is not None:
                 self.controller.set_agent_options(self.config.agent)
-                if wake_changed:
-                    await self.controller.set_wake_settings(old_worker, previous.wake)
+                if wake_changed and old_matcher is not None:
+                    self.controller.configure_text_wake(previous.wake, old_matcher)
             self.startup_errors = [item for item in self.startup_errors if not str(item).startswith("product_settings:")]
             self.startup_errors.append(f"product_settings: {str(exc)[:300]}")
             return False

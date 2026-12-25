@@ -44,13 +44,6 @@ def main() -> None:
         dsh_commit=config.dsh.expected_commit,
         dsh_bridge=config.dsh.bridge_protocol_version,
     )
-    from importlib.util import find_spec
-    if paths.separated and find_spec("sherpa_onnx") and (config.kws_dir / "tokens.txt").is_file() and not config.kws_keywords_file.is_file():
-        with startup_stage("生成唤醒词文件"):
-            from ..kws.keywords import generate_keywords_for
-            keywords = config.wake.keywords or (config.wake.keyword,)
-            generate_keywords_for(model_dir=config.kws_dir, raw_path=paths.cache / "kws/keywords.raw.txt",
-                                  output_path=config.kws_keywords_file, entries=list(zip(keywords, config.wake.keyword_labels)))
     with startup_stage("检查运行依赖版本"):
         from ..dependencies import diagnose
         dependencies = diagnose(check_dependencies=False)
@@ -73,7 +66,7 @@ def main() -> None:
             ("analysis", config.smart_turn.smart_turn or config.audio_enhancements.emotion,
              tuple(name for name, selected in (("smart_turn", config.smart_turn.smart_turn),
                                                ("emotion", config.audio_enhancements.emotion)) if selected)),
-            ("voice", True, ("voice_vad", "kws") +
+            ("voice", True, ("voice_vad",) +
              (("campplus",) if config.speaker.mode != "off" or config.speaker.owner_only_barge_in else ())),
         ) if enabled and (any(config.compute.devices.get(name, "auto") != "cpu" for name in models)
                           or (role == "asr" and config.asr.punctuation_device != "cpu"))],

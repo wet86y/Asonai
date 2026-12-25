@@ -7,7 +7,10 @@
       "description": "预搜索：独立开关，私有监控代理、研究工具、官方联网文档适配与工作区资料库。通过共享公开生命周期服务接入桥接。",
       "entry": "src/presearch/plugin.ts",
       "loader_id": "voice-terminal-presearch",
-      "depends_on": ["shared"],
+      "depends_on": [
+        "shared",
+        "subagents"
+      ],
       "runtime_entry": "lib/presearch/plugin.js"
     },
     {
@@ -15,7 +18,10 @@
       "description": "桌面执行层：为已绑定根代理统一注册截图、持续观察和设备辅助工具。窗口和控件可用短引用查看、操作；读取控件树默认同步展示标尺图，同帧参考坐标由插件映射；通过统一设备路由固定目标，写入和管理沿用审批与原任务查询。真实远端交互验收仍待完成。",
       "entry": "src/device-control/plugin.ts",
       "loader_id": "voice-terminal-device-control",
-      "depends_on": ["shared"],
+      "depends_on": [
+        "shared",
+        "subagents"
+      ],
       "runtime_entry": "lib/device-control/plugin.js"
     },
     {
@@ -25,7 +31,9 @@
       "loader_id": "voice-terminal-shadow-bridge",
       "depends_on": [
         "shared",
-        "device-control"
+        "device-control",
+        "context-reuse",
+        "subagents"
       ],
       "runtime_entry": "lib/bridge/plugin.js"
     },
@@ -57,11 +65,42 @@
       "runtime_entry": "cordis.patch.yml"
     },
     {
+      "id": "context-reuse",
+      "description": "拼装前内容块复用：后台准备、有效原件增量索引、固定首次表示与确定性中文引用。",
+      "entry": "src/context-reuse/runtime.ts",
+      "depends_on": [
+        "shared"
+      ],
+      "runtime_entry": "lib/context-reuse/runtime.js"
+    },
+    {
       "id": "shared",
       "description": "共享：通信、鉴权、协议、稳定标识、生成提示词和设置契约。",
       "entry": "src/shared/protocol.ts",
       "depends_on": [],
       "runtime_entry": "lib/shared/protocol.js"
+    },
+    {
+      "id": "subagents",
+      "description": "锁定官方派生的唯一子代理运行服务、固定角色与逐任务结果提交。",
+      "entry": "src/subagents/upstream/index.ts",
+      "runtime_entry": "lib/subagents/upstream/index.js",
+      "loader_id": "voice-terminal-subagents",
+      "depends_on": [
+        "shared",
+        "context-reuse"
+      ]
+    },
+    {
+      "id": "hybrid",
+      "description": "根预设混合工具装配，独立常驻电脑程序和原生业务共存。",
+      "entry": "src/hybrid/plugin.ts",
+      "depends_on": [
+        "shared",
+        "device-control",
+        "bridge"
+      ],
+      "runtime_entry": "lib/hybrid/plugin.js"
     }
   ]
 }

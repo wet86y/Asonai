@@ -123,7 +123,7 @@ def main():
                     archive.write(file, file.name)
         dependency = make_wheel(fixtures)
         lock = {'schema': 1, 'python': {'version': '3.12.10', 'architecture': 'amd64', 'url': url + '/' + interpreter.name, 'size': interpreter.stat().st_size, 'sha256': sha(interpreter)},
-                'groups': {key: ['idna'] for key in ['voice-core','torch-cpu','onnx-cpu','sherpa-cpu','modelscope-download']},
+                'groups': {key: ['idna'] for key in ['voice-core','torch-cpu','onnx-cpu','modelscope-download']},
                 'wheels': [{'name': 'idna', 'version': metadata.version('idna'), 'file': dependency.name, 'url': url + '/' + dependency.name, 'size': dependency.stat().st_size, 'sha256': sha(dependency)}]}
         runtime_lock = workspace / 'app/config/runtime/voice-runtime.lock.json'
         original_lock = (PROJECT/'config/runtime/voice-runtime.lock.json').read_bytes()
@@ -145,7 +145,7 @@ def main():
         previous = sha(workspace/'runtimes/python/manifest.json')
         bad = json.loads(json.dumps(lock)); bad['wheels'][0]['sha256'] = '0'*64
         write(runtime_lock, bad)
-        native('依赖摘要错误恢复', {'operation': 'configure', 'group': 'sherpa-cpu'}, expect=False)
+        native('依赖摘要错误恢复', {'operation': 'configure', 'group': 'onnx-cpu'}, expect=False)
         checked('失败保留现用环境', sha(workspace/'runtimes/python/manifest.json') == previous)
         write(runtime_lock, lock)
 

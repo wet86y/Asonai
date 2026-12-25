@@ -128,10 +128,10 @@ def test_release_verification_keeps_private_node_and_dsh_consistent(workspace, d
 
 @pytest.mark.parametrize('version, accepted', [
     ('22.19.0', False), ('23.0.0', False), ('24.0.0', False),
-    ('24.8.0', False), ('24.9.0', True), ('24.19.0', True),
-    ('24.22.3', True), ('26.0.0', True),
+    ('24.8.0', False), ('24.9.0', False), ('24.19.0', False),
+    ('24.22.3', True), ('24.22.2', False), ('25.0.0', False), ('26.0.0', False), ('26.13.0', False), ('26.13.1', True),
 ])
-def test_target_node_range_matches_rc_requirement(version, accepted):
+def test_target_node_range_matches_alpha_requirement(version, accepted):
     spec = adapter.target_spec(ROOT)
     assert adapter.node_version_matches(version, spec['node_version_range']) is accepted
 

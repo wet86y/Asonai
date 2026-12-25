@@ -42,7 +42,7 @@ shadow_agent:
 dsh:
   enabled: true
   auto_start: true
-  source_dir: .local/build/dsh/source # source_dir（上游源码缓存）：业务启动不从源码选择运行环境。
+  source_dir: .local/build/dsh/rc3/source # source_dir（上游源码缓存）：业务启动不从源码选择运行环境。
   home_dir: .local/data/dsh # home_dir（代理持久状态）：实际位置由唯一安装上下文解析。
   profile: web
   host: 127.0.0.1
@@ -85,24 +85,14 @@ audio:
 
 wake:
   enabled: false
-  provider: sherpa_kws
+  provider: transcript # 主识别流文字匹配
   keyword: "hei claw"
   keyword_label: "HEI_CLAW"
-  # Optional list of wake phrases (at most 5).  When present it is the
-  # authoritative set the spotter matches, and `keyword`/`keyword_label` are
-  # kept in sync with its first entry; when absent the single `keyword` is used.
-  keywords: ["hei claw"]
-  threshold: 0.25
-  # Boosting score per keyword token.  1.5 is the measured sweet spot: it
-  # repairs the 8 dB band and lifts "你好七三" from 5/9 to 7/9 at 5 dB, while
-  # 2.0 shows no further gain on the same corpus.
+  keywords: ["hei claw"] # 兼容旧词表，按配置顺序使用
+  threshold: 0.25 # 仅兼容历史设置，音素匹配使用独立相似度
+  # 以下参数只供旧版离线对照脚本复现实验，运行时不再使用。
   keywords_score: 1.5
-  # 3 costs no recall and keeps overlapping phrases (七三 vs 七三同学) from
-  # being merged into one another.
   num_trailing_blanks: 3
-  # Beam width.  8 is the only knob measured to improve the bare two-syllable
-  # "七三" (5 dB recall 3/9 -> 5/9) with no false accepts on the 7.3-minute
-  # wake-word-free corpus.
   max_active_paths: 8
   device: cpu
 

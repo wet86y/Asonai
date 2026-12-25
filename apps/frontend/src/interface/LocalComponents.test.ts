@@ -16,9 +16,39 @@ function model(): LocalComponentsModel {
 }
 
 async function expandCategory(wrapper: ReturnType<typeof mount>, category: string) {
-  const toggle = wrapper.get(`[data-category="${category}"] .local-category-toggle`)
+  const toggle = wrapper.get(`[data-category="${category}"] .local-category-disclosure`)
   if (toggle.attributes('aria-expanded') !== 'true') await toggle.trigger('click')
 }
+
+it('分类标题和状态仅展示，只有右侧按钮可以展开和收起', async () => {
+  const wrapper = mount(LocalComponents, { props: { model: model() } })
+  const row = wrapper.get('[data-category="voice-server"] .local-category-row')
+  const summary = row.get('.local-category-title')
+  const disclosure = row.get('button')
+  const content = '#local-category-voice-server'
+
+  expect(row.findAll('button, [role="button"], [tabindex]')).toHaveLength(1)
+  expect(disclosure.attributes('aria-controls')).toBe(content.slice(1))
+  expect(disclosure.attributes('aria-label')).toBe('展开Voice Server（语音服务）')
+  await summary.get('strong').trigger('click')
+  await summary.get('small').trigger('click')
+  await row.get('.local-category-observability').trigger('click')
+  expect(disclosure.attributes('aria-expanded')).toBe('false')
+  expect(wrapper.find(content).exists()).toBe(false)
+  expect(wrapper.emitted('resourceRefresh')).toBeUndefined()
+
+  await disclosure.trigger('click')
+  expect(disclosure.attributes('aria-expanded')).toBe('true')
+  expect(disclosure.attributes('aria-label')).toBe('收起Voice Server（语音服务）')
+  expect(wrapper.find(content).exists()).toBe(true)
+  expect(wrapper.emitted('resourceRefresh')).toHaveLength(1)
+
+  await disclosure.trigger('click')
+  expect(disclosure.attributes('aria-expanded')).toBe('false')
+  expect(wrapper.find(content).exists()).toBe(false)
+  expect(wrapper.emitted('resourceRefresh')).toHaveLength(1)
+  wrapper.unmount()
+})
 
 it('主流式快速模式独立于离线组件，展示可访问状态并锁定切换中的操作', async () => {
   const value = model()
@@ -37,6 +67,22 @@ it('主流式快速模式独立于离线组件，展示可访问状态并锁定�
   await wrapper.setProps({ model: { ...value, rows: [{ ...value.rows[0]!, fastMode: { enabled: true, busy: true, toggle } }] } })
   expect((input.element as HTMLInputElement).checked).toBe(true)
   expect(input.attributes('disabled')).toBeDefined()
+  wrapper.unmount()
+})
+
+it('已安装资源可同时展开故障详情、重试进程和重新确认重置，不能把重置转成下载', async () => {
+  const value = model()
+  value.rows[0] = { ...value.rows[0]!, state: 'failed', retryable: true, error: '会话初始化失败',
+    resource: { ...value.rows[0]!.resource!, resetAvailable: true } }
+  value.managedResourceJobs = [{ id: 'reset-voice', operation: 'reset', resourceId: 'voice-server',
+    label: '语音服务', state: 'failed', phase: '重置失败', canCancel: false,
+    recovery: { event: 'unknown', state: 'retry_available', next_action: 'retry', message: '重新确认' } }]
+  const wrapper = mount(LocalComponents, { props: { model: value } })
+  const card = await expandComponent(wrapper, 'voice-server', 'voice-system')
+  expect(card.get('.retry-action').text()).toBe('重试组件')
+  await wrapper.get('.component-recovery button').trigger('click')
+  expect(wrapper.emitted('resourceImport')).toEqual([['voice-server']])
+  expect(wrapper.emitted('resourceDownload')).toBeUndefined()
   wrapper.unmount()
 })
 
@@ -245,9 +291,11 @@ describe('LocalComponents（本地组件）运行环境与导入入口', () => {
       state: 'failed', available: false, status: '不可用', error: '可选模型缺失',
       resource: { id: 'emotion2vec-plus-base', label: '情绪模型', state: 'missing', status: '缺失', required: false } }]
     value.managedResourceJobs = [{ id: 'optional-task', resourceId: 'emotion2vec-plus-base', label: '情绪模型',
+      recovery: { event: 'transfer', state: 'retry_available', next_action: 'retry', message: '检查网络后重试' },
       state, phase: '处理模型', error: state === 'failed' ? '下载失败' : undefined, canCancel: state === 'running' }]
     const wrapper = mount(LocalComponents, { props: { model: value } })
     const category = wrapper.get('[data-category="extensions"]')
+    expect(wrapper.find('.component-recovery').exists()).toBe(false)
     expect(category.get('.local-category-observability .local-state').text()).toBe('待配置或已停用')
     expect(category.find('.category-download').exists()).toBe(false)
     expect(category.find('.category-import').exists()).toBe(false)

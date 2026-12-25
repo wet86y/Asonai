@@ -979,10 +979,13 @@ fn rewrite_managed_paths(source: &Path, target: &Path) -> Result<(), String> {
         "data/config/model-registry.json",
         "data/config/wake-tasks.json",
         "data/config/continuity-state.json",
+        "data/history/session-v3/continuity-state.json",
         "data/config/continuity-handoff.json",
+        "data/history/session-v3/continuity-handoff.json",
         "data/history/pending-transfer.json",
+        "data/history/session-v3/pending-transfer.json",
         "data/dsh/storages/voice-terminal-wake-tasks.json",
-        "data/dsh/session-mappings.json",
+        "data/dsh/session-mappings-v3.json",
     ] {
         let path = target.join(relative);
         if path.is_file() {
@@ -999,16 +1002,58 @@ fn rewrite_extended_paths(source: &Path, target: &Path) -> Result<(), String> {
     rewrite_managed_paths(source, target)
 }
 
-fn start_desktop(root: &Path, locator: &Locator) -> Result<std::process::Child, String> {
+// 交接必须跟踪真正显示窗口的进程，不能将请求系统确认的启动器记为目标。
+enum Candidate {
+    Direct(std::process::Child),
+    #[cfg(windows)]
+    Confirmed(std::os::windows::io::OwnedHandle),
+}
+impl Candidate {
+    fn id(&self) -> u32 {
+        match self {
+            Self::Direct(child) => child.id(),
+            #[cfg(windows)]
+            Self::Confirmed(handle) => {
+                use std::os::windows::io::AsRawHandle;
+                unsafe { windows_sys::Win32::System::Threading::GetProcessId(handle.as_raw_handle()) }
+            }
+        }
+    }
+    fn rollback(&mut self) {
+        match self {
+            Self::Direct(child) => {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+            #[cfg(windows)]
+            Self::Confirmed(handle) => {
+                use std::os::windows::io::AsRawHandle;
+                use windows_sys::Win32::System::Threading::{TerminateProcess, WaitForSingleObject};
+                unsafe {
+                    if TerminateProcess(handle.as_raw_handle(), 1) != 0 {
+                        WaitForSingleObject(handle.as_raw_handle(), 5000);
+                    }
+                }
+            }
+        }
+    }
+}
+fn start_desktop(root: &Path, locator: &Locator) -> Result<Candidate, String> {
     start_candidate(root, locator, None)
 }
 fn start_candidate(
     root: &Path,
     locator: &Locator,
     journal: Option<&Path>,
-) -> Result<std::process::Child, String> {
+) -> Result<Candidate, String> {
     use std::os::windows::process::CommandExt;
     let context = LaunchContext::portable(root)?;
+    if !locator.headless && locator.qualification.is_none() {
+        let args = journal.map(|path| vec!["--workspace-handoff".to_string(), path.to_string_lossy().into_owned()]).unwrap_or_default();
+        if let Some(handle) = crate::startup_identity::launch(&context, &args)? {
+            return Ok(Candidate::Confirmed(handle));
+        }
+    }
     let mut command = std::process::Command::new(root.join("app/VoiceTerminalDesktop.exe"));
     context.configure_command(&mut command);
     command
@@ -1024,6 +1069,7 @@ fn start_candidate(
     }
     command
         .spawn()
+        .map(Candidate::Direct)
         .map_err(|e| format!("目标桌面启动失败：{e}"))
 }
 
@@ -1206,7 +1252,7 @@ pub fn run_task(
     if !committed {
         wait_parent(record["parent_pid"].as_u64().unwrap_or(0) as u32)?;
     }
-    let mut target_process: Option<std::process::Child> = None;
+    let mut target_process: Option<Candidate> = None;
     let result = (|| {
         if !committed {
             // 中断可能发生在目标已启动或定位已写入之后；先停止已登记的候选，再从原工作区恢复事务。
@@ -1316,8 +1362,7 @@ pub fn run_task(
     })();
     if result.is_err() && record["state"] != "committed" {
         if let Some(process) = target_process.as_mut() {
-            let _ = process.kill();
-            let _ = process.wait();
+            process.rollback();
         }
         // 中断后的再次启动以原位置为权威；完整副本保留用于重新尝试，避免删除未知用户文件。
         record["state"] = json!("failed");

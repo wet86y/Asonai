@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import pytest
 
 from voice_terminal.devices.file_transfer import DeviceFileTransferStore
-from voice_terminal.devices.registry import DeviceRegistry
+from voice_terminal.devices.manager import Devices
 from voice_terminal.devices.screen import ScreenCaptureRouter
 from voice_terminal.screen_capture import ScreenCaptureConfig, ScreenCaptureService
 
@@ -91,10 +91,10 @@ class FakeRemote:
 
 def test_main_and_agent_share_local_target_and_remote_never_falls_back():
     async def run():
-        registry = DeviceRegistry()
-        registry.connect("local")
+        registry = Devices()
+        registry.connect("server")
         registry.connect("remote")
-        _activate(registry, "local")
+        _activate(registry, "server")
         local = LocalScreen()
         router = ScreenCaptureRouter(local, registry)
         assert router.available
@@ -108,19 +108,19 @@ def test_main_and_agent_share_local_target_and_remote_never_falls_back():
         assert len(local.invalidations) == 3
         assert local.invalidations[0] == {"source": "llm", "scope": "session"}
         assert local.invalidations[1] == {"source": "dsh", "scope": "activation"}
-        assert router.available_for("local")
-        assert (await router.grab(source="dsh", scope="activation", device_id="local"))["capture_id"] == "local-image"
+        assert router.available_for("server")
+        assert (await router.grab(source="dsh", scope="activation", device_id="server"))["capture_id"] == "local-image"
         assert not router.available_for("remote")
     asyncio.run(run())
 
 
 def test_remote_device_capture_uses_file_channel_without_reencoding(tmp_path):
     async def run():
-        registry = DeviceRegistry()
-        registry.connect("local")
+        registry = Devices()
+        registry.connect("server")
         registry.connect("remote", capabilities=("desktop_control", "file_transfer"))
         _activate(registry, "remote")
-        local = ScreenCaptureService(ScreenCaptureConfig(), capture=lambda config: {"capture_id": "local"})
+        local = ScreenCaptureService(ScreenCaptureConfig(), capture=lambda config: {"capture_id": "server"})
         files = DeviceFileTransferStore(tmp_path)
         remote = FakeRemote(files)
         router = ScreenCaptureRouter(local, registry, remote, files)
@@ -130,7 +130,7 @@ def test_remote_device_capture_uses_file_channel_without_reencoding(tmp_path):
             _activate(registry, "remote")
             assert router.available
             assert router.available_for("remote")
-            assert router.available_for("local")  # 本机能力独立于租约归属。
+            assert router.available_for("server")  # 本机能力独立于租约归属。
             packet = await router.grab(source="dsh", scope="activation-a", binary=True)
             assert packet["execution_device_id"] == "remote"
             assert [item["role"] for item in packet["attachments"]] == ["global", "local"]
@@ -163,14 +163,14 @@ def test_remote_device_capture_uses_file_channel_without_reencoding(tmp_path):
 
 def test_explicit_target_stays_fixed_when_voice_device_changes():
     async def run():
-        registry = DeviceRegistry()
-        registry.connect("local")
+        registry = Devices()
+        registry.connect("server")
         registry.connect("remote")
-        _activate(registry, "local")
+        _activate(registry, "server")
         local = LocalScreen()
         local.release.clear()
         router = ScreenCaptureRouter(local, registry)
-        pending = asyncio.create_task(router.grab(source="dsh", scope="a", device_id="local"))
+        pending = asyncio.create_task(router.grab(source="dsh", scope="a", device_id="server"))
         await local.entered.wait()
         _activate(registry, "remote")
         local.release.set()
@@ -180,10 +180,10 @@ def test_explicit_target_stays_fixed_when_voice_device_changes():
 
 def test_switch_during_capture_invalidates_old_result():
     async def run():
-        registry = DeviceRegistry()
-        registry.connect("local")
+        registry = Devices()
+        registry.connect("server")
         registry.connect("remote")
-        _activate(registry, "local")
+        _activate(registry, "server")
         local = LocalScreen()
         local.release.clear()
         router = ScreenCaptureRouter(local, registry)
@@ -223,7 +223,7 @@ def test_codec_preparation_is_shared_and_does_not_wait_for_or_capture_a_screen(m
 
     async def run():
         local = LocalScreen()
-        router = ScreenCaptureRouter(local, DeviceRegistry())
+        router = ScreenCaptureRouter(local, Devices())
         router.prepare_codecs()
         original = router._codec_preparation
         router.prepare_codecs()

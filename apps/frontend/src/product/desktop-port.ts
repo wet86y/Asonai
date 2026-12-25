@@ -18,6 +18,12 @@ export interface WorkspaceInfo {
   can_manage: boolean
   /** allow_external_debug（允许通过本机调用接口请求调试）。 */
   allow_external_debug?: boolean
+  /** desktop_elevated（本机桌面程序实际管理员身份，空值表示未知）。 */
+  desktop_elevated?: boolean | null
+  /** permission（设备执行权限），state（状态）、source（来源）、stage（切换阶段）、detail（最近一次结果）。 */
+  permission?: { state: string; source: string | null; stage: string; detail: string }
+  /** administrator_startup（下次本机启动时是否申请管理员权限）。 */
+  administrator_startup?: boolean | null
 }
 
 /** WorkspaceChoice（工作区选择结果）：选择器仅返回候选根目录，不会立即切换。 */
@@ -74,6 +80,7 @@ export interface ResourceStatus {
 
 /** ResourceJob（资源任务）：下载、导入及取消状态的桌面事件负载。 */
 export interface ResourceJob {
+  target_host_id?: string // target_host_id（原任务的服务程序稳定编号；本机资源事件省略）。
   operation?: 'install' | 'reset' | 'uninstall' | 'system_feature' // operation（组件安装、用户确认的重置或独立系统功能任务）。
   first_error?: string | null // first_error（本轮首次错误）。
   failure_resource_id?: string | null // failure_resource_id（实际失败的依赖组件）。
@@ -149,7 +156,10 @@ export interface DesktopPort {
   /** floatingWindow（悬浮窗操作）：各正式窗口只能访问自身的布局、控制和回执。 */
   floatingWindow?<T>(action: DisplayEvent | ({ kind: 'submit' } & FloatingDisplayDelivery)
     | FloatingApprovalAction | FloatingNotificationUpdate
-    | { kind: 'mode_status' | 'invalidate_display' | 'snapshot' | 'ready' }
+    | { kind: 'selection_hotkey'; hotkey?: string }
+    | { kind: 'selection_scope'; pictures?: boolean; generation: number; conversation: string | null; max_edge: number }
+    | { kind: 'selection_status' } // selection_status（原生输入注册与框选启动状态）。
+    | { kind: 'enter_floating' | 'mode_status' | 'invalidate_display' | 'snapshot' | 'ready' }
     | { kind: 'drag'; x: number; y: number }): Promise<T>
   /** controlFloatingSession（控制语音输入）：只允许静默或复用现有开始录制流程。 */
   controlFloatingSession?(action: FloatingSessionAction): Promise<void>
@@ -168,6 +178,7 @@ export interface DesktopWorkspacePort {
   /** workspace_info（工作区信息）：可在 Voice（语音服务）就绪前读取。 */
   workspaceInfo(): Promise<WorkspaceInfo>
   setAgentDebugAllowed(allowed: boolean): Promise<void>
+  setStartupIdentity(administrator: boolean, restart: boolean): Promise<void>
   /** workspace_choose（选择工作区）：打开原生文件夹选择器，取消时返回 null。 */
   chooseWorkspace(): Promise<WorkspaceChoice | null>
   /** workspace_link（链接工作区）：初始化或切换到选择的目标根目录。 */
@@ -307,6 +318,7 @@ export function desktopPort(): DesktopPort {
     controlFloatingSession: action => call('control_floating_session', { action }),
     workspaceInfo: () => call<WorkspaceInfo>('workspace_info'),
     setAgentDebugAllowed: allowed => call('agent_debug_set_allowed', { allowed }),
+    setStartupIdentity: (administrator, restart) => call('desktop_startup_identity', { administrator, restart }),
     chooseWorkspace: () => call<WorkspaceChoice | null>('workspace_choose'),
     linkWorkspace: targetRoot => call<{ job_id: string }>('workspace_link', { target_root: targetRoot }),
     migrateWorkspace: targetRoot => call<{ job_id: string }>('workspace_migrate', { target_root: targetRoot }),

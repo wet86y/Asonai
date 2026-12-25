@@ -99,3 +99,23 @@ def test_frontend_product_operations_reach_native_and_server_allowlists() -> Non
         "frontend operations missing from Python fixed server dispatch: "
         f"{sorted(frontend_operations - server_operations)}"
     )
+
+
+def test_desktop_contract_generated_files():
+    """跨语言租约、操作清单和工具角色必须来自同一版本。"""
+    import runpy
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    contract = runpy.run_path(str(root / "scripts/desktop_contract.py"))
+    for name, content in contract["outputs"]():
+        assert (root / name).read_text(encoding="utf8") == content, "请运行 scripts/desktop_contract.py --write"
+    assert not set(contract["SIGNALS"]).intersection(contract["NATIVE"])
+    assert not set(contract["ROOT_ONLY"]).intersection(contract["QUERIES"] + contract["OBSERVER"])
+
+    # 私有原生管道接收批次拆解后的动作，取消在传输层截止。
+    bridge = (root / "integrations/dsh/cua-windows/DeviceBridge.cs").read_text(encoding="utf8")
+    dispatch = _between(bridge, "switch (op)", "default: throw")
+    operations = set(re.findall(r'(?:case|or) "([^"]+)"', dispatch))
+    assert operations == set(contract["NATIVE"]) | {"windows", "cua.health", "apps", "clipboard", "process", "notify", "material.metadata"}
+    assert not operations.intersection({"desktop.batch", "cua.control", "cua.launch", "cua.apps", "click", "key", "type"})

@@ -1,0 +1,142 @@
+{
+  "commit": "181d6850adc0aee018af2e4d66def7f42f23e3be",
+  "dependencies": [
+    {
+      "content_hash": "hyLfq7fRYbq8m3ENGqgEYkqxLeLx2xmNMlf6UG1a7RQo9OsTsfm4Ch/E6O+A5vYQ2ThneLUn1CHF644lmH5QhA==",
+      "license": "MIT",
+      "name": "System.Text.Json",
+      "version": "11.0.0"
+    },
+    {
+      "content_hash": "F/758/PioamTyLaVHY8qXK6lt1jKPDNa1VSRf/LGGhMYywVAAydK0xxhlGTrvfj3z+Amzk2fwliCNWTcvpD3Lw==",
+      "license": "MIT",
+      "name": "Vortice.D3DCompiler",
+      "version": "2.4.2"
+    },
+    {
+      "content_hash": "12gSlzzpPhs1TaF/0Zl8FK7pRkOBkMhsTaqyO3RrSLy5naLoHP7Yj78N7Mve0Gl9dTpv+AbammoA/qn+MXLAeA==",
+      "license": "MIT",
+      "name": "Vortice.Direct3D12",
+      "version": "2.4.2"
+    },
+    {
+      "content_hash": "Uw3pD0oeX6kNS+pa8U9VaqUh3tcdQeY/cUILF89zDLeYgvfat0pzIi9kjK1nkA9u+3R7ZtAY9GsU1cgqVS+u4A==",
+      "license": "MIT",
+      "name": "Microsoft.Bcl.AsyncInterfaces",
+      "version": "11.0.0"
+    },
+    {
+      "content_hash": "MalY0Y/uM/LjXtHfX/26l2VtN4LDNZ2OE3aumNOHDLsT4fNYy2hiHXI4CXCqKpNUNm7iJ2brrc4J89UdaL56FA==",
+      "license": "MIT",
+      "name": "Microsoft.Bcl.HashCode",
+      "version": "1.1.1"
+    },
+    {
+      "content_hash": "H+Up2Er3ptWzcQ+CAO652fEsBLAmoXqKqtvc/6ycRV9XfLN2XJch0h8CwKQ3muD6eADPFf8Xp+nDQ8wDpcRDlg==",
+      "license": "MIT",
+      "name": "SharpGen.Runtime",
+      "version": "2.0.0-beta.13"
+    },
+    {
+      "content_hash": "H22LsE3XTIOevf2TJgPgPnfYmjMlCtN+QYZVxzXlgTrgG2jHSTUTKZpIMPbKliLJGCEnDfX6yvBJvya0/xRTkA==",
+      "license": "MIT",
+      "name": "SharpGen.Runtime.COM",
+      "version": "2.0.0-beta.13"
+    },
+    {
+      "content_hash": "N8GXpmiLMtljq7gwvyS+1QvKT/W2J8sNAvx+HVg4NGmsG/H+2k/y9QI23auLJRterrzCiDH+IWAw4V/GPwsMlw==",
+      "license": "MIT",
+      "name": "System.Buffers",
+      "version": "4.6.1"
+    },
+    {
+      "content_hash": "F3biHUDT5JWIKhEcZrRjKuYy7XGZOe3GOU2N6rSOQeZBx+Ko/PY7K+VaC3BwD+ofQ9k0MXIhEB7uqJSRkZAkQQ==",
+      "license": "MIT",
+      "name": "System.IO.Pipelines",
+      "version": "11.0.0"
+    },
+    {
+      "content_hash": "qdcDOgnFZY40+Q9876JUHnlHu7bosOHX8XISRoH94fwk6hgaeQGSgfZd8srWRZNt5bV9ZW2TljcegDNxsf+96A==",
+      "license": "MIT",
+      "name": "System.Memory",
+      "version": "4.6.3"
+    },
+    {
+      "content_hash": "sQxefTnhagrhoq2ReR0D/6K0zJcr9Hrd6kikeXsA1I8kOCboTavcUC4r7TSfpKFeE163uMuxZcyfO1mGO3EN8Q==",
+      "license": "MIT",
+      "name": "System.Numerics.Vectors",
+      "version": "4.6.1"
+    },
+    {
+      "content_hash": "2hBr6zdbIBTDE3EhK7NSVNdX58uTK6iHW/P/Axmm9sl1xoGSLqDvMtpecn226TNwHByFokYwJmt/aQQNlO5CRw==",
+      "license": "MIT",
+      "name": "System.Runtime.CompilerServices.Unsafe",
+      "version": "6.1.2"
+    },
+    {
+      "content_hash": "yNdu/KHBHq1rCu0d6TwKWNL1SvomZB4c/S0l4XKF1PX0gOIlPfnGVeBg7sQ3dmgy5e3UA+JGidak3abyBdlYAQ==",
+      "license": "MIT",
+      "name": "System.Text.Encodings.Web",
+      "version": "11.0.0"
+    },
+    {
+      "content_hash": "7sCiwilJLYbTZELaKnc7RecBBXWXA+xMLQWZKWawBxYjp6DBlSE3v9/UcvKBvr1vv2tTOhipiogM8rRmxlhrVA==",
+      "license": "MIT",
+      "name": "System.Threading.Tasks.Extensions",
+      "version": "4.6.3"
+    },
+    {
+      "content_hash": "7QQvwhKbNyIP7ZLv6tx16fSThayDZUXwiEPb0ShsFQEzXgXokDVA0rdRoSqn3i+WNI+nu84uakn2lmqsCnaDyQ==",
+      "license": "MIT",
+      "name": "Vortice.DirectX",
+      "version": "2.4.2"
+    },
+    {
+      "content_hash": "7RE288qH5HEwSUQhP0evhmzbOYLT/S37XRRyzwb0wTTIV/UhSrpJNM+8nzIP7TVPkFzTqRyr7VFLK0sxW6gxmA==",
+      "license": "MIT",
+      "name": "Vortice.DXGI",
+      "version": "2.4.2"
+    },
+    {
+      "content_hash": "V2yJMl/QKceXEjYEnf2EWcNkUJI5/zE04cNUnawHbdR0wjMHv1dVTLf0IUJk0D0w29FrCWdQQK/n4L4vx0HeQA==",
+      "license": "MIT",
+      "name": "Vortice.Mathematics",
+      "version": "1.4.25"
+    }
+  ],
+  "fields": {
+    "commit": "来源提交",
+    "content_hash": "依赖包摘要",
+    "dependencies": "随包依赖",
+    "files": "官方绘制程序和依赖文件摘要",
+    "license": "许可证",
+    "name": "包名",
+    "packages_sha256": "官方依赖清单摘要",
+    "source": "官方源码地址",
+    "version": "版本"
+  },
+  "files": {
+    "Microsoft.Bcl.AsyncInterfaces.dll": "5ec1d4c6bd9c232a3124015b254a80968305782ae7d26bfe3638e52d1b1a939d",
+    "Microsoft.Bcl.HashCode.dll": "76b1260ce747a317e9b514433b89a81b038411fcabddc6f9c7dbabb0742d8b81",
+    "SharpGen.Runtime.COM.dll": "9c060f8b746a4f14168a0df30326683081b849e271993039b67ac9a6cfa800f4",
+    "SharpGen.Runtime.dll": "b3c90a9aea284bb2a002b6a4125d67709cbe87af195c1d1c424699fad485ebe7",
+    "System.Buffers.dll": "2d78d770c9cb997199154ae8c018b9f1d1efbc86729f7264dde6dbad2a12cac3",
+    "System.IO.Pipelines.dll": "fe8a96be0e0516fd83f6f0469284ff1b97f22d6555fd70a120aed4dc347da1d5",
+    "System.Memory.dll": "d5e8e4866f9cfa66f7765660f84b210198893e55335487afe5ebda342c0e913d",
+    "System.Numerics.Vectors.dll": "20c2fa81b8c70d651099d762954f285fd4f942e63b2d7217c145dab8d4b2f4c9",
+    "System.Runtime.CompilerServices.Unsafe.dll": "08cbd7278b66f1e68425a82d4b97181a4130d93e3dd91831407aba7212ccdacf",
+    "System.Text.Encodings.Web.dll": "9725f15a977f9592955c0f8fd06ad6903deed081c222c89ef232d5b7c3525c7c",
+    "System.Text.Json.dll": "3dbe6d82ccd63aad9f5aaa2369999aa4f40bbca8d7b4be9a862ed8ff477ba8e8",
+    "System.Threading.Tasks.Extensions.dll": "af4e13ef418fd89b432de20cd1dfb7fa10a7179c8dd049c9856316e50c5949ca",
+    "Vortice.D3DCompiler.dll": "d1b2cda60de0d251f5d418fc03395fce4cb7bf0c86fc2d24b06ae6d891f5ed4e",
+    "Vortice.DXGI.dll": "8696dcfc767f1459430b8eae992dc19ea082381eecbacc746274ab788c7558bd",
+    "Vortice.Direct3D12.dll": "706f25bccf311bb0bb5bd5a24fa7cdbe3085cf429ec6f06e1c517d3b62c22425",
+    "Vortice.DirectX.dll": "b1fb2528c1cd1f981e997287eff74d4ea75828637bd5b20393d19a7461b6c682",
+    "Vortice.Mathematics.dll": "0991938bf81512da3530ab26b860393a714d2cb74e897af258b4f9bb82bee7b2",
+    "dsh-cua-animator.exe": "c489936ee2c7e1c94d5c7eaaf0c3de858f4b18dccc4f7c2e002c0fb39428276f",
+    "dsh-cua-animator.exe.config": "1cf0d7e25aefb8355cb4df5faf1eab0f2c189cdb59ec99796efb5926ae91feae",
+    "dsh-cua-animator.json": "0e5ad8c319adfc5988b6e9d6ab178436aeff2f734e8771689a7f0565494ab89d"
+  },
+  "packages_sha256": "fb12b4ccc1f94e28911fb01a572c19611ed9a2ef661f26f81b5754d00d959cd9",
+  "source": "https://github.com/deepseek-ai/deepseek-harness/tree/181d6850adc0aee018af2e4d66def7f42f23e3be/packages/computer-use/cua-windows"
+}

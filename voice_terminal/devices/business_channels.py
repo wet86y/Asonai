@@ -12,6 +12,7 @@ from fastapi import HTTPException, WebSocket
 
 from .file_transfer import MAX_CHUNK_BYTES, device_file_transfer_id
 from .trust import DEVICE_REQUEST_PATHS
+from .desktop_cua import PROGRAM_RESPONSE_BYTES
 from .business_send import SendBudget, SCREEN, SMALL, BULK, CREDIT_BATCH, DELIVERY_BYTES
 
 PROTOCOL_VERSION = 2
@@ -198,7 +199,7 @@ class FileChannel:
             raise
 
     def current(self):
-        if self.runtime.device_registry.connection(self.binding.device_id) != self.connection:
+        if self.runtime.devices.connection(self.binding.device_id) != self.connection:
             raise ValueError("文件信道所属设备连接已经变化。")
 
     async def release(self, size, *, flush=False):
@@ -253,9 +254,10 @@ class FileChannel:
             completion = request.get("completion")
             task = self.runtime.device_remote_sessions.material_task(self.binding.device_id, completion, transfer)
             result = completion["result"]
-            if (task.operation not in {"screen.capture_file", "desktop.material", "file.sftp.upload"}
+            limit = PROGRAM_RESPONSE_BYTES if task.operation == "desktop.execute" else DELIVERY_BYTES
+            if (task.operation not in {"audio.record", "screen.capture_file", "desktop.material", "file.sftp.upload", "desktop.execute"}
                     or not isinstance(result, dict) or result.get("transfer_id") != transfer
-                    or type(result.get("bytes")) is not int or not 0 <= result["bytes"] <= DELIVERY_BYTES
+                    or type(result.get("bytes")) is not int or not 0 <= result["bytes"] <= limit
                     or not isinstance(result.get("sha256"), str) or len(result["sha256"]) != 64
                     or any(char not in "0123456789abcdef" for char in result["sha256"])
                     or transfer in self.flows or len(self.flows) >= MAX_STREAMS
@@ -512,7 +514,7 @@ def register_business_channels(app, runtime, require_gateway, authorize):
             binding, payload = await open_channel(websocket, files=True)
             if binding is None:
                 return
-            connection = runtime.device_registry.connection(binding.device_id)
+            connection = runtime.devices.connection(binding.device_id)
             if (connection is None or not connection.connected or "file_transfer" not in connection.capabilities
                     or payload["connection_generation"] != connection.connection_generation
                     or payload["executor_generation"] != connection.executor_generation):

@@ -19,7 +19,7 @@ from voice_terminal.devices.media_protocol import (
     encode_frame,
 )
 from voice_terminal.devices.pcm_stream import PcmInputStream
-from voice_terminal.devices.registry import DeviceRegistry
+from voice_terminal.devices.manager import Devices
 from voice_terminal.vad.barge_in import BargeInGate
 
 
@@ -66,9 +66,9 @@ def _frame(
     )
 
 
-def _input_stream(*, codec: str = "pcm", registry: DeviceRegistry | None = None, lease=None):
+def _input_stream(*, codec: str = "pcm", registry: Devices | None = None, lease=None):
     if registry is None:
-        registry = DeviceRegistry()
+        registry = Devices()
         registry.connect("device-a", capabilities=("audio_stream",))
         lease = registry.prepare_switch("device-a", registry.generation)
         assert registry.commit_switch(lease)
@@ -222,15 +222,25 @@ def test_opus_stream_preserves_the_processing_state_for_each_decoded_frame(monke
     assert second.audio_processing.reverse_generation == 5
     assert second.audio_processing.near_end_voice is True
 
-    assert stream.accept(_frame(
+    stale = stream.accept(_frame(
         sequence=2, status=_status(reverse_generation=4), codec="opus", payload=b"\x33",
-    )) is None
+    ))
+    assert stale is not None and stale.pcm == b"\x33\x00" * 320
+    assert not stale.discontinuity_before
+    assert stale.audio_processing.reverse_generation == 5
+    assert stale.audio_processing.state == "degraded"
+    assert stale.audio_processing.near_end_voice is None
+    assert not stale.audio_processing.protected_interruption_available
     recovered = stream.accept(_frame(
         sequence=3, status=_status(reverse_generation=5), codec="opus", payload=b"\x44",
     ))
-    assert recovered.discontinuity_before
+    assert not recovered.discontinuity_before
     assert recovered.pcm == b"\x44\x00" * 320
     assert recovered.audio_processing.reverse_generation == 5
+    actual_gap = stream.accept(_frame(
+        sequence=5, status=_status(reverse_generation=5), codec="opus", payload=b"\x55",
+    ))
+    assert actual_gap is not None and actual_gap.discontinuity_before
     assert not stream.closed
 
 
@@ -289,14 +299,15 @@ def test_episode_remote_intermittent_voice_clears_and_restarts_confirmation() ->
         controller.owner_only_barge_in = False
         controller._barge_trace_state = None
         activity = SimpleNamespace(is_speech=True, speech_started=False, speech_ended=False)
-        for index, (now, voice) in enumerate(((0., True), (.2, True), (.3, False),
-                                             (1., False), (1.1, True), (1.41, True), (1.61, True))):
+        # 用连续的 20 毫秒采样模拟长缺口，不能靠跳变的主机时间增加打断累计。
+        for index in range(81):
+            now, voice = index * .02, not 15 <= index < 55
             frame = AudioFrame(bytes(640), index * 320, now, audio_processing=_status(near_end_voice=voice),
                 processing_identity=("device-a", 1, 1, 4, "stream-a"))
             controller._process_audio(frame.pcm, audio_processing=frame.audio_processing,
                 processing_identity=frame.processing_identity)
             result = await controller._observe_activity(activity, frame)
-            if index < 6:
+            if index < 80:
                 assert result is None and not calls
         assert result is activity
         assert calls == [(True, {"interrupt_reason": "user_interrupted"})]
@@ -475,11 +486,12 @@ def test_reverse_reference_change_clears_cache_and_old_interaction_generation_is
     assert controller._remote_audio_reverse_generation == 10
     assert controller._near_voice_activity() is False
 
-    with pytest.raises(ValueError, match="迟到的播放参考代次"):
-        controller._process_audio(
-            pcm, audio_processing=_status(near_end_voice=True, reverse_generation=9),
-            processing_identity=current,
-        )
+    assert controller._process_audio(
+        pcm, audio_processing=_status(near_end_voice=True, reverse_generation=9),
+        processing_identity=current,
+    ) is pcm
+    assert controller._remote_audio_reverse_generation == 10
+    assert controller._near_voice_activity() is None
     next_generation = ("device-a", 2, 3, 9, "stream-c")
     controller._process_audio(
         pcm, audio_processing=_status(near_end_voice=True, reverse_generation=0),

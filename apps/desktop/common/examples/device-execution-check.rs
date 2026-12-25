@@ -259,7 +259,7 @@ async fn run(args: &[String]) -> Result<(), String> {
             }
         };
         let _ = tokio::time::timeout(Duration::from_secs(900), relay).await;
-    } else if mode == "client" {
+    } else if matches!(mode.as_str(), "client" | "desktop" | "legacy-desktop") {
         let config: Value = serde_json::from_slice(
             &fs::read(args.get(2).ok_or("缺少测试连接配置。")?).map_err(|e| e.to_string())?,
         )
@@ -292,7 +292,30 @@ async fn run(args: &[String]) -> Result<(), String> {
                 Duration::from_secs(15),
             )
             .await?;
-        let capabilities = vec!["execution_v1".into(), "file_transfer".into()];
+        // 桌面专项仅允许固定、无匹配的应用查询，不接受文件写入、启动程序或键鼠输入。
+        let desktop_only = mode != "client";
+        let mut capabilities: Vec<String> = if desktop_only {
+            vec!["desktop_control".into()]
+        } else {
+            vec!["execution_v1".into(), "file_transfer".into()]
+        };
+        #[cfg(windows)]
+        let helper = if mode == "desktop" {
+            let app = PathBuf::from(args.get(4).ok_or("缺少隔离客户端程序目录。")?);
+            let mut helper = voice_desktop_common::device_helper::DeviceHelper::start(
+                &app.join("tools/dsh-cua/win-x64/dsh-cua-windows.exe"),
+            )?;
+            let reply = helper.call("fixture-health", "cua.health", &json!({}), Duration::from_secs(25))?;
+            if reply["ok"] != true || reply["result"]["version"] != 1
+                || reply["result"]["generation"].as_str().is_none_or(str::is_empty)
+            {
+                return Err("交互会话内的原生操控探测未就绪。".into());
+            }
+            capabilities.push(voice_desktop_common::desktop_contract::CUA_CAPABILITY.into());
+            Some(Arc::new(std::sync::Mutex::new(helper)))
+        } else {
+            None
+        };
         let lease = client
             .open_remote_device_session_with_workspaces(
                 capabilities,
@@ -301,14 +324,17 @@ async fn run(args: &[String]) -> Result<(), String> {
             )
             .await?;
         let executor = DeviceExecutionManager::default();
-        executor.register(
-            workspaces.clone(),
-            lease.connection_generation,
-            lease.executor_generation,
-        )?;
+        if !desktop_only {
+            executor.register(
+                workspaces.clone(),
+                lease.connection_generation,
+                lease.executor_generation,
+            )?;
+        }
+        let negotiated = lease.capabilities.iter().any(|name| name == voice_desktop_common::desktop_contract::CUA_CAPABILITY);
         write(
             &root.join("client-ready.json"),
-            &json!({"pid":std::process::id(),"device_id":device_id,"workspaces":workspaces,
+            &json!({"pid":std::process::id(),"device_id":device_id,"workspaces":workspaces, "capabilities":lease.capabilities,
             "connection_generation":lease.connection_generation,"executor_generation":lease.executor_generation}),
         )?;
         let stop = Arc::new(AtomicBool::new(false));
@@ -320,8 +346,27 @@ async fn run(args: &[String]) -> Result<(), String> {
         let task_client = client.clone();
         let task_executor = executor.clone();
         let metrics = root.join("execution-metrics.jsonl");
-        let result = client.run_remote_device_task_channel_for_lease(lease, stop, move |task| {
+        let execute = move |task: voice_desktop_common::ssh_device::RemoteDeviceTask| {
+            #[cfg(windows)]
+            let helper = helper.clone();
             let client = task_client.clone(); let executor = task_executor.clone(); let metrics=metrics.clone(); async move {
+                if desktop_only {
+                    #[cfg(windows)]
+                    if let Some(helper) = helper.filter(|_| negotiated && task.operation == "cua.apps"
+                        && task.arguments == json!({"query":"VoxLock-fixture-missing","limit":1})) {
+                        let reply = tokio::task::spawn_blocking(move || {
+                            helper.lock().map_err(|e| e.to_string())?.call(
+                                &task.task_id, &task.operation, &task.arguments, Duration::from_secs(30))
+                        }).await.map_err(|e| e.to_string())??;
+                        if reply["ok"] != true || reply["outcome_unknown"] == true {
+                            return Err("验收应用查询没有明确成功回执。".into());
+                        }
+                        return Ok(voice_desktop_common::ssh_device::RemoteDeviceTaskResult {
+                            material: None, succeeded: true, result: reply["result"].clone(),
+                        });
+                    }
+                    return Err("桌面验收只允许已协商的固定应用查询。".into());
+                }
                 let tool=task.arguments["tool"].as_str().unwrap_or(&task.operation).to_owned();
                 let start=std::time::Instant::now(); let before=counters();
                 let result=execute_remote_task(executor, client, task).await;
@@ -331,7 +376,14 @@ async fn run(args: &[String]) -> Result<(), String> {
                 }
                 result
             }
-        }).await;
+        };
+        // 新版桌面夹具复用本轮隔离目录，断线重启只补交已落盘回执。
+        let result = if mode == "desktop" {
+            let journal = voice_desktop_common::device_receipts::DeviceTaskReceiptJournal::new(root.clone());
+            client.run_remote_device_task_channel_for_lease_with_receipts(lease, stop, &journal, execute).await
+        } else {
+            client.run_remote_device_task_channel_for_lease(lease, stop, execute).await
+        };
         executor.shutdown();
         let _ = client.disconnect().await;
         write(
@@ -340,7 +392,7 @@ async fn run(args: &[String]) -> Result<(), String> {
         )?;
         result?;
     } else {
-        return Err("只支持 tunnel 或 client 验收模式。".into());
+        return Err("模式仅支持隧道、中继、执行客户端和桌面兼容验收。".into());
     }
     Ok(())
 }

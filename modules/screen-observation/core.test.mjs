@@ -21,6 +21,9 @@ test('消费节奏不改变代表帧与确认原因，重试不会认领后来�
   assert.ok(selectedA.some(row => row.major));
   const batch = a.freeze('request');
   assert.ok(batch.sheets.length >= 1);
+  const timeline = batch.sheets.flatMap(sheet => sheet.frames);
+  assert.deepEqual(timeline.map(f => f.coverage_from_us),
+    timeline.map((f, i) => (timeline[i - 1] ?? f).device_time_us));
   assert.ok(batch.sheets.every(sheet => sheet.frames.length <= 4 && sheet.data.subarray(1, 4).toString() === 'PNG'));
   assert.equal(batch.sheets.flatMap(sheet => sheet.frames).length, selectedA.length);
   const png = batch.sheets[0].data;
@@ -41,6 +44,7 @@ test('周期失效阻止重试，暂停恢复保留原帧并隔离采集段', ()
   feed(core, 3);
   const batch = core.freeze('request');
   assert.equal(batch.sheets.length, 2);
+  for (const { frames } of batch.sheets) assert.equal(frames[0].coverage_from_us, frames[0].device_time_us);
   core.close();
   assert.throws(() => core.freeze('request'), /失效/);
   assert.equal(core.restore('request'), false);

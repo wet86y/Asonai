@@ -1,6 +1,8 @@
-import { onMounted, onUnmounted, ref, watch } from 'vue'
-import { productApi } from './api'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { createProductApi } from './api'
+import { devices } from './devices'
 import { useApplicationHost } from './application-host'
+import { applicationServiceScope } from './service-identity'
 import type { ProductLocalTtsStatus } from './types'
 
 /**
@@ -15,7 +17,15 @@ export function useLocalTtsStatus(localBackendEnabled: () => boolean) {
   let request: Promise<void> | undefined
   let timer: number | undefined
   let disposed = false
+  let mounted = false
+  let generation = 0 // generation（状态读取代次），换端和重连废止旧结果。
   let pollCount = 0
+  const scope = computed(() => {
+    const service = applicationServiceScope(application.snapshot.value)
+    if (application.recovery?.value?.suspended || application.businessReady.value === false) return `${service}:unavailable`
+    try { return JSON.stringify(devices.bind()) }
+    catch { return `${devices.ownerKey.value}:unavailable` }
+  })
 
   function shouldPoll() {
     if (disposed || (!localBackendEnabled() && !status.value?.pending_selection) || (pollCount >= 120 && !status.value?.pending_selection)) return false
@@ -28,43 +38,67 @@ export function useLocalTtsStatus(localBackendEnabled: () => boolean) {
 
   function schedulePoll() {
     if (timer !== undefined || !shouldPoll()) return
+    const current = generation
     const delay = error.value ? 2500 : status.value?.load_state === 'loading' ? 1000 : 2000
     timer = window.setTimeout(() => {
       timer = undefined
+      if (current !== generation || disposed) return
       pollCount += 1
       void refresh()
     }, delay)
   }
 
   function refresh(afterPending = false): Promise<void> {
+    const current = generation
     if (timer !== undefined) {
       window.clearTimeout(timer)
       timer = undefined
     }
-    if (request) return afterPending ? request.then(() => refresh()) : request
-    if (application.recovery?.value?.suspended) {
+    if (request) return afterPending ? request.then(() => current === generation && !disposed ? refresh() : undefined) : request
+    if (disposed) return Promise.resolve()
+    if (application.recovery?.value?.suspended || !application.businessReady.value) {
       error.value = ''
       if (!disposed) timer = window.setTimeout(() => { timer = undefined; void refresh() }, 1100)
       return Promise.resolve()
     }
+    let port: ReturnType<typeof createProductApi>
+    try { port = createProductApi(devices.bind()) }
+    catch (failure) {
+      status.value = null
+      error.value = failure instanceof Error ? failure.message : '设备连接尚未就绪。'
+      schedulePoll()
+      return Promise.resolve()
+    }
     loading.value = true
-    request = productApi.ttsStatus().then(value => {
+    const pending = port.ttsStatus().then(value => {
+      if (disposed || current !== generation) return
       status.value = value
       error.value = ''
     }).catch(failure => {
+      if (disposed || current !== generation) return
       error.value = failure instanceof Error ? failure.message : '无法读取本地 TTS（语音合成）状态。'
     }).finally(() => {
+      if (disposed || current !== generation || request !== pending) return
       loading.value = false
       request = undefined
       schedulePoll()
     })
+    request = pending
     return request
   }
 
-  onMounted(() => { if (localBackendEnabled()) void refresh() })
+  watch(scope, () => {
+    generation++
+    if (timer !== undefined) window.clearTimeout(timer)
+    timer = undefined; request = undefined
+    status.value = null; error.value = ''; loading.value = false; pollCount = 0
+    if (mounted && localBackendEnabled()) void refresh()
+  }, { flush: 'sync' })
+  onMounted(() => { mounted = true; if (localBackendEnabled()) void refresh() })
   watch(localBackendEnabled, enabled => { if (enabled && !disposed) { pollCount = 0; void refresh() } })
   onUnmounted(() => {
     disposed = true
+    generation++
     if (timer !== undefined) window.clearTimeout(timer)
   })
 

@@ -1,9 +1,9 @@
-import { ApprovalJobs } from '../../../../../.local/build/dsh/bundles/voice-terminal-test/lib/bridge/approval-jobs.js'
+import { ApprovalJobs } from '../fixtures/legacy-approval-jobs.ts'
 import { CallbackError } from '../../../../../.local/build/dsh/bundles/voice-terminal-test/lib/shared/callback.js'
 import { approvalHarness } from '../fixtures/approval-harness.mjs'
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { installDeviceTools } from '../../../../../.local/build/dsh/bundles/voice-terminal-test/lib/device-control/tools.js'
+import { createDeviceOperations } from '../../../../../.local/build/dsh/bundles/voice-terminal-test/lib/device-control/tools.js'
 
 function fixture({ approval = 'allowed-once', online = true, lost = false, wrongReceipt = false, rejection, result } = {}) {
   const tools = new Map(), calls = [], approvals = []
@@ -11,7 +11,7 @@ function fixture({ approval = 'allowed-once', online = true, lost = false, wrong
   const binding = { handle: { agent }, state: 'active', activationId: 'active', dshSessionId: 'dsh', voiceSessionId: 'voice', epoch: 1, revision: 2 }
   const approvalJobs = approvalHarness(binding, async value => { approvals.push(value); return approval }, ApprovalJobs)
   let generation = 3, title = 'Editor'
-  installDeviceTools({ tools: { register(tool) { tools.set(tool.name, tool) } }, get() { return { async request(value) { approvals.push(value); return approval } } } },
+  const desktopOps = createDeviceOperations({ tools: { register(tool) { tools.set(tool.name, tool) } }, get() { return { async request(value) { approvals.push(value); return approval } } } },
     binding, async (path, payload) => {
       calls.push({ path, payload })
       if (path.endsWith('/device.list')) return { devices: [{ device_id: 'remote', connected: online, connection_generation: generation, executor_generation: 4 }] }
@@ -25,7 +25,8 @@ function fixture({ approval = 'allowed-once', online = true, lost = false, wrong
       if (lost) throw new Error('回执丢失')
       return { task: { request_id: wrongReceipt ? 'other' : payload.request_id, device_id: payload.device_id,
         operation: payload.operation, status: 'succeeded', result: result ?? { text: '完整正文', cells: [['第一格']] } } }
-    }, async () => { throw new Error('辅助工具不应调用附件接口') }, approvalJobs.submit)
+    }, async () => { throw new Error('辅助工具不应调用附件接口') }, approvalJobs.submit,tool=>tools.set(tool.name,tool))
+  for (const [name,execute] of Object.entries(desktopOps)) tools.set(name,{execute})
   for (const tool of tools.values()) {
     const execute = tool.execute
     tool.rawExecute = execute
@@ -52,13 +53,16 @@ test('只读辅助工具直接执行且固定远端及代次，截图工具不�
   }
   assert.equal(f.approvals.length, 0)
   assert.equal(f.tools.has('capture_screen'), false)
-  assert.equal(f.tools.size, 17)
+  assert.equal(f.tools.size, 15)
+  assert.equal(f.tools.has('device_windows'),false)
+  assert.equal(f.tools.has('device_list'),false)
+  assert.equal(f.tools.has('device_terminal'),false)
   assert.ok(f.tools.has('device_audio'))
 })
 
 test('控件文本及表格读取复核原观察，拒绝跨设备、重连及窗口替换', async () => {
   const f = fixture()
-  const observed = await f.tools.get('device_observe').execute({ device_id: 'remote', window_id: 10 }, f.exec)
+  const observed = await f.tools.get('observe').execute({ device_id: 'remote', window_id: 10 }, f.exec)
   const args = { device_id: 'remote', based_on: observed.observation_id, element_id: '1.2.3' }
   for (const name of ['device_read_text', 'device_read_table']) {
     await f.tools.get(name).execute(args, f.exec)
@@ -66,7 +70,7 @@ test('控件文本及表格读取复核原观察，拒绝跨设备、重连及�
     assert.equal(f.calls.at(-1).payload.arguments.elementId, '1.2.3')
   }
   assert.equal(f.approvals.length, 0)
-  await assert.rejects(f.tools.get('device_read_text').execute({ ...args, device_id: 'local' }, f.exec), /不属于/)
+  await assert.rejects(f.tools.get('device_read_text').execute({ ...args, device_id: 'host-real' }, f.exec), /不属于/)
   f.changeWindow()
   await assert.rejects(f.tools.get('device_read_text').execute(args, f.exec), /no longer matches/)
   f.reconnect()
@@ -190,10 +194,12 @@ for (const [name, args] of [
   assert.equal(f.calls.filter(c => c.payload.arguments?.action === args.action).length, 1)
 })
 
-test('辅助工具说明遵循宿主完全权限和逐次审批策略', () => {
-  const f = fixture()
-  assert.match(f.tools.get('device_clipboard').description, /danger-full-access.*直接执行.*其他权限模式需本次审批/)
-  assert.match(f.tools.get('device_process').description, /danger-full-access.*其他权限模式需本次审批/)
+test('剪贴板和进程操作使用当前系统身份，不引导模型申请权限',()=>{
+  const f=fixture()
+  for(const name of ['device_clipboard','device_process']){
+    assert.match(f.tools.get(name).description,/当前进程身份直接执行/)
+    assert.doesNotMatch(f.tools.get(name).description,/需本次审批/)
+  }
   assert.match(f.tools.get('device_notify').description, /无需单独审批/)
 })
 

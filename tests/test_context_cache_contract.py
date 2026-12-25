@@ -60,14 +60,14 @@ def test_wire_history_prefix_survives_alternating_voice_and_observation_updates(
         lambda *_: None, ledger=ledger, conversation=ConversationRuntime())
     ledger.commit_input('voice-a', '陪我看看游戏')
     prior = None
-    for index, kind in enumerate(['observation_note', 'input', 'speech', 'observation_note', 'input'], 1):
+    for index, kind in enumerate(['tool', 'input', 'speech', 'tool', 'input'], 1):
         moment[0] = f'2026-12-05T12:00:0{index}+08:00'
         if kind == 'input':
             ledger.commit_input(f'voice-{index}', '嗯')
         elif kind == 'speech':
             ledger.commit_delivery('speech-a', '已经看到画面', DeliveryReport(status='full', termination='completed', heard_text='已经看到画面'))
         else:
-            ledger._append_entry(SessionLedgerEntry(kind, f'观察发现{index}：' + '游戏战斗资料。' * 2000,
+            ledger._append_entry(SessionLedgerEntry(kind, {'tool': 'read_material', 'result': f'观察发现{index}：' + '游戏战斗资料。' * 2000},
                 {'occurred_at': moment[0], 'capture_sort_at': datetime.fromisoformat(moment[0]).timestamp(), 'capture_sequence': index}))
         messages = episode.messages({'USER_INPUT_FINALIZED'})
         stable = [frame for frame in messages if ContextFrame.lane_of(frame) != ContextLane.REQUEST_TAIL]
@@ -80,7 +80,7 @@ def test_wire_history_prefix_survives_alternating_voice_and_observation_updates(
         prior = wire
 
 
-def test_pending_material_reminder_is_transient_and_never_enters_history_or_wakes():
+def test_observation_preparation_never_enters_voice_context_or_wakes():
     ledger = SessionLedger()
     ledger.commit_input('old', '已经入账的原话')
     observation = SimpleNamespace(preparation_pending=True, request_frames=lambda: [])
@@ -89,7 +89,7 @@ def test_pending_material_reminder_is_transient_and_never_enters_history_or_wake
         SimpleNamespace(speak_snapshot={"queue_status": "empty", "text_only_queue": True}),
         lambda *_: None, ledger=ledger, conversation=ConversationRuntime())
     first = runtime.messages({'USER_INPUT_FINALIZED'})
-    assert '部分观察材料或参照尚在准备' in _request_packet(first)['runtime']['pending_context'][0]
+    assert 'pending_context' not in _request_packet(first)['runtime']
     history = [frame for frame in first if ContextFrame.lane_of(frame) == ContextLane.HISTORY]
     assert 'pending_context' not in str(history) and not runtime.pending
     observation.preparation_pending = False
@@ -605,7 +605,7 @@ def test_queue_policy_survives_context_fit_and_is_last_before_output_guard(promp
     runtime.inputs["turn-a"] = {"text": "需要回答的新问题" * 512, "final": True}
     runtime.context_token_estimate = 1000  # 上一轮已知软预算超限，不截断本轮材料。
     signal = (RecoverySignal(
-        "SPEAK_ENVELOPE_INVALID", "bad", source_request_id="request-a",
+        "SPEAK_ENVELOPE_INVALID", "bad", source_request_id="request-a", source_turn_id=runtime.last_turn_id,
         dispatch_context={"origin_prompt_kind": prompt_kind},
     ) if recovering else None)
     messages = runtime.messages(
@@ -922,6 +922,18 @@ def test_cached_schema_digest_still_rejects_in_place_type_changes():
     assert runtime.schema_digest == before
 
 
+def test_cached_schema_digest_rejects_member_order_changes():
+    from tests.test_json_schema_shadow import _runtime
+    runtime = _runtime(SimpleNamespace(supports_decision_schema=True, transport='responses'))
+    runtime._frozen_decision_schema = runtime._decision_schema()
+    runtime.messages({'USER_INPUT_FINALIZED'})
+    properties = runtime._frozen_decision_schema['properties']
+    first = next(iter(properties))
+    properties[first] = properties.pop(first)
+    with pytest.raises(RuntimeError, match='action schema changed'):
+        runtime.messages({'USER_INPUT_FINALIZED'})
+
+
 def test_ending_episode_releases_stable_context_caches():
     import asyncio
     from tests.test_scheduler_staircase import _speaking_runtime, _BlockingProvider
@@ -943,16 +955,18 @@ def test_current_user_reference_survives_observation_partition_and_repeated_word
     runtime = _runtime(SimpleNamespace(supports_decision_schema=True, transport='responses'))
     runtime.ledger.commit_input('first', '请设置观察点')
     source = {'asset_id': 'sample', 'from': 1, 'to': 2}
-    runtime.ledger.commit_observation_note('obs', '页面已经切换', 'test', [source], '')
+    from voice_terminal.session.contracts import ToolExchange
+    runtime.ledger.commit_tool(ToolExchange("read_material", {"ref": 1}, {"观察日记": "页面已经切换"},
+        "2026-12-18T00:00:00+00:00", "voice", "obs"), project_to_shadow=False)
     runtime.ledger.commit_input('second', '请设置观察点')
     runtime.last_turn_id = 'second'
     runtime.inputs['second'] = {'text': '请设置观察点', 'final': True}
     messages = runtime.messages({'USER_INPUT_FINALIZED'})
     packet = _request_packet(messages)
-    assert packet['runtime']['user_request_reference'] == {'exchange_sequence': 3}
+    assert 'user_request_reference' not in packet['runtime']
     assert packet['runtime']['user_update_this_request'] is True
-    assert any('【交流历史，记录3】' in str(frame['content']) for frame in messages)
-    assert any('【交流历史，记录1】' in str(frame['content']) for frame in messages)
+    assert any('【记录3】' in str(frame['content']) for frame in messages)
+    assert any('【记录1】' in str(frame['content']) for frame in messages)
     assert not any(frame.get('context_kind') == 'current_user_input' for frame in messages)
 
 

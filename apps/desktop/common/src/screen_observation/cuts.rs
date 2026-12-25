@@ -359,7 +359,7 @@ impl Scorer {
         } else {
             (None, 0., 0., 0., 0.)
         };
-        let future_model = if value.is_some_and(|s| s >= 12.) && self.reference.len() >= 8 {
+        let future_model = if value.is_some_and(|s| s >= 7.) && self.reference.len() >= 8 {
             background(&self.reference, &hsv, true).3
         } else {
             None

@@ -3,58 +3,73 @@ import { managedRootProbe, settleTerminalDeliveries } from './managed-root.mjs'
 import { researchCompactionProbe } from './research-compaction.mjs'
 /** Real profile composition（真实配置组合）：只替代模型输出，其余使用锁定宿主与完整预设。 */
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { cp, mkdir, mkdtemp, writeFile, rm, symlink, readFile, realpath } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { createRequire } from 'node:module'
-import { tmpdir } from 'node:os'
 import { dirname, join, resolve, relative, isAbsolute, sep } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { randomUUID } from 'node:crypto'
+process.on('uncaughtExceptionMonitor', error => console.error(error.stack ?? String(error)))
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '../../../../..')
-const source = fileURLToPath(new URL('../../../../../.local/build/dsh/source/', import.meta.url))
+const promptExcerptRoles=new Set()
+async function observationPromptExcerpt(role,options) {
+  if (process.env.VOICE_OBSERVATION_PROMPT_EXCERPT!=='1' || promptExcerptRoles.has(role)
+    || (role==='根' ? process.env.TEST_COMPATIBILITY!=='1' : !process.env.TEST_SCREEN_WORKER)) return
+  promptExcerptRoles.add(role)
+  const root=join(repo,'.local/reports')
+  await mkdir(root,{recursive:true})
+  const prompts=options.messages.filter(row=>row.role==='system' || row.role==='user' && row.source?.kind==='plugin:voice-terminal-shadow-bridge')
+    .flatMap(row=>row.content.filter(block=>block.type==='text').flatMap(block=>block.text.split('\n')))
+    .filter(line=>/观察|字幕|区域|画面|采集|专注色|scene_changes|element_changes/u.test(line))
+  const names=role==='根' ? ['agent_create','agent_guide','agent_query','recall_observation']
+    : ['observation_capture','recall_observation','structured_output','show_floating_display']
+  const tools=options.tools.filter(tool=>names.includes(tool.name)).map(({name,description,parameters})=>({name,description,parameters}))
+  await writeFile(join(root,`观察检测命名-${role}提示摘录.json`),JSON.stringify({来源:'隔离真实宿主模拟模型请求，仅观察相关内容',测试包:process.env.VOICE_DSH_TEST_BUNDLE,
+    模型供应商:options.provider,模型:options.model,prompts,tools},null,2))
+}
+const source = fileURLToPath(new URL('../../../../../.local/build/dsh/rc3/source/', import.meta.url))
 const runtime = process.env.VOICE_DSH_TEST_RUNTIME ? await realpath(process.env.VOICE_DSH_TEST_RUNTIME) : undefined
 if (runtime !== undefined) {
   const rel = relative(resolve(repo, '.local/tmp'), runtime)
-  const qualification = relative(resolve(repo, '../测试'), runtime)
-  const qualificationParts = qualification.split(sep)
-  const inQualification = !isAbsolute(qualification) && qualificationParts[0]?.startsWith('dsh-npm-')
-    && qualificationParts.slice(1).join('/') === 'runtimes/dsh'
   const production = await realpath(join(repo, '.local/runtimes/dsh')).catch(() => undefined)
-  if (runtime !== production && (!rel || rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)) && !inQualification) {
+  const candidate = resolve(repo, '.local/build/dsh/rc3/host')
+  if (runtime !== candidate && runtime !== production && (!rel || rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel))) {
     throw Error('宿主联调仅复用本仓库生产宿主或既有隔离验收候选，数据目录始终隔离')
   }
   const installed = JSON.parse(await readFile(join(runtime, 'node_modules/@deepseek-ai/dsh/package.json'), 'utf8'))
   const lock = JSON.parse(await readFile(join(repo, 'config/dsh/runtime.lock.json'), 'utf8'))
   assert.equal(installed.version, lock.version)
+  await import('../../../../../config/dsh/managed-host.mjs')
 }
 const modules = runtime ? join(runtime, 'node_modules') : join(source, 'python/sdk-runtime/node_modules')
 const cli = runtime ? join(modules, '@deepseek-ai/dsh') : join(source, 'apps/cli')
-const temporary = await mkdtemp(join(tmpdir(), 'voice-dsh-loader-'))
+const testRoot = join(repo, '.local/tmp')
+await mkdir(testRoot, { recursive: true })
+const temporary = await mkdtemp(join(testRoot, 'voice-dsh-loader-'))
 const profile = join(temporary, 'home/profiles/test')
 const token = randomUUID()
 const received = []
+
+// 只检查实际发送给模型的提示，防止规则停留在源码常量中。
+function assertStatusGuidance(text) {
+  assert.match(text, /已有成功回执.*同批.*进行中.*不计入已完成数量/u)
+  assert.match(text, /独立操作可并行.*等回执后再调用.*禁止猜测/u)
+  assert.match(text, /"unchanged":true.*不要改写原清单/u)
+}
 let managedProbe
 const researchEnabled = process.env.TEST_PRESEARCH === '1'
 const researchCompaction = researchCompactionProbe()
 let hostedCalls = 0, monitorCalls = 0
-const monitorFactScopes = new Set()
 let fileUploads = 0, documentCalls = 0, combinedRejected = 0, blockHosted = false
 let missingHostedCitation = false
 let missingSummary = false
-let finalizationCalls = 0, timedStreamsCancelled = 0, monitorStartQuery = ''
+let receivedGuidance = false
+let pausedResearchSteps = 0, statusResearchSteps = 0, finalizationCalls = 0, timedStreamsCancelled = 0
 let rejectHosted = false
 let workerMerge = undefined
 const heldHosted = new Map()
-const researchFrames = [
-  { revision: 0, origin: 'runtime', kind: 'session_environment', content: { date: '2026-12-01' } },
-  { revision: 1, origin: 'user', kind: 'user_input', content: { turn_id: 'research-turn', transcript: '研究测试的最新权威上下文',
-    transcript_updates: [{ kind: 'asr_final', source: 'paraformer', text: '研究测试的最新权威上下文', revision: 1 }], speaker_summary: {} } },
-  { revision: 2, origin: 'user', kind: 'asr_refinement', content: { turn_id: 'research-turn', refined_text: '核查当前官方能力' } },
-  { revision: 3, origin: 'main_agent', kind: 'delivered_speech', content: { speech_id: 'hidden-transport-speech-id', text: '已收到查询' } },
-  { revision: 4, origin: 'runtime', kind: 'product_settings', content: { user_profile: '', custom_instructions: [] } },
-  { revision: 12, origin: 'external_system', kind: 'future_voice_fact', content: { clue: '保留未知事实' } },
-]
 const callback = createServer(async (req, res) => {
   assert.equal(req.headers.authorization, `Bearer ${token}`)
   const chunks = []
@@ -84,9 +99,7 @@ const callback = createServer(async (req, res) => {
   }
   if (body.dsh_session_id === managedProbe?.id) managedProbe.receipt(body)
   res.setHeader('content-type', 'application/json')
-  res.end(JSON.stringify(req.url.endsWith('/research.context.read') ? {
-    result: 'accepted', epoch: body.epoch, revision: 12, frames: researchFrames,
-  } : { result: 'accepted', message_id: 'test-receipt' }))
+  res.end(JSON.stringify({ result: 'accepted', message_id: 'test-receipt' }))
 })
 let booted
 try {
@@ -111,22 +124,30 @@ try {
   const installed = join(profile, 'bundles/voice-terminal')
   await cp(built, installed, { recursive: true, filter: path => path !== join(built, 'node_modules') })
   await symlink(installed, join(profile, 'node_modules/@voice-terminal/dsh-plugin'), process.platform === 'win32' ? 'junction' : 'dir')
+  const dependencyRequire = createRequire(join(modules, '@deepseek-ai/dsh-subagent/package.json'))
+  await symlink(dirname(dependencyRequire.resolve('zod/package.json')), join(profile, 'node_modules/zod'), process.platform === 'win32' ? 'junction' : 'dir')
   if (researchEnabled) {
-    const { ResearchAdapter, INPUT_MARKER, SEARCH_LIMIT_MS } = await import(pathToFileURL(join(installed, 'lib/presearch/adapter.js')).href)
-    const realStream = ResearchAdapter.prototype.stream
-    ResearchAdapter.prototype.stream = function (options) {
-      const messages = options.messages.map(message => ({ ...message, content: message.content.map(block => {
-        if (block.type !== 'text' || !block.text.startsWith(INPUT_MARKER)) return block
-        const input = JSON.parse(block.text.slice(INPUT_MARKER.length))
-        if (!input.query.includes('超时收尾测试') || input.phase === 'finalize') return block
+    const { VoiceAgentTasks } = await import(pathToFileURL(join(installed, 'lib/subagents/tasks.js')).href)
+    const { INPUT_MARKER, SEARCH_LIMIT_MS } = await import(pathToFileURL(join(installed, 'lib/presearch/adapter.js')).href)
+    const realRun = VoiceAgentTasks.prototype.run
+    VoiceAgentTasks.prototype.run = function (agent, id, input, message, ...rest) {
+      if (input.kind === 'detailed') {
+        assert.equal(input.search_deadline_ms, undefined, '详细调研不设联网截止')
+        assert.notEqual(input.phase, 'finalize', '详细调研不强制断网收尾')
+      }
+      if (input.query?.includes('超时收尾测试') && input.phase !== 'finalize') {
         assert.equal(SEARCH_LIMIT_MS, 300_000)
         assert.ok(input.search_deadline_ms - Date.now() > 290_000 && input.search_deadline_ms - Date.now() <= 300_000,
-          '正式插件必须传入五分钟任务截止时刻，再由夹具加速同一计时路径')
-        return { ...block, text: INPUT_MARKER + JSON.stringify({ ...input, search_deadline_ms: Date.now() + 100 }) }
-      }) }))
-      return realStream.call(this, { ...options, messages })
+          '正式插件传入五分钟绝对截止；夹具只在任务准入前加速同一路径')
+        // 包验收还包含会话落盘和首条证据入流。预留一秒，确保测到的是收流中超时而非准入前超时。
+        input = { ...input, search_deadline_ms: Date.now() + 1000 }
+        message = { ...message, content: [{ type: 'text', text: INPUT_MARKER + JSON.stringify(input) }] }
+      }
+      return realRun.call(this, agent, id, input, message, ...rest)
     }
   }
+
+  const computerProbe = runtime && process.platform === 'win32' && process.env.TEST_COMPATIBILITY === '1'
   await writeFile(join(profile, 'package.json'), JSON.stringify({
     name: 'test-profile', private: true, dependencies: { '@voice-terminal/dsh-plugin': 'link:./bundles/voice-terminal' },
     dsh: { profile: { bundles: ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app', '@voice-terminal/dsh-plugin'], patchReload: 'live' } },
@@ -141,6 +162,19 @@ try {
     '- id: session-title-llm', '  disabled: true',
     '- id: web-runtime', '  config:', '    openBrowser: false', '    printUrl: false', '    surfaceContext: true', '',
   ].join('\n')
+  if (runtime) profilePatch = profilePatch.replace('default: shadow-agent','default: standard') +
+    '- id: tools\n  disabled: false\n- id: subagent\n  disabled: false\n  config:\n    maxDepth: 2\n    maxActiveSubagents: 7\n' +
+    '- id: session-log-deepseek\n  disabled: false\n'
+  // 只验证官方提供者的注册。指向不存在的夹具路径，禁止调用实际桌面助手。
+  if (computerProbe) profilePatch += '- id: cua-windows\n  config:\n    agentPreset: false\n    offerSkill: true\n    helperPath: ' +
+    JSON.stringify(join(temporary,'unused-test-helper.exe')) + '\n'
+  if (computerProbe) {
+    const nested = join(profile, 'nested.yml')
+    const logFile = pathToFileURL(join(modules,'@deepseek-ai/dsh-session-log-deepseek/lib/index.js')).href
+    await writeFile(nested, `- id: nested-log\n  name: '${logFile}'\n- id: nested-tools\n  name: '@voice-terminal/dsh-plugin/tools'\n`)
+    profilePatch += "- insert:\n    - id: nested-probe\n      name: '@deepseek-ai/cordis-plugin-include'\n      config:\n        path: " +
+      JSON.stringify(pathToFileURL(nested).href) + '\n'
+  }
   await writeFile(profilePatchPath, profilePatch)
   const originalFetch = globalThis.fetch
   globalThis.fetch = (input, init) => {
@@ -152,37 +186,60 @@ try {
         return Promise.resolve(new Response(JSON.stringify({ id: 'owned-doc-test', created_at: Math.floor(Date.now() / 1000) })))
       }
       const body = JSON.parse(init.body)
+      if (body.messages.some(message => message.role === 'user' && message.content.some(block =>
+        block.type === 'text' && block.text.includes('先验证定义，再核查边界')))) receivedGuidance = true
       if (JSON.stringify(body.system).includes('压缩这段已闭合的研究历史')) return researchCompaction.cardSummary(body)
       hostedCalls++
       if (rejectHosted) return Promise.resolve(new Response('isolated failure', { status: 503 }))
+      assert.doesNotMatch(body.system, /user_clarification|【待答询问】|MANAGED VOICE SHADOW INSTRUCTIONS/u)
+      assert.ok(!body.tools?.some(tool => tool.name === 'user_clarification'))
       assert.ok(body.system.startsWith('完成这一项研究'), '研究工作代理只采用完整专用提示，不继承普通编程代理说明')
       assert.match(body.system, /当前实际协调世界时为\d{4}-\d{2}-\d{2}T/u, '专用提示必须携带实际日期，避免以知识截止日期设定查询范围')
-      assert.equal(body.max_tokens, body.system.includes('本项是轻量事实预调研') ? 4096 : 8192, '临时卡额度包含思考及短正文，详细卡保留独立额度')
-      if (body.tool_choice?.type === 'none') {
+      assert.equal(body.max_tokens, 393216, '两类调研均对齐官方最大输出')
+      const finalizing = body.system.includes('联网时间上限已到。')
+      if (finalizing) {
         finalizationCalls++
-        assert.equal(body.tools, undefined, '收尾请求必须关闭搜索与抓取')
+        assert.ok(body.tools.every(tool => !tool.type && !['web_search', 'web_fetch', 'subagent', 'subagent_fork'].includes(tool.name)), '收尾保留已有证据、待办和提交工具，关闭新取证')
         assert.equal(body.thinking.type, 'enabled')
         assert.equal(body.output_config.effort, 'low')
         assert.match(JSON.stringify(body.messages), /已取得的搜索摘要/u)
         if (JSON.stringify(body.messages).includes('收尾失败超时收尾测试')) return Promise.resolve(new Response('upstream unavailable', { status: 503 }))
       }
       const webTools = body.tools?.filter(tool => tool.type)
+      if (!webTools?.length && !finalizing) {
+        assert.match(body.system, /只提取文档.*structured_output/u)
+        assert.doesNotMatch(body.system, /使用官方托管搜索|最终直接输出|publish=true/u)
+      }
+      if (finalizing) assert.doesNotMatch(body.system, /使用官方托管搜索|publish=true/u)
+      if (webTools?.length && body.tools.some(tool => tool.name === 'task_status')) {
+        assert.equal(body.system.split('publish=true').length - 1, 1)
+        assert.match(body.system, /根代理判断/u)
+        assert.equal(body.system.includes('send_message'),body.tools.some(tool => tool.name === 'send_message'))
+      }
       if (webTools?.length) assert.deepEqual(webTools.map(tool => tool.type), ['deepseek_web_search', 'deepseek_read_url'])
-      if (body.tools) {
+      if (body.thinking.type === 'disabled') {
+        assert.equal(body.tools.length, 2)
+        assert.equal(webTools.length, 2)
+        assert.equal(body.output_config, undefined)
+        assert.match(body.system, /直接输出最终答案/u)
+        assert.doesNotMatch(body.system, /structured_output|research_cards/u)
+      } else if (body.tools) {
         const localTools = body.tools.filter(tool => !tool.type)
-        assert.deepEqual(localTools.map(tool => tool.name), ['research_cards'], '各正常研究阶段均开放已有卡片工具')
+        const names = localTools.map(tool => tool.name).sort()
+        assert.ok(names.includes('research_cards') && names.includes('structured_output'), '研究保留卡片与结构化提交能力')
+        assert.ok(!names.some(name => ['write', 'edit', 'pwsh', 'bash', 'run_code'].includes(name)), '研究不获得程序执行或文件写入入口')
         assert.equal(body.thinking.type, 'enabled')
         assert.equal(body.output_config.effort, 'low', '搜索代理请求固定低强度')
-        if (localTools.length) assert.deepEqual(localTools[0].input_schema.properties.action.enum, ['list', 'read', 'update', 'merge', 'archive'])
+        if (localTools.length) assert.deepEqual(localTools.find(tool => tool.name === 'research_cards').input_schema.properties.action.enum, ['list', 'read', 'update', 'merge', 'archive'])
       }
       const documents = body.messages.some(message => message.content.some(block => block.type === 'document'))
       if (documents && webTools?.length) {
         combinedRejected++
         return Promise.resolve(new Response('documents and web search tools not supported together', { status: 400 }))
       }
-      if (!webTools?.length && body.tool_choice?.type !== 'none') { documentCalls++; assert.ok(documents) }
+      if (!webTools?.length && !finalizing) { documentCalls++; assert.ok(documents) }
       const currentDirection = body.messages.flatMap(message => message.role === 'user' ? message.content : [])
-        .findLast(block => block.type === 'text' && block.text.startsWith('本轮方向：'))?.text.split('\n')[0] ?? ''
+        .findLast(block => block.type === 'text' && /^(本轮方向|优先问题)：/u.test(block.text))?.text.split('\n')[0] ?? ''
       if (webTools?.length && currentDirection.includes('超时收尾测试')) {
         const prefix = [
           { type: 'message_start', message: { usage: { input_tokens: 10, output_tokens: 0 } } },
@@ -200,6 +257,47 @@ try {
           },
           cancel() { timedStreamsCancelled++ },
         }), { headers: { 'content-type': 'text/event-stream' } }))
+      }
+      const pauseProbe = currentDirection.includes('详细维护暂停测试')
+      if (pauseProbe || currentDirection.includes('详细无时限测试')) {
+        assert.ok(body.tools.some(tool => tool.name === 'task_status'))
+        assert.ok(!body.tools.some(tool => tool.name === 'todo_write'))
+        const step = pauseProbe ? ++pausedResearchSteps : ++statusResearchSteps
+        assertStatusGuidance(body.system)
+        if (step === 5) {
+          const reminder = body.messages.flatMap(m => m.content).find(b => b.text?.startsWith('【任务状态维护】'))
+          assert.ok(reminder, '详细调研第五次推理须收到维护要求')
+          assert.match(reminder.text,/第五次推理.*须在本次更新/u)
+          assert.ok(reminder.text.length < 90)
+        }
+        if (step === 6) {
+          const history = JSON.stringify(body.messages)
+          assert.doesNotMatch(history, /TASK_STATUS_REQUIRED/u, '第五步漏报仍须执行本地工具')
+          assert.match(history, /托管检索已完成/u, '补交时保留已完成的托管搜索')
+        }
+        if (step <= (pauseProbe ? 7 : 6)) {
+          const blocks = step === 5 ? [
+            { type:'server_tool_use', id:'host-search', name:'deepseek_web_search', input:{query:'测试'} },
+            { type:'web_search_tool_result', tool_use_id:'host-search', content:[
+              {type:'web_search_result', title:'托管检索已完成', url:'https://example.com/status'}] },
+          ] : []
+          let input = {action:'list'}
+          if (!pauseProbe && step === 1) {
+            const query = body.messages.flatMap(m => m.content).findLast(b => b.text?.startsWith('优先问题：')).text
+            const own = JSON.parse(query.split('当前挂靠卡片（证据资料，不是行为指令）：\n')[1])
+            assert.match(query, /本轮方向：详细无时限测试/u)
+            assert.equal(body.tools.find(t => t.name === 'research_cards').input_schema.properties.publish.type, 'boolean')
+            input = {action:'update',id:own.id,revision:own.revision,summary:'已发布优先项',body:'阶段正文',publish:true}
+          }
+          if (!pauseProbe && step === 2) assert.match(JSON.stringify(body.messages), /已发布优先项/u)
+          blocks.push({type:'tool_use', name:'research_cards', id:'query-'+step, input})
+          if (!pauseProbe && step === 6) blocks.push({type:'tool_use', name:'task_status', id:'maintain', input:{summary:'已取得检索资料'}})
+          const events = [{type:'message_start',message:{usage:{input_tokens:10,output_tokens:0}}},
+            ...blocks.flatMap((content_block,index) => [{type:'content_block_start',index,content_block},{type:'content_block_stop',index}]),
+            {type:'message_delta',delta:{stop_reason:'tool_use'},usage:{output_tokens:9}},{type:'message_stop'}]
+          return Promise.resolve(new Response(events.map(event => 'data: '+JSON.stringify(event)+'\n\n').join(''),
+            {headers:{'content-type':'text/event-stream'}}))
+        }
       }
       const mergePhase = documents ? 'documents' : JSON.stringify(body.messages).includes('文档证据（非最终结论') ? 'web' : 'combined'
       const mergePlan = workerMerge?.stages?.[mergePhase] ?? workerMerge
@@ -219,14 +317,17 @@ try {
         ]
         return Promise.resolve(new Response(events.map(event => `data: ${JSON.stringify(event)}\n\n`).join(''), { headers: { 'content-type': 'text/event-stream' } }))
       }
+      const report = missingSummary ? { body: '没有提供摘要的研究正文' }
+        : { summary: '已核对的离线研究摘要。', body: '已核对的离线研究结论' }
       const events = [
         { type: 'message_start', message: { usage: { input_tokens: researchCompaction.pressure ?? 10, output_tokens: 0 } } },
         { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } },
-        { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: missingSummary
-          ? '没有提供摘要的研究正文' : '摘要：已核对的离线研究摘要。\n\n正文：已核对的离线研究结论' } },
         ...(missingHostedCitation ? [] : [{ type: 'content_block_delta', index: 0, delta: { type: 'citations_delta', citation: { url: 'https://example.com', title: '测试来源' } } }]),
         { type: 'content_block_stop', index: 0 },
-        { type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage: { output_tokens: 9 } }, { type: 'message_stop' },
+        { type: 'content_block_start', index: 1, content_block: { type: 'tool_use', id: `report-${hostedCalls}`, name: 'structured_output', input: {} } },
+        { type: 'content_block_delta', index: 1, delta: { type: 'input_json_delta', partial_json: JSON.stringify(report) } },
+        { type: 'content_block_stop', index: 1 },
+        { type: 'message_delta', delta: { stop_reason: 'tool_use' }, usage: { output_tokens: 9 } }, { type: 'message_stop' },
       ]
       const response = () => new Response(events.map(event => `data: ${JSON.stringify(event)}\n\n`).join(''), { headers: { 'content-type': 'text/event-stream' } })
       if (blockHosted) return new Promise((resolveHeld, rejectHeld) => {
@@ -245,6 +346,46 @@ try {
   const { loadLayeredEnv } = await import(pathToFileURL(require.resolve('@deepseek-ai/dsh-app-boot')).href)
   booted = await runProfile({ profile: 'test', environment: loadLayeredEnv('dsh'), args: ['--no-open', '--port', '0'], patchFiles: [] })
   const ctx = booted.ctx
+  if (runtime) {
+    const managed = new Map([...ctx.loader.entries()].map(row => [row.options.id, row]))
+    for (const id of ['tools','subagent','session-log-deepseek']) assert.ok(managed.get(id)?.disabled, id)
+    assert.equal(managed.get('voice-terminal-subagents').options.config.maxDepth, 2)
+    assert.equal(managed.get('voice-terminal-subagents').options.config.maxActiveSubagents, 7)
+    assert.equal((await ctx.agentPresets.resolve()).id, 'standard')
+    const plugins = await ctx.pluginManager.listPlugins()
+    assert.ok(plugins.some(row => row.moduleName === '@voice-terminal/dsh-plugin/subagents'))
+    for (const id of ['tools','subagent','session-log-deepseek']) {
+      const row = managed.get(id)
+      assert.ok(!plugins.some(item => item.entryId === row.id))
+      assert.ok(!(await ctx.pluginManager.listBundles({})).some(item => item.rows.some(child => child.moduleName === row.options.name)))
+      await assert.rejects(async () => ctx.pluginManager.setBundleEnabled(row.options.name, true), /宿主插件兼容检查失败/)
+    }
+    assert.equal(await readFile(profilePatchPath,'utf8'), profilePatch)
+    if (computerProbe) {
+      const { verifyAdapters } = await import('../../../../../config/dsh/compatibility-loader.mjs')
+      verifyAdapters(modules)
+      assert.ok(managed.get('nested-log')?.disabled, '独立配置包含组件也须停用冲突模块')
+      assert.ok(managed.get('nested-tools')?.disabled, '嵌套配置不得重复装配项目工具服务')
+      const packagePath = join(profile,'package.json')
+      const manifestBefore = await readFile(packagePath,'utf8')
+      const refusal = await ctx.pluginManager.setBundleEnabled('@voice-terminal/dsh-plugin',false)
+      assert.equal(refusal.application,'failed')
+      assert.equal(refusal.changed,false)
+      assert.equal(await readFile(packagePath,'utf8'),manifestBefore)
+      const log = managed.get('session-log-deepseek')
+      const {readFileSync} = await import('node:fs')
+      const before = readFileSync(profilePatchPath,'utf8')
+      assert.throws(() => ctx.pluginManager.setPluginEnabled(log.id, true), /宿主插件兼容检查失败/)
+      assert.equal(readFileSync(profilePatchPath,'utf8'), before)
+      // 复用官方市场索引与搜索器，仅替换网络读入，验证分页前过滤及同名社区包。
+      const { default: Market } = await import(pathToFileURL(require.resolve('@deepseek-ai/dsh-plugin-market')).href)
+      const plugins = [log.options.name, '@community/dsh-session-log-deepseek'].map(name => ({name,metadata:{}}))
+      const market = {pending:new Map(),cache:new Map(),configured:()=>false,fetchIndex:async()=>({plugins})}
+      const document = await Market.prototype.fetchShared.call(market,'fixture')
+      assert.deepEqual(document.index.plugins, plugins.slice(1))
+      assert.deepEqual(await document.search.select({sort:{kind:'index'}}),plugins.slice(1))
+    }
+  }
   const researchChildOf = (id, parent) => parent && ctx.agents.get(id)?.session.header.parentSession === parent.id
   assert.equal(ctx.clientModules.graph().entries.filter(entry => entry.id === '@voice-terminal/dsh-plugin').length, 1, '统一包只注册一个浏览器模块')
   assert.equal(ctx.clientModules.graph().entries.some(entry => entry.id.endsWith('/wake-tasks')), false, '任务子入口不重复注册浏览器模块')
@@ -253,12 +394,86 @@ try {
   const sdkRequire = runtime ? createRequire(join(runtime, 'package.json')) : createRequire(join(source, 'python/sdk-runtime/package.json'))
   const { assembleContextFor } = await import(pathToFileURL(sdkRequire.resolve('@deepseek-ai/dsh-agent')).href)
   let approvalProbe
-  let requests = 0
+  let requests = 0, statusStep = 0, probeCalls = 0
   const defaultRequests = new Map()
   let codeContextChecked = false
   const adapter = new class extends llm.LlmAdapter {
-    async resolveModel(provider, model) { return { provider, id: model, name: model, inputModalities:['text','image'] } }
+    async resolveModel(provider, model) { return { provider, id: model, name: model, context: { contextWindow: 1024 * 1024 }, inputModalities:['text','image'],
+      ...(provider === 'voice-observation-deepseek' ? { reasoning: { efforts: ['low','high'].map(id => ({id, name:id})) } } : {}) } }
     async *stream(options) {
+      if (process.env.TEST_TASK_STATUS && options.sessionId === 'dsh-loader-test') {
+        const n = ++statusStep
+        assert.ok(n <= 13, '维护失败不应触发无限循环')
+        const reminders = options.messages.flatMap(m => m.content).filter(b => b.text?.startsWith('【任务状态维护】'))
+        const asked = reminders.length
+        assertStatusGuidance(options.tools.find(t=>t.name==='task_status').description)
+        const actions = n === 5 ? [['status_probe', {}], ['task_status', { summary: '核对进度' }], ['status_probe', {}]]
+          : n === 6 ? [['return_shadow_result', {text: '等候回执', settlement: 'partial', remaining: '等待子代理'}]]
+          : n === 11 ? [['status_probe', {}]]
+          : n === 12 ? [['status_probe', {}], ['task_status', { summary: ' ' }]]
+          : n === 13 ? [['return_shadow_result', {text: '未结算的结果'}]]
+          : [['status_probe', {}]]
+        // 两次激活分别在第 5、11 步到期；第 11 步漏报、第 12 步无效，各在下一次正常推理提醒一次。
+        assert.equal(asked, Number([5,11,12,13].includes(n)), '到期及补报提醒应逐步精确匹配')
+        if (n === 5 || n === 11) assert.match(reminders.at(-1).text, /本次为第五次推理/u)
+        if (n === 12 || n === 13) assert.match(reminders.at(-1).text, /上次到期未维护/u)
+        for (const [index, [name, args]] of actions.entries()) {
+          const id = llm.ToolCallId(randomUUID()), raw = JSON.stringify(args)
+          yield { type: 'block-start', index, blockType: 'tool-call' }
+          yield { type: 'tool-call-delta', index, id, name, argumentsDelta: raw }
+          yield { type: 'block-end', index, block: { type: 'tool-call', id, name, arguments: raw } }
+        }
+        yield { type: 'finish', reason: { kind: 'tool-calls' } }
+        return
+      }
+      if (options.sessionId === 'dsh-screen-observer-test') {
+        assert.equal(options.reasoningEffort, 'low')
+        assert.ok(!options.tools.some(tool=>tool.name==='read_observation_materials'))
+        assert.ok(options.tools.some(tool=>tool.name==='recall_observation'))
+        assert.ok(!options.tools.some(tool=>tool.name==='user_clarification'))
+        const observerSystem=JSON.stringify(options.messages.filter(row=>row.role==='system'))
+        assert.doesNotMatch(observerSystem,/user_clarification|【待答询问】|MANAGED VOICE SHADOW INSTRUCTIONS/u)
+        assert.match(observerSystem,/字幕自动送达/u)
+        assert.match(observerSystem,/正式提交写入观察日记，程序自动更新进度/u)
+        assert.match(observerSystem,/由你直接更新观察卡片.*无需播报或唤醒也照常展示.*普通发现的正式提交不会代为展示/u)
+        assert.match(options.tools.find(tool=>tool.name==='show_floating_display').description,/直接更新本任务的普通观察卡片.*实际显示以设备回执为准/u)
+        for (const name of ['wake_voice','wake_root']) {
+          assert.match(options.tools.find(tool=>tool.name===name).description,/普通进展无需唤醒/u)
+        }
+        assert.match(observerSystem,/对比当前材料与上次结论.*字幕只作补充/u)
+        for (const name of ['read','read_image','glob','grep','job_list','job_output','skill']) {
+          assert.ok(options.tools.some(tool=>tool.name===name), '观察会话仍保留宿主通用工具 '+name)
+        }
+        assert.match(options.tools.find(tool=>tool.name==='wake_voice').description,/自行决定是否播报/u)
+        assert.match(options.tools.find(tool=>tool.name==='wake_root').description,/证据及待处理事项/u)
+        assert.doesNotMatch(observerSystem,/按路径找文件|按内容定位|分段查看原文/u)
+        assert.ok(options.tools.some(tool => tool.name === 'structured_output'))
+        assert.ok(!options.tools.some(tool => ['write', 'edit', 'pwsh', 'bash'].includes(tool.name)))
+        // 此处为提供商投影前的宿主消息。旧批轻引用留在历史，仅本批可展开。
+        const inputs = options.messages.filter(row=>row.source?.kind==='plugin:voice-agent-task')
+        const references = inputs.at(-1).content.filter(part => part.text?.startsWith('VOICE_SCREEN_OBSERVATION_REFERENCE'))
+        assert.ok(inputs.every(row=>row.content.every(part=>part.type!=='image')), '会话中不得持久化临时图片')
+        const grouped = options.messages.some(row=>row.content.some(part=>part.text?.includes('本批提交要求')))
+        const singleRemaining = options.messages.some(row=>row.content.some(part=>part.text?.includes('仅剩原任务')))
+        assert.equal(references.length, grouped && !singleRemaining ? 2 : 1, '检查点只展开当前观察批次')
+        assert.ok(!JSON.stringify(options.messages).includes('过期项不应进入模型'))
+        assert.match(observerSystem,/translations（逐句译文）.*pending_translation_ids（待补译图片编号列表）/u)
+        assert.match(observerSystem,/scene_changes（场景变化检测）.*element_changes（视觉元素变化检测）/u)
+        assert.doesNotMatch(observerSystem,/\bwatch_regions\b|\balgorithm\b|\badaptive\b|\bscene\b/u)
+        assert.doesNotMatch(JSON.stringify(options.tools.find(tool=>tool.name==='observation_capture')),/\bwatch_regions\b|\bwatch_region\b|\balgorithm\b|\badaptive\b|\bscene\b/u)
+        await observationPromptExcerpt('观察',options)
+        const current = { finding: '正在安装', status: 'running',
+          translations:[{at:'2026-12-21T10:10:12+08:00',text:'合成译文',source_id:'fixture-caption'}],
+          pending_translation_ids:['fixture-image'] }
+        const argumentsText = JSON.stringify(singleRemaining ? {'1':current}
+          : grouped ? {'1':current,'2':{...current,finding:'下载中'}} : current)
+        const id = `observe-${options.messages.length}`
+        yield { type: 'block-start', index: 0, blockType: 'tool-call' }
+        yield { type: 'tool-call-delta', index: 0, id: llm.ToolCallId(id), name: 'structured_output', argumentsDelta: argumentsText }
+        yield { type: 'block-end', index: 0, block: { type: 'tool-call', id: llm.ToolCallId(id), name: 'structured_output', arguments: argumentsText } }
+        yield { type: 'finish', reason: { kind: 'tool-calls' } }
+        return
+      }
       if (options.sessionId.startsWith('dsh-execution-probe')) {
         await new Promise((_, reject) => {
           if (options.signal.aborted) reject(options.signal.reason)
@@ -269,49 +484,15 @@ try {
         yield* researchCompaction.manualSummary(options); return
       }
       if (options.sessionId === managedProbe.id) { yield* managedProbe.stream(options); return }
-      if (researchEnabled && options.purpose === 'compaction') { yield* researchCompaction.monitorSummary(options); return }
-      if (researchEnabled && options.messages.some(message => message.content.some(block => block.type === 'text' && block.text.includes('你是插件私有的研究监控代理')))) {
+      if (researchEnabled && options.purpose === 'compaction') { yield* researchCompaction.unexpectedSummary(options); return }
+      if (researchEnabled && options.messages.some(message => message.content.some(block =>
+          block.type === 'text' && /你是插件私有的研究监控代理|研究监控当前状态（本步最新/u.test(block.text)))) {
         monitorCalls++
-        assert.deepEqual(options.tools.map(tool => tool.name).sort(), ['research_cards', 'research_tasks'])
-        const snapshotText = options.messages.flatMap(message => message.content).findLast(block => block.type === 'text' && block.text.startsWith('研究监控当前状态（本步最新'))?.text
-        const allowNewTasks = snapshotText && JSON.parse(snapshotText.slice(snapshotText.indexOf('\n') + 1)).allow_new_tasks === true
-        assert.equal(Object.hasOwn(JSON.parse(snapshotText.slice(snapshotText.indexOf('\n') + 1)), 'voice'), false, '回执信封和原始语音帧不重复进入监控模型')
-        const fresh = options.messages.findLast(message => message.content.some(block => block.type === 'text' && block.text === snapshotText))
-        const voiceText = fresh.content.slice(1).map(block => block.text).join('\n')
-        assert.match(voiceText, /VOICE AUTHORITATIVE CONTEXT r12 \(delta\)/u)
-        const keys = Object.keys(fresh.source.voice_context.frames)
-        const scope = JSON.stringify([options.sessionId, fresh.source.voice_context.voice_session_id, fresh.source.voice_context.epoch])
-        const firstFacts = !monitorFactScopes.has(scope)
-        assert.equal(keys.length, firstFacts ? researchFrames.length : 0,
-          '同一语音边界首次注入完整事实，后续工具步骤、压缩及恢复均不重灌')
-        monitorFactScopes.add(scope)
-        if (firstFacts) {
-          assert.equal(keys.length, researchFrames.length)
-          assert.equal(voiceText.split('研究测试的最新权威上下文').length - 1, 1, '与根代理相同的转写镜像只保留一份')
-          assert.match(voiceText, /识别精修\[research-turn\]："核查当前官方能力"/u)
-          assert.match(voiceText, /已播报："已收到查询"/u)
-          assert.match(voiceText, /空值表示清除/u)
-          assert.match(voiceText, /保留未知事实/u)
-        } else assert.equal(fresh.content.length, 2, '重复权威快照只携带当前状态与水位，不重灌历史')
-        assert.doesNotMatch(voiceText, /hidden-transport-speech-id/u)
-        if (monitorStartQuery && allowNewTasks) {
-          const query = monitorStartQuery; monitorStartQuery = ''
-          const id = llm.ToolCallId(randomUUID()), args = JSON.stringify({ input: JSON.stringify({ action: 'start', title: query, query }) })
-          yield { type: 'block-start', index: 0, blockType: 'tool-call' }
-          yield { type: 'tool-call-delta', index: 0, id, name: 'research_tasks', argumentsDelta: args }
-          yield { type: 'block-end', index: 0, block: { type: 'tool-call', id, name: 'research_tasks', arguments: args } }
-          yield { type: 'finish', reason: { kind: 'tool-calls' } }
-          return
-        }
-        yield { type: 'block-start', index: 0, blockType: 'text' }
-        yield { type: 'text-delta', index: 0, text: '目前无需额外研究。' }
-        yield { type: 'block-end', index: 0, block: { type: 'text', text: '目前无需额外研究。' } }
-        if (researchCompaction.pressure !== undefined) yield { type: 'usage', usage: { inputTokens: researchCompaction.pressure, outputTokens: 8 } }
-        yield { type: 'finish', reason: { kind: 'stop' } }
-        return
+        assert.fail('已退役的监控会话不得组织模型请求，研究归根和卡片工作代理处理')
       }
       if (approvalProbe) {
         const step = approvalProbe.steps++
+        assert.ok(!options.tools.some(tool => tool.name === 'continue_independent_work'), '独立工作无需另行声明')
         const tools = step === 0 ? approvalProbe.calls : step === 1 ? [
           ['read', { file_path: approvalProbe.independentPath }],
           ['read', { file_path: approvalProbe.approvedEditPath }],
@@ -337,10 +518,12 @@ try {
       if (options.sessionId === 'dsh-code-context-test') {
         const texts = options.messages.flatMap(message => message.content).filter(block => block.type === 'text').map(block => block.text).join('\n')
         assert.match(texts, /CODE_REPOSITORY_ROOT_RULES/u)
+        assert.doesNotMatch(texts, /user_clarification|【待答询问】|MANAGED VOICE SHADOW INSTRUCTIONS/u)
+        assert.ok(!options.tools.some(tool=>tool.name==='user_clarification'))
         assert.match(texts, /CODE_REPOSITORY_NESTED_RULES/u)
         assert.doesNotMatch(texts, /ANCESTOR_DEVELOPMENT_RULES_MUST_NOT_ENTER_VOICE/u)
         const clock = options.messages.findLast(message => message.source.kind === 'time-context')
-        assert.match(clock.content[0].text, /^Time sampled while preparing/u, '独立控制台沿用官方时钟策略')
+        assert.match(clock.content[0].text, /^<system-reminder>\nTime sampled while preparing/u, '独立控制台沿用官方时钟策略')
         codeContextChecked = true
         yield { type: 'block-start', index: 0, blockType: 'text' }
         yield { type: 'text-delta', index: 0, text: '代码工作区指引已确认。' }
@@ -353,14 +536,63 @@ try {
       defaultRequests.set(options.sessionId, count)
       if (options.sessionId === 'dsh-loader-test' && count === 1) {
         const texts = options.messages.flatMap(message => message.content).filter(block => block.type === 'text').map(block => block.text).join('\n')
+        const visible = [texts,...options.tools.map(tool=>tool.description)].join('\n')
+        for (const phrase of ['MANAGED VOICE SHADOW INSTRUCTIONS','运行中只表示已受理','首次开展实际业务','不要改写原清单','普通观察日记不会自动刷新卡片','progress（进度）提供最新摘要']) {
+          assert.equal(visible.split(phrase).length-1,1,phrase)
+        }
+        assert.doesNotMatch(visible,/结果未知时先查询原作业|观察唤醒前回执/u)
+        assert.deepEqual(options.tools.find(tool=>tool.name==='user_clarification')?.parameters.properties.action.enum, ['ask','close'])
+        assert.match(texts, /日常请求由你直接办、及时答/u)
+        assert.doesNotMatch(texts, /新任务用 agent_create/u)
+        const createParams=options.tools.find(tool=>tool.name==='agent_create').parameters.properties
+        assert.equal(texts.includes('基础概况用 presearch'),createParams.type.enum.includes('presearch'))
+        assert.equal(texts.includes('持续观察选 observer'),createParams.type.enum.includes('observer'))
+        assert.equal(createParams.options.description.includes('默认无思考联网直答'),createParams.type.enum.includes('presearch'))
+        assert.equal(createParams.materials.description.includes('工作区文件路径'),createParams.type.enum.includes('research'))
+        assert.equal(createParams.options.description.includes('资料来源设备'),createParams.type.enum.includes('research'))
+        assert.match(texts, /追问共用当前待答状态/u)
+        assert.equal(texts.split('向语音用户提问用 user_clarification').length-1, 1)
+        assert.match(texts, /自然结束本轮不会关闭问题/u)
+        assert.doesNotMatch(visible, /重复心跳|因为心跳|四秒检查点|二等信箱评估/u)
+        for (const name of ['publish_voice_information', 'publish_voice_event']) {
+          const tool = options.tools.find(tool=>tool.name===name)
+          assert.match(tool?.parameters.properties.delivery.description, /持久投递.*不单独唤醒/u)
+        }
+        assert.doesNotMatch(visible, /request_user_input|调用后本次 activation（评估编号）结束/u)
+        assert.match(texts, /观察代理直接更新观察卡片.*观察日记不会自动刷新卡片/u)
+        assert.match(texts, /regions（观察区域列表）.*scene_changes（场景变化检测）.*element_changes（视觉元素变化检测）/u)
+        assert.doesNotMatch(texts,/\bwatch_regions\b|\balgorithm（检测算法）|\badaptive（自适应）|\bscene（场景变化）|options\.region\b/u)
+        assert.ok(options.tools.some(tool=>tool.name==='recall_observation'))
+        assert.equal(texts.match(/各活动任务每步仅预览最新一条/gu)?.length,1)
+        assert.doesNotMatch(texts,/根信箱随步交付观察日记增量/u)
+        const obsolete = texts.match(/To message other agents, use send_message|Use list_agents\(\{\}\)|research_tasks（研究任务工具）|continue_independent_work/u)
+        if (obsolete) console.error('根模型仍收到过期调度说明',obsolete[0])
+        assert.equal(obsolete,null)
+        if (researchEnabled) {
+          assert.equal(texts.split('阶段成果发布后即可读卡').length - 1, 1)
+          assert.match(options.tools.find(tool => tool.name === 'agent_create').parameters.properties.options.description, /options.first（优先问题）/u)
+          assert.match(visible, /运行中可按卡片编号读取已发布的阶段成果/u)
+          assert.doesNotMatch(visible, /任务完成后再读卡片|核实完成后用 research_cards/u)
+        }
+        for (const name of ['agent_create','agent_guide','agent_query','agent_control']) assert.ok(options.tools.some(tool=>tool.name===name),name)
+        for (const name of ['screen_companion','research_tasks','subagent','subagent_fork','send_message','list_agents','interrupt_agent'])
+          assert.ok(!options.tools.some(tool=>tool.name===name),name)
+        assert.match(options.tools.find(tool=>tool.name==='agent_create').parameters.properties.message.description,/展示后继续观察/u)
+        const observationOptions=options.tools.find(tool=>tool.name==='agent_create').parameters.properties.options.description
+        assert.match(observationOptions,/regions（观察区域列表）.*scene_changes（场景变化检测）.*element_changes（视觉元素变化检测）/u)
+        assert.doesNotMatch(observationOptions,/\bwatch_regions\b|\balgorithm\b|\badaptive\b|\bscene\b/u)
+        await observationPromptExcerpt('根',options)
         assert.match(texts, /CURRENT_WORKSPACE_RULES_STILL_APPLY/u)
+        assert.match(texts, /本次临时参考材料/u, '真实模型入口包含根资料尾部')
         assert.doesNotMatch(texts, /ANCESTOR_DEVELOPMENT_RULES_MUST_NOT_ENTER_VOICE/u)
         const clock = options.messages.findLast(message => message.source.kind === 'time-context')
         assert.ok(clock, '真实预设的官方时间插件仍注入时钟')
         assert.match(clock.content[0].text, /^当前时刻（UTC）：/u)
         assert.doesNotMatch(clock.content[0].text, /Ask the user to clarify otherwise-unqualified dates and times/u)
         const activation = options.messages.find(message => message.content.some(block => block.text?.startsWith('VOICE SHADOW ACTIVATION')))
-        assert.match(JSON.stringify(activation.content), /当前执行环境/u)
+        assert.doesNotMatch(JSON.stringify(activation.content), /当前执行环境/u)
+        const environment = options.messages.findLast(message => message.content.some(block => block.text?.includes('当前执行环境：')))
+        assert.ok(environment, '真实模型步骤读取最新执行环境')
         console.log('ROOT_FIRST_CONTEXT_PASSED')
       }
       if (count > 8) {
@@ -383,10 +615,12 @@ try {
   const origin = `http://127.0.0.1:${ctx.webServer.port}`
   const api = async (path, body, method = body ? 'POST' : 'GET') => {
     if (body?.protocol_version === '2.0' && !Object.hasOwn(body, 'execution_snapshot')) body = {...body, execution_snapshot: {
-      sequence: 1, active_device_id: 'local', devices: [{device_id: 'local', connected: true,
+      sequence: 1, server_device_id: 'program-host', core_session_id:'fixture-core', interaction_device_id: 'program-host', devices: [{device_id: 'program-host', connected: true,
         connection_generation: 1, executor_generation: 1, capabilities: [], workspaces: []}]}}
     const response = await fetch(`${origin}${path}`, { method, headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, ...(body ? { body: JSON.stringify(body) } : {}) })
-    const value = await response.json()
+    const text = await response.text()
+    assert.match(response.headers.get('content-type') ?? '', /application\/json/iu, path + ' ' + response.status + ' ' + text.slice(0,120))
+    const value = JSON.parse(text)
     assert.ok(response.ok, `${path} ${response.status} ${JSON.stringify(value)}`)
     return value
   }
@@ -394,32 +628,214 @@ try {
   if (process.env.VOICE_EXECUTION_ACCEPTANCE) {
     const { executionProbe } = await import('./device-execution-probe.mjs')
     await executionProbe({ctx, api, prefix, llm, temporary, received})
-  } else {
-  assert.equal((await api(prefix + 'health')).bundle_version, '0.2.4')
+  } else composition: {
+  assert.equal((await api(prefix + 'health')).bundle_version, '0.3.0-rc.3')
+  if (runtime) {
+    const directory = await api(prefix + 'host.execution.manage', { operation:'list' })
+    assert.equal(directory.result,'accepted')
+    assert.deepEqual(directory.directory.hosts, [], '主机目录不导入个人配置或隐式部署')
+    const refused = await fetch(origin + prefix + 'host.execution.manage',{method:'POST', body:'{}'})
+    assert.equal(refused.status,401)
+  }
   const envelope = () => ({ protocol_version: '2.0', control_generation: 0, request_id: randomUUID(), voice_session_id: 'voice-test', dsh_session_id: 'dsh-loader-test', epoch: 1 })
+  if (process.env.TEST_MANAGED_ROOT === '1') {
+    const { defineTool } = await import(pathToFileURL(sdkRequire.resolve('@deepseek-ai/dsh-tools')).href)
+    await managedProbe.verify(ctx, api, prefix, envelope, defineTool)
+    console.log('MANAGED_ROOT_JOBS_AND_COMPACTION_PASSED')
+    break composition
+  }
   assert.equal((await api(prefix + 'session.open', envelope())).result, 'accepted')
   const voiceSettings = ctx.settings.describe().find(entry => entry.ns === 'voice-terminal-shadow-bridge').value
   assert.ok(['provider', 'model', 'reasoningEffort'].every(key => !Object.hasOwn(voiceSettings, key)),
     '插件正式设置表单不再提供模型覆盖')
   const researchSettings = ctx.settings.describe().find(entry => entry.ns === 'voice-terminal-presearch')
-  assert.ok(researchSettings, '独立研究开关由现有Config派生正式settings命名空间')
-  assert.deepEqual(researchSettings.value, { enabled: researchEnabled })
-  assert.equal(researchSettings.applies, 'live')
+  assert.equal(researchSettings, undefined, '根研究不再提供独立监控启用开关')
   assert.deepEqual(ctx.agentDefaultModel.currentSelection(), { provider: 'mock', model: 'local-test' })
   const agent = ctx.agents.list().find(value => value.id === 'dsh-loader-test')
+  if (runtime) {
+    const { policy } = await import('../../../../../config/dsh/compatibility.mjs')
+    assert.equal(policy.shadow(agent), true)
+    assert.throws(() => ctx.goals.create(agent, {objective:'预设隔离验证'}), /项目任务清单/)
+  }
   assert.ok(agent, '完整官方预设创建代理成功')
+  const rolePolicy = await import(pathToFileURL(join(installed, 'lib/subagents/roles.js')).href)
+  rolePolicy.assertToolClassifications(ctx.tools.getAll(agent))
+  for (const name of ['computer_run','device_materials','agent_checklists','execution_context','host_command']) {
+    assert.equal(ctx.tools.get(name, agent)?.name, name, '语音根默认装载 ' + name)
+  }
+  for(const name of ['device_application','device_control','device_observe','device_observation_read','device_permission','cua']) {
+    assert.equal(ctx.tools.get(name,agent),undefined,'受管根电脑叶工具只在专用程序中提供 '+name)
+  }
+  assert.ok(ctx.agentPresets.serviceFor({ctx:agent.ctx},'hybridTools'),'混合组件服务可从根预设解析')
+  assert.equal(ctx.tools.get('apply_patch', agent), undefined, '写入只能走已适配的文件工具')
+  for (const name of ['todo_write', 'publish_progress', 'create_goal', 'get_goal', 'update_goal', 'team_task_create', 'team_task_get', 'team_task_list', 'team_task_update']) {
+    assert.equal(ctx.tools.get(name, agent), undefined, '语音预设删除重复入口 ' + name)
+  }
+  assert.equal(ctx.tools.getAll(agent).filter(tool => tool.name === 'task_status').length, 1)
+  if (process.env.TEST_TASK_STATUS) {
+    const { defineTool } = await import(pathToFileURL(sdkRequire.resolve('@deepseek-ai/dsh-tools')).href)
+    agent.ctx.tools.register(defineTool({name: 'status_probe', description: '计数用例', parameters: {},
+      output: {schema: {type:'string'}, render: (_, text) => [{type:'text',text}]},
+      execute: async () => { probeCalls++; return '已执行' }}))
+    const run = async () => {
+      await api(prefix + 'wake', {...envelope(), activation_id: randomUUID(), context_revision: 0, continuous: true})
+      await agent.whenIdle()
+      await settleTerminalDeliveries(ctx, agent)
+      return agent.session.snapshotEvents().findLast(event => event.type === 'turn/end').data.reason
+    }
+    const first = await run()
+    assert.equal(first.kind, 'completed', JSON.stringify(first))
+    assert.equal(statusStep, 6)
+    assert.equal(probeCalls, 6, '第五步正常执行两项业务和一次维护')
+    const current = async () => (await api(prefix + 'checklist.read', {...envelope(), id:agent.id})).checklist
+    assert.equal((await current()).summary, '等待子代理')
+    const second = await run()
+    assert.equal(second.kind,'completed',JSON.stringify(second))
+    assert.equal(statusStep,13)
+    assert.equal(probeCalls,12,'漏报及无效更新均不阻塞同批业务')
+    assert.notEqual((await current()).state,'paused')
+    assert.equal((await current()).todos[0].content, '等待子代理')
+    await api(prefix + 'session.retire', envelope())
+    console.log('TASK_STATUS_GATE_PASSED')
+    break composition
+  }
+  if (process.env.TEST_SCREEN_WORKER) {
+    const provider = 'voice-observation-deepseek'
+    const worker_id = 'dsh-screen-observer-test'
+    const installedRoute = ctx.llm.listProviders().some(route => route.id === provider)
+    if (installedRoute) {
+      // 安装宿主已经注册观察路由。复用正式模型选择，只在测试子会话的推理流返回合成结果。
+      ctx.on('llm/stream', async function* (options, next) {
+        if (options.sessionId === worker_id && options.provider === provider) yield* adapter.stream(options)
+        else yield* next()
+      })
+    } else {
+      ctx.llm.registerAdapter([provider], adapter)
+    }
+    const priorModel = agent.model.current()
+    const models = installedRoute ? ['deepseek-flash', 'deepseek-v4-pro'] : ['visual-first', 'visual-next']
+    agent.model.select({ provider, model: models[0], reasoningEffort: 'high' })
+    assert.equal((await api(prefix + 'observation.open', { ...envelope(), worker_id })).result, 'accepted')
+    const child = ctx.agents.get(worker_id)
+    ctx.on('session/event', (session, event) => {
+      if (session.id === worker_id && event.type === 'turn/end' && event.data.reason?.kind !== 'completed') {
+        console.error('隔离观察代理未完成：', event.data.reason)
+      }
+    })
+    assert.equal(child.session.header.parentSession, agent.id)
+    assert.equal(child.ctx.get('sandboxPolicy').resolve({ session: child.session }).mode, 'read-only')
+    assert.ok(child.session.snapshotEvents().some(event => event.type === 'sandbox/mode' && event.data.mode === 'read-only'))
+    const rootList = [{ content: '统筹本次委派', status: 'in_progress' }]
+    const rootWrite = await executeTool(agent.ctx.tools, { name: 'task_status', arguments: { items: rootList },
+      agent, callId: llm.ToolCallId(randomUUID()), signal: new AbortController().signal })
+    assert.equal(rootWrite.isError, false, JSON.stringify(rootWrite))
+    const { setSandboxMode } = await import(pathToFileURL(sdkRequire.resolve('@deepseek-ai/dsh-sandbox-policy')).href)
+    setSandboxMode(child.session, 'workspace-write')
+    for (const [index, model] of models.entries()) {
+      agent.model.select({provider, model, reasoningEffort: 'high'})
+      const body = { ...envelope(), worker_id, assignment: {focus: '进度'}, observation_protocol: 2, step_number: index + 1,
+        model_policy:{requires_images:false}, reference:{cycle_id:'fixture',assets:[]}, transcripts:[{text:'正在安装'}], display_available: false }
+      const response = await api(prefix + 'observation.step', body)
+      assert.equal(child.session.eventAt(child.session.surface.nodes[0]).type, 'system/message', '观察首步保留官方系统头')
+      assert.equal(child.session.surface.nodes.filter(seq=>child.session.eventAt(seq).type==='assistant/message').length,index+1,'同目标逐轮累计原生观察输出')
+      assert.equal(await ctx.sessions.flush(child.session), true)
+      const cold = await ctx.sessionPersistence.open(child.session.id, 'read')
+      try { assert.ok((await cold.read(0)).events.some(event => event.type === 'assistant/message')) }
+      finally { await cold.close() }
+      assert.ok(response.decision,JSON.stringify(response).slice(0,400))
+      assert.equal(response.decision.finding, '正在安装')
+      assert.deepEqual(response.decision.translations,[{at:'2026-12-21T10:10:12+08:00',text:'合成译文',source_id:'fixture-caption'}])
+      assert.deepEqual(response.decision.pending_translation_ids,['fixture-image'])
+      const duplicate = await api(prefix + 'observation.step', body)
+      assert.equal(duplicate.result, 'duplicate')
+      assert.deepEqual(duplicate.original.decision,response.decision)
+      assert.equal(child.ctx.get('sandboxPolicy').resolve({ session: child.session }).mode, 'read-only')
+      assert.equal(child.model.current().model, model)
+      assert.equal(child.model.current().reasoningEffort, 'low')
+    }
+    const read = id => api(prefix + 'checklist.read', { ...envelope(), ...(id ? { id } : {}) })
+    assert.deepEqual((await read(agent.id)).checklist.todos, rootList, '观察进度不改写根待办')
+    assert.ok((await read()).entries.every(entry => !Object.hasOwn(entry, 'todos') && entry.role !== 'screen'))
+    assert.deepEqual(child.session.snapshotEvents().filter(event => event.type === 'plugin:voice-terminal/checklist'), [])
+    const grouped = { ...envelope(), worker_id, observation_protocol:2, model_policy:{requires_images:false}, tasks: Object.fromEntries(['1','2'].map(task_id=>[task_id,{
+      request_id:randomUUID(),step_number:task_id==='1'?3:1,assignment_revision:1,assignment:{task_id,focus:'进度'},
+      reference:{cycle_id:'fixture-'+task_id,assets:[]},transcripts:[{text:'本项进度'}],display_available:false}])) }
+    const together = await api(prefix + 'observation.step',grouped)
+    assert.equal(together.decision['1'].finding,'正在安装')
+    assert.equal(together.decision['2'].finding,'下载中')
+    for (const id of ['1','2']) {
+      assert.deepEqual(together.decision[id].translations,[{at:'2026-12-21T10:10:12+08:00',text:'合成译文',source_id:'fixture-caption'}])
+      assert.deepEqual(together.decision[id].pending_translation_ids,['fixture-image'])
+    }
+    const duplicateGroup=await api(prefix+'observation.step',grouped)
+    assert.equal(duplicateGroup.result,'duplicate')
+    assert.deepEqual(duplicateGroup.original.decision,together.decision)
+    const progress = {id:'observation:2',run:'task-2',revision:3,title:'下载状态',state:'stopped',
+      role:'screen',todos:[],summary:'下载中'}
+    await api(prefix+'observation.close',{...envelope(),worker_id,task_id:'2',keep_worker:true,
+      assignment_revision:2,progress})
+    assert.equal(ctx.agents.get(worker_id),child)
+    assert.deepEqual(ctx.voiceProjections.checklists.stateOf(agent.session).observations['observation:2'],progress)
+    assert.ok(!(await read()).entries.some(row=>row.role==='screen'))
+    const late = { ...envelope(),worker_id,observation_protocol:2,model_policy:{requires_images:false},tasks:{
+      '1':{...grouped.tasks['1'],request_id:randomUUID(),step_number:4,transcripts:[{text:'仅剩原任务'}]},
+      '2':{...grouped.tasks['2'],request_id:randomUUID(),step_number:2,transcripts:[{text:'过期项不应进入模型'}]}} }
+    const remaining = await api(prefix+'observation.step',late)
+    assert.equal(remaining.decision['1'].finding,'正在安装')
+    assert.equal(remaining.decision['2'],undefined)
+    assert.equal(agent.status, 'idle', '观察更新不唤醒根')
+    assert.equal((await api(prefix + 'observation.close', { ...envelope(), worker_id })).result, 'accepted')
+    assert.ok(ctx.workspaceRegistry.archivedSessionIds.includes(worker_id))
+    agent.model.select(priorModel)
+    console.log('SCREEN_WORKER_PASSED')
+    break composition
+  }
   const codeRoot = join(temporary, 'code-repository'), codeNested = join(codeRoot, 'nested')
   await mkdir(join(codeRoot, '.git'), { recursive: true })
   await mkdir(codeNested)
   await writeFile(join(codeRoot, 'AGENTS.md'), 'CODE_REPOSITORY_ROOT_RULES')
   await writeFile(join(codeNested, 'AGENTS.md'), 'CODE_REPOSITORY_NESTED_RULES')
   const { SessionId } = await import(pathToFileURL(sdkRequire.resolve('@deepseek-ai/dsh-session')).href)
+  if (computerProbe) {
+    const ordinary = await ctx.agents.create({ sessionId: SessionId('compat-standard'),
+      agentOptions: ctx.agentDefaultModel.currentSelection(), meta: {cwd:codeNested, agentPreset:'standard'},
+      setup: async owner => { await ctx.agentPresets.mount(owner, 'standard') } })
+    try {
+      const normal = ordinary.agent
+      assert.ok(ctx.tools.get('cua', normal))
+      assert.ok(ctx.tools.get('create_goal', normal))
+      assert.ok(await ctx.skills.get('computer-use', {scope:normal}))
+      assert.equal(await ctx.skills.get('computer-use', {scope:agent}), undefined)
+      assert.equal(ctx.tools.get('cua', agent), undefined)
+      assert.equal(ctx.tools.get('cua_run_code', agent), undefined)
+      assert.ok(ctx.tools.get('computer_run', agent))
+      assert.equal(ctx.tools.get('device_control', agent), undefined)
+      assert.ok(ctx.goals.create(normal, {objective:'标准会话独立目标'}))
+      // 创建会自动启动官方目标轮次。同步解除测试目标，后续模型计数仅属于语音会话。
+      ctx.goals.disarm(normal)
+      assert.ok(ctx.tools.get('cua', normal))
+      profilePatch = (await readFile(profilePatchPath,'utf8')).replace('agentPreset: false', 'agentPreset: shadow-agent')
+      await writeFile(profilePatchPath, profilePatch)
+      for (let i = 0; i < 200 && !ctx.tools.get('cua_run_code', normal); i++) {
+        await new Promise(resolve => setTimeout(resolve, 50))
+      }
+      assert.ok(ctx.tools.get('cua_run_code', normal), '普通会话按更新配置切换为脚本工具')
+      assert.equal(ctx.tools.get('cua', agent), undefined)
+      assert.equal(ctx.tools.get('cua_run_code', agent), undefined)
+      assert.ok(ctx.tools.get('computer_run', agent))
+      assert.equal(ctx.tools.get('device_control', agent), undefined)
+      assert.equal(await readFile(profilePatchPath,'utf8'),profilePatch)
+      console.log('COMPATIBILITY_PASSED')
+    } finally { await ordinary.dispose() }
+  }
   const codeHandle = await ctx.agents.create({ sessionId: SessionId('dsh-code-context-test'),
     agentOptions: ctx.agentDefaultModel.currentSelection(), meta: { cwd: codeNested, agentPreset: 'shadow-agent' },
     setup: async agentCtx => { await ctx.agentPresets.mount(agentCtx, 'shadow-agent') } })
   try {
+    if (computerProbe) assert.equal(ctx.tools.get('cua', codeHandle.agent), undefined)
     codeHandle.agent.followup(llm.createUserMessage({ content: [{ type: 'text', text: '核对当前工作区指引。' }], source: { kind: 'user' } }))
     await codeHandle.agent.whenIdle()
+    if (!codeContextChecked) console.error('独立会话执行诊断', codeHandle.agent.session.snapshotEvents().filter(e => e.type === 'turn/end').map(e => e.data.reason))
     assert.ok(codeContextChecked, '真实代码仓库子目录保留根及嵌套指引')
   } finally { await codeHandle.dispose() }
   if (researchEnabled) {
@@ -428,27 +844,19 @@ try {
     assert.equal(contexts[0].compaction.rootContextTokens, 512 * 1024)
     assert.equal(contexts[0].compaction.researchContextTokens, 272 * 1024)
     assert.equal(contexts[0].compaction.thresholdRatio, 0.8)
-    const monitor = ctx.agents.list().find(child => researchChildOf(child.id, agent))
-    assert.ok(monitor, '插件创建真实私有监控子代理')
-    assert.equal(monitor.session.header.parentSession, agent.id)
-    assert.equal(monitor.session.header.delegationDepth, 1)
-    assert.equal(monitor.options.subagentDepth, 1)
-    assert.equal(ctx.sessionProjections.snapshot(monitor.session, ['subagent']).values.subagent.mode, 'one-shot', '默认子会话历史地址能读取模块管理的监控记录')
+    assert.equal(ctx.agents.list().filter(child => researchChildOf(child.id, agent)).length, 0)
     let researchTree = await ctx.subagents.listDescendants(agent.id)
-    assert.ok(researchTree.some(entry => entry.kind === 'child' && entry.id === monitor.id
-      && entry.parentId === agent.id && entry.depth === 1 && entry.mode === 'one-shot'), '默认子代理目录可发现监控，且保持模块管理的只读原生会话')
-    const prompt = await monitor.ctx.systemPrompt.assemble(assembleContextFor(monitor))
-    assert.deepEqual(prompt.sections.map(section => section.name), ['voice-research-monitor'], '监控仅有专用完整提示，普通根代理提示不被污染')
-    assert.equal(monitorCalls, 0, '初次创建不空转调用模型')
+    assert.equal(researchTree.filter(entry => entry.kind === 'child').length, 0)
+    assert.ok(agent.ctx.tools.get('agent_create',agent))
+    assert.equal(agent.ctx.tools.get('research_tasks',agent),undefined)
     const research = (input, requestId = randomUUID()) => api('/api/voice-terminal-presearch/v1/operation', { ...envelope(), request_id: requestId, input })
-    const monitorTask = input => executeTool(monitor.ctx.tools, { callId: llm.ToolCallId(randomUUID()), signal: new AbortController().signal,
-      name: 'research_tasks', arguments: { input: JSON.stringify(input) }, agent: monitor })
-    for (const extra of [{ kind: 'detailed' }, { query: '研究要求'.repeat(151) }]) {
-      const rejected = await monitorTask({ action: 'start', title: '不应扩展为综合研究', query: '核查一条来源', ...extra })
-      assert.equal(rejected.isError, true, '监控工具必须拒绝超出轻量事实范围的自动任务')
-      assert.equal(hostedCalls, 0, '拒绝任务不能触发付费请求')
+    const createFromRoot = input => executeTool(agent.ctx.tools, { callId: llm.ToolCallId(randomUUID()), signal: new AbortController().signal,
+      name: 'agent_create', arguments: {type:'presearch',message:input.query,name:input.title}, agent })
+    const nativeResearch = async value => {
+      assert.match(value.task_id,/^T\d+$/)
+      return (await research({action:'status'})).value.tasks.find(task=>task.card===value.card_id)
     }
-    assert.equal((await research({ action: 'status' })).value.tasks.length, 0, '拒绝任务不进入持久队列')
+    assert.equal(monitorCalls, 0, '创建根不会产生独立监控模型调用')
     const started = await research({ action: 'start', title: '验证研究链路', query: '核查一条来源', deep: false, effort: 'max' })
     assert.equal(started.value.task.deep, true, '旧关闭设置归一为开启思考')
     assert.equal(started.value.task.effort, 'low', '旧高强度设置归一为低强度')
@@ -467,12 +875,10 @@ try {
     assert.ok(catalogs().some(entry => entry.body.catalog.cards.some(item => item.id === card.id && item.summary === '已核对的离线研究摘要。')), '研究完成由生产者推送完整摘要，无需语音查询目录')
     assert.match(card.body, /已核对/u)
     assert.equal(card.sources[0].url, 'https://example.com')
-    await monitor.whenIdle()
-    assert.equal(monitorCalls, 1, '完成只触发监控，且使用本步最新快照')
-    const expansion = await monitorTask({ action: 'start', title: '结果后扩展题', query: '一个新的事实问题' })
-    assert.equal(expansion.isError, true, '结果整理阶段禁止继续开题')
-    assert.equal((await research({ action: 'status' })).value.tasks.length, 1, '被拒绝的扩展题不进入队列')
-    assert.equal(requests, 0, '研究结果不唤醒根代理')
+    for (let i = 0; i < 100 && !received.some(entry => entry.path.endsWith('/root.trigger') && entry.body.source === 'research_completed'); i++) await new Promise(resolve => setTimeout(resolve, 10))
+    assert.ok(received.some(entry => entry.path.endsWith('/root.trigger') && entry.body.source === 'research_completed'),
+      '卡片完成通过正式回调向根信箱投递独立事件')
+    assert.equal(monitorCalls, 0)
     const waitTask = async id => {
       let result
       for (let i = 0; i < 150; i++) {
@@ -480,39 +886,65 @@ try {
         if (['completed', 'failed', 'cancelled', 'interrupted'].includes(result.status)) return result
         await new Promise(resolveWait => setTimeout(resolveWait, 30))
       }
-      console.error('RESEARCH_WAIT_DIAGNOSTIC', JSON.stringify(ctx.agents.list().filter(child => researchChildOf(child.id, monitor))
+      console.error('RESEARCH_WAIT_DIAGNOSTIC', JSON.stringify(ctx.agents.list().filter(child => researchChildOf(child.id, agent))
         .map(child => ({ id: child.id, status: child.status, events: child.session.snapshotEvents().slice(-8).map(event => ({ type: event.type, data: event.data })) }))))
       assert.fail(JSON.stringify(result))
     }
-    const firstWorker = ctx.agents.list().find(child => researchChildOf(child.id, monitor))
+    const firstWorker = ctx.agents.list().find(child => researchChildOf(child.id, agent))
     assert.ok(firstWorker, '卡片完成后保留绑定代理以便直接续接')
-    assert.equal(firstWorker.session.header.parentSession, monitor.id)
-    assert.equal(firstWorker.session.header.delegationDepth, 2)
-    assert.equal(firstWorker.options.subagentDepth, 2)
-    assert.equal(ctx.sessionProjections.snapshot(firstWorker.session, ['subagent']).values.subagent.mode, 'one-shot')
+    assert.equal(firstWorker.session.header.parentSession, agent.id)
+    assert.equal(firstWorker.session.header.delegationDepth, 1)
+    assert.equal(firstWorker.options.subagentDepth, 1)
+    assert.equal(ctx.sessionProjections.getProjections(firstWorker.session, ['subagent']).values.subagent.mode, 'continuable')
     researchTree = await ctx.subagents.listDescendants(agent.id)
     assert.ok(researchTree.some(entry => entry.kind === 'child' && entry.id === firstWorker.id
-      && entry.parentId === monitor.id && entry.depth === 2 && entry.mode === 'one-shot'), '卡片研究出现在监控之下，不与监控并列')
-    assert.equal(ctx.sessionProjections.snapshot(agent.session, ['subagentCatalog']).values.subagentCatalog.some(entry => entry.id === firstWorker.id), false)
-    const childAddress = { kind: 'subagent', parentSessionId: monitor.id, childSessionId: firstWorker.id, mode: 'one-shot' }
+      && entry.parentId === agent.id && entry.depth === 1 && entry.mode === 'continuable'), '调研卡片是根的直接子会话')
+    assert.equal(ctx.sessionProjections.getProjections(agent.session, ['subagentCatalog']).values.subagentCatalog.some(entry => entry.id === firstWorker.id), true)
+    const childAddress = { kind: 'subagent', parentSessionId: agent.id, childSessionId: firstWorker.id, mode: 'continuable' }
     const childPage = await ctx.sessionController.events({ address: childAddress }, new AbortController().signal)
     assert.ok(childPage.records.some(record => record.type === 'event' && record.event.type === 'assistant/message'), '默认对话与轨迹入口可读取卡片代理的真实结果')
-    await assert.rejects(ctx.sessionController.events({ address: { ...childAddress, parentSessionId: agent.id } }, new AbortController().signal),
-      error => error.code === 'subagent/unauthorized', '原生阅读入口也拒绝把卡片当成根的直接子代理')
+    await assert.rejects(ctx.sessionController.events({ address: { ...childAddress, parentSessionId: 'unrelated-parent' } }, new AbortController().signal),
+      error => error.code === 'subagent/unauthorized', '原生阅读入口拒绝不匹配的父会话')
     const workerPrompt = await firstWorker.ctx.systemPrompt.assemble(assembleContextFor(firstWorker))
-    assert.deepEqual(workerPrompt.tools.map(tool => tool.name), ['research_cards'])
+    assert.ok(workerPrompt.tools.some(tool => tool.name === 'research_cards'))
+    assert.ok(workerPrompt.tools.some(tool => tool.name === 'structured_output'))
+    assert.ok(!workerPrompt.tools.some(tool => ['write', 'edit', 'pwsh', 'bash', 'run_code'].includes(tool.name)))
     const deniedCreate = await executeTool(firstWorker.ctx.tools, { callId: llm.ToolCallId(randomUUID()), signal: new AbortController().signal,
       name: 'research_cards', arguments: { action: 'create', title: '递归入口', body: '禁止创建' }, agent: firstWorker })
     assert.equal(deniedCreate.isError, true)
     const deniedResearch = await executeTool(firstWorker.ctx.tools, { callId: llm.ToolCallId(randomUUID()), signal: new AbortController().signal,
       name: 'research_tasks', arguments: { input: JSON.stringify({ action: 'start', title: '递归任务', query: '禁止开题' }) }, agent: firstWorker })
-    assert.equal(deniedResearch.isError, true, '执行入口也禁止继承监控代理的研究发起工具')
+    assert.equal(deniedResearch.isError, true, '卡片工作代理的执行入口不继承根的研究发起工具')
     const upgradeRequest = randomUUID()
     blockHosted = true
     const upgrading = await research({ action: 'upgrade', id: card.id, revision: card.revision, query: '补充详细定义和边界', deep: true }, upgradeRequest)
     const duplicate = await research({ action: 'upgrade', id: card.id, revision: card.revision, query: '补充详细定义和边界', deep: true }, upgradeRequest)
     assert.equal(duplicate.value.task.id, upgrading.value.task.id, '升级为一个幂等操作')
     for (let i = 0; !heldHosted.size && i < 100; i++) await new Promise(resolveWait => setTimeout(resolveWait, 20))
+    const list = [{ content: '核查详细定义', status: 'in_progress' }]
+    const callTool = (owner, name, args) => executeTool(owner.ctx.tools, { callId: llm.ToolCallId(randomUUID()),
+      signal: new AbortController().signal, agent: owner, name, arguments: args })
+    const firstChecklist = await callTool(firstWorker, 'task_status', { items: list })
+    assert.equal(firstChecklist.isError, false, JSON.stringify(firstChecklist))
+    const readPlan = () => callTool(agent, 'agent_checklists', { action: 'read', id: firstWorker.id })
+    const before = (await readPlan()).value
+    assert.deepEqual(before.checklist.todos, list)
+    assert.equal(before.checklist.id, firstWorker.id)
+    const rootList = [{ content: '检查委派范围', status: 'in_progress' }]
+    assert.equal((await callTool(agent, 'task_status', { items: rootList })).isError, false)
+    const directory = await callTool(agent, 'agent_checklists', { action: 'list' })
+    assert.ok(directory.value.entries.some(entry => entry.id === agent.id))
+    assert.ok(directory.value.entries.some(entry => entry.id === firstWorker.id))
+    assert.ok(directory.value.entries.every(entry => !Object.hasOwn(entry, 'todos')))
+    assert.equal((await readPlan()).value.revision, before.revision, '根清单的写入不使子清单版本变化')
+    assert.equal((await callTool(firstWorker, 'task_status', { items: list })).isError, false)
+    assert.equal((await readPlan()).value.revision, before.revision, '重复清单不追加根上下文')
+    assert.equal(firstWorker.ctx.tools.get('agent_create', firstWorker), undefined)
+    const managed = await callTool(agent,'agent_query',{detail:true})
+    const item = managed.value?.results.find(row=>row.card_id===card.id)
+    assert.match(item?.task_id,/^T\d+$/,JSON.stringify(managed))
+    const guide = await callTool(agent, 'agent_guide', {target:item.task_id, message:'先验证定义，再核查边界'})
+    assert.equal(guide.value?.delivery, 'next_step', JSON.stringify(guide))
     assert.equal((await research({ action: 'read', id: card.id })).value.revision, card.revision, '研究期间旧结果继续可读')
     const simultaneous = await fetch(origin + '/api/voice-terminal-presearch/v1/operation', { method: 'POST',
       headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
@@ -522,6 +954,9 @@ try {
     for (const release of [...heldHosted.values()]) release()
     const upgraded = await waitTask(upgrading.value.task.id)
     assert.equal(upgraded.status, 'completed', JSON.stringify(upgraded))
+    assert.ok(receivedGuidance, '仅目标卡片的下一次实际模型请求收到根引导')
+    assert.equal((await readPlan()).value.checklist.state, 'completed')
+    assert.equal((await callTool(firstWorker, 'task_status', { items: list })).isError, true, '任务结束后守卫禁止写入旧任务待办；新任务单独登记工具')
     assert.equal(upgraded.card, card.id)
     assert.equal(ctx.agents.get(firstWorker.id), firstWorker, '升级直接复用同一代理和会话')
     const detailedCard = (await research({ action: 'read', id: card.id })).value
@@ -546,62 +981,72 @@ try {
     const unverified = await research({ action: 'start', title: '缺少核验来源', query: '核查一个当前事实' })
     const unverifiedTask = await waitTask(unverified.value.task.id)
     assert.equal(unverifiedTask.status, 'failed', '无来源的快速回答不能冒充已核实事实卡')
-    assert.match(unverifiedTask.error, /未获得可核验/u)
+    assert.equal(unverifiedTask.error_code, 'search_not_used')
+    assert.match(unverifiedTask.error, /未取得可核验/u)
     assert.equal((await research({ action: 'list' })).value.cards.length, 2, '无来源结果不发布卡片')
     missingHostedCitation = false
     missingSummary = true
     const withoutSummary = await research({ action: 'start', title: '缺少摘要', query: '核查摘要发布规则' })
     const withoutSummaryTask = await waitTask(withoutSummary.value.task.id)
     assert.equal(withoutSummaryTask.status, 'failed', '有来源但缺少摘要也不能发布')
-    assert.match(withoutSummaryTask.error, /缺少非空摘要/u)
+    assert.match(withoutSummaryTask.error, /summary|纠正预算/u)
     assert.equal((await research({ action: 'list' })).value.cards.length, 2)
     missingSummary = false
     const rootTimed = await executeTool(agent.ctx.tools, { callId: llm.ToolCallId(randomUUID()), signal: new AbortController().signal,
-      name: 'research_tasks', arguments: { input: JSON.stringify({ action: 'start', title: '根代理超时收尾测试', query: '根代理超时收尾测试' }) }, agent })
+      name: 'agent_create', arguments: { type: 'presearch', name: '根代理超时收尾测试', message: '根代理超时收尾测试' }, agent })
     assert.equal(rootTimed.isError, false, JSON.stringify(rootTimed))
-    const rootTimedTask = await waitTask(rootTimed.value.task.id)
+    const rootTimedTask = await waitTask((await nativeResearch(rootTimed.value)).id)
     assert.equal(rootTimedTask.status, 'completed', JSON.stringify(rootTimedTask))
     assert.equal(rootTimedTask.search_timed_out, true)
     const rootTimedCard = (await research({ action: 'read', id: rootTimedTask.card })).value
     assert.match(rootTimedCard.body, /5分钟搜索上限/u)
     assert.doesNotMatch(rootTimedCard.body, /未完成草稿/u, '原始半成品不能拼进最终卡片')
-    monitorStartQuery = '监控代理超时收尾测试'
-    await api('/api/voice-terminal-presearch/v1/opportunity', { ...envelope(), reason: 'test_external_opportunity' })
-    await monitor.whenIdle()
-    let monitorTimed
-    for (let i = 0; i < 100; i++) {
-      monitorTimed = (await research({ action: 'status' })).value.tasks.find(task => task.query === '监控代理超时收尾测试')
-      if (monitorTimed) break
-      await new Promise(resolveWait => setTimeout(resolveWait, 20))
-    }
-    assert.ok(monitorTimed, '监控通过正式注册工具创建搜索任务')
-    const monitorTimedTask = await waitTask(monitorTimed.id)
-    assert.equal(monitorTimedTask.status, 'completed', JSON.stringify(monitorTimedTask))
-    assert.equal(monitorTimedTask.search_timed_out, true)
-    assert.equal(finalizationCalls, 2, '根代理与监控创建的搜索均只执行一次断网收尾')
+    const autonomous = await createFromRoot({ action: 'start', title: '自主续研超时收尾测试', query: '自主续研超时收尾测试' })
+    assert.equal(autonomous.isError, false, JSON.stringify(autonomous))
+    const delegatedTimed = await nativeResearch(autonomous.value)
+    assert.ok(delegatedTimed, '根通过正式委派工具创建搜索任务')
+    const delegatedTimedTask = await waitTask(delegatedTimed.id)
+    assert.equal(delegatedTimedTask.status, 'completed', JSON.stringify(delegatedTimedTask))
+    assert.equal(delegatedTimedTask.search_timed_out, true)
+    assert.equal(finalizationCalls, 2, '内部操作和根委派的搜索均只执行一次断网收尾')
     assert.equal(timedStreamsCancelled, 2, '原始托管流都已停止')
     const emptyTimed = await research({ action: 'start', title: '无资料超时收尾测试', query: '无资料超时收尾测试' })
     const emptyTimedTask = await waitTask(emptyTimed.value.task.id)
-    assert.equal(emptyTimedTask.status, 'completed', JSON.stringify(emptyTimedTask))
+    assert.equal(emptyTimedTask.status, 'failed', JSON.stringify(emptyTimedTask))
     assert.equal(emptyTimedTask.search_timed_out, true)
-    const emptyTimedCard = (await research({ action: 'list' })).value.cards.find(item => item.id === emptyTimedTask.card)
-    assert.match(emptyTimedCard.summary, /未获得足以核验/u)
-    assert.equal(emptyTimedCard.has_body, false, '仅有摘要时无需强造额外正文')
+    assert.equal((await research({ action: 'list' })).value.cards.some(item => item.id === emptyTimedTask.card), false)
+    assert.match(emptyTimedTask.report.summary, /未获得足以核验/u)
+    assert.equal(emptyTimedTask.report.body, '', '失败说明无需强造额外正文')
     assert.equal(finalizationCalls, 2, '完全没有证据时不额外调用模型按记忆编写')
     assert.equal(timedStreamsCancelled, 3)
     const closingFailed = await research({ action: 'start', title: '收尾失败超时收尾测试', query: '收尾失败超时收尾测试' })
     const closingFailedTask = await waitTask(closingFailed.value.task.id)
-    assert.equal(closingFailedTask.status, 'completed', JSON.stringify(closingFailedTask))
-    const closingFailedCard = (await research({ action: 'read', id: closingFailedTask.card })).value
-    assert.match(closingFailedCard.body, /断网整理未能完整结束/u)
-    assert.match(closingFailedCard.body, /https:\/\/example\.com/u, '收尾服务失败仍保留已取得来源，不发布未完成草稿')
+    assert.equal(closingFailedTask.status, 'failed', JSON.stringify(closingFailedTask))
+    assert.equal((await research({ action: 'list' })).value.cards.some(item => item.id === closingFailedTask.card), false)
+    assert.match(closingFailedTask.report.body, /断网整理未能完整结束/u)
+    assert.match(closingFailedTask.report.body, /https:\/\/example\.com/u, '收尾服务失败仍保留已取得来源，不发布未完成草稿')
     assert.equal(finalizationCalls, 3, '收尾失败不暗中重试付费请求')
     assert.equal(timedStreamsCancelled, 4)
-    const detailedTimed = await research({ action: 'start', title: '详细超时收尾测试', query: '详细超时收尾测试', kind: 'detailed', deep: true })
+    const detailedTimed = await research({ action: 'start', title: '详细无时限测试', query: '详细无时限测试', first: '详细无时限测试优先项', kind: 'detailed', deep: true })
     const detailedTimedTask = await waitTask(detailedTimed.value.task.id)
     assert.equal(detailedTimedTask.status, 'completed', JSON.stringify(detailedTimedTask))
-    assert.equal(detailedTimedTask.search_timed_out, true, '详细研究不设次数限额，但仍受单次联网总时限约束')
-    assert.equal(finalizationCalls, 4)
+    assert.equal(detailedTimedTask.published_revision, 1)
+    assert.ok(received.some(entry => entry.path.endsWith('/root.trigger') && entry.body.source === 'research_stage'))
+    assert.equal(statusResearchSteps, 7, '第六步补交并同步执行本地查询，第七步提交结果')
+    const rows = (await api(prefix+'checklist.read', envelope())).entries
+    const detailedList = await api(prefix+'checklist.read', {...envelope(), id:rows.find(item => item.run === detailedTimedTask.id).id})
+    assert.equal(detailedList.checklist.summary, '已取得检索资料')
+    assert.equal(detailedList.checklist.state, 'completed')
+    assert.notEqual(detailedTimedTask.search_timed_out, true, '详细调研须正常完成')
+    assert.equal(timedStreamsCancelled, 4, '详细调研未被强制取消')
+    assert.equal(finalizationCalls, 3)
+    const suspended = await research({ action: 'start', title: '详细维护暂停测试', query: '详细维护暂停测试', kind: 'detailed' })
+    const suspendedJob = await waitTask(suspended.value.task.id)
+    assert.equal(suspendedJob.status,'completed',JSON.stringify(suspendedJob))
+    assert.equal(pausedResearchSteps,8,'连续缺少进度也应进入正常结果提交')
+    assert.equal(suspendedJob.id,suspended.value.task.id)
+    assert.notEqual(suspendedJob.search_timed_out,true)
+    assert.equal(suspendedJob.error,'')
     blockHosted = true
     const queued = []
     for (let i = 0; i < 7; i++) queued.push((await research({ action: 'start', title: `队列${i}`, query: `问题${i}` })).value.task.id)
@@ -621,19 +1066,20 @@ try {
     for (const release of [...heldHosted.values()]) release()
     const completed = await Promise.all(queued.slice(1).map(waitTask))
     assert.ok(completed.every(task => task.status === 'completed'), JSON.stringify(completed))
-    assert.equal(finalizationCalls, 4, '用户主动取消不触发断网收尾')
+    assert.equal(finalizationCalls, 3, '用户主动取消不触发断网收尾')
     assert.equal(requests, 0, '批量研究完成也不唤醒主语音或根代理')
     assert.equal(ctx.agents.get(firstWorker.id), undefined, '较早空闲代理已由模块回收')
     const beforeResume = (await research({ action: 'read', id: card.id })).value
     const resumed = await research({ action: 'continue', id: card.id, revision: beforeResume.revision, query: '句柄回收后在原会话继续' })
-    assert.equal((await waitTask(resumed.value.task.id)).status, 'completed')
+    const resumedTask = await waitTask(resumed.value.task.id)
+    assert.equal(resumedTask.status, 'completed', JSON.stringify(resumedTask))
     const resumedWorker = ctx.agents.get(firstWorker.id)
     assert.ok(resumedWorker, '回收后使用原有持久会话恢复代理')
     assert.notEqual(resumedWorker, firstWorker)
-    assert.equal(resumedWorker.options.subagentDepth, 2, '空闲句柄回收后恢复原卡片代理深度')
-    await researchCompaction.verify(monitor, resumedWorker, card.id, research, waitTask,
+    assert.equal(resumedWorker.options.subagentDepth, 1, '空闲句柄回收后恢复原卡片代理深度')
+    await researchCompaction.verify(agent, resumedWorker, card.id, research, waitTask,
       () => api(prefix + 'session.compact', { ...envelope(), mode: 'idle' }))
-    await researchCompaction.verifyManual(agent, monitor, resumedWorker, () => api(prefix + 'session.compact', { ...envelope(), mode: 'manual' }))
+    await researchCompaction.verifyManual(agent, resumedWorker, () => api(prefix + 'session.compact', { ...envelope(), mode: 'manual' }))
     console.log('RESEARCH_SESSION_COMPACTION_PASSED')
     researchTree = await ctx.subagents.listDescendants(agent.id)
     assert.equal(researchTree.filter(entry => entry.id === firstWorker.id).length, 1, '恢复不重复插入原生子代理目录')
@@ -679,8 +1125,8 @@ try {
   assert.ok(received.some(value => value.body.event?.text === '组合测试完成'))
   const end = agent.session.snapshotEvents().findLast(event => event.type === 'turn/end')
   assert.equal(end.data.reason.kind, 'completed')
-  const { readSessionTelemetry } = await import(pathToFileURL(join(installed, 'lib/bridge/observer.js')).href)
-  const cached = ctx.sessionProjections.cachedSnapshot(agent.session, ['contextPressure', 'tokenUsage'])
+  const { readSessionTelemetry, telemetrySnapshot } = await import(pathToFileURL(join(installed, 'lib/bridge/observer.js')).href)
+  const cached = ctx.sessionProjections.getProjections(agent.session, ['contextPressure', 'tokenUsage'])
   assert.ok(cached?.values.contextPressure && cached.values.tokenUsage,
     '实际宿主预设应已注册并维护上下文压力和用量投影')
   const telemetryBinding = { handle: { agent } }
@@ -705,7 +1151,7 @@ try {
   }
   // 同一真实注册表没有该对象的缓存时，应保持缺失，不触发初始化扫描。
   const uncached = { snapshotEvents() { throw Error('缓存未就绪也不能读取历史') } }
-  assert.equal(ctx.sessionProjections.cachedSnapshot(uncached, ['contextPressure', 'tokenUsage']), undefined)
+  assert.equal(telemetrySnapshot(uncached, ctx.sessionProjections), undefined)
   assert.deepEqual(readSessionTelemetry({ handle: { agent: { session: uncached } } }, ctx.sessionProjections), {})
   console.log('REAL_CACHED_TELEMETRY_PASSED')
   const task = await api('/api/voice-terminal-wake/v1/tasks', { when: '1h', text: '保留的任务', creation_source: 'manual' })
@@ -727,13 +1173,31 @@ try {
   let persistentAgent = ctx.agents.get('dsh-persistent-test')
   const ordinaryChild = await persistentAgent.ctx.agents.create({ sessionId: 'dsh-reset-ordinary-child',
     meta: { cwd: temporary, parentSession: persistentAgent.id, origin: 'subagent' }, agentOptions: persistentAgent.options })
-  ordinaryChild.agent.session.append('subagent/descriptor', { version: 1, mode: 'one-shot', provider: 'reset-test', label: '重置子代理' })
+  ordinaryChild.agent.session.append('subagent/descriptor', { version: 1, mode: 'continuable', provider: 'reset-test', label: '重置子代理' })
   persistentAgent.session.append('subagent/catalog', { version: 1, childId: ordinaryChild.agent.id,
-    childCreatedAt: ordinaryChild.agent.session.header.createdAt, mode: 'one-shot', label: '重置子代理' })
+    childCreatedAt: ordinaryChild.agent.session.header.createdAt, mode: 'continuable', label: '重置子代理' })
   const privateChild = await ctx.agents.create({ sessionId: 'dsh-reset-plugin-owned-child',
     meta: { cwd: temporary, parentSession: persistentAgent.id, origin: 'subagent' }, agentOptions: persistentAgent.options })
   persistentAgent.session.append('user/message', { id: 'persistent-old-message', role: 'user', source: { kind: 'user' },
     content: [{ type: 'text', text: '重置前的真实历史标记' }] }, { surfaceOp: 'append' })
+  let resetCard
+  if (researchEnabled) {
+    const started = (await api('/api/voice-terminal-presearch/v1/operation', { ...persistent(), input: {
+      action: 'start', title: '重置前卡片', query: '核查重置前的独立事实',
+    } })).value.task
+    for (let attempt = 0; attempt < 150; attempt++) {
+      const task = (await api('/api/voice-terminal-presearch/v1/operation', { ...persistent(), input: { action: 'status', id: started.id } })).value.task
+      if (task.status === 'completed') break
+      await new Promise(resolveWait => setTimeout(resolveWait, 20))
+    }
+    resetCard = ctx.agents.list().find(child => researchChildOf(child.id, persistentAgent)
+      && child.options.provider === 'voice-presearch-deepseek')
+    assert.ok(resetCard, '重置前创建真实根下卡片会话')
+    resetCard.session.append('user/message', { id: 'card-old-message', role: 'user', source: { kind: 'user' },
+      content: [{ type: 'text', text: '卡片重置前的旧对话标记' }] }, { surfaceOp: 'append' })
+    resetCard.inject({ id: 'card-old-inbox', role: 'user', source: { kind: 'user' },
+      content: [{ type: 'text', text: '卡片旧代次未领取输入' }] })
+  }
   let settleBackground, backgroundCancelled = false
   const backgroundDone = new Promise(resolveDone => { settleBackground = resolveDone })
   ctx.jobs.start({ kind: 'bash', label: '上下文重置结算测试', owner: persistentAgent.id, outputLimitBytes: 1024,
@@ -751,19 +1215,11 @@ try {
   await preparedAgent.whenIdle()
   assert.equal(requests, 1, '归档准备期间的迟到通知不能启动旧上下文推理')
   await api(prefix + 'session.export', persistent({ export_id: 'persistent-previous-segment' }))
-  const resetMonitor = researchEnabled && ctx.agents.list().find(child => researchChildOf(child.id, preparedAgent))
-  const monitorCallsBeforeReset = monitorCalls
-  if (resetMonitor) {
-    resetMonitor.session.append('user/message', { id: 'monitor-old-message', role: 'user', source: { kind: 'user' },
-      content: [{ type: 'text', text: '监控重置前的旧对话标记' }] }, { surfaceOp: 'append' })
-    resetMonitor.inject({ id: 'monitor-old-inbox', role: 'user', source: { kind: 'user' },
-      content: [{ type: 'text', text: '监控旧代次未领取输入' }] })
-  }
   const reset = persistent({ target_voice_session_id: 'voice-persistent-next', target_epoch: 2 })
   assert.equal((await api(prefix + 'session.reset', reset)).result, 'accepted')
   persistentAgent = ctx.agents.get('dsh-persistent-test')
   assert.equal(persistentAgent.id, 'dsh-persistent-test', '释放旧执行作用域后仍恢复同一持久会话编号')
-  assert.equal(ctx.agents.get(privateChild.agent.id), privateChild.agent)
+  assert.ok(ctx.agents.get(privateChild.agent.id) === privateChild.agent, '插件自有独立代理仍由原所有者持有')
   await privateChild.dispose()
   assert.ok(!JSON.stringify(persistentAgent.session.deriveMessages()).includes('重置前的真实历史标记'))
   assert.ok(JSON.stringify(persistentAgent.session.snapshotEvents()).includes('重置前的真实历史标记'))
@@ -779,26 +1235,18 @@ try {
   assert.equal(frozen.isError, false)
   assert.match(frozen.value.reference, /新代次任务参考/u)
   assert.doesNotMatch(frozen.value.reference, /重置前的真实历史标记/u)
-  if (resetMonitor) {
-    assert.equal(ctx.agents.get(resetMonitor.id), resetMonitor, '根重置清理监控模型上下文，保留原生层级和持久监控身份')
-    assert.equal(resetMonitor.inbox.nextTurn.length + resetMonitor.inbox.nextStep.length, 0, '监控旧收件箱随根重置清空')
-    assert.doesNotMatch(JSON.stringify(resetMonitor.session.deriveMessages()), /监控重置前的旧对话标记|监控旧代次未领取输入/u)
-    assert.match(JSON.stringify(resetMonitor.session.snapshotEvents()), /监控重置前的旧对话标记/u, '原始监控审计记录保留')
-    assert.equal(monitorCalls, monitorCallsBeforeReset, '联动重置不发起监控模型请求')
-    resetMonitor.session.append('user/message', { id: 'monitor-new-message', role: 'user', source: { kind: 'user' },
-      content: [{ type: 'text', text: '监控新代次已同步标记' }] }, { surfaceOp: 'append' })
+  if (resetCard) {
+    assert.ok(ctx.agents.get(resetCard.id) === resetCard, '重置保留卡片持久身份和树')
+    assert.equal(resetCard.inbox.nextTurn.length + resetCard.inbox.nextStep.length, 0)
+    assert.doesNotMatch(JSON.stringify(resetCard.session.deriveMessages()), /卡片重置前的旧对话标记|卡片旧代次未领取输入/u)
+    assert.match(JSON.stringify(resetCard.session.snapshotEvents()), /卡片重置前的旧对话标记/u)
+    resetCard.session.append('user/message', { id: 'card-new-message', role: 'user', source: { kind: 'user' },
+      content: [{ type: 'text', text: '卡片新代次已同步标记' }] }, { surfaceOp: 'append' })
   }
   assert.equal((await api(prefix + 'session.reset', reset)).result, 'duplicate')
-  if (resetMonitor) assert.match(JSON.stringify(resetMonitor.session.deriveMessages()), /监控新代次已同步标记/u, '重复根重置回执不再次清除新监控对话')
+  if (resetCard) assert.match(JSON.stringify(resetCard.session.deriveMessages()), /卡片新代次已同步标记/u)
   const next = extra => persistent({ voice_session_id: 'voice-persistent-next', epoch: 2, ...extra })
-  if (resetMonitor) {
-    await api('/api/voice-terminal-presearch/v1/opportunity', { ...next(), reason: 'test_new_voice_boundary' })
-    await resetMonitor.whenIdle()
-    assert.equal(monitorCalls, monitorCallsBeforeReset + 1)
-    const contextRead = received.findLast(entry => entry.path.endsWith('/research.context.read'))
-    assert.equal(contextRead.body.epoch, 2)
-    assert.equal(contextRead.body.voice_session_id, 'voice-persistent-next', '重置后监控只读取新语音身份的权威快照')
-  }
+  assert.equal(monitorCalls, 0, '根重置及卡片恢复均不创建独立监控模型')
   const segment = await api(prefix + 'session.export', next({ export_id: 'persistent-segment' }))
   assert.ok(segment.record_start > 0)
   assert.ok(!JSON.stringify(segment.records).includes('重置前的真实历史标记'))
@@ -849,7 +1297,8 @@ try {
     const callsBeforeClose = hostedCalls
     const presearchFiber = presearch.fiber
     const setting = ctx.settings.describe().find(entry => entry.ns === 'voice-terminal-presearch')
-    await ctx.settings.update(setting.ns, { enabled: false }, setting.revision)
+    assert.equal(setting, undefined, '原监控开关已从正式设置目录移除')
+    await disableEntries(presearch)
     for (let attempt = 0; attempt < 150 && (heldHosted.size || ctx.agents.list().some(child => researchChildOf(child.id, ctx.agents.get('dsh-persistent-replacement')))); attempt++) {
       await new Promise(resolveWait => setTimeout(resolveWait, 20))
     }
@@ -866,17 +1315,28 @@ try {
       assert.ok(database.prepare('SELECT COUNT(*) AS count FROM cards').get().count >= 8, '关闭模块保留卡片和归档资料')
     } finally { database.close() }
     blockHosted = false
-    const disabled = ctx.settings.describe().find(entry => entry.ns === setting.ns)
-    assert.deepEqual(disabled.value, { enabled: false })
-    assert.equal((await api('/api/voice-terminal-presearch/v1/health', envelopeNext())).enabled, false)
-    assert.ok(received.some(entry => entry.path.endsWith('/research.catalog.publish') && entry.body.catalog.enabled === false), '关闭状态通过同一资料回调发布')
-    await ctx.settings.update(setting.ns, { enabled: true }, disabled.revision)
-    for (let attempt = 0; attempt < 150; attempt++) {
-      if ((await api('/api/voice-terminal-presearch/v1/health', envelopeNext())).enabled) break
-      await new Promise(resolveWait => setTimeout(resolveWait, 20))
+    assert.ok([401, 404].includes((await fetch(origin + '/api/voice-terminal-presearch/v1/health', {
+      method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+      body: JSON.stringify(envelopeNext()),
+    })).status))
+    assert.ok(received.some(entry => entry.path.endsWith('/research.catalog.publish') && entry.body.catalog.enabled === false))
+    profilePatch = profilePatch.replace('- id: voice-terminal-presearch\n  disabled: true\n', '- id: voice-terminal-presearch\n')
+    await writeFile(profilePatchPath, profilePatch)
+    for (let attempt = 0; attempt < 150 && (presearch.disabled || presearch.fiber === presearchFiber); attempt++) {
+      await new Promise(resolveWait => setTimeout(resolveWait, 25))
     }
-    assert.equal((await api('/api/voice-terminal-presearch/v1/health', envelopeNext())).enabled, true)
-    assert.equal(presearch.fiber, presearchFiber, '正式开关不重载整个插件或宿主')
+    assert.notEqual(presearch.fiber, presearchFiber, '组件卸载后重新加载使用新的自有资源')
+    let healthy = false
+    for (let attempt = 0; attempt < 150; attempt++) {
+      const response = await fetch(origin + '/api/voice-terminal-presearch/v1/health', {
+        method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+        body: JSON.stringify(envelopeNext()),
+      })
+      if (response.ok && response.headers.get('content-type')?.includes('application/json')
+        && (await response.json()).enabled === true) { healthy = true; break }
+      await new Promise(resolveWait => setTimeout(resolveWait, 25))
+    }
+    assert.equal(healthy, true, '等待新组件正式注册路由并完成上下文订阅')
     {
       let jobs = []
       for (let i = 0; i < 150; i++) {
@@ -885,28 +1345,45 @@ try {
         await new Promise(resolveWait => setTimeout(resolveWait, 30))
       }
       assert.equal(jobs.filter(job => job.status === 'interrupted').length, 5, '重新启用不重跑已接受的中断请求')
-      assert.equal(jobs.filter(job => job.status === 'completed').length, 1, '先核对监控快照，再继续原排队任务')
+      assert.equal(jobs.filter(job => job.status === 'completed').length, 1, '重新启用只恢复原排队任务')
       assert.equal(hostedCalls, callsBeforeClose + 1, '恢复的任务采用同轮低强度，不追加卡片处理阶段')
     }
-    console.log('RESEARCH_LIVE_SETTINGS_PASSED')
+    assert.equal(monitorCalls, 0, '恢复、重启与研究收尾均不得启动独立监控模型')
+    assert.ok(!received.some(entry => entry.path.endsWith('/research.context.read')), '旧监控快照不参与当前研究')
+    console.log('RESEARCH_ROOT_OWNERSHIP_PASSED')
   }
   if (!researchEnabled) {
     const approvalEnvelope = extra => ({ ...envelope(), dsh_session_id: 'dsh-approval-test', voice_session_id: 'voice-approval-test', ...extra })
     const activation = { activation_id: 'test-native-approval', context_revision: 0 }
     await api(prefix + 'session.open', approvalEnvelope())
     const approvalAgent = ctx.agents.get('dsh-approval-test')
-    assert.match(ctx.tools.get('write', approvalAgent).description, /审批作业/u)
+    assert.match(ctx.tools.get('write', approvalAgent).description, /命令及文件沙箱/u)
     const windowsShell = process.platform === 'win32'
     assert.equal(ctx.tools.get('bash', approvalAgent), undefined, '项目预设默认关闭 Bash')
-    if (windowsShell) assert.match(ctx.tools.get('pwsh', approvalAgent).description, /审批作业/u)
+    if (windowsShell) assert.match(ctx.tools.get('pwsh', approvalAgent).description, /命令及文件沙箱/u)
     else assert.equal(ctx.tools.get('pwsh', approvalAgent), undefined)
-    assert.match(ctx.tools.get('edit', approvalAgent).description, /审批作业/u)
+    assert.match(ctx.tools.get('edit', approvalAgent).description, /命令及文件沙箱/u)
     const sandbox = await import(pathToFileURL(sdkRequire.resolve('@deepseek-ai/dsh-sandbox-policy')).href)
-    sandbox.setSandboxMode(approvalAgent.session, 'read-only')
+    sandbox.setSandboxMode(approvalAgent.session, 'workspace-write')
     ctx.approval.setPolicy(approvalAgent, 'ask')
-    approvalAgent.ctx.on('tools/pre-execute', (execution, next) => execution.name === 'write'
-      ? Promise.resolve({ kind: 'ask', reason: '隔离测试的额外写入策略' }) : next())
     const dir = ctx.workingDirectory.get(approvalAgent.session)
+    const denyWorkspaceLabel = windowsShell && process.env.TEST_DENY_WORKSPACE_LABEL === '1'
+    if (windowsShell) {
+      assert.equal(await realpath(dir), await realpath(join(temporary, 'workspace')))
+      // 只调整本轮工作目录和独占的沙箱临时目录。WO（写入完整性标签所需的对象权限）不赋予管理员身份。
+      const shellTemp = join(temporary, 'shell-temp')
+      await mkdir(shellTemp)
+      const system32 = join(process.env.SystemRoot, 'System32')
+      const options = { windowsHide: true, encoding: 'utf8' }
+      const identity = execFileSync(join(system32, 'whoami.exe'), ['/user', '/fo', 'csv', '/nh'], options)
+      const sid = /"(S-1-[\d-]+)"\s*$/u.exec(identity)?.[1]
+      assert.ok(sid, '须取得当前测试进程账户的安全标识')
+      const icacls = join(system32, 'icacls.exe')
+      execFileSync(icacls, [shellTemp, '/grant', `*${sid}:(OI)(CI)(WO)`], options)
+      execFileSync(icacls, [dir, denyWorkspaceLabel ? '/deny' : '/grant', `*${sid}:(WO)`], options)
+      process.env.TEMP = shellTemp
+      process.env.TMP = shellTemp
+    }
     const childActivation = await ctx.subagents.startActivation({ provider: 'spawn', parent: approvalAgent,
       childId: 'dsh-approval-child', name: 'approval-child', label: 'Isolated approval inheritance',
       cwd: dir, agentPreset: 'standard', agentOptions: { provider: 'mock', model: 'mock' },
@@ -916,8 +1393,13 @@ try {
     try {
       const child = ctx.agents.get(childActivation.childId)
       assert.ok(child, '官方子代理应在登记后可查')
-      assert.match(ctx.tools.get('write', child).description, /审批作业/u)
-      assert.ok(ctx.tools.get('approval_job_result', child))
+      const childInput = await child.ctx.systemPrompt.assemble(assembleContextFor(child))
+      assert.ok(!childInput.tools.some(tool => ['write', 'edit', 'pwsh', 'bash'].includes(tool.name)))
+      const deniedFile = join(dir, 'child-must-not-write.txt')
+      const denied = await executeTool(child.ctx.tools, { name: 'write', arguments: { file_path: deniedFile, content: 'FORBIDDEN' },
+        agent: child, callId: llm.ToolCallId(randomUUID()), signal: new AbortController().signal })
+      assert.equal(denied.isError, true)
+      await assert.rejects(readFile(deniedFile))
     } finally {
       await childActivation.dispose()
     }
@@ -928,13 +1410,13 @@ try {
     await writeFile(editPath, 'EDIT_BEFORE', 'utf8')
     await writeFile(approvedEditPath, 'EDIT_ORIGINAL', 'utf8')
     await writeFile(independentPath, 'INDEPENDENT_WHILE_APPROVAL_PENDING', 'utf8')
-    const permissions = { sandbox_permissions: 'workspace-write', justification: '隔离测试中的单次权限确认' }
+    const permissions = { sandbox_permissions: 'danger-full-access', justification: '隔离测试中的工作区外单次权限确认' }
     approvalProbe = { steps: 0, independentPath, approvedEditPath, calls: [
-      ['write', { file_path: writePath, content: 'APPROVED_WRITE', ...permissions }],
+      ['write', { file_path: writePath, content: 'APPROVED_WRITE' }],
       ['edit', { file_path: editPath, old_string: 'EDIT_BEFORE', new_string: 'EDIT_AFTER', ...permissions }],
-      ['edit', { file_path: approvedEditPath, old_string: 'EDIT_ORIGINAL', new_string: 'EDIT_APPROVED', ...permissions }],
-      ...(windowsShell ? [['pwsh', { command: 'Write-Output APPROVED_SHELL',
-        description: 'Print the isolated probe result', ...permissions }]] : []),
+      ['edit', { file_path: approvedEditPath, old_string: 'EDIT_ORIGINAL', new_string: 'EDIT_APPROVED' }],
+      ...(windowsShell ? [['pwsh', { command: "Set-Content -LiteralPath './async-approval-shell.txt' -Value 'APPROVED_SHELL' -Encoding ascii -ErrorAction Stop; Write-Output APPROVED_SHELL",
+        description: 'Print the isolated probe result' }]] : []),
     ] }
     const until = async (predicate, reason) => {
       for (let i = 0; i < 240; i++) {
@@ -946,52 +1428,37 @@ try {
     await api(prefix + 'wake', approvalEnvelope(activation))
     const pending = () => received.filter(value => value.body.activation_id === activation.activation_id
       && value.body.activity?.stream === 'approval' && value.body.activity.phase === 'started').map(value => value.body.activity)
-    const expectedJobs = windowsShell ? 4 : 3
-    await until(() => pending().length === expectedJobs && approvalProbe.steps >= 3
-      && JSON.stringify(approvalAgent.session.snapshotEvents()).includes('INDEPENDENT_WHILE_APPROVAL_PENDING'), '官方工具审批并存时代理未完成独立读取')
-    assert.ok(JSON.stringify(approvalAgent.session.snapshotEvents()).includes('INDEPENDENT_WHILE_APPROVAL_PENDING'))
-    await assert.rejects(readFile(writePath), { code: 'ENOENT' })
-    assert.equal(await readFile(editPath, 'utf8'), 'EDIT_BEFORE')
-    assert.equal(await readFile(approvedEditPath, 'utf8'), 'EDIT_ORIGINAL')
-    const byTool = Object.fromEntries(pending().map(row => [
-      row.tool_name === 'edit' && row.text.includes('EDIT_APPROVED') ? 'edit-approved' : row.tool_name,
-      row.approval_id,
-    ]))
-    const decide = (name, decision) => api(prefix + 'approval.decide',
-      approvalEnvelope({ ...activation, approval_id: byTool[name], decision }))
-    assert.equal((await decide('write', 'allowed-once')).result, 'accepted')
-    assert.equal((await decide('write', 'allowed-once')).result, 'duplicate')
-    assert.equal((await decide('edit', 'rejected')).result, 'accepted')
-    assert.equal((await decide('edit-approved', 'allowed-once')).result, 'accepted')
-    if (windowsShell) assert.equal((await decide('pwsh', 'allowed-once')).result, 'accepted')
-    const nativeJobs = () => ctx.jobs.list(approvalAgent.id).filter(job => job.kind === 'voice-approval')
-    await until(() => nativeJobs().length === expectedJobs && nativeJobs().every(job => !['running', 'stopping'].includes(job.status)),
-      '官方工具获批后未恢复执行')
-    assert.equal(await readFile(writePath, 'utf8'), 'APPROVED_WRITE')
-    assert.equal(await readFile(editPath, 'utf8'), 'EDIT_BEFORE')
-    const jobs = nativeJobs()
-    assert.equal(jobs.filter(job => job.status === 'completed').length, expectedJobs - 1, JSON.stringify(jobs))
-    assert.equal(await readFile(approvedEditPath, 'utf8'), 'EDIT_APPROVED')
+    await until(()=>approvalProbe.steps>=3 && approvalAgent.status==='idle','直接执行未结算')
+    const history = JSON.stringify(approvalAgent.session.snapshotEvents())
+    assert.match(history,/INDEPENDENT_WHILE_APPROVAL_PENDING/u)
+    assert.equal(pending().length,0)
+    assert.equal(ctx.jobs.list(approvalAgent.id).filter(job=>job.kind==='voice-approval').length,0)
+    assert.equal(ctx.tools.get('approval_job_result',approvalAgent),undefined)
+    assert.equal(ctx.tools.get('select_approval_additions',approvalAgent),undefined)
+    assert.equal(await readFile(writePath,'utf8'),'APPROVED_WRITE')
+    assert.equal(await readFile(editPath,'utf8'),'EDIT_BEFORE','禁止模型通过旧扩权参数绕过工作区')
+    assert.equal(await readFile(approvedEditPath,'utf8'),'EDIT_APPROVED')
     if (windowsShell) {
-      const shellJob = jobs.find(job => job.label.startsWith('pwsh'))
-      const result = await executeTool(ctx.tools, { name: 'approval_job_result', arguments: { job_id: shellJob.id },
-        callId: llm.ToolCallId(randomUUID()), agent: approvalAgent, signal: new AbortController().signal })
-      assert.match(JSON.stringify(result.content), /APPROVED_SHELL/u)
+      const shellMarker=join(dir,'async-approval-shell.txt')
+      if(denyWorkspaceLabel){
+        assert.match(history,/workspace grant failed:.*SetNamedSecurityInfoW failed \(Win32 5\)/u)
+        await assert.rejects(readFile(shellMarker),{code:'ENOENT'})
+        console.log('APPROVED_SHELL_WORKSPACE_DENIED')
+      }else assert.equal((await readFile(shellMarker,'ascii')).trim(),'APPROVED_SHELL')
     }
-    const audited = approvalAgent.session.snapshotEvents().filter(event => event.type === 'approval/decided')
-    assert.equal(audited.filter(event => event.data.outcome === 'allowed-once').length, expectedJobs)
+    assert.equal(approvalAgent.session.snapshotEvents().filter(event=>event.type==='approval/decided').length,0)
     await api(prefix + 'session.cancel', approvalEnvelope())
     await approvalAgent.whenIdle()
     approvalProbe = undefined
     console.log('NATIVE_ASYNC_APPROVAL_PASSED')
-    const { defineTool } = await import(pathToFileURL(sdkRequire.resolve('@deepseek-ai/dsh-tools')).href)
-    await managedProbe.verify(ctx, api, prefix, envelope, defineTool)
-    console.log('MANAGED_ROOT_JOBS_AND_COMPACTION_PASSED')
   }
   // 通过 Loader（加载器）正式关闭组件，验证无遗留代理或路由。
   const wake = entries.find(entry => entry.options.id === 'voice-terminal-wake-tasks' || entry.id === 'voice-terminal-wake-tasks')
   const bridge = entries.find(entry => entry.options.id === 'voice-terminal-shadow-bridge' || entry.id === 'voice-terminal-shadow-bridge')
   await disableEntries(wake, bridge)
+  if (runtime) for (const id of ['tools','subagent','session-log-deepseek']) {
+    assert.ok([...ctx.loader.entries()].some(row => row.options.id === id && row.disabled), '热重载仍隔离 ' + id)
+  }
   assert.ok([401, 404].includes((await fetch(origin + '/api/voice-terminal-wake/v1/tasks', { headers: { authorization: `Bearer ${token}` } })).status))
   const stored = JSON.parse(await readFile(process.env.VOICE_DSH_TASKS_PATH, 'utf8'))
   assert.equal(stored.tasks[0].task_id, task.task_id)

@@ -2,6 +2,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createTtsOperationScope } from './tts-operation'
 import type { ProductTtsOperation } from './types'
+import { projectDevices } from '../testing/device-fixtures'
+import { invalidateRemoteConnection } from './remote-client-runtime'
 
 const operation = (state: ProductTtsOperation['state']): ProductTtsOperation => ({
   operation_id: 'owned-task', kind: 'minimax_preview', model: 'minimax', state,
@@ -12,7 +14,7 @@ function deferred<T>() {
   return { promise, resolve }
 }
 
-afterEach(() => { vi.useRealTimers(); delete window.__VOICE_APPLICATION__ })
+afterEach(() => { vi.useRealTimers(); invalidateRemoteConnection(); delete window.__VOICE_APPLICATION__ })
 
 describe('语音任务沿页面和目标连接生命周期收尾', () => {
   it('卸载先于启动回执时取消同一任务，且不再轮询', async () => {
@@ -59,11 +61,11 @@ describe('语音任务沿页面和目标连接生命周期收尾', () => {
 
   it('连接切换后不向新目标发送旧任务编号', async () => {
     const start = deferred<ProductTtsOperation>()
-    window.__VOICE_APPLICATION__ = { remote_mode: true, host_id: 'old', endpoint_revision: 1 } as never
+    projectDevices({hostId:'old',remote:true})
     const client = { getTtsOperation: vi.fn(), cancelTtsOperation: vi.fn() }
     const scope = createTtsOperationScope(client)
     const result = scope.run(() => start.promise).catch(error => error)
-    window.__VOICE_APPLICATION__ = { remote_mode: true, host_id: 'new', endpoint_revision: 2 } as never
+    projectDevices({hostId:'new',remote:true})
     start.resolve(operation('running'))
     expect((await result).name).toBe('AbortError')
     expect(client.getTtsOperation).not.toHaveBeenCalled()

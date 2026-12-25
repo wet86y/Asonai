@@ -75,9 +75,16 @@ test('根实例重建时从原始事件接续边界，旧投影和历史补载�
   for (const listener of events) listener()
   assert.equal(source.getSnapshot(), boundary)
   assert.equal(changed, 1)
+  const pluginBoundary = { voice_session_id: 'voice-latest', epoch: 3, record_start: 20 }
+  const pluginEntry = { event: { type: 'plugin:voice-terminal/session-boundary', data: pluginBoundary } }
+  window = { revision: 3, entries: [pluginEntry], change: { kind: 'append', entries: [pluginEntry] } }
+  for (const listener of events) listener()
+  assert.equal(source.getSnapshot(), pluginBoundary)
+  assert.equal(changed, 2)
   dispose()
   assert.equal(events.size, 0); assert.equal(projections.size, 0)
   const reopened = voiceSessionBoundarySource(binding)
   wire = boundary
+  window = { revision: 4, entries: [], change: { kind: 'replace', entries: [] } }
   assert.equal(reopened.getSnapshot(), boundary, '重新打开时直接读取持久投影基线')
 })

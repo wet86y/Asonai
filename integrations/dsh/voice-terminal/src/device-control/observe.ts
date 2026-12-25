@@ -17,6 +17,9 @@ import type { PreparedWindowImage } from './window-image.js'
 
 /** One cached observation, immutable after construction. */
 export interface ObservationRecord {
+  origin?: string // origin（原生初次观察票据），不交给模型。
+  cuaGeneration?: string // cuaGeneration（原生实例代次）：变化后原观察失效。
+  foreground: boolean // foreground（前台窗口）：真实键鼠需要观察和复核时均在前台。
   id: string
   windowId: number
   processId: number
@@ -99,6 +102,9 @@ export class ObservationStore {
     const record: ObservationRecord = {
       id: observationIdOf(snapshot, target),
       windowId: snapshot.windowId,
+      foreground: snapshot.foreground,
+      ...(snapshot.origin ? {origin:snapshot.origin} : {}),
+      ...(snapshot.cuaGeneration ? { cuaGeneration: snapshot.cuaGeneration } : {}),
       processId: snapshot.processId,
       executablePath: snapshot.executablePath,
       title: snapshot.title,
@@ -134,6 +140,20 @@ export class ObservationStore {
     return this.entries.get(id)
   }
 
+  retire(device: string) {
+    for (const [id, record] of this.entries) {
+      if (record.target.deviceId === device) this.entries.delete(id)
+    }
+  }
+
+  expired(record: ObservationRecord, now: number): boolean {
+    return now < record.observedAt || now - record.observedAt >= this.config.maxObservationAgeMs
+  }
+
+  expiryDetail(): string {
+    return `操作观察已达到 ${this.config.maxObservationAgeMs} 毫秒有效期或时钟回退（older than or at the time limit, or clock reversed）。`
+  }
+
   /**
    * Compare a fresh re-observation against the cited record. The verdict is
    * `ok` only when identity (window/pid/exe/title/class/rect), the tree hash
@@ -158,14 +178,15 @@ export class ObservationStore {
     }
     if (record.target.deviceId !== target.deviceId
       || record.target.connectionGeneration !== target.connectionGeneration
-      || record.target.executorGeneration !== target.executorGeneration) {
+      || record.target.executorGeneration !== target.executorGeneration
+      || record.cuaGeneration !== fresh.cuaGeneration) {
       return { ok: false, code: 'STALE_DEVICE', detail: '观察所属设备或代次已变化。' }
     }
-    if (now < record.observedAt || now - record.observedAt > this.config.maxObservationAgeMs) {
+    if (this.expired(record, now)) {
       return {
         ok: false,
         code: 'EXPIRED',
-        detail: `observation ${record.id} is older than ${this.config.maxObservationAgeMs} ms`,
+        detail: this.expiryDetail(),
       }
     }
     const identityChanged = fresh.windowId !== record.windowId

@@ -29,7 +29,7 @@ pub fn require_device_bridge_protocol(protocol: u32, release: &Value) -> Result<
     Ok(())
 }
 
-/// migrate_device_runtime_config（迁移设备运行配置）：经兼容组件归档 v2 原件并原子写入 v3。
+/// migrate_device_runtime_config（迁移设备运行配置）：经兼容组件归档 v2 原件并原子写入当前格式。
 /// 迁移完全由原生层完成，不读取 Python（后端运行环境）或业务组件。
 pub fn migrate_device_runtime_config(data_root: &Path) -> Result<bool, String> {
     let path = safe_path(data_root, "config/device-runtime.json")?;

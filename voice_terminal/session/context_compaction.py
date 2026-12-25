@@ -9,7 +9,6 @@ from .context_frames import ContextFrame, ContextLane
 from .context_generation import CompactionSnapshot
 from .event_time import event_time
 from ..providers.request_limits import image_usage
-from ..screen_observation.attention import observation_record_text
 
 
 def summary_chunks(source: CompactionSnapshot, *, text_chars=160000, image_count=96,
@@ -53,7 +52,7 @@ def summary_messages(source: CompactionSnapshot) -> list[dict]:
             "交互摘要": source.interaction_summary, "观察摘要": source.observation_summary}, ensure_ascii=False)))
     for row in source.items:
         label = f"原文序号={row.sequence}；角色={row.role}；时间={event_time(row.at) if row.at else '未记录'}；" + ("观察资料：" if row.observation else "交互原文：")
-        text = observation_record_text(row.text) if row.observation else row.text
+        text = row.text
         content = ([{"type": "text", "text": label + text}, *deepcopy(row.parts)] if row.parts else label + text)
         frames.append(ContextFrame.make(ContextLane.HISTORY, "user", content))
     return frames

@@ -22,12 +22,14 @@ class ObservationCycle:
         self.transport, self.mailbox = transport, mailbox
         self._owns_archive = archive is None
         self.archive = archive or ObservationArchive(root, self.cycle_id, capacity_bytes=capacity_bytes, storage=storage)
+        self.structure = None  # 结构通道属于采集段，独立于图片和字幕
         self.on_transcript = on_transcript
         self.on_major, self.on_expire = on_major, on_expire
         self.on_settled = on_settled
         self.clock = clock
         self.source = "screen_observation"
         self.mailbox_scope = mailbox.new_scope()
+        self.delivery_retired = False
         self.sequence = self.received_through = self.consumed_through = self.major_through = 0
         self.ready_through = 0
         self.closed = False
@@ -35,7 +37,9 @@ class ObservationCycle:
         self._coverage = {}  # 采集段到上一次已封图的连续观察终点。
         self.state = {"state": "starting", "device_id": device_id, "cycle_id": self.cycle_id}
         self._batches = {}
+        self._snapshots = {}  # 主动查证编号 →（区域名称、当前采集段的图片回执）。
         self._encoded = {}
+        self.reference_delivery = False  # 独立区域由宿主读取压缩原件，无需再保留内嵌图片。
         self._encoded_bytes = 0
         self._encoded_limit = 50 * 1024 ** 2  # 准备视图另有有界额度，不随主模型停顿无限增长。
         self.capacity_available = asyncio.Event()
@@ -48,6 +52,7 @@ class ObservationCycle:
         self._subtitle_versions = {}
         self._subtitle_pending = {}
         self._subtitle_task = None
+        self._awaiting_audio = {}
         self.storage_full = False  # storage_full（周期库容量保护，普通语音继续运行）。
         self._lock = asyncio.Lock()
         self._polling = None
@@ -80,7 +85,7 @@ class ObservationCycle:
         if self.audio is not None and not self.closed:
             self.audio.schedule()
         try:
-            await asyncio.to_thread(self.archive.storage.maintain)
+            await asyncio.to_thread(self.archive.maintain)
             if self.clock is not None and self.clock.due() and not self.closed:
                 await self.clock.synchronize(self.transport)
         except (OSError, RuntimeError) as error:
@@ -109,6 +114,8 @@ class ObservationCycle:
 
     def _update_state(self, state):
         self.state.update(state)
+        if 'audio' in state:
+            self.release_recognized_images()
         if self.storage_full:
             self.state.update(state="paused", pause_reason="archive_capacity",
                               error="周期临时图预算已满，已保留全部确认材料")
@@ -125,7 +132,20 @@ class ObservationCycle:
                     self._gap_after = max(self._gap_after, identity + 1)
             self.state["gap_ranges"] = list(self._gap_ranges.values())
 
+    def retire_delivery(self):
+        """段结束时释放实时投影视图，原件及已存在的读取租约继续由归档持有。"""
+        if not self.capture_stopped:
+            raise RuntimeError("采集尚未结束")
+        self.delivery_retired = True
+        self.mailbox.invalidate(self.mailbox_scope)
+        self._batches.clear()
+        self._encoded.clear()
+        self._encoded_bytes = 0
+        self.capacity_available.set()
+
     def _publish(self):
+        if self.delivery_retired:
+            return
         available = self.ready_through
         if self.storage_full:
             # 只撤下无法接收的轻量通知，不结算或删除客户端保留的真实帧。
@@ -155,28 +175,88 @@ class ObservationCycle:
         if previous < self.major_through <= self.ready_through and callable(self.on_major):
             self.on_major()
 
+    def _end_snapshots(self):
+        for _, pending in self._snapshots.values():
+            if not pending.done():
+                pending.set_result(None)
+        self._snapshots.clear()
+
+    async def snapshot(self, name=None):
+        """复用原始采样。控制确认和图片可能乱序到达，只等待本次查询，不占用常规材料队列。"""
+        self._ensure_open()
+        if self.capture_stopped or self.state.get("state") != "running":
+            raise ObservationExpired("当前图片采集未运行")
+        identity = uuid4().hex
+        pending = asyncio.get_running_loop().create_future()
+        self._snapshots[identity] = name, pending
+        try:
+            async with asyncio.timeout(8):
+                reply = await self.transport.request("snapshot", snapshot_id=identity,
+                                                     **({"name": name} if name is not None else {}))
+                if reply.get("snapshot_id") != identity:
+                    raise RuntimeError("设备未确认本次主动取图，原观察继续")
+                asset = await pending
+            if asset is None or self.closed or self.capture_stopped or self.state.get("state") != "running":
+                raise ObservationExpired("主动取图期间采集已失效或目标不匹配")
+            return asset
+        except (TimeoutError, OSError) as exc:
+            raise RuntimeError("未收到本次主动取图，不能据此判断画面未变化") from exc
+        finally:
+            self._snapshots.pop(identity, None)
+            # 图片可能在控制确认失败前先返回归档错误，结束时回收未被等待的异常。
+            if pending.done() and not pending.cancelled():
+                pending.exception()
+
     async def receive_image(self, sequence, row, pixels):
         """长期图像流后台入库、编码后发布；主检查点只读取这个就绪水位。"""
         self._ensure_open()
         if sequence <= self.received_through:
             return
         from ..providers.request_encoding import prepare_image, image_prepared_size, prepared_size
-        if self._encoded_bytes + image_prepared_size(len(pixels)) > self._encoded_limit:
+        probe = row.get("snapshot_id")
+        reference_only = self.reference_delivery and "algorithm" in row.get("watch_region", {})
+        if not reference_only and probe is None and self._encoded_bytes + image_prepared_size(len(pixels)) > self._encoded_limit:
             raise BufferError("观察请求视图已满，等待已有图片消费")
         if self.clock is not None:
             row, pixels = self.clock.project([(row, pixels)])[0]
         if row["cycle_id"] != self.archive.cycle_id:
             row = {**row, "capture_cycle_id": row["cycle_id"], "cycle_id": self.archive.cycle_id}
         segment = row.get("segment_id", "")
-        row.setdefault("audio_from", self._coverage.get(segment, row["from"]))
+        if probe is not None:
+            # 只更新传输确认，不将主动图当成新变化、字幕覆盖或下一批的就绪信号。
+            pair = self._snapshots.get(probe)
+            if pair and not pair[1].done():
+                name, pending = pair
+                asset = None
+                if (self.state.get("state") == "running" and not self.capture_stopped
+                        and row.get("watch_region", {}).get("name") == name):
+                    try:
+                        asset = await asyncio.to_thread(self.archive.add, {**row, "device_id": self.device_id,
+                            "audio_from": row["from"], "audio_to": row["to"]}, pixels)
+                    except (BufferError, ValueError, ObservationExpired) as error:
+                        if not pending.done():
+                            pending.set_exception(RuntimeError(f"主动查证图未归档：{error}"))
+                    if not pending.done():
+                        pending.set_result(asset)
+                else:
+                    pending.set_result(None)
+            self.received_through = sequence
+            self.sequence = max(self.sequence, sequence)
+            return
+        local = "watch_region" in row
+        row.setdefault("audio_from", row["from"] if local else self._coverage.get(segment, row["from"]))
         row.setdefault("audio_to", row["to"])
         row["device_id"] = self.device_id
-        # 同一成品的接管与编码独立开始；发布仍以原件接管成功为前提，不再读回原件。
-        metadata, image = await asyncio.gather(asyncio.to_thread(self.archive.add, row, pixels),
-                                               asyncio.to_thread(prepare_image, pixels))
-        encoded = {metadata["asset_id"]: image}
+        if reference_only:
+            metadata = await asyncio.to_thread(self.archive.add, row, pixels)
+            encoded = {}
+        else:
+            metadata, image = await asyncio.gather(asyncio.to_thread(self.archive.add, row, pixels),
+                                                   asyncio.to_thread(prepare_image, pixels))
+            encoded = {metadata["asset_id"]: image}
         self._ensure_open()
-        self._coverage[segment] = row["audio_to"]
+        if not local:
+            self._coverage[segment] = row["audio_to"]
         self._subtitle_rows[metadata["asset_id"]] = metadata
         self.schedule_subtitles([metadata], notify=True)
         request_id = f"stream-{self.cycle_id}-{sequence}"
@@ -188,8 +268,11 @@ class ObservationCycle:
         self.received_through = sequence
         self.sequence = max(self.sequence, sequence)
         self._mark_ready(self._batches[request_id])
+        region = row.get("watch_region", {})
         request_audit.write_record("observation_batch", request_id=request_id,
             cycle_ids=[self.cycle_id], device_id=self.device_id, through_seq=sequence,
+            algorithm=region.get("algorithm"), method=region.get("method"),
+            source_bounds=region.get("source_bounds"), region_revision=region.get("region_revision"),
             status="received", images=1, bytes=row["bytes"], frame_count=len(row["frames"]),
             capture_from=row["from"], capture_to=row["to"])
 
@@ -263,7 +346,9 @@ class ObservationCycle:
 
     def consume(self, request_id):
         self._ensure_open()
-        batch = self._batches[request_id]
+        batch = self._batches.pop(request_id, None)
+        if batch is None:
+            return
         first_consumption = not batch["consumed"]
         batch["consumed"] = True
         for asset in batch["assets"]:
@@ -284,10 +369,35 @@ class ObservationCycle:
         self._publish()
         self.capacity_available.set()
         if first_consumption:
+            for asset in batch['assets']:
+                if self._audio_unsettled(asset):
+                    self._awaiting_audio[asset['asset_id']] = asset
+                else:
+                    self.archive.defer_consumed([asset])
             request_audit.write_record("observation_batch", request_id=request_id,
                 cycle_ids=[self.cycle_id], device_id=self.device_id, status="consumed",
                 through_seq=batch["through_seq"], consumed_through=self.consumed_through,
                 images=len(batch["assets"]))
+
+    def _audio_unsettled(self, row):
+        if self.audio is None or self.audio.closed:
+            return False
+        first, last = row.get('audio_from', row['from']), row.get('audio_to', row['to'])
+        state = self.audio.snapshot_state(first, last)['audio_status']
+        # 静音期间已确认程序音序号且没有未识别段，普通图片也能进入滚动回收。
+        if state['state'] in ('complete', 'ended'):
+            return False
+        if state['pending_ranges']:
+            return True
+        return state['recognized_through'] is None or state['recognized_through'] < last
+
+    def release_recognized_images(self):
+        if not self._awaiting_audio:
+            return
+        ready = [row for row in self._awaiting_audio.values() if not self._audio_unsettled(row)]
+        for row in ready:
+            self._awaiting_audio.pop(row['asset_id'], None)
+        self.archive.defer_consumed(ready)
 
     def pending_batches(self):
         self._ensure_open()
@@ -305,6 +415,7 @@ class ObservationCycle:
             yield [{"type": "image", "mime_type": "image/png", "data": pixels,
                 "observation_cycle": self.cycle_id, "attachment_id": row["asset_id"],
                 "bytes": row["bytes"], "width": row["width"], "height": row["height"],
+                **({"watch_region": deepcopy(row["watch_region"])} if "watch_region" in row else {}),
                 "captured_at": row["from"], "time_range": [row["from"], row["to"]]}
                 for row, pixels in rows]
 
@@ -333,17 +444,26 @@ class ObservationCycle:
             return
         if self._polling is not None:
             await asyncio.gather(self._polling, return_exceptions=True)
-        await self.pause()
+        try:
+            await self.pause()
+        except (OSError, RuntimeError):
+            self._ensure_open()  # 暂停未确认时仍须尝试停止，已撤销的周期交给失效清理。
+        if self.structure:
+            await self.structure.close()
+        await self.transport.stop_capture()
         self.capture_stopped = True
+        self._end_snapshots()
         if isinstance(self.state.get("audio"), dict):
             self.state["audio"] = {**self.state["audio"], "state": "ended"}
-        await self.transport.close()
         self.state["state"] = "retained"
 
     async def pause(self):
         async with self._lock:
             self._ensure_open()
+            self._end_snapshots()
             self._update_state(await self.transport.request("pause", gap_after=self._gap_after))
+            if self.structure:
+                await self.structure.pause()
             self._ensure_open()
 
     async def resume(self):
@@ -352,6 +472,8 @@ class ObservationCycle:
             if self.storage_full:
                 raise BufferError("周期临时图预算已满，已保留材料；结束当前周期后可重新采集")
             self._update_state(await self.transport.request("resume", gap_after=self._gap_after))
+            if self.structure:
+                self.structure.schedule(self)
             self._ensure_open()
 
     def invalidate(self):
@@ -359,6 +481,9 @@ class ObservationCycle:
         if self.closed:
             return
         self.closed = True
+        self._end_snapshots()
+        if self.structure:
+            self.structure.abort()
         if self.audio is not None:
             self.audio.invalidate()
         abort = getattr(self.transport, "abort", None)
@@ -389,6 +514,8 @@ class ObservationCycle:
         if self.audio is not None:
             await self.audio.close()
         async with self._lock:
+            if self.structure:
+                await self.structure.close()
             await self.transport.close()
         if self._owns_archive:
             await asyncio.to_thread(self.archive.close)

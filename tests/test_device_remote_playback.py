@@ -20,7 +20,7 @@ from voice_terminal.devices.remote_playback import (
     decode_playback_frame,
     encode_playback_frame,
 )
-from voice_terminal.devices.registry import InteractionLease
+from voice_terminal.devices.manager import InteractionLease
 from voice_terminal.server.websocket import SessionRuntime
 from voice_terminal.devices.contracts import PlaybackOutcomeUnknown
 
@@ -106,6 +106,15 @@ def test_confirmed_remote_preview_cancel_releases_output_barrier_without_erasing
         runtime._remote_playback_lock = asyncio.Lock()
         outbox = RemotePlaybackOutbox(device_id="device-a", core_session_id="core-a",
             connection_generation=2, executor_generation=3, interaction_generation=4, stream_id="media-a")
+        from voice_terminal.devices.manager import Devices
+        runtime.devices = Devices(core_session_id="core-a")
+        runtime.devices.connect("server")
+        runtime.devices.connect("device-a")
+        connection = runtime.devices.connect("device-a")
+        runtime.devices.restart_executor("device-a", connection.connection_generation)
+        runtime.devices.commit_switch(runtime.devices.select("device-a", runtime.devices.generation))
+        runtime._playback_targets = {}
+        runtime._remote_playback_outboxes = {"device-a":outbox}
 
         async def device_stop(key):
             # Stop receipts intentionally contain the pre-stop snapshot. The
@@ -265,7 +274,14 @@ def test_device_acceptance_does_not_free_playback_buffer_credit() -> None:
 def test_remote_preview_slices_at_frame_aligned_chunk_boundaries() -> None:
     runtime = object.__new__(SessionRuntime)
     runtime._remote_playback_bindings = {}
-    runtime.device_registry = SimpleNamespace(active=SimpleNamespace(device_id="device-a"))
+    from voice_terminal.devices.manager import Devices
+    runtime.devices = Devices(core_session_id="test-core")
+    runtime.devices.connect("server")
+    runtime.devices.connect("device-a")
+    runtime.devices.commit_switch(runtime.devices.prepare_switch("device-a",runtime.devices.generation))
+    runtime._playback_targets = {}
+    runtime._remote_playback_finished = set()
+    runtime._remote_playback_outboxes = {"device-a":SimpleNamespace(closed=False, connection_generation=1, executor_generation=1)}
     runtime.enqueue_remote_playback = AsyncMock()
     pcm = b"\x01\x02" * 48_000
     assert asyncio.run(runtime._enqueue_player_audio("preview", 16_000, pcm))
@@ -296,7 +312,7 @@ def test_opus_finish_keeps_receiving_playback_progress_while_waiting_for_credit(
         runtime._remote_playback_progress = {}
         runtime._remote_playback_finished = set()
         runtime._remote_playback_lock = asyncio.Lock()
-        runtime.device_registry = SimpleNamespace(accepts=lambda candidate: candidate == lease)
+        runtime.devices = SimpleNamespace(accepts=lambda candidate: candidate == lease)
         runtime.player = None
 
         enqueue = asyncio.create_task(outbox.enqueue(key, 48_000, bytes(3840)))
@@ -911,7 +927,7 @@ def test_remote_output_waiter_does_not_finish_while_network_frames_are_unacknowl
         runtime._remote_playback_bindings = {"speech-pending": ("device-a", outbox)}
         runtime._remote_playback_finished = {"speech-pending"}
         runtime._remote_client_tts_progress = {}  # _remote_client_tts_progress（客户端直放时钟快照）。
-        runtime.device_registry = SimpleNamespace(connection=lambda _device: SimpleNamespace(
+        runtime.devices = SimpleNamespace(connection=lambda _device: SimpleNamespace(
             connected=True, connection_generation=2, executor_generation=3,
         ))
         runtime._remote_playback_progress = {"speech-pending": {
@@ -927,7 +943,7 @@ def test_remote_output_waiter_does_not_finish_while_network_frames_are_unacknowl
 
 def test_empty_remote_playback_finishes_without_receipt_and_releases_binding() -> None:
     async def scenario() -> None:
-        from voice_terminal.devices.registry import InteractionLease
+        from voice_terminal.devices.manager import InteractionLease
 
         lease = InteractionLease(
             device_id="device-a", connection_generation=2,
@@ -943,7 +959,7 @@ def test_empty_remote_playback_finishes_without_receipt_and_releases_binding() -
         runtime._remote_playback_finished = set()
         runtime._remote_client_tts_progress = {}  # _remote_client_tts_progress（客户端直放时钟快照）。
         runtime._remote_playback_progress = {}
-        runtime.device_registry = SimpleNamespace(connection=lambda _device: SimpleNamespace(
+        runtime.devices = SimpleNamespace(connection=lambda _device: SimpleNamespace(
             connected=True, connection_generation=2, executor_generation=3,
         ))
         assert await runtime.finish_remote_playback("speech-empty") is True
@@ -1069,7 +1085,7 @@ def test_remote_output_waiter_requires_a_drained_device_clock_snapshot() -> None
         runtime._remote_playback_bindings = {"speech-a": ("device-a", outbox)}
         runtime._remote_playback_finished = set()
         runtime._remote_client_tts_progress = {}  # _remote_client_tts_progress（客户端直放时钟快照）。
-        runtime.device_registry = SimpleNamespace(connection=lambda _device: connection)
+        runtime.devices = SimpleNamespace(connection=lambda _device: connection)
         await outbox.enqueue("speech-a", 16_000, b"\x00\x00" * 320)
         frame = await outbox.next_frame()
         assert isinstance(frame, PlaybackMediaFrame) and outbox.acknowledge(frame.sequence)
@@ -1120,7 +1136,7 @@ def test_remote_waiter_preserves_44583_samples_and_wakes_on_the_final_fact() -> 
         runtime._remote_playback_finished = {"speech-a"}
         runtime._remote_client_tts_progress = {}
         runtime._remote_playback_progress = {}
-        runtime.device_registry = SimpleNamespace(connection=lambda _device:
+        runtime.devices = SimpleNamespace(connection=lambda _device:
             SimpleNamespace(connection_generation=2, executor_generation=3))
 
         async def send_audio():

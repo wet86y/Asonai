@@ -1460,6 +1460,7 @@ mod tests {
         assert!(Arc::ptr_eq(&task_journal, &journal(&state).unwrap()));
         let task_write = tokio::task::spawn_blocking(move || {
             let task = RemoteDeviceTask {
+                batch_guard: None,
                 request_id: "task-a".into(), task_id: "task-a".into(), device_id: "device-a".into(),
                 core_session_id: "core-a".into(), connection_generation: 1, executor_generation: 1,
                 sequence: 1, operation: "notify".into(), arguments: json!({}),

@@ -16,7 +16,7 @@ from voice_terminal.devices.media_protocol import (
     encode_client_tts_audio_frame,
     parse_tts_control,
 )
-from voice_terminal.devices.registry import InteractionLease
+from voice_terminal.devices.manager import InteractionLease
 
 
 def _lease() -> InteractionLease:
@@ -39,6 +39,25 @@ def _identity(outbox: RemoteClientTtsOutbox) -> dict[str, object]:
 
 def _receipt(outbox: RemoteClientTtsOutbox, kind: str, **extra):
     return create_tts_control(kind, _identity(outbox), **extra)
+
+
+def test_full_control_queue_never_defers_playable_text_past_the_submission_boundary():
+    async def scenario():
+        outbox = RemoteClientTtsOutbox(lease=_lease(), core_session_id="core-a", stream_id="media-a")
+        auth = await outbox.authorize(playback_key="held-output", credential="test-key")
+        await outbox.next_control()
+        outbox.accept_control(_receipt(outbox, "media.tts.authorization_accepted", authorization_id=auth, playback_key="held-output"))
+        while not outbox._controls.full():
+            outbox._controls.put_nowait({"sentinel": True})
+        with pytest.raises(RemoteClientTtsError, match="队列已满"):
+            await outbox.submit(authorization_id=auth, playback_key="held-output", request_id="blocked-request",
+                segment_index=0, playback_start_sample=0, text="尚未获准播放的文字", model="speech-2.8-turbo",
+                voice_id="voice", sample_rate=32000, speed=1.0, volume=1.0, emotion=None)
+        assert "blocked-request" not in outbox._requests
+        assert "held-output" not in outbox._playbacks
+        assert all(item == {"sentinel": True} for item in outbox._controls._queue)
+
+    asyncio.run(scenario())
 
 
 def _outbox() -> RemoteClientTtsOutbox:

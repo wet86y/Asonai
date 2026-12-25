@@ -350,7 +350,7 @@ mod tests {
         fs::create_dir_all(&runtime).unwrap();
         fs::write(runtime.join("python.exe"), b"fixture").unwrap();
         atomic_json(&runtime.join("runtime.json"),&json!({"schema":2,"python":"3.12.10","profile":"cpu-private","lock_sha256":file_hash(&lock).unwrap(),
-            "groups":["voice-core","torch-cpu","onnx-cpu","sherpa-cpu","modelscope-download","onnx-vad"]})).unwrap();
+            "groups":["voice-core","torch-cpu","onnx-cpu","modelscope-download","onnx-vad"]})).unwrap();
         atomic_json(
             &runtime.join("manifest.json"),
             &resources::manifest(&runtime, "python", "fixture").unwrap(),

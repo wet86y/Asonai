@@ -17,6 +17,7 @@ pub mod component_recovery; // component_recovery（组件共用恢复）：分�
 pub mod component_reset; // component_reset（原生组件重置）。
 mod component_upgrade; // component_upgrade（组件兼容迁移）：由本体资源任务复用随包资源并处置旧版资料。
 pub mod credentials; // credentials（原生接口密钥）：组件未就绪时也能配置。
+pub mod speaker_recording; // speaker_recording（连续声纹采样与质量统计校验）。
 pub mod device_audio; // device_audio（原生音频端点）：查询端点格式和输出设备，处理音量与静音。
 #[cfg(feature = "ssh-device")]
 pub mod device_bridge; // device_bridge（SSH 强制命令早期入口，只访问受管回环业务网关）。
@@ -28,7 +29,13 @@ pub mod device_file_channel; // device_file_channel（独立 SSH FILE 通道）�
 pub mod device_files; // device_files（设备文件任务）：安全目录清单和受限小文件读取。
 pub mod execution_workspace; // 安装器与客户端共用的执行工作区登记。
 pub mod device_execution;
+pub mod desktop_contract; // 桌面协议与原生操作清单。
 pub mod device_helper; // device_helper（设备桌面辅助进程）：受管管道与生命周期。
+#[cfg(test)]
+mod device_permission;
+#[cfg(test)]
+mod device_permission_host;
+pub mod device_privilege; // device_privilege（桌面实例持有的设备权限与派发服务）。
 #[cfg(all(windows, feature = "ssh-device"))]
 pub mod capture_indicator; // capture_indicator（客户端原生截图与持续观察动效）。
 #[cfg(all(windows, feature = "ssh-device"))]
@@ -44,7 +51,9 @@ mod observation_audio; // observation_audio（观察程序音的封段、暂存�
 #[cfg(all(windows, feature = "ssh-device"))]
 mod playback_loopback; // playback_loopback（Windows 播放回环）。
 #[cfg(all(windows, feature = "ssh-device"))]
-mod window_observation; // window_observation（已选窗口的持续观察）。
+pub mod window_observation; // window_observation（已选窗口的持续观察）。
+#[cfg(all(windows, feature = "ssh-device"))]
+pub mod app_cast; // App Cast（官方应用投屏）的受管像素通道。
 #[cfg(all(windows, feature = "ssh-device"))]
 mod desktop_capture; // desktop_capture（桌面复制与传统桌面采集回退）。
 #[cfg(all(test, windows, feature = "ssh-device"))]
@@ -59,7 +68,8 @@ pub mod device_protocol; // device_protocol（设备音频协议）：原生侧�
 #[cfg(feature = "ssh-device")]
 pub mod device_receipts; // device_receipts（设备任务回执）：断线后保留结果并按原编号恢复结算。
 pub mod device_socket; // device_socket（设备同步套接字）：带停止检查和超时的系统就绪等待。
-pub mod device_terminal; // device_terminal（设备终端）：会话化、只读命令任务与增量输出。
+#[cfg(test)]
+mod device_terminal; // 仅保留原终端的隔离回归夹具，正式程序没有执行入口。
 #[cfg(feature = "ssh-device")]
 pub mod device_trust; // device_trust（原生设备信任唯一写入者，兼容 Python 只读格式）。
 pub mod device_worker; // device_worker（设备工作进程）：不加载解释器的有界控制入口。
@@ -102,6 +112,10 @@ mod business_files;
 pub mod system_feature; // system_feature（系统功能）：共享主机专用的 Windows 能力查询与受管任务。
 #[cfg(windows)]
 pub mod system_maintenance; // system_maintenance（仅本次运行复用的受限提权宿主）。
+#[cfg(all(test,windows,feature="ssh-device"))]
+pub mod focus_once;
+#[cfg(windows)]
+pub mod startup_identity; // startup_identity（正式桌面启动偏好）。
 pub mod verification; // verification（独占维护任务的批量校验与结果复用）。
 pub mod wasapi_capture; // wasapi_capture（WASAPI 采集流）：事件驱动默认麦克风及 PCM 帧转换。
 pub mod wasapi_render; // wasapi_render（WASAPI 播放流）：共享模式默认扬声器与有界 PCM 储备。

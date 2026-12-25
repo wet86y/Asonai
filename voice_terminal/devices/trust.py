@@ -113,7 +113,8 @@ class DeviceTrustStore:
                     self._state = "invalid"
                     self._error = "设备信任登记在外部被移除，拒绝继续授权。"
                 return
-            raw = self._path.read_bytes()
+            with self._path.open("rb") as stream:
+                raw = stream.read(_MAX_STORE_BYTES + 1)
             if len(raw) > _MAX_STORE_BYTES:
                 raise DeviceTrustError("设备信任登记超过大小限制。")
             digest = hashlib.sha256(raw).digest()
@@ -132,7 +133,11 @@ class DeviceTrustStore:
 
     @property
     def state(self) -> str:
-        return self._state
+        """state（登记状态）：网关准入也能看到核心启动后的首次配对和后续修复。"""
+        with self._lock:
+            if self._read_only:
+                self._refresh_native_view()
+            return self._state
 
     @property
     def error(self) -> str | None:
@@ -262,7 +267,7 @@ class DeviceTrustStore:
 
     @staticmethod
     def _validate_device_id(device_id: str) -> None:
-        if not isinstance(device_id, str) or not _DEVICE_ID.fullmatch(device_id):
+        if not isinstance(device_id, str) or device_id in {"server", "local"} or not _DEVICE_ID.fullmatch(device_id):
             raise DeviceTrustError("设备编号格式无效。")
 
     @staticmethod
@@ -629,7 +634,7 @@ _CHALLENGE = re.compile(r"^[A-Za-z0-9_-]{32,128}$")
 def _valid_device_request_target(method: str, path: str) -> bool:
     """_valid_device_request_target（设备签名目标）：业务请求仅 POST，媒体升级仅 GET。"""
     return ((method == "POST" and path in DEVICE_REQUEST_PATHS)
-            or (method == "GET" and path in {"/v1/media", "/v1/voice", "/v1/dsh-console", "/v1/observation", "/v2/control", "/v2/files"}))
+            or (method == "GET" and path in {"/v1/media", "/v1/voice", "/v1/dsh-console", "/v1/observation", "/v1/window-preview", "/v2/control", "/v2/files"}))
 
 
 def device_request_proof_message(

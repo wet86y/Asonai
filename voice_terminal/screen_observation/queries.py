@@ -1,45 +1,104 @@
-"""主语音与DSH（后台代理宿主）共用的时间召回及交互原文查询。"""
+"""代理宿主的时间召回与交互原文查询。"""
 from __future__ import annotations
 
 import re
-from datetime import datetime
+from datetime import datetime, timezone
 
 from .archive import timestamp
 from ..session.event_time import event_time
 
 
+# 后台查询边界。正式工具目录由宿主定义，主语音仅按资料短号读取。
+_TEXT_FIELDS = {
+    "record_observation_point": ("operation", "point_key", "at", "focus"),
+    "recall_observation": ("at", "start", "end"),
+    "read_interaction_originals": ("item_id", "start", "end", "speech_id"),
+}
+_NUMERIC_FIELDS = {
+    "recall_observation": {"offset": (0, 1_000_000), "limit": (1, 8)},
+    "read_interaction_originals": {"start_seq": (1, 2_147_483_647),
+                                   "start_offset": (0, 2_147_483_647), "limit": (1, 32)},
+}
+
+
 def _validate_query_parameters(name, parameters):
-    """查询实参与工具目录共用字段类型及范围，主语音和后台入口执行同一约束。"""
-    definition = next(row for row in action_definitions() if row["name"] == name)
-    for key, spec in definition["parameters"]["properties"].items():
-        value = parameters[key]
-        if spec["type"] == "string":
-            valid = isinstance(value, str) and ('enum' not in spec or value in spec['enum'])
-        else:
-            valid = type(value) is int and spec["minimum"] <= value <= spec["maximum"]
-        if not valid:
-            raise ValueError(f'{key}（{spec["description"]}）类型或范围无效')
+    for key in _TEXT_FIELDS[name]:
+        if not isinstance(parameters.get(key), str):
+            raise ValueError(f"{key}（查询文本参数）类型无效")
+    if name == "record_observation_point" and parameters["operation"] not in ("set", "remove", "clear"):
+        raise ValueError("operation（观察点操作）无效")
+    for key, (low, high) in _NUMERIC_FIELDS.get(name, {}).items():
+        value = parameters.get(key)
+        if type(value) is not int or not low <= value <= high:
+            raise ValueError(f"{key}（分页参数）须为 {low} 至 {high} 的整数")
 
 
-def observation_query(cycle, *, at="", start="", end="", offset=0, limit=8):
+def observer_time_parameters(parameters):
+    """受托观察工具可原样复制材料中的纪元秒文本。统一在桥接边界转成带时区的日期。"""
+    result = dict(parameters)
+    for field in ("at", "start", "end"):
+        value = result.get(field)
+        if isinstance(value, str) and re.fullmatch(r"[0-9]{10}(?:[.][0-9]{1,9})?", value):
+            result[field] = datetime.fromtimestamp(float(value), timezone.utc).isoformat()
+    latest, seconds, material_id = (result.get("latest", False), result.get("seconds"),
+                                    result.get("material_id", ""))
+    if (type(latest) is not bool or seconds is not None and (type(seconds) is not int or seconds < 1)
+            or not isinstance(material_id, str) or len(material_id) > 128):
+        raise ValueError("latest（最新一条）、seconds（最近秒数）或 material_id（材料标识）类型或范围无效")
+    temporal = bool(result.get("at") or result.get("start") or result.get("end"))
+    if sum((temporal, latest, seconds is not None, bool(material_id))) != 1:
+        raise ValueError("须提供完整时间点 at（查询时间点）、完整起止时间、最新一条、最近秒数或材料标识中的一项")
+    if temporal and not result.get("at") and not (result.get("start") and result.get("end")):
+        raise ValueError("须提供完整时间点 at（查询时间点），或同时填写 start（区间起点）和 end（区间终点）")
+    if (latest or material_id) and result.get("offset", 0):
+        raise ValueError("最新一条或材料标识查询不得使用分页偏移")
+    return result
+
+
+def observation_query(cycle, *, at="", start="", end="", offset=0, limit=8, region_name=None,
+                      latest=False, material_id="", _snapshot_at=None, _snapshot_limit=None, _capture_cycle_id=None):
     _validate_query_parameters("recall_observation", {
         "at": at, "start": start, "end": end, "offset": offset, "limit": limit})
+    scope = {"capture_cycle_id": _capture_cycle_id} if _capture_cycle_id else {}
+    if region_name is not None:
+        if not isinstance(region_name, str) or not 0 < len(region_name.strip()) <= 32:
+            raise ValueError("region_name（局部区域名称）须为1至32个字符")
+        scope["region_name"] = region_name.strip()
+    if _snapshot_limit is not None:
+        scope["snapshot_limit"] = _snapshot_limit
+    if latest or material_id:
+        if at or start or end or offset or latest and material_id:
+            raise ValueError("最新一条或材料标识查询不能与其他查询方式混用")
+        return cycle.query(latest=latest, material_id=material_id, snapshot_at=_snapshot_at, limit=limit, **scope)
     if at:
         if start or end or offset:
             raise ValueError("时间点查询不能混用时间区间或分页偏移")
         timestamp(at)
-        return cycle.query(at=at, offset=offset, limit=limit)
+        return cycle.query(at=at, offset=offset, limit=limit, **scope)
     if not start or not end:
         raise ValueError("须提供完整时间点，或完整起止时间")
     timestamp(start), timestamp(end)
-    return cycle.query(start=start, end=end, offset=offset, limit=limit)
+    return cycle.query(start=start, end=end, offset=offset, limit=limit, snapshot_at=_snapshot_at, **scope)
 
 
-def interaction_query(manager, *, item_id="", start="", end="", start_seq=1, start_offset=0, limit=32):
+def interaction_query(manager, *, item_id="", start="", end="", start_seq=1, start_offset=0, limit=32,
+                      speech_id="", speech_records=None):
     """原文由程序索引，不经过模型复述；完整时间区间两端均包含。"""
     _validate_query_parameters("read_interaction_originals", {
-        "item_id": item_id, "start": start, "end": end,
+        "item_id": item_id, "start": start, "end": end, "speech_id": speech_id,
         "start_seq": start_seq, "start_offset": start_offset, "limit": limit})
+    if speech_id:
+        if item_id or start or end or start_seq != 1 or start_offset or len(speech_id) > 128:
+            raise ValueError("speech_id（播报编号）查询不能与条目标识、时间区间或分页偏移混用")
+        if speech_records is None:
+            raise ValueError("当前会话无播报原文查询来源")
+        records = speech_records(speech_id)
+        if not records:
+            raise ValueError("speech_id（播报编号）无已归档的送达记录")
+        return {"speech_id": speech_id, "speech_delivery": [
+            {"text": row["text"], "delivery": row["delivery"],
+             "at": event_time(row["occurred_at"]) if row.get("occurred_at") else None,
+             "turn_id": row.get("turn_id")} for row in records]}
     if bool(start) != bool(end):
         raise ValueError("原文时间区间必须同时给出起点和终点")
     first, last = (timestamp(start), timestamp(end)) if start else (None, None)
@@ -74,57 +133,163 @@ REGION_FIELDS = {
     "x": "选区左边界", "y": "选区上边界", "width": "选区宽度", "height": "选区高度",
     "reference_width": "参考原图宽度", "reference_height": "参考原图高度",
 }
-REGION_SCHEMA = {"type": "object", "description": "相对参考截图内容区的矩形，单位为像素",
-    "additionalProperties": False, "required": list(REGION_FIELDS),
-    "properties": {key: {"type": "integer", "minimum": 0 if key in ("x", "y") else 1,
-                         "maximum": 65535, "description": label} for key, label in REGION_FIELDS.items()}}
+REGION_DETECTION_FIELDS = {"detection": "检测模式", "focus_color": "专注色", "color_tolerance": "每分量颜色容差"}
+
+# 设备与已归档材料沿用原协议；模型只按要检测的变化类型选择。
+DETECTION_NAMES = {"scene": "scene_changes", "adaptive": "element_changes"}
 
 
 def validate_region(region):
-    if (not isinstance(region, dict) or set(region) != set(REGION_FIELDS)
+    if (not isinstance(region, dict) or not REGION_FIELDS.keys() <= region.keys()
+            or region.keys() - REGION_FIELDS.keys() - REGION_DETECTION_FIELDS.keys()
             or any(type(region[k]) is not int or not (0 if k in ("x", "y") else 1) <= region[k] <= 65535
                    for k in REGION_FIELDS)
             or region["x"] + region["width"] > region["reference_width"]
             or region["y"] + region["height"] > region["reference_height"]):
         raise ValueError("观察选区必须位于参考截图的有效内容区内")
+    has_color = "focus_color" in region
+    detection = region.get("detection", "local" if has_color else "scene")
+    if detection not in ("scene", "local"):
+        raise ValueError("detection（检测模式）须为 scene（场景检测）或 local（局部检测）")
+    if has_color:
+        color = region["focus_color"]
+        if not isinstance(color, str) or not re.fullmatch(r"#[0-9A-Fa-f]{6}", color):
+            raise ValueError("focus_color（专注色）须为 #RRGGBB 格式的六位十六进制颜色")
+        if detection != "local":
+            raise ValueError("focus_color（专注色）仅适用于 local（局部检测）")
+    if "color_tolerance" in region:
+        tolerance = region["color_tolerance"]
+        if not has_color or type(tolerance) is not int or not 0 <= tolerance <= 127:
+            raise ValueError("color_tolerance（颜色容差）仅适用于专注色，须为 0 至 127 的整数")
     return dict(region)
 
 
-def action_definitions():
-    def action(name, description, properties):
-        return {"name": name, "description": description, "parameters": {"type": "object",
-            "properties": properties, "required": list(properties), "additionalProperties": False}}
-    text = lambda description: {"type": "string", "description": description}
-    number = lambda description, minimum, maximum: {"type": "integer", "minimum": minimum, "maximum": maximum, "description": description}
-    operation = {"type": "string", "enum": ["start", "stop", "status"], "description": "开启、退出或查询当前持续观察"}
-    companion = action("screen_companion", "同一持续观察入口可观察整屏或单独窗口。开始或切换时指定目标；停止和查询作用于当前周期。",
-        {"operation": operation})
-    # 严格输出协议要求每个对象分支的字段全部必填，用明确分支表示可选的范围。
-    start = {"operation": {"type": "string", "enum": ["start"]},
-             "target": {"type": "string", "minLength": 1, "maxLength": 512,
-                        "description": "desktop（启动时绑定的显示器）或唯一完整窗口标题"}}
-    monitor = {"monitor_id": {"type": "string", "minLength": 1, "maxLength": 128, "description": "截图返回的显示器标识"},
-               "target": {"type": "string", "enum": ["desktop"]}}
-    companion["parameters"] = {"anyOf": [
-        action("screen_companion", "", {**start, **extra})["parameters"]
-        for extra in ({}, {"region": REGION_SCHEMA}, monitor, {**monitor, "region": REGION_SCHEMA})
-    ] + [companion["parameters"]]}  # 旧无目标开启保留当前范围，首次默认整屏。
-    return [companion,
-        action("record_observation_point", "管理多个有意观察记录点。set（新增或更新）按名称保存关注目标与时间参照，异名点并存、同名只更新该点；remove（移除）只删除指定名称，clear（清空）清除全部。每次带时间设点只选一张已封定拼图，直接查询无需先召回；保留图片进入观察历史并去重，停止采集仍可使用，会话结束释放。只保留当前任务需要的点，任务结束及时移除。",
-        {"operation": {"type": "string", "enum": ["set", "remove", "clear"], "description": "set（新增或更新）、remove（移除指定点）、clear（清空全部）"},
-         "point_key": text("稳定的记录点名称；同一关注目标复用同名，clear时为空"),
-         "at": text("set时使用图片给出的带时区完整时间；只设置文字关注目标、remove或clear时为空"),
-         "focus": text("set时简短说明当前关注什么，不抄录整屏状态；remove或clear时为空")}),
-        action("recall_observation", "按带时区的完整时间点或时间区间回顾当前语音运行回合的拼图，自动附上匹配图片覆盖区间的程序音字幕及识别状态；区间按拼图分页。",
-        {"at": text("时间点，带时区完整时间；区间查询时为空字符串"),
-         "start": text("区间起点，带时区完整时间；时间点查询时为空字符串"),
-         "end": text("区间终点，带时区完整时间；时间点查询时为空字符串"),
-         "offset": number("分页起始位置，首次为0", 0, 1000000),
-         "limit": number("本页拼图上限，1至8；字幕随对应图片交付", 1, 8)}),
-        action("read_interaction_originals", "读取本会话交互原文短条目，包含角色、完整时间和原文偏移；可按条目标识或时间区间查询。无需读取全部原文。",
-        {"item_id": text("原文条目标识；普通分页时为空字符串"),
-         "start": text("完整带时区的区间起点；不筛选时间时为空字符串"),
-         "end": text("完整带时区的区间终点；不筛选时间时为空字符串"),
-         "start_seq": number("起始原文序号，首次为1", 1, 2147483647),
-         "start_offset": number("起始正文字符偏移，首次为0", 0, 2147483647),
-         "limit": number("本页原文短条目上限，1至32", 1, 32)})]
+def independent(regions):
+    """显式算法列表覆盖全部图片来源，旧列表仅在主画面内附加跟踪。"""
+    return bool(regions and isinstance(regions[0], dict) and "algorithm" in regions[0])
+
+
+def validate_watch_regions(regions):
+    """新列表统一用原始来源坐标。旧协议不允许混入显式算法。"""
+    import unicodedata
+    if not isinstance(regions, list) or len(regions) > 4:
+        raise ValueError("regions（观察区域列表）最多包含4个区域")
+    checked = []
+    names = set()
+    for region in regions:
+        if not isinstance(region, dict) or "name" not in region:
+            raise ValueError("每个观察区域需要名称")
+        options = {k: v for k, v in region.items() if k not in ("name", "algorithm")}
+        if independent(regions):
+            if (not isinstance(region.get("algorithm"), str) or region["algorithm"] not in DETECTION_NAMES
+                    or "detection" in region):
+                raise ValueError("每区的 detection（变化检测方式）须为 scene_changes（场景变化检测）或 element_changes（视觉元素变化检测）")
+            if region["algorithm"] == "scene" and "focus_color" in options:
+                raise ValueError("专注色只适用于 element_changes（视觉元素变化检测）")
+            # 全幅省略坐标，仍沿用相同的颜色及未知字段校验。
+            if not REGION_FIELDS.keys() & options.keys():
+                validate_region(dict(x=0, y=0, width=1, height=1, reference_width=1, reference_height=1, **options))
+            else:
+                validate_region(options)
+        elif set(region) != set(REGION_FIELDS) | {"name"}:
+            raise ValueError("局部跟踪项仅接受 name（区域名称）和六个坐标字段")
+        else:
+            validate_region(options)
+        name = region["name"]
+        if (not isinstance(name, str) or any(unicodedata.category(char) == "Cc" for char in name)
+                or not 0 < len(name.strip()) <= 32 or name.strip() in names):
+            raise ValueError("局部跟踪区域名称须为唯一的1至32字字符串，不含控制字符")
+        name = name.strip()
+        names.add(name)
+        checked.append({**region, "name": name})
+    return checked
+
+
+def _within(area, parent):
+    if "x" not in parent:
+        return True
+    if "x" not in area:
+        return False
+    for axis, length in (("x", "width"), ("y", "height")):
+        ref = "reference_" + length
+        if (area[axis] * parent[ref] < parent[axis] * area[ref]
+                or (area[axis] + area[length]) * parent[ref] > (parent[axis] + parent[length]) * area[ref]):
+            return False
+    return True
+
+
+def adjusted_regions(regions, active, delegated):
+    """从当前单格内容反算回原图。每次只映射一次，绝不对上次交付图片重新采样。"""
+    if not isinstance(regions, list):
+        raise ValueError("观察区域须为列表")
+    mapped = []
+    for item in regions:
+        if not isinstance(item, dict) or "relative_to" not in item:
+            mapped.append(item)
+            continue
+        item = dict(item)
+        name = item.pop("relative_to")
+        parent = next((r for r in active if r["name"] == name), None)
+        if not parent or "algorithm" not in item or "x" not in item:
+            raise ValueError("请提供当前有效区域名称及单格内完整矩形")
+        validate_watch_regions([item])
+        if "x" in parent:
+            for axis, length in (("x", "width"), ("y", "height")):
+                ref = "reference_" + length
+                start = item[axis] * parent[length] // item[ref]
+                end = ((item[axis] + item[length]) * parent[length] + item[ref] - 1) // item[ref]
+                item[axis], item[length], item[ref] = parent[axis] + start, end - start, parent[ref]
+        mapped.append(item)
+    checked = validate_watch_regions(mapped)
+    if independent(delegated) and (not independent(checked) or any(
+            not any(_within(area, allowed) for allowed in delegated) for area in checked)):
+        raise ValueError("请在原委派范围内调整，至少保留一个指定变化检测方式的区域")
+    return checked
+
+
+def validate_watch_asset(metadata):
+    """watch_region（区域来源）：核对区域、判定策略、拼图单格及原始证据。"""
+    if "snapshot_id" in metadata and (not isinstance(metadata["snapshot_id"], str)
+            or not re.fullmatch("[0-9a-f]{32}", metadata["snapshot_id"]) or len(metadata["frames"]) != 1):
+        raise ValueError("主动查证的编号或帧数无效")
+    if "watch_region" not in metadata:
+        return
+    region = metadata["watch_region"]
+    if not isinstance(region, dict):
+        raise ValueError("观察区域来源无效")
+    algorithm = region.get("algorithm")
+    methods = ("local", "panel", "stroke", "ink")
+    if algorithm == "scene":
+        methods = ("start", "cut", "mark", "floor")
+    elif algorithm == "adaptive":
+        methods += ("focus_color",)
+    if "snapshot_id" in metadata:
+        methods = ("snapshot",)
+    if region.get("method") not in methods or not algorithm and len(metadata["frames"]) != 1:
+        raise ValueError("局部跟踪图片的来源、判定策略或代表帧无效")
+    extra = {"method"}
+    if algorithm:
+        extra.update(("source_bounds", "source_width", "source_height", "actual_width", "actual_height",
+                      "original_width", "original_height", "region_revision", "size_adjustment"))
+    normalized = validate_watch_regions([{key: value for key, value in region.items() if key not in extra}])[0]
+    if normalized["name"] != region["name"]:
+        raise ValueError("局部跟踪图片区域名称无效")
+    occupied = []
+    for frame in metadata["frames"]:
+        if not isinstance(frame, dict):
+            raise ValueError("观察图片代表帧无效")
+        detail = frame.get("watch_region", region)
+        if (not isinstance(detail, dict) or detail.get("method") not in methods
+                or any(detail.get(k) != region.get(k) for k in ("name", "algorithm", "region_revision", "source_bounds"))):
+            raise ValueError("拼图不能跨区域或配置版本")
+        if "cell" not in frame and len(metadata["frames"]) == 1:
+            continue
+        cell = frame.get("cell")
+        if not isinstance(cell, dict) or set(cell) != {"x", "y", "width", "height"}:
+            raise ValueError("缺少拼图单格坐标")
+        validate_region({**cell, "reference_width": metadata.get("width"), "reference_height": metadata.get("height")})
+        x, y = cell["x"], cell["y"]
+        right, bottom = x + cell["width"], y + cell["height"]
+        if any(x < r and right > l and y < b and bottom > t for l, t, r, b in occupied):
+            raise ValueError("拼图单格不能重叠")
+        occupied.append((x, y, right, bottom))

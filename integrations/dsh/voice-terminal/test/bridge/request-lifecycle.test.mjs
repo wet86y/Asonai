@@ -7,8 +7,9 @@ const build = '../../../../../.local/build/dsh/bundles/voice-terminal-test/lib'
 const { createBridgeRoute } = await import(`${build}/bridge/http.js`)
 const { TOKEN } = await import(`${build}/shared/protocol.js`)
 const { taskDeliveryProjection } = await import(`${build}/bridge/task-delivery.js`)
-const { ApprovalJobs } = await import(`${build}/bridge/approval-jobs.js`)
+const { directDeviceDispatch } = await import(`${build}/bridge/direct-device-dispatch.js`)
 const { ExecutionContexts } = await import(`${build}/bridge/execution-context.js`)
+const { installStepExchange } = await import(`${build}/bridge/context.js`)
 
 function deferred() {
   let resolve, reject
@@ -16,7 +17,7 @@ function deferred() {
   return { promise, resolve, reject }
 }
 
-function fixture() {
+function fixture({ permissions = false } = {}) {
   const bindings = new Map(), retired = new Map(), followups = [], events = [], archived = [], injected = []
   let createGate, flushGate, creates = 0
   const handle = { agent: { session: { id: 'dsh', snapshotEvents: () => events }, status: 'idle',
@@ -36,6 +37,18 @@ function fixture() {
     sessionTitle: { rename() {} }, sessions: { flush: async () => { if (flushGate) await flushGate; return true } },
     get: () => undefined,
   }
+  const permissionState = {revision:3,preset:'workspace-write'}
+  if (permissions) {
+    handle.agent.ctx = ctx; handle.agent.options = {}; handle.agent.session.header = {}
+    ctx.agentPresets.composedPreset = () => 'shadow-agent'
+    ctx.voiceProjections.permissions = {stateOf:()=>permissionState}
+    ctx.permissionPresets = {current:()=>permissionState.preset,set(_session,preset) {
+      if (preset !== permissionState.preset) {permissionState.preset=preset;permissionState.revision+=3}
+    }}
+    ctx.sandboxPolicy = {resolve:()=>({mode:permissionState.preset})}
+    ctx.approval = {overrideOf:()=>permissionState.preset === 'workspace-write' ? 'ask' : 'never'}
+    ctx.get = name => ctx[name]
+  }
   const route = createBridgeRoute(ctx, { routePrefix: '/bridge', maxBodyBytes: 1000000 }, bindings,
     Promise.resolve({ settings: { get: () => ({}), update: async () => {} } }), () => undefined, retired)
   const envelope = extra => ({ protocol_version: '2.0', control_generation: 0, request_id: randomUUID(),
@@ -47,37 +60,64 @@ function fixture() {
     await route.handler(request, response)
     return response
   }
-  async function approvalFixture({ mode = 'workspace-write', approvalPolicy = 'ask' } = {}) {
-    assert.equal((await call('session.open')).body.result, 'accepted')
-    const binding = bindings.get('dsh')
-    const runs = new Map(), executed = []
-    const registry = { start(spec) {
-      const id = String(runs.size + 1)
-      runs.set(id, spec.run({ id, updateProgress() {} }))
-      return id
-    } }
-    let executionMode = mode
-    ctx.get = name => name === 'jobs' ? registry
-      : name === 'approval' ? { config: { policy: approvalPolicy }, overrideOf() {} }
-        : name === 'sandboxPolicy' ? { resolve: () => ({ mode: executionMode }) } : undefined
-    binding.activationId = 'test-activation'
-    binding.callbacks = { signal: new AbortController().signal, async send() { return { result: 'accepted' } } }
-    const jobs = new ApprovalJobs(ctx, binding)
-    return {
-      binding, runs, executed,
-      submit: (operation, callId = operation) => jobs.submit({ agent: handle.agent, callId, signal: new AbortController().signal },
-        { operation, toolName: 'test', reason: operation, async execute() { executed.push(operation); return { operation } } }),
-      setMode: value => { executionMode = value },
-      decide: async (row, decision) => (await call('approval.decide', envelope({
-        activation_id: binding.activationId, approval_id: row.approval_id, decision,
-      }))).body.result,
-    }
-  }
-  return { bindings, retired, followups, events, archived, injected, handle, envelope, call, approvalFixture,
+  return { bindings, retired, followups, events, archived, injected, handle, envelope, call, ctx, permissionState,
     createGate(value) { createGate = value }, flushGate(value) { flushGate = value }, creates: () => creates }
 }
 
-test('首次快照先于激活时，激活消息仍携带客户端执行环境且不重发历史', async () => {
+test('状态核对只返回已写入的用户消息修订，材料提升无需全量帧', async () => {
+  const f = fixture()
+  await f.call('session.open')
+  f.bindings.get('dsh').contextFrames = new Map()
+  const frame = { revision: 1, origin: 'user', kind: 'user_input', content: { transcript: '写入后确认' } }
+  assert.equal((await f.call('context.snapshot', f.envelope({ context_revision: 1, frames: [frame] }))).body.result, 'accepted')
+  const message = f.injected.find(item => item.source?.voice_context?.frames?.['1:1'])
+  assert.ok(message)
+  const injectionCount = f.injected.length
+  assert.equal((await f.call('context.promote', f.envelope({ context_revision: 1, audio_available: true }))).body.result, 'accepted')
+  assert.equal(f.injected.length, injectionCount)
+  const query = () => f.call('session.state', f.envelope({ exchange_revisions: [1, 2] }))
+  assert.deepEqual((await query()).body.written_revisions, [])
+  f.events.push({ type: 'tool/result', data: { message: { isError: false }, meta: { voice_context: { epoch: 1, voice_session_id: 'voice', frames: { '1:2': 'tool-only' } } } } })
+  f.events.push({ type: 'user/message', data: message })
+  const pendingFlush = deferred()
+  f.flushGate(pendingFlush.promise)
+  let returned = false
+  const result = query().then(value => { returned = true; return value })
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(returned, false)
+  pendingFlush.resolve()
+  assert.deepEqual((await result).body.written_revisions, [1])
+  assert.equal((await f.call('session.state')).body.written_revisions, undefined)
+})
+
+test('空闲根两档权限写入按绑定和修订比较，重复请求只回放原回执',async()=>{
+  const f=fixture({permissions:true})
+  const opened=(await f.call('session.open')).body
+  assert.equal(opened.permissions.preset,'workspace-write')
+  assert.equal(opened.permissions.revision,3)
+  const request=f.envelope({preset:'danger-full-access',expected_revision:3})
+  const changed=(await f.call('session.permissions.set',request)).body
+  assert.equal(changed.result,'accepted');assert.equal(changed.permissions.preset,'danger-full-access')
+  assert.equal(f.bindings.get('dsh').activationId,undefined)
+  const duplicate=(await f.call('session.permissions.set',request)).body
+  assert.equal(duplicate.result,'duplicate');assert.equal(f.permissionState.revision,6)
+  const stale=(await f.call('session.permissions.set',f.envelope({preset:'workspace-write',expected_revision:3}))).body
+  assert.equal(stale.result,'conflict');assert.equal(stale.permissions.preset,'danger-full-access')
+  f.ctx.permissionPresets.set(f.handle.agent.session,'workspace-write')
+  const state=(await f.call('session.state')).body
+  assert.equal(state.permissions.preset,'workspace-write');assert.equal(state.permissions.revision,9)
+})
+test('权限副作用后落盘失败的同号重试只补保存，不覆盖后续DSH选择',async()=>{
+  const f=fixture({permissions:true});await f.call('session.open')
+  const request=f.envelope({preset:'danger-full-access',expected_revision:3})
+  f.flushGate(Promise.reject(new Error('隔离测试的落盘失败')))
+  assert.equal((await f.call('session.permissions.set',request)).body.result,'conflict')
+  assert.equal(f.permissionState.revision,6)
+  f.ctx.permissionPresets.set(f.handle.agent.session,'workspace-write');f.flushGate(undefined)
+  assert.equal((await f.call('session.permissions.set',request)).body.result,'duplicate')
+  assert.equal(f.permissionState.preset,'workspace-write');assert.equal(f.permissionState.revision,9)
+})
+test('首次快照先于激活时，真实模型步骤携带最新客户端执行环境且不重发历史', async () => {
   const f = fixture()
   assert.equal((await f.call('session.open')).body.result, 'accepted')
   const binding = f.bindings.get('dsh')
@@ -92,128 +132,98 @@ test('首次快照先于激活时，激活消息仍携带客户端执行环境�
   assert.equal(snapshots.length, 1)
   assert.doesNotMatch(snapshots[0].content[0].text, /当前执行环境/u)
   assert.equal((await f.call('wake', f.envelope({ activation_id: 'client-task', context_revision: 1,
-    execution_snapshot: { active_device_id: 'client', devices: [{ device_id: 'client', connected: true,
+    execution_snapshot: { server_device_id: 'program-host', core_session_id:'fixture-core', interaction_device_id: 'client', devices: [{ device_id: 'client', connected: true,
       connection_generation: 1, executor_generation: 1, capabilities: ['execution_v1'], workspaces: [{
         workspace_id: 'client-workspace', path: 'D:\\client', default: true, scope_id: 'client-scope', temporary_path: 'D:\\tmp',
       }] }] },
   }))).body.result, 'accepted')
   assert.equal(f.followups.length, 1)
   const activation = f.followups[0].content[0].text
-  const environment = JSON.parse(activation.split('\n').find(line => line.startsWith('当前执行环境：')).slice('当前执行环境：'.length))
+  assert.doesNotMatch(activation, /当前执行环境/u)
+  const hooks = {}
+  const agent = f.handle.agent
+  agent.ctx = { on(event, handler) { hooks[event] = handler } }
+  binding.callbacks = { async send() { return { result: 'accepted', frames: [] } } }
+  installStepExchange(agent, binding)
+  const prepare = (step, messages) => hooks['agent/pre-step'](
+    { agent, step, messages, signal: new AbortController().signal }, async () => ({ kind: 'enter', messages }))
+  assert.deepEqual((await prepare(1, [])).messages, [])
+  const decision = await prepare(1, [f.followups[0]])
+  const groups = JSON.parse(decision.messages.at(-1).content[0].text.slice('当前执行环境：'.length))
+  const environment = groups.find(group => group.name === '当前执行目标').value
   assert.equal(environment.device_id, 'client')
   assert.equal(environment.cwd, 'D:\\client')
   assert.equal(environment.workspace_id, 'client-workspace')
   assert.equal(f.injected.filter(message => message.content[0].text.startsWith('VOICE AUTHORITATIVE CONTEXT')).length, 1)
 })
 
-test('并发相反审批只结算一次，超时后的同意不能执行', async t => {
-  t.mock.timers.enable({ apis: ['setTimeout'] })
-  const f = await fixture().approvalFixture()
-  for (const [first, second] of [['allowed-once', 'rejected'], ['rejected', 'allowed-once']]) {
-    const row = f.submit('race-' + first)
-    await Promise.resolve()
-    const results = await Promise.all([f.decide(row, first), f.decide(row, second)])
-    assert.deepEqual(results, ['accepted', 'stale'])
-    assert.equal(await f.decide(row, first), 'duplicate')
-    assert.equal((await f.runs.get(row.job_id).done).status, first === 'allowed-once' ? 'completed' : 'failed')
-  }
-  const row = f.submit('expired')
-  await Promise.resolve()
-  t.mock.timers.tick(119_999)
-  assert.ok(f.binding.pendingApprovals.has(row.approval_id))
-  t.mock.timers.tick(1)
-  assert.equal(await f.decide(row, 'allowed-once'), 'stale')
-  assert.equal((await f.runs.get(row.job_id).done).status, 'killed')
-  assert.equal(f.executed.length, 1)
-  assert.ok(!f.executed.includes('expired'))
-  await f.binding.actionQueue
+function direct(mode='workspace-write') {
+  const binding={activationId:'a',state:'active'}
+  const dispatch=directDeviceDispatch(binding)
+  const controller=new AbortController()
+  const executed=[]
+  const agent={id:'root',session:{},ctx:{get:()=>({resolve:()=>({mode})})}}
+  return {binding,controller,executed,set:value=>{mode=value},
+    run:(callId,operation=callId,extra={})=>dispatch({agent,callId,signal:controller.signal},
+      {toolName:'fixture',operation,...extra,execute:async(_signal,id)=>{executed.push(operation);return {id,operation}}})}
+}
+for(const path of ['approval.decide','approval.revoke','approval.window','approval.policy']){
+  test('退役接口不能改变权限 '+path,async()=>{
+    const f=fixture({permissions:true})
+    await f.call('session.open')
+    const response=await f.call(path,f.envelope({approval_id:'stale',decision:'allowed-once'}))
+    assert.equal(response.statusCode,404)
+    assert.equal(f.permissionState.preset,'workspace-write')
+    assert.equal(f.bindings.get('dsh').pendingApprovals,undefined)
+  })
+}
+test('连续执行超过历史阈值，旧回执可查询且不重复派发',async()=>{
+  const f=direct()
+  const first=await f.run('0')
+  for(let i=1;i<=1100;i++)assert.equal((await f.run(String(i))).operation,String(i))
+  assert.deepEqual(await f.run('0'),first)
+  assert.equal(f.executed.length,1101)
+  assert.equal(new Set(f.executed).size,1101)
+  assert.equal(f.binding.pendingApprovals,undefined)
 })
-
-test('8 笔待批和 40 笔总作业达到上限时保留已有作业及回执', async () => {
-  const f = await fixture().approvalFixture()
-  for (let batch = 0; batch < 5; batch++) {
-    const rows = Array.from({ length: 8 }, (_, index) => f.submit(`batch-${batch}-${index}`))
-    await Promise.resolve()
-    assert.equal(f.binding.pendingApprovals.size, 8)
-    assert.deepEqual(f.submit(`batch-${batch}-0`), rows[0])
-    assert.throws(() => f.submit('over-limit'), batch < 4 ? /达到上限，请先处理已有申请/u : /累计达到上限/u)
-    const decisions = await Promise.all(rows.map(row => f.decide(row, 'allowed-once')))
-    assert.deepEqual(decisions, Array(8).fill('accepted'))
-    const outcomes = await Promise.all(rows.map(row => f.runs.get(row.job_id).done))
-    assert.ok(outcomes.every(row => row.status === 'completed'))
-    assert.equal(f.binding.pendingApprovals.size, 0)
-  }
-  assert.equal(f.runs.size, 40)
-  assert.equal(new Set(f.executed).size, 40)
-  assert.throws(() => f.submit('over-limit-after-settlement'), /累计达到上限，已有作业仍可查询/u)
-  assert.equal(f.submit('batch-0-0').status, 'completed')
-  await f.binding.actionQueue
+test('并发同编号只执行一次，同编号换参数拒绝，新编号同参独立执行',async()=>{
+  const f=direct()
+  const [a,b]=await Promise.all([f.run('a'),f.run('a')])
+  assert.deepEqual(a,b)
+  await assert.rejects(f.run('a','b'),/不同操作/)
+  assert.notEqual((await f.run('b','a')).id,a.id)
+  assert.deepEqual(f.executed,['a','a'])
 })
-
-test('相同参数的新调用重新执行，原调用重试只读取原作业', async () => {
-  const f = await fixture().approvalFixture()
-  const first = f.submit('read-current-file', 'read-1')
-  await Promise.resolve()
-  assert.equal(await f.decide(first, 'allowed-once'), 'accepted')
-  await f.runs.get(first.job_id).done
-  const second = f.submit('read-current-file', 'read-2')
-  assert.notEqual(second.job_id, first.job_id)
-  assert.equal(second.status, 'waiting_approval')
-  await Promise.resolve()
-  assert.equal(await f.decide(second, 'allowed-once'), 'accepted')
-  await f.runs.get(second.job_id).done
-  assert.deepEqual(f.executed, ['read-current-file', 'read-current-file'])
-  assert.equal(f.submit('read-current-file', 'read-1').job_id, first.job_id)
-  assert.equal(f.submit('read-current-file', 'read-1').status, 'completed')
-  assert.throws(() => f.submit('different-operation', 'read-1'), /同一工具调用编号/u)
-  assert.equal(f.executed.length, 2)
-  await f.binding.actionQueue
+test('同一模型步骤跨评估取原设备回执，下一步同编号对应独立操作', async()=>{
+  const binding={state:'active', executionId:'stable-root', activationId:'first'}
+  const call=directDeviceDispatch(binding)
+  const first={agent:{id:'root'}, signal:new AbortController().signal, toolStep:{},callId:'same-id'}
+  let count=0
+  const op={toolName:'device_file',operation:'read',execute:async()=>({count:++count})}
+  assert.equal((await call(first,op)).count,1)
+  binding.activationId='another'
+  assert.equal((await call(first,op)).count,1)
+  assert.equal((await call({...first,toolStep:{}},op)).count,2)
+  assert.equal(count,2)
 })
-
-test('DSH 完全权限覆盖功能权限，禁止询问策略不再触发额外审批', async () => {
-  const f = await fixture().approvalFixture({ mode: 'danger-full-access', approvalPolicy: 'never' })
-  const a = f.submit('clipboard:A', 'set-a-1')
-  assert.equal(a.status, 'running')
-  await f.runs.get(a.job_id).done
-  const b = f.submit('clipboard:B', 'set-b')
-  await f.runs.get(b.job_id).done
-  const again = f.submit('clipboard:A', 'set-a-2')
-  await f.runs.get(again.job_id).done
-  assert.notEqual(again.job_id, a.job_id)
-  assert.deepEqual(f.executed, ['clipboard:A', 'clipboard:B', 'clipboard:A'])
-  assert.equal(f.binding.pendingApprovals?.size ?? 0, 0)
-  assert.equal(f.submit('clipboard:A', 'set-a-1').status, 'completed')
-  assert.equal(f.executed.length, 3)
-  await f.binding.actionQueue
+test('完全权限只改变受限文件操作，不登记审批',async()=>{
+  const f=direct()
+  const spec={outsideWorkspace:true}
+  await assert.rejects(f.run('outside','a',spec),/完全权限/)
+  assert.equal(f.executed.length,0)
+  await f.run('inside','b',{...spec,outsideWorkspace:false})
+  f.set('danger-full-access')
+  await f.run('full','a',spec)
+  assert.deepEqual(f.executed,['b','a'])
+  assert.equal(f.binding.pendingApprovals,undefined)
 })
-
-test('完全权限在派发前撤回时不继续执行，受限且禁止询问时拒绝新申请', async () => {
-  const f = await fixture().approvalFixture({ mode: 'danger-full-access', approvalPolicy: 'never' })
-  const row = f.submit('clipboard:A')
-  f.setMode('workspace-write')
-  assert.equal((await f.runs.get(row.job_id).done).status, 'killed')
-  assert.deepEqual(f.executed, [])
-  assert.equal(f.binding.pendingApprovals?.size ?? 0, 0)
-  assert.throws(() => f.submit('clipboard:B'), /当前 DSH 执行权限/u)
-  await f.binding.actionQueue
+test('派发前手动关闭完全权限立即生效',async()=>{
+  const f=direct('danger-full-access')
+  const call=f.run('outside','a',{outsideWorkspace:true})
+  f.set('workspace-write')
+  await assert.rejects(call,/完全权限/)
+  assert.deepEqual(f.executed,[])
 })
-
-test('已有待批申请满额不阻塞完全权限下的新操作', async () => {
-  const f = await fixture().approvalFixture()
-  const pending = Array.from({ length: 8 }, (_, index) => f.submit('pending-' + index))
-  await Promise.resolve()
-  assert.equal(f.binding.pendingApprovals.size, 8)
-  f.setMode('danger-full-access')
-  const direct = f.submit('full-access-operation')
-  assert.equal(direct.status, 'running')
-  assert.equal((await f.runs.get(direct.job_id).done).status, 'completed')
-  assert.deepEqual(f.executed, ['full-access-operation'])
-  assert.equal(f.binding.pendingApprovals.size, 8)
-  await Promise.all(pending.map(row => f.decide(row, 'rejected')))
-  await Promise.all(pending.map(row => f.runs.get(row.job_id).done))
-  await f.binding.actionQueue
-})
-
 test('只读快照不累积响应，导出分页仍以同一导出编号冻结', async () => {
   const f = fixture()
   assert.equal((await f.call('session.open')).body.result, 'accepted')
@@ -242,6 +252,9 @@ test('同编号并发投递只执行一次，异正文重放仍冲突', async ()
   gate.resolve()
   assert.equal((await first).body.result, 'accepted')
   assert.equal((await second).body.result, 'duplicate')
+  assert.equal(f.followups[0].source.kind, 'schedule')
+  assert.match(f.followups[0].content[0].text, /已到期.*read_wake_reference.*publish_voice_event/u)
+  assert.doesNotMatch(f.followups[0].content[0].text, /VOICE SHADOW ACTIVATION|return_shadow_result/u)
   assert.equal((await f.call('task.deliver', { ...body, text: '不同正文' })).body.result, 'conflict')
   assert.equal(f.followups.length, 1)
 })
@@ -383,4 +396,63 @@ test('取消先到或在上下文队列等待时到达，旧 wake 都不能复�
   assert.equal(f.followups.length, 0)
   assert.equal(binding.activationId, undefined)
   assert.equal((await f.call('session.state')).body.control_generation, 1)
+})
+
+
+test('切换激活后同编号不复用旧回执',async()=>{
+  const f=direct()
+  const first=await f.run('id')
+  f.binding.activationId='next'
+  assert.notEqual((await f.run('id')).id,first.id)
+  assert.equal(f.executed.length,2)
+})
+for(const stop of ['取消','退出','换代'])test('派发前'+stop+'阻止执行且不生成待答项',async()=>{
+  const f=direct()
+  const call=f.run('a')
+  if(stop==='取消')f.controller.abort()
+  if(stop==='退出')f.binding.state='retired'
+  if(stop==='换代')f.binding.activationId='new'
+  await assert.rejects(call,/已结束/)
+  assert.deepEqual(f.executed,[])
+  assert.equal(f.binding.pendingApprovals,undefined)
+})
+
+test('唤醒核对区分同一实例明确缺失、在途、受理和新实例结果未知', async () => {
+  const f = fixture()
+  const opened = (await f.call('session.open')).body
+  const binding = f.bindings.get('dsh')
+  const wake = f.envelope({ activation_id: randomUUID(), context_revision: 0, continuous: true })
+  const lookup = async (scope = opened.wake_scope) => (await f.call('session.state', f.envelope({
+    wake_request_id: wake.request_id, wake_scope: scope,
+  }))).body.wake_status
+  assert.ok(opened.wake_scope)
+  assert.equal(await lookup('old-binding'), 'unknown')
+  assert.equal(await lookup(), 'missing')
+  const gate = deferred()
+  binding.contextOperation = gate.promise
+  const pending = f.call('wake', wake)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(await lookup(), 'pending')
+  gate.resolve()
+  assert.equal((await pending).body.result, 'accepted')
+  assert.equal(await lookup(), 'accepted')
+  assert.equal((await f.call('wake', wake)).body.result, 'duplicate')
+  assert.equal(f.followups.length, 1)
+  delete binding.activationId
+  assert.equal(await lookup(), 'accepted')
+  assert.equal(f.followups.length, 1)
+})
+
+test('正式结算按持久身份核对，日记预览、工具及其他代次不构成交付', async () => {
+  const f = fixture()
+  await f.call('session.open')
+  const probe = () => f.call('session.state', f.envelope({ settlement_ids: ['s1', 's2', 's3'] }))
+  const source = { voice_context: { epoch: 1, voice_session_id: 'voice', frames: {
+    '1:settled:s1': 'confirmed', '1:diary:s2': 'preview', '2:settled:s3': 'other',
+  } } }
+  f.events.push({ type: 'tool/result', data: { source } })
+  assert.deepEqual((await probe()).body.written_settlements, [])
+  f.events.push({ type: 'user/message', data: { source } })
+  assert.deepEqual((await probe()).body.written_settlements, ['s1'])
+  assert.equal(f.followups.length, 0)
 })

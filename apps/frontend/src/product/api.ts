@@ -9,7 +9,10 @@ import type {
   WakeTask, ProductTtsSettings, ProductLocalTtsModelId, ProductOnlineTtsModelId, ProductLocalTtsStatus, ProductMinimaxVoiceName, ProductTtsVoice, ProductTtsAsset, ProductTtsOperation,
 } from './types'
 import { locateNativeInvoker } from '../runtime/desktop-preflight'
-import { nativeDeviceApi, type RemoteManagementOperation } from './native-device-api'
+import { type RemoteManagementOperation } from './native-device-api'
+import { devices, DeviceTargetError, type ServiceTarget } from './devices'
+import { validRootPermissionRequest, type RootPermissionsRequest } from '../root-permissions'
+import type { RootPermissions } from '../types'
 
 /** AnifLiveImportFile（模型导入文件）：扫描结果中的单个文件及仓库相对路径。 */
 export interface AnifLiveImportFile {
@@ -117,16 +120,18 @@ export interface DevicePairingOpenResult extends DevicePairingStatus {
 /** ProductDeviceSnapshot（核心设备快照）：本机管理页用于明确选择语音交互设备。 */
 export interface ProductDeviceSnapshot {
   devices: Array<{
-    device_id: string // device_id（稳定设备编号；local 表示核心主机）。
+    device_id: string // device_id（真实程序稳定编号；server 是服务端选择引用）。
     name: string // name（设备显示名称）。
     connected: boolean // connected（设备是否已建立有效连接；区别于局域网公告可见）。
     connection_generation: number // connection_generation（设备连接代次）。
     executor_generation: number // executor_generation（设备执行器代次）。
     capabilities: string[] // capabilities（当前已登记的设备能力）。
     error: string | null // error（设备错误摘要）。
-    interaction_active: boolean // interaction_active（是否持有语音交互租约）。
+    interaction_active: boolean // interaction_active（是否实际正在监听）。
   }> // devices（当前核心登记的设备列表）。
-  active_device_id: string | null // active_device_id（当前获准语音交互的设备编号）。
+  server_device_id: string // server_device_id（当前服务程序稳定编号）。
+  interaction_device_id: string | null // interaction_device_id（实际正在监听的设备）。
+  voice_device_id: string | null // voice_device_id（当前获准语音交互的设备编号）。
   interaction_generation: number // interaction_generation（语音设备切换代次）。
   capability_labels: Record<string, string> // capability_labels（能力编号的中文说明）。
   fields: Record<string, string> // fields（字段中文说明）。
@@ -152,8 +157,8 @@ const REMOTE_PRODUCT_OPERATIONS: Record<string, RemoteManagementOperation> = {
   'GET /api/v1/product/compute-status': 'product.compute_status',
   'GET /api/v1/product/compute-status?refresh=true': 'product.compute_status.refresh',
   'GET /api/v1/dsh/status': 'product.dsh_status',
+  'POST /api/v1/application/dsh-permissions': 'dsh.permissions.set',
   'POST /api/v1/application/approval': 'approval.decide',
-  'POST /api/v1/application/approval/revoke': 'approval.revoke',
   'GET /api/v1/wake-tasks': 'product.wake_tasks',
   'POST /api/v1/application/wake-tasks': 'wake_task.create', // wake_task.create（服务端创建定时任务）。
   'GET /api/v1/product/settings/hotwords': 'settings.hotwords.read',
@@ -169,6 +174,7 @@ const REMOTE_PRODUCT_OPERATIONS: Record<string, RemoteManagementOperation> = {
   'PUT /api/v1/product/settings/speaker': 'settings.speaker.save',
   'PUT /api/v1/product/settings/compute': 'settings.compute.save',
   'PUT /api/v1/product/settings/audio-enhancements': 'settings.audio_enhancements.save',
+  'PUT /api/v1/product/settings/observation-policy': 'settings.observation_policy.save',
   'PUT /api/v1/product/settings/screen-capture': 'settings.screen_capture.save',
   'POST /api/v1/product/screen-observation/control': 'screen_observation.control',
   'PUT /api/v1/product/settings/tts': 'settings.tts.save',
@@ -197,38 +203,12 @@ const REMOTE_PRODUCT_OPERATIONS: Record<string, RemoteManagementOperation> = {
   'POST /api/v1/speaker/test': 'speaker.test.run',
 }
 
-async function remoteModeSelected(): Promise<boolean> {
-  const application = typeof window === 'undefined' ? undefined : window.__VOICE_APPLICATION__
-  const configuredRemoteMode = application?.remote_mode === true
-  if (configuredRemoteMode && application?.business_ready === false) {
-    throw new ProductApiError('服务端语音核心或产品业务尚未就绪；请等待服务端状态恢复后再操作。', 503, {
-      code: 'REMOTE_BUSINESS_NOT_READY', // code（业务错误码）：服务端产品业务当前不可访问。
-    }, 'REMOTE_BUSINESS_NOT_READY')
-  }
-  if (!locateNativeInvoker()) {
-    if (configuredRemoteMode) {
-      throw new ProductApiError('远程模式缺少原生管理通道，已取消产品请求。', 0, {
-        code: 'REMOTE_TARGET_UNAVAILABLE', // code（业务错误码）：远程目标无法安全确认。
-      }, 'REMOTE_TARGET_UNAVAILABLE')
-    }
-    return false
-  }
-  try {
-    const status = await nativeDeviceApi.deviceConfigStatus()
-    if (status?.runtime?.mode === 'remote') return true
-    if (status?.runtime?.mode === 'local') return false
-    throw new Error('设备配置没有提供有效的运行模式。')
-  } catch {
-    throw new ProductApiError(
-      '无法确认产品请求的目标主机，已取消请求。',
-      0,
-      { code: 'REMOTE_TARGET_UNAVAILABLE' }, // code（业务错误码）：远程目标无法安全确认。
-      'REMOTE_TARGET_UNAVAILABLE',
-    )
-  }
+async function remoteModeSelected(target = devices.bind()): Promise<boolean> {
+  devices.check(target)
+  return target.remote
 }
 
-async function remoteProductResponse(path: string, init: RequestInit): Promise<Response> {
+async function remoteProductResponse(path: string, init: RequestInit, target: Readonly<ServiceTarget>): Promise<Response> {
   const method = (init.method ?? (init.body === undefined ? 'GET' : 'POST')).toUpperCase()
   const pathWithoutQuery = path.split('?', 1)[0]
   let operation = REMOTE_PRODUCT_OPERATIONS[`${method} ${path}`]
@@ -367,12 +347,12 @@ async function remoteProductResponse(path: string, init: RequestInit): Promise<R
     })
   }
   let argumentsValue = pathArguments
-  if (operation === 'approval.revoke') {
-      let fields: unknown
-      try { fields = typeof init.body === 'string' ? JSON.parse(init.body) : null }
-      catch { throw new ProductApiError('分类授权撤销字段无效。', 400) }
-    if (typeof fields !== 'object' || !fields || Array.isArray(fields) || Object.keys(fields).some(key => !['category', 'device_id'].includes(key))) throw new ProductApiError('分类授权撤销字段无效。', 400)
-    argumentsValue = fields as Record<string, unknown>
+  if (operation === 'dsh.permissions.set') {
+    let fields: unknown
+    try { fields = typeof init.body === 'string' ? JSON.parse(init.body) : null }
+    catch { throw new ProductApiError('根权限修改参数无效。', 400) }
+    if (!validRootPermissionRequest(fields)) throw new ProductApiError('根权限修改参数无效。', 400)
+    argumentsValue = fields
   } else if (operation === 'approval.decide') {
     if (typeof init.body !== 'string') {
       throw new ProductApiError('远程 DSH 权限答复缺少结构化 JSON 参数。', 400)
@@ -385,10 +365,12 @@ async function remoteProductResponse(path: string, init: RequestInit): Promise<R
     }
     const fields = value as Record<string, unknown>
     const keys = Object.keys(fields).sort()
-    if (keys.join(',') !== 'approval_id,decision,run_seq'
+    const proposal = fields.kind === 'root_proposal'
+    if (keys.join(',') !== (proposal ? 'approval_id,decision,kind,run_seq' : 'approval_id,decision,run_seq')
       || typeof fields.approval_id !== 'string' || fields.approval_id.length < 1 || fields.approval_id.length > 160
       || fields.approval_id.trim() !== fields.approval_id || fields.approval_id.includes('\0')
       || typeof fields.decision !== 'string' || !['allowed-once', 'allowed-until-silence', 'rejected'].includes(fields.decision)
+      || (proposal && fields.decision === 'allowed-until-silence')
       || !Number.isSafeInteger(fields.run_seq) || (fields.run_seq as number) < 0) {
       throw new ProductApiError('远程 DSH 权限答复字段或取值无效。', 400)
     }
@@ -422,7 +404,7 @@ async function remoteProductResponse(path: string, init: RequestInit): Promise<R
       })
     }
   }
-  const result = await nativeDeviceApi.remoteManagementRequest(operation, argumentsValue)
+  const result = await devices.remoteManagementRequest(operation, argumentsValue, undefined, target)
   return new Response(JSON.stringify(result.body), {
     status: result.status,
     headers: { 'Content-Type': 'application/json; charset=utf-8' },
@@ -449,27 +431,19 @@ async function readError(response: Response): Promise<ProductApiError> {
   return new ProductApiError(`请求失败（HTTP ${response.status}）。`, response.status)
 }
 
-function productRequestScope() {
-  const application = typeof window === 'undefined' ? undefined : window.__VOICE_APPLICATION__
-  return JSON.stringify([application?.remote_mode === true, application?.host_id,
-    application?.endpoint_revision, application?.voice_api_url])
-}
-
-async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
-  const scope = productRequestScope() // scope（本次请求的服务端及连接代次）。
-  const checkScope = () => {
-    if (scope !== productRequestScope()) throw new ProductApiError(
-      '请求目标已变化，请刷新当前服务端状态；原请求结果以原服务端为准。', 409,
-      undefined, 'STALE_SERVICE_TARGET')
-  }
+async function sendRequest<T>(path: string, init: RequestInit = {}, target = devices.bind()): Promise<T> {
+  const checkScope = () => devices.check(target)
+  checkScope()
   let response: Response
   try {
-    const remote = await remoteModeSelected()
+    const remote = await remoteModeSelected(target)
     checkScope()
     if (remote) {
-      response = await remoteProductResponse(path, init)
+      response = await remoteProductResponse(path, init, target)
     } else {
-      response = await fetch(`${apiBaseUrl()}${path}`, {
+      const hostAction = path === '/api/v1/application/approval' || path === '/api/v1/application/wake-tasks' || path === '/api/v1/application/dsh-permissions'
+      const base = hostAction ? target.origin : target.url || apiBaseUrl()
+      response = await fetch(`${base.replace(/\/$/, '')}${path}`, {
         ...init,
         headers: {
           Accept: 'application/json',
@@ -479,7 +453,7 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
       })
     }
   } catch (error) {
-    if (error instanceof ProductApiError) throw error
+    if (error instanceof ProductApiError || error instanceof DeviceTargetError) throw error
     throw new ProductApiError(error instanceof Error ? error.message : '无法连接 Voice Server。')
   }
   checkScope()
@@ -506,28 +480,42 @@ async function readPairingResponse<T extends DevicePairingStatus>(response: Resp
   }
 }
 
-export const productApi = {
+export function createProductApi(target?: Readonly<ServiceTarget>) {
+ const request = async <T>(path: string, init?: RequestInit): Promise<T> => {
+   try { return await sendRequest<T>(path, init, target ?? devices.bind()) }
+   catch (error) {
+     if (error instanceof DeviceTargetError) throw new ProductApiError(error.message, error.status, { code: error.code }, error.code)
+     throw error
+   }
+ }
+ return {
   hotwords: () => request<{ settings: import('./hotwords').HotwordSettings; status: string }>('/api/v1/product/settings/hotwords'), // hotwords（读取热词）。
   saveHotwords: (value: import('./hotwords').HotwordUpdate) => request<{ settings: import('./hotwords').HotwordSettings; message: string }>('/api/v1/product/settings/hotwords', jsonBody(value)), // saveHotwords（保存热词设置或单独替换词表）。
   importHotwords: (text: string) => request<{ entries: import('./hotwords').HotwordEntry[] }>('/api/v1/product/hotwords/import', { method: 'POST', body: JSON.stringify({ text }) }), // importHotwords（解析导入，不自动保存）。
   previewHotwords: (settings: import('./hotwords').HotwordSettings, text: string) => request<import('./hotwords').HotwordPreview>('/api/v1/product/hotwords/preview', { method: 'POST', body: JSON.stringify({ settings, text }) }), // previewHotwords（试测当前草稿）。
   /** decideDshApproval（权限答复）：经桌面同源宿主转发，连续授权只限当前语音窗口。 */
   decideDshApproval: async (value: {
+    kind?: 'root_proposal' // kind（一次动作询问）；省略时沿用原权限协议。
     approval_id: string // approval_id（待处理的服务端权限请求编号）。
     decision: 'allowed-once' | 'allowed-until-silence' | 'rejected' // decision（用户对权限请求的答复）。
     run_seq: number // run_seq（服务端运行序号，用于拒绝已过期请求）。
   }) => {
-    if (await remoteModeSelected()) {
-      return request<{ result: string }>('/api/v1/application/approval', {
-        method: 'POST', body: JSON.stringify(value),
-      })
-    }
-    const response = await fetch('/api/v1/application/approval', { method: 'POST', credentials: 'same-origin', headers: { Accept: 'application/json', 'Content-Type': 'application/json' }, body: JSON.stringify(value) })
-    if (!response.ok) throw await readError(response)
-    return await response.json() as { result: string }
+    return request<{ result: string }>('/api/v1/application/approval', {
+      method: 'POST', credentials: 'same-origin', body: JSON.stringify(value),
+    })
   },
-  revokeDshAuthorization: async (value: {device_id: string; category: string}) =>
-    request<{result: string}>('/api/v1/application/approval/revoke', {method: 'POST', body: JSON.stringify(value)}),
+  /** 专属本机管理通道，拒绝重定向到配对设备。 */
+  executionHosts: async (operation: string, fields: Record<string, unknown>, signal: AbortSignal) => {
+    const response = await fetch('/api/v1/application/execution-hosts', {
+      method:'POST', credentials:'same-origin', redirect:'error', signal,
+      headers:{'Content-Type':'application/json',Accept:'application/json'}, body:JSON.stringify({operation,...fields}),
+    })
+    if (!response.headers.get('content-type')?.includes('application/json')) throw new Error('请在完整程序的本机管理页查看独立执行主机。')
+    const result = await response.json() as {hosts?:ExecutionHost[];message?:string;detail?:string}
+    if (!response.ok || !Array.isArray(result.hosts))
+      throw new Error(result.message || result.detail || '独立主机目录暂不可用，请稍后刷新。')
+    return { hosts: result.hosts }
+  },
   /** devicePairingStatus（读取本地主机配对状态）：通过已验证桌面会话转发，不缓存秘密。 */
   devicePairingStatus: async () => {
     const response = await fetch('/api/v1/application/device-pairing', {
@@ -585,21 +573,17 @@ export const productApi = {
     /** trigger_count（总触发次数）：包含第一次触发。 */
     trigger_count?: number
   }) => {
-    const init: RequestInit = {
-      method: 'POST', headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
-      body: JSON.stringify(value),
-    }
-    // 远程客户端通过固定管理操作创建服务端任务；本地模式保留同源桌面会话校验。
-    if (await remoteModeSelected()) return request<WakeTask>('/api/v1/application/wake-tasks', init)
-    const response = await fetch('/api/v1/application/wake-tasks', {
-      ...init, credentials: 'same-origin',
+    return request<WakeTask>('/api/v1/application/wake-tasks', {
+      method: 'POST', credentials: 'same-origin', body: JSON.stringify(value),
     })
-    if (!response.ok) throw await readError(response)
-    return await response.json() as WakeTask
   },
   saveInference: (backend: import('./types').InferenceBackend) => request<import('./types').InferenceSnapshot>('/api/v1/settings/inference', { method: 'PUT', body: JSON.stringify({ backend }) }), // saveInference（在请求边界保存并切换主语音推理）。
   snapshot: () => request<ProductSnapshot>('/api/v1/product/snapshot'),
   dshStatus: () => request<DshRuntimeStatus>('/api/v1/dsh/status'),
+  setDshPermissions: (value: RootPermissionsRequest) => {
+    if (!validRootPermissionRequest(value)) throw new ProductApiError('根权限修改参数无效。', 400)
+    return request<{ result: string; permissions: RootPermissions }>('/api/v1/application/dsh-permissions', { method: 'POST', body: JSON.stringify(value) })
+  },
   launchDsh: () => request<{ url: string }>('/api/v1/dsh/ui-launch', { method: 'POST', body: '{}' }),
   wakeTasks: () => request<{ tasks: WakeTask[] }>('/api/v1/wake-tasks'),
   updateWakeTask: (id: string, value: unknown) => request<WakeTask>(`/api/v1/wake-tasks/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(value) }),
@@ -608,7 +592,8 @@ export const productApi = {
   saveWake: (value: unknown) => request<ProductMutationResult>('/api/v1/product/settings/wake', jsonBody(value)),
   saveSilence: (value: unknown) => request<ProductMutationResult>('/api/v1/product/settings/silence', jsonBody(value)),
   saveQuietHours: (value: unknown) => request<ProductMutationResult>('/api/v1/product/settings/quiet-hours', jsonBody(value)),
-  controlScreenObservation: (operation: 'pause' | 'resume' | 'status') => request<{ screen_observation: ProductSnapshot['screen_observation'] }>('/api/v1/product/screen-observation/control', { method: 'POST', body: JSON.stringify({ operation }) }),
+  saveObservationPolicy: (value: import('./types').ObservationPolicy) => request<{ settings: { screen_observation: import('./types').ScreenObservationSettings }, pending: boolean, effective_from: string, message: string }>('/api/v1/product/settings/observation-policy', jsonBody(value)),
+  controlScreenObservation: (operation: 'pause' | 'resume' | 'status' | 'stop', task_id?: string) => request<{ screen_observation: ProductSnapshot['screen_observation'] }>('/api/v1/product/screen-observation/control', { method: 'POST', body: JSON.stringify({ operation, task_id }) }),
   saveApprovals: (value: unknown) => request<ProductMutationResult>('/api/v1/product/settings/approvals', jsonBody(value)), // saveApprovals（保存授权确认偏好）。
   savePersona: (value: unknown) => request<ProductMutationResult>('/api/v1/product/settings/persona', jsonBody(value)),
   saveCustomInstructions: (value: unknown) => request<ProductMutationResult>('/api/v1/product/settings/custom-instructions', jsonBody(value)),
@@ -685,6 +670,8 @@ export const productApi = {
   restoreModel: (id: string) => request<ProductSnapshot['models']>(`/api/v1/models/${encodeURIComponent(id)}/restore`, { method: 'POST' }),
   applyAssignments: (assignments: Record<string, unknown>, confirmed: boolean) => request<Record<string, unknown>>('/api/v1/models/assignments/apply', { method: 'POST', body: JSON.stringify({ assignments, confirmed }) }),
 }
+}
+export const productApi = createProductApi()
 
 async function devicePairingMutation(value: Record<string, unknown>): Promise<DevicePairingStatus> {
   const response = await fetch('/api/v1/application/device-pairing', {
@@ -696,3 +683,20 @@ async function devicePairingMutation(value: Record<string, unknown>): Promise<De
 }
 
 export { apiBaseUrl }
+
+export interface ExecutionHost {
+  host_id: string // 主机编号
+  display_name: string // 显示名
+  address: string // 连接地址
+  username: string // 登录用户
+  port: number // 远端端口
+  host_key_sha256: string // 已核对的主机公钥指纹
+  public_key: string // 项目登录公钥
+  connection_generation: number // 连接代次
+  preparation_state: 'registered' | 'inspecting' | 'inspected' | 'preparing' | 'ready' | 'reprepare' // 准备状态
+  confirmation: string | null // 本次检查的一次性确认标识
+  capabilities: string[] // 已验证的执行能力
+  workspaces: Array<{ workspace_id: string; path: string; default: boolean }> // 已登记工作区
+  detail: string // 最近一次处理说明
+  inspection: null | { platform: string; arch: string; resources: string[]; components: string[] } // 远端核验结果
+}

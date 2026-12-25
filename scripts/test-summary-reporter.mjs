@@ -3,7 +3,7 @@ import { spec } from 'node:test/reporters'
 import { Readable } from 'node:stream'
 import { StringDecoder } from 'node:string_decoder'
 import { mkdir, open, rename } from 'node:fs/promises'
-import { dirname } from 'node:path'
+import { dirname, resolve } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { inspect } from 'node:util'
 import { fileURLToPath } from 'node:url'
@@ -32,7 +32,8 @@ export default async function* summaryReporter(events) {
   async function* captureEvents() {
     for await (const event of events) {
       const data = event.data
-      if (data.file) files.add(data.file)
+      // 同一文件的调度事件和用例事件可能分别携带相对路径和绝对路径。
+      if (data.file) files.add(resolve(data.file))
       if (event.type === 'test:summary' && !data.file) summary = data
       if (event.type === 'test:diagnostic' && data.nesting === 0) {
         const match = /^(tests|pass|fail|cancelled|skipped|todo|duration_ms)\s+([\d.]+)$/u.exec(data.message)

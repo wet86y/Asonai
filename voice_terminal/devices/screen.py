@@ -13,7 +13,7 @@ from uuid import uuid4
 
 from ..screen_capture import screen_packet_json
 from .file_transfer import DeviceFileTransferStore, device_file_transfer_id
-from .registry import DeviceRegistry
+from .manager import Devices, Target
 
 
 def prepare_screen_codecs() -> None:
@@ -31,7 +31,7 @@ def prepare_screen_codecs() -> None:
 class ScreenCaptureRouter:
     """ScreenCaptureRouter（屏幕路由）：按当前交互设备选择本机或远端执行，绝不回退。"""
 
-    def __init__(self, local: Any, registry: DeviceRegistry, remote: Any = None,
+    def __init__(self, local: Any, registry: Devices, remote: Any = None,
                  files: DeviceFileTransferStore | None = None, *, execute=None) -> None:
         self._local = local
         self._registry = registry
@@ -71,34 +71,34 @@ class ScreenCaptureRouter:
     @property
     def available(self) -> bool:
         """available（目标能力）：按当前语音交互设备报告真实可用的截图。"""
-        _, lease = self._registry.interaction_snapshot()
-        if lease is None:
+        try:
+            connection = self._registry.resolve(purpose="capture")
+        except RuntimeError:
             return False
-        if lease.device_id == "local":
-            return bool(self._local.available)
-        return self._remote_ready(lease.device_id)
+        return bool(self._local.available) if self._registry.is_server(connection.device_id) else self._remote_ready(connection.device_id)
 
     def available_for(self, device_id: str | None = None) -> bool:
         """available_for（指定设备能力）：本机走本地捕获，远端走已认证设备执行器。"""
         if device_id is None:
             return self.available
-        if device_id == "local":
+        if self._registry.is_server(device_id):
             connection = self._registry.connection(device_id)
             return bool(connection is not None and connection.connected and self._local.available)
         return self._remote_ready(device_id)
 
     async def grab(self, *, source: str | None = None, scope: str | None = None,
-                   device_id: str | None = None, binary: bool = False) -> Any:
+                   device_id: str | None = None, binary: bool = False, expected_target: Target | None = None) -> Any:
         """grab（捕获）：绑定当前交互租约，切换期间丢弃旧设备返回值。"""
         with self._lock:
-            generation, lease = self._registry.interaction_snapshot()
-            if device_id is None and lease is None:
-                raise RuntimeError("当前没有获得语音交互权的设备")
-            selected = device_id if device_id is not None else lease.device_id
-            connection = self._registry.connection(selected)
-            if connection is None or not connection.connected:
-                raise RuntimeError("截图目标设备未连接")
-            target = (connection, generation if device_id is None else None)
+            interaction = self._registry.interaction
+            interaction_generation = self._registry.generation
+            implicit = device_id is None and expected_target is None
+            binding = expected_target or self._registry.bind(device_id, purpose="capture")
+            if device_id is not None and self._registry.identity(device_id) != binding.device_id:
+                raise RuntimeError("截图设备与固定目标冲突")
+            connection = self._registry.check(binding)
+            selected = binding.device_id
+            target = binding
             key = (source, scope)
             if self._targets.get(key) != target:
                 self._local.reset_route(source=source, scope=scope)
@@ -107,7 +107,7 @@ class ScreenCaptureRouter:
             if len(self._targets) > 1024:
                 (old_source, old_scope), _ = self._targets.popitem(last=False)
                 self._local.reset_route(source=old_source, scope=old_scope)
-        if selected == "local":
+        if self._registry.is_server(selected):
             packet = await self._local.grab(source=source, scope=scope, binary=binary)
         else:
             if not self._remote_ready(selected):
@@ -116,32 +116,38 @@ class ScreenCaptureRouter:
             if not binary:
                 packet = await asyncio.to_thread(screen_packet_json, packet)
         with self._lock:
-            if (self._registry.connection(selected) != connection
-                    or (device_id is None and not self._registry.accepts(lease))):
+            try:
+                self._registry.check(binding)
+                if implicit and (self._registry.generation != interaction_generation or self._registry.interaction != interaction):
+                    raise RuntimeError("屏幕捕获期间交互设备已变化")
+            except RuntimeError:
                 if self._targets.get(key) == target:
                     self._local.reset_route(source=source, scope=scope)
                 raise RuntimeError("屏幕捕获期间交互设备已变化")
         return {**packet, "execution_device_id": selected}  # execution_device_id（截图实际执行设备）。
 
-    async def grab_window(self, window, *, device_id=None, route=None, binary=False):
+    async def grab_window(self, window, *, device_id=None, route=None, binary=False, expected_target: Target | None = None):
         from .window_observation import capture_window_packet, resolve_window_title
         if not self.config.enabled or self._execute is None:
             raise RuntimeError("窗口截图当前不可用")
-        _, lease = self._registry.interaction_snapshot()
-        selected = device_id or (lease.device_id if lease else None)
-        connection = self._registry.connection(selected) if selected else None
+        binding = expected_target or self._registry.bind(device_id, purpose="capture")
+        if device_id is not None and self._registry.identity(device_id) != binding.device_id:
+            raise RuntimeError("窗口设备与固定目标冲突")
+        selected = binding.device_id
+        connection = self._registry.check(binding)
         generation = self.generation
         if (connection is None or not connection.connected
-                or (selected != "local" and "desktop_control" not in connection.capabilities)):
+                or (not self._registry.is_server(selected) and "desktop_control" not in connection.capabilities)):
             raise RuntimeError("所选设备的窗口捕获能力不可用")
         if route is not None and any(type(route.get(key)) is not int or route[key] != getattr(connection, key)
                                      for key in ("connection_generation", "executor_generation")):
             raise RuntimeError("所选窗口的设备代次已变化")
         if isinstance(window, str):
             window = await resolve_window_title(self._execute, connection, window)
-        packet = await capture_window_packet(self._execute, connection, window)
-        if (self._registry.connection(selected) != connection or self.generation != generation
-                or not self.config.enabled or (device_id is None and not self._registry.accepts(lease))):
+        packet = await capture_window_packet(self._execute, connection, window,
+            region=(route or {}).get("region"), monitor_id=(route or {}).get("monitor_id"))
+        self._registry.check(binding)
+        if self.generation != generation or not self.config.enabled:
             raise RuntimeError("窗口截图的设备或授权已变化")
         return packet if binary else await asyncio.to_thread(screen_packet_json, packet)
 
@@ -182,7 +188,7 @@ class ScreenCaptureRouter:
             "connection_generation": connection.connection_generation,
             "executor_generation": connection.executor_generation,
         }
-        self._files.prepare_screen_upload(**ticket)
+        self._files.prepare_material_upload(**ticket)
         try:
             record = await self._remote.execute(
                 request_id=capture_id, device_id=device_id, operation="screen.capture_file",
@@ -202,7 +208,7 @@ class ScreenCaptureRouter:
             self._files.close(**ticket)
             raise
         def consume_packet():
-            raw = self._files.consume_screen_upload(**ticket,
+            raw = self._files.consume_material_upload(**ticket,
                 expected_bytes=result.get("bytes"), expected_sha256=result.get("sha256"))
             return _capture_packet(capture_id, config, result.get("capture"), raw)
         read = asyncio.create_task(asyncio.to_thread(consume_packet))

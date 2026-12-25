@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import asyncio
+import logging
+import time
 from collections import deque
 from uuid import uuid4
 
@@ -10,7 +12,9 @@ from ..asr.protocol import AudioChunk
 
 class ContinuousInputMixin:
     def _continuous_capture_available(self) -> bool:
-        return bool(getattr(getattr(self, "capture", None), "continuous_asr", False)
+        direct = getattr(getattr(self, "capture", None), "continuous_asr", False)
+        relay = getattr(self, "text_wake", None) and isinstance(getattr(self.asr, "url", None), str)
+        return bool((direct or relay)
                     and callable(getattr(getattr(self, "asr", None), "send_stream", None))
                     and getattr(self.asr, "continuous_stream", True) is not False)
 
@@ -20,7 +24,7 @@ class ContinuousInputMixin:
         stream = {"stream_id": uuid4().hex, "token": uuid4().hex}
         self._asr_stream = stream
         self._asr_prime_start = None
-        self._asr_barge_start = None
+        self._asr_barge_start = self._asr_barge_id = None
         self._asr_result_backlog = deque()
         self._asr_results_task = None
         self._asr_observed_through = -1
@@ -28,19 +32,117 @@ class ContinuousInputMixin:
         worker_url = getattr(self.asr, "url", None)
         if callable(update_url) and isinstance(worker_url, str):
             update_url(worker_url)
-        self.capture.set_asr_owner(stream["stream_id"], stream["token"], start_sample)
+        if getattr(self.capture, "continuous_asr", False):
+            self.capture.set_asr_owner(stream["stream_id"], stream["token"], start_sample)
+        else:
+            from ..asr.source_stream import AsyncAsrSource
+
+            def failed(stream_id, message):
+                if getattr(self, "_asr_stream", None) is stream:
+                    self._track(asyncio.create_task(self._on_asr_result({
+                        "type": "error", "stream_id": stream_id, "code": "ASR_STREAM_DISCONNECTED",
+                        "message": message})))
+
+            self._relay = AsyncAsrSource(worker_url, on_error=failed)
+            self._relay.set_owner(stream["stream_id"], stream["token"], start_sample)
+        if getattr(self, "transcript_store", None) is not None or getattr(self, "text_wake", None):
+            from ..session.transcripts import SourceTranscript
+            self._source_text = SourceTranscript(stream["stream_id"], self.conversation.conversation_id)
+            self._queue_asr({"type": "stream.observe", **stream})
+
+    def _observe_transcript_frame(self, frame, playing, speech):
+        source = getattr(self, "_source_text", None)
+        if source is not None:
+            captured = time.time() - (time.monotonic() - frame.captured_at)
+            source.observe(frame.start_sample, frame.end_sample, int(captured * 1000),
+                           playback=playing, near=speech)
+            if source.pending:
+                self._flush_source_text(source)
+
+    def _flush_source_text(self, source):
+        if not getattr(getattr(self, "state", None), "assistant_enabled", True):
+            return
+        waiting = getattr(self, "text_wake", None) and self.state.silenced
+        floor = getattr(self, "_wake_floor", 0) if waiting else 0
+        split = set()
+
+        def isolate(row, start, end, store):
+            if not store:
+                split.add(row)
+            source.slices.append((row, start, end, store, self._activation_generation))
+
+        rows = source.drain(floor=floor, isolate=isolate)
+        if waiting:
+            self.observe_wake_rows(row for row in rows if row not in split)
+        self._write_transcripts(source, rows)
+        self._next_transcript_slice(source)
+
+    def _next_transcript_slice(self, source):
+        # 使用识别进程现有采样历史。仅一条后台认领，不占用业务轮次，不重送音频。
+        if source.reading or not source.slices or not self._asr_stream:
+            return
+        row, start, end, store, generation = source.slices.popleft()
+        claim = {**self._asr_stream, "turn_id": "slice-" + uuid4().hex, "generation": generation}
+        source.reading = (claim, row, start, end, store)
+        self._queue_asr({"type": "stream.claim", **claim, "start_sample": start})
+        self._queue_asr({"type": "stream.finalize", **claim, "end_sample": end, "padding_samples": 3200})
+
+    def _consume_transcript_slice(self, message):
+        source = getattr(self, "_source_text", None)
+        if not source or not source.reading:
+            return False
+        claim, row, start, end, store = source.reading
+        if message.get("turn_id") != claim["turn_id"] or message.get("stream_id") != source.source:
+            return False
+        if message.get("type") in {"asr.final", "error"}:
+            source.reading = None
+            self._queue_asr({"type": "stream.release", **claim})
+            text = message.get("text")
+            if text and self.state.assistant_enabled:
+                from ..session.transcripts import Transcript
+                segment = Transcript(row.source, start, end, row.captured_ms + (start - row.start_sample)//16, text)
+                if store:
+                    self._write_transcripts(source, [segment])
+                if self.state.silenced and claim["generation"] == self._activation_generation:
+                    self.observe_wake_rows([segment])
+            self._next_transcript_slice(source)
+        return True
+
+    def _write_transcripts(self, source, rows):
+        if not rows:
+            return
+        store = getattr(self, "transcript_store", None)
+        if store is None:
+            return
+
+        async def write():
+            try:
+                await asyncio.to_thread(store.append, source.session, rows)
+            except Exception:
+                logging.getLogger(__name__).exception("现场转写写入失败")
+
+        self._track(asyncio.create_task(write(), name="transcript-write"))
 
     def _revoke_asr_stream(self) -> None:
+        if getattr(self, "text_wake", None):
+            self.reset_admission()
+        self._source_text = None
         stream, self._asr_stream = getattr(self, "_asr_stream", None), None
         self._asr_prime_start = None
-        self._asr_barge_start = None
+        self._asr_barge_start = self._asr_barge_id = None
         self._asr_result_backlog = deque()
         task, self._asr_results_task = getattr(self, "_asr_results_task", None), None
         if task is not None and task is not asyncio.current_task():
             task.cancel()
         if stream is not None:
             self._queue_asr({"type": "stream.stop", **stream})
-            self.capture.set_asr_owner(None, None)
+            relay = getattr(self, "_relay", None)
+            if relay is None:
+                self.capture.set_asr_owner(None, None)
+            else:
+                self._relay = None
+                relay.set_owner(None, None)
+                self._track(asyncio.create_task(relay.close()))
 
     def _prime_asr_stream(self, start_sample: int) -> None:
         stream = getattr(self, "_asr_stream", None)
@@ -56,7 +158,7 @@ class ContinuousInputMixin:
         protected_start = getattr(self, "_asr_barge_start", None)
         if protected_start is not None:
             start_sample = max(start_sample, protected_start)
-            self._asr_barge_start = None
+            self._asr_barge_start = self._asr_barge_id = None
         claims = getattr(self, "_asr_claims", None)
         if claims is None:
             claims = self._asr_claims = {}
@@ -70,10 +172,13 @@ class ContinuousInputMixin:
         if getattr(self, "_asr_stream", None) is None:
             return
         if not decision.candidate:
-            self._asr_barge_start = None
+            self._asr_barge_start = self._asr_barge_id = None
             return
-        if getattr(self, "_asr_barge_start", None) is not None:
+        candidate = getattr(self.barge_in_gate, "candidate_id", None)
+        if (getattr(self, "_asr_barge_start", None) is not None
+                and getattr(self, "_asr_barge_id", None) == candidate):
             return
+        self._asr_barge_id = candidate  # 识别预读起点只属于当前打断候选。
         start = frame.start_sample
         evidence = frame.audio_processing
         if evidence is not None:
@@ -107,6 +212,10 @@ class ContinuousInputMixin:
                 return None
             frame = self._last_frame
             end = frame.end_sample if frame is not None else claim["start_sample"]
+            boundary = getattr(self, "_shortcut_end", None)
+            if boundary and boundary[0] == sub_id:
+                end = boundary[1]
+                self._shortcut_end = None
             # The final source frame already includes the normal VAD trailing silence.
             # A hard closure during speech belongs at its current capture edge.
             return {"type": "stream.finalize", **identity,

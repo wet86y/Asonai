@@ -4,6 +4,7 @@ macro_rules! desktop_command_registry {
     ($apply:ident) => {
         $apply![
             agent_debug_set_allowed,
+            desktop_startup_identity,
             agent_debug::agent_debug_trace_native,
             desktop_status,
             desktop_page_ready,

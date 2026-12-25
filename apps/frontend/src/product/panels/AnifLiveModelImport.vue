@@ -1,11 +1,12 @@
 <script setup lang="ts">
+import { devices, type ServiceTarget } from '../devices'
 import { formatBytes } from '../../interface/format-bytes'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { productApi, type AnifLiveImportJob, type AnifLiveImportScan } from '../api'
+import { createProductApi, productApi, type AnifLiveImportJob, type AnifLiveImportScan } from '../api'
 import { desktopPort, type DesktopPort, type DesktopWorkspacePort, type ResourceJob, type ResourceStatus } from '../desktop-port'
-import { nativeDeviceApi } from '../native-device-api'
 import type { RemoteManagementOperation } from '../native-device-api'
 import { useApplicationHost } from '../application-host'
+import { applicationServiceScope } from '../service-identity'
 import { createTtsOperationScope, isTtsOperationAborted } from '../tts-operation'
 import ManagedResourceProgress from '../../interface/ManagedResourceProgress.vue'
 import type { ManagedResourceJob } from '../../interface/local-components'
@@ -40,6 +41,7 @@ const submitting = ref(false)
 const frameworkProgress = ref<ManagedResourceJob | null>(null) // frameworkProgress（框架配置进度）：复用组件公共进度条。
 const conversionProgress = ref<Record<string, ManagedResourceJob>>({}) // conversionProgress（导入转换的原生阶段进度）。
 const scan = ref<AnifLiveImportScan | null>(null)
+let scanTarget: Readonly<ServiceTarget> | undefined // scanTarget（扫描结果所属的原业务目标）。
 const scanError = ref('')
 const scanMessage = ref('')
 const selectedGpt = ref('')
@@ -56,8 +58,10 @@ const referenceDrafts = ref<Record<string, string>>({})
 const referenceFiles = ref<Record<string, File | undefined>>({})
 const referenceAssets = ref<Record<string, string | undefined>>({})
 const transcribingTasks = ref<string[]>([])
-const workingTasks = new Set<string>()
+const workingTasks = new Map<string, symbol>() // workingTasks（每次监听的独立令牌），旧收尾不能移除新监听。
 let disposed = false
+let mounted = false
+let scopeRevision = 0 // scopeRevision（页面业务连接代次）。
 
 const weightFiles = computed(() => scan.value?.candidates.weights ?? [])
 const gptFiles = computed(() => weightFiles.value.filter(file => file.role === 'gpt')) // gptFiles（语义权重候选）。
@@ -75,9 +79,27 @@ const canSubmit = computed(() => Boolean(scan.value && (!remoteMode.value || sca
   && modelId.value.trim() && modelName.value.trim() && !submitting.value))
 const sourceLabel = computed(() => sourceType.value === 'local' ? '本地文件夹' : sourceType.value === 'huggingface' ? 'Hugging Face（模型托管平台）' : 'ModelScope（魔搭模型托管平台）')
 
-onMounted(() => { void refreshPending() })
-const transcriptionScope = createTtsOperationScope() // transcriptionScope（仅属于本页参考草稿的转写任务）。
+onMounted(() => { mounted = true; void refreshPending() })
+let transcriptionScope = createTtsOperationScope() // transcriptionScope（仅属于本页参考草稿的转写任务）。
 onBeforeUnmount(() => { disposed = true; transcriptionScope.dispose() })
+const trackingOwner = () => JSON.stringify([remoteMode.value, devices.ownerKey.value]) // trackingOwner（原生任务所属模式与稳定服务端）。
+let nativeOwner = trackingOwner()
+const serviceScope = computed(() => {
+  const service = applicationServiceScope(application.snapshot?.value)
+  if (application.recovery?.value?.suspended || application.businessReady?.value === false) return `${service}:${trackingOwner()}:offline`
+  try { return JSON.stringify(devices.bind()) } catch { return `${service}:${trackingOwner()}:offline` }
+})
+watch(serviceScope, () => {
+  scopeRevision++
+  const keepNative = !remoteMode.value && nativeOwner === trackingOwner()
+  nativeOwner = trackingOwner()
+  transcriptionScope.dispose(); transcriptionScope = createTtsOperationScope()
+  resetScan(); transcribingTasks.value=[]; referenceAssets.value={}
+  if (!keepNative) { jobs.value=[]; workingTasks.clear(); conversionProgress.value={} }
+  submitting.value=false; scanning.value=false
+  scanMessage.value='设备连接已变化，请重新扫描；后台任务会从当前服务端重新读取。'
+  if (mounted && !disposed && !props.demo) void refreshPending()
+}, {flush:'sync'})
 
 function updateJob(job: AnifLiveImportJob) {
   const index = jobs.value.findIndex(row => row.task_id === job.task_id)
@@ -100,8 +122,9 @@ function toManagedResourceJob(job: ResourceJob, label: string): ManagedResourceJ
 }
 
 /** remoteResourceRequest（调用固定服务端资源操作，并按原生管理回执返回业务体）。 */
-async function remoteResourceRequest<T>(operation: RemoteManagementOperation, argumentsValue: Record<string, unknown> = {}): Promise<T> {
-  const response = await nativeDeviceApi.remoteManagementRequest(operation, argumentsValue)
+async function remoteResourceRequest<T>(operation: RemoteManagementOperation, argumentsValue: Record<string, unknown> = {}, target = devices.bind('management')): Promise<T> {
+  const response = await devices.remoteManagementRequest(operation, argumentsValue, undefined, target)
+  devices.check(target)
   if (response.status < 200 || response.status >= 300) {
     const message = typeof response.body.message === 'string' ? response.body.message
       : typeof response.body.error === 'string' ? response.body.error : `服务端资源操作失败（${response.status}）。`
@@ -111,8 +134,8 @@ async function remoteResourceRequest<T>(operation: RemoteManagementOperation, ar
 }
 
 /** resourceJobSnapshots（读取当前目标的受管任务；远程模式只读服务端管理通道）。 */
-async function resourceJobSnapshots(remote = remoteMode.value): Promise<ResourceJob[]> {
-  if (remote) return remoteResourceRequest<ResourceJob[]>('resource.jobs')
+async function resourceJobSnapshots(remote = remoteMode.value, target?: Readonly<ServiceTarget>): Promise<ResourceJob[]> {
+  if (remote) return remoteResourceRequest<ResourceJob[]>('resource.jobs', {}, target)
   return await desktop.resourceJobSnapshots?.() ?? []
 }
 
@@ -134,6 +157,7 @@ function applyRemoteImportRows(rows: ResourceJob[]) {
 
 async function refreshPending() {
   if (props.demo) return
+  const revision = scopeRevision
   const remote = remoteMode.value
   let remoteImportRows: ResourceJob[] = []
   let remoteResourceError: unknown
@@ -141,12 +165,15 @@ async function refreshPending() {
     if (remote) {
       try {
         remoteImportRows = (await resourceJobSnapshots(remote)).filter(row => /^aniflive-import-[0-9a-f]{32}$/.test(row.job_id))
+        if (disposed || revision !== scopeRevision) return
         applyRemoteImportRows(remoteImportRows)
       } catch (failure) { remoteResourceError = failure }
     }
     // 业务服务可能因显卡构建暂停；原生快照仍可读取并恢复进度。
     if (!remote && application.recovery?.value?.suspended && desktop.resourceJobSnapshots) {
-      for (const row of await desktop.resourceJobSnapshots()) {
+      const rows = await desktop.resourceJobSnapshots()
+      if (disposed || revision !== scopeRevision) return
+      for (const row of rows) {
         if (row.job_id.startsWith('aniflive-import-') && ['queued', 'running', 'waiting', 'cancelling'].includes(row.state)) {
           const taskId = row.job_id.slice('aniflive-import-'.length)
           updateJob({ task_id: taskId, status: 'converting', phase: row.phase })
@@ -156,8 +183,10 @@ async function refreshPending() {
       return
     }
     let response: Awaited<ReturnType<typeof productApi.pendingAnifLiveImports>>
-    try { response = await productApi.pendingAnifLiveImports() }
+    const target = devices.bind()
+    try { response = await createProductApi(target).pendingAnifLiveImports() }
     catch (failure) {
+      if (disposed || revision !== scopeRevision) return
       if (remote) {
         const message = failure instanceof Error ? failure.message : '无法读取待处理的模型导入任务。'
         scanError.value = remoteResourceError instanceof Error
@@ -167,15 +196,19 @@ async function refreshPending() {
       }
       throw failure
     }
-    jobs.value = response.jobs
+    if (disposed || revision !== scopeRevision) return
+    const retained = remote ? [] : jobs.value.filter(job => workingTasks.has(job.task_id)
+      && !response.jobs.some(row => row.task_id === job.task_id))
+    jobs.value = [...response.jobs, ...retained]
     for (const job of response.jobs) {
       if (job.reference_text_draft) referenceDrafts.value[job.task_id] = job.reference_text_draft
-      if (['queued', 'running', 'converting', 'staging', 'ready_to_convert', 'registering_references', 'reference_failed'].includes(job.status)) void watchTask(job.task_id, job.status !== 'staging' && job.status !== 'ready_to_convert')
+      if (['queued', 'running', 'converting', 'staging', 'ready_to_convert', 'registering_references', 'reference_failed'].includes(job.status)) void watchTask(job.task_id, job.status !== 'staging' && job.status !== 'ready_to_convert', target)
     }
     applyRemoteImportRows(remoteImportRows)
     scanError.value = remoteResourceError instanceof Error
       ? `已读取 Python 任务，但 ResourceManager 快照暂不可用：${remoteResourceError.message}` : ''
   } catch (failure) {
+    if (disposed || revision !== scopeRevision) return
     scanError.value = failure instanceof Error ? failure.message : '无法读取待处理的模型导入任务。'
   }
 }
@@ -196,6 +229,7 @@ async function chooseFolder() {
 
 function resetScan() {
   scan.value = null
+  scanTarget = undefined
   selectedGpt.value = ''; selectedSovits.value = ''; selectedAudio.value = ''; selectedTranscript.value = ''
   selectedReferences.value = []
   referenceText.value = ''; scanError.value = ''; scanMessage.value = ''
@@ -217,8 +251,13 @@ async function scanSource() {
   }
   if (!sourceValue.value.trim()) { scanError.value = sourceType.value === 'local' ? '请选择模型文件夹。' : '请输入公开模型仓库页面地址。'; return }
   scanning.value = true; scanError.value = ''; scanMessage.value = ''; resetScan()
+  let target: Readonly<ServiceTarget> | undefined
   try {
-    const result = await productApi.scanAnifLiveImport(sourceType.value, sourceValue.value.trim())
+    target = devices.bind()
+    const result = await createProductApi(target).scanAnifLiveImport(sourceType.value, sourceValue.value.trim())
+    devices.check(target)
+    if (disposed) return
+    scanTarget = target
     scan.value = result
     selectedGpt.value = gptFiles.value.length === 1 ? gptFiles.value[0]!.file_id : ''
     selectedSovits.value = sovitsFiles.value.length === 1 ? sovitsFiles.value[0]!.file_id : ''
@@ -231,6 +270,7 @@ async function scanSource() {
     modelId.value = `import-${crypto.randomUUID().replace(/-/g, '').slice(0, 12)}`
     scanMessage.value = result.revision ? `仓库版本已固定：${result.revision}` : `已发现 ${result.files.length} 个文件。`
   } catch (failure) {
+    if (target && !devices.valid(target)) return
     scanError.value = failure instanceof Error ? failure.message : '模型来源扫描失败。'
   } finally { scanning.value = false }
 }
@@ -239,29 +279,43 @@ async function createImport() {
   const remote = remoteMode.value
   if (!scan.value || !canSubmit.value || remote && scan.value.source_type === 'local') return
   submitting.value = true; scanError.value = ''
+  const submitted = {
+    scan_id: scan.value.scan_id, selected_gpt: selectedGpt.value, selected_sovits: selectedSovits.value,
+    model_id: modelId.value.trim(), name: modelName.value.trim(),
+    ...(selectedAudio.value ? {reference_audio:selectedAudio.value} : {}), selected_reference_files:[...selectedReferences.value],
+    ...(!referenceText.value.trim() && selectedTranscript.value ? {reference_text_file:selectedTranscript.value} : {}),
+    reference_text:referenceText.value.trim(), reference_language:referenceLanguage.value,
+  }
+  let target: Readonly<ServiceTarget> | undefined
   try {
+    target = scanTarget ?? devices.bind()
+    devices.check(target)
+    const port = createProductApi(target)
+    const management = remote ? devices.bind('management') : undefined
+    const resources = <T>(operation: RemoteManagementOperation, args: Record<string, unknown> = {}) => remoteResourceRequest<T>(operation,args,management)
     if (!props.demo) {
       const inventory = remote
-        ? await remoteResourceRequest<ResourceStatus[]>('resource.inventory')
+        ? await resources<ResourceStatus[]>('resource.inventory')
         : await desktop.resourceInventory()
       const framework = inventory.flatMap(row => [row, ...(row.runtime_components ?? [])]).find(row => row.resource_id === 'tts-aniflive-runtime')
       if (!framework?.can_start) {
         scanMessage.value = '正在配置 AnifLive 推理框架，完成后自动下载并转换所选模型。'
         const activeFrameworkTask = remote
-          ? (await resourceJobSnapshots(remote)).find(row => row.resource_id === 'tts-aniflive-runtime'
+          ? (await resourceJobSnapshots(remote,management)).find(row => row.resource_id === 'tts-aniflive-runtime'
             && ['queued', 'running', 'waiting', 'cancelling'].includes(row.state))
           : undefined
         const task = activeFrameworkTask
           ? { job_id: activeFrameworkTask.job_id }
           : remote
-            ? await remoteResourceRequest<{ job_id: string }>('resource.install.start', { resource_id: 'tts-aniflive-runtime' })
+            ? await resources<{ job_id: string }>('resource.install.start', { resource_id: 'tts-aniflive-runtime' })
             : await desktop.downloadResource('tts-aniflive-runtime')
         if (!task.job_id) throw new Error('服务端没有返回框架配置任务编号。')
         frameworkProgress.value = activeFrameworkTask ? toManagedResourceJob(activeFrameworkTask, 'AnifLive 推理框架')
           : { id: task.job_id, resourceId: 'tts-aniflive-runtime', label: 'AnifLive 推理框架', state: 'queued', phase: '准备配置推理框架', canCancel: false }
         if (!remote && !desktop.resourceJobSnapshots) throw new Error('当前程序不支持框架配置进度，请更新程序。')
         while (true) {
-          const job = (await resourceJobSnapshots(remote)).find(row => row.job_id === task.job_id)
+          devices.check(target)
+          const job = (await resourceJobSnapshots(remote,management)).find(row => row.job_id === task.job_id)
           if (job) frameworkProgress.value = toManagedResourceJob(job, 'AnifLive 推理框架')
           if (job?.state === 'complete' || job?.state === 'completed') break
           if (job && ['failed', 'cancelled', 'canceled'].includes(job.state)) throw new Error(job.error || '框架配置未完成，请在组件页面重试。')
@@ -270,37 +324,46 @@ async function createImport() {
         }
       }
     }
-    const useTranscriptFile = !referenceText.value.trim() ? selectedTranscript.value || undefined : undefined
-    const task = await productApi.startAnifLiveImport({
-      scan_id: scan.value.scan_id, selected_gpt: selectedGpt.value, selected_sovits: selectedSovits.value,
-      model_id: modelId.value.trim(), name: modelName.value.trim(),
-      ...(selectedAudio.value ? { reference_audio: selectedAudio.value } : {}),
-      selected_reference_files: selectedReferences.value,
-      ...(useTranscriptFile ? { reference_text_file: useTranscriptFile } : {}),
-      reference_text: referenceText.value.trim(), reference_language: referenceLanguage.value,
-    })
+    const task = await port.startAnifLiveImport(submitted)
+    devices.check(target)
+    if (disposed) return
     updateJob(task)
     scanMessage.value = '已确认导入。正在复制所选文件；网页仓库文件现在才会开始下载。'
-    void watchTask(task.task_id, false)
+    void watchTask(task.task_id, false, target)
   } catch (failure) {
+    if (target && !devices.valid(target)) return
     scanError.value = failure instanceof Error ? failure.message : '模型包导入任务创建失败。'
   } finally { submitting.value = false }
 }
 
 function wait(milliseconds: number) { return new Promise(resolve => window.setTimeout(resolve, milliseconds)) }
 
-async function watchTask(taskId: string, conversionAlreadyStarted: boolean) {
+async function watchTask(taskId: string, conversionAlreadyStarted: boolean, submittedTarget?: Readonly<ServiceTarget>) {
   if (workingTasks.has(taskId) || props.demo) return
-  workingTasks.add(taskId)
+  const token = Symbol(taskId)
+  workingTasks.set(taskId,token)
   const remote = remoteMode.value
+  const owner = trackingOwner()
+  const originalHost = submittedTarget?.host_id || devices.ownerKey.value // originalHost（任务原稳定本机编号，允许正式单机缺省）。
+  const current = () => !disposed && workingTasks.get(taskId) === token && trackingOwner() === owner
   let started = conversionAlreadyStarted
+  let target: Readonly<ServiceTarget> | undefined
   try {
-    while (!disposed) {
+    target = submittedTarget
+    if (remote) target ??= devices.bind()
+    const management = remote ? devices.bind('management') : undefined
+    while (current()) {
+      if (remote && target) devices.check(target)
       // 转换运行于服务端 ResourceManager 或本机桌面进程；远程页面只读取服务端任务快照。
       let native: ResourceJob | undefined
       if (remote || conversionAlreadyStarted || started) {
-        try { native = (await resourceJobSnapshots(remote)).find(row => row.job_id === `aniflive-import-${taskId}`) }
+        try {
+          native = (await resourceJobSnapshots(remote,management)).find(row => row.job_id === `aniflive-import-${taskId}`)
+          if (!current()) return
+          if (remote && target) devices.check(target)
+        }
         catch (failure) {
+          if (!current()) return
           if (!remote) throw failure
           scanError.value = failure instanceof Error ? failure.message : '读取服务端资源任务进度失败。'
         }
@@ -316,8 +379,32 @@ async function watchTask(taskId: string, conversionAlreadyStarted: boolean) {
         continue
       }
       if (!remote && application.recovery?.value?.suspended) { await wait(1100); continue }
+      if (!remote && application.businessReady?.value === false) { await wait(1100); continue }
+      if (!current()) return
+      // 已交给本机原生程序的任务只恢复同编号结果查询，不重复提交转换。
+      if (!target || !remote && started && !devices.valid(target)) {
+        if (!remote && started && !originalHost && !native) { await wait(1100); continue }
+        const replacement = devices.bind()
+        if (!remote && (replacement.remote || originalHost && replacement.host_id !== originalHost)) return
+        target = replacement
+      }
+      devices.check(target)
+      const port = createProductApi(target)
       delete conversionProgress.value[taskId]
-      const job = await productApi.getAnifLiveImport(taskId)
+      let job: AnifLiveImportJob
+      try {
+        job = await port.getAnifLiveImport(taskId)
+        devices.check(target)
+      } catch (failure) {
+        if (!current()) return
+        if (!remote && started && !devices.valid(target)) {
+          target = undefined
+          await wait(1100)
+          continue
+        }
+        throw failure
+      }
+      if (!current()) return
       updateJob(job)
       if (job.status === 'ready_to_convert' && !started) {
         if (remote) {
@@ -325,6 +412,7 @@ async function watchTask(taskId: string, conversionAlreadyStarted: boolean) {
           scanMessage.value = '转换资料已交由服务端后台任务接续处理。'
         } else {
           const nativeTask = await desktop.startAnifLiveImport(taskId)
+          if (!current()) return
           started = true
           scanMessage.value = `转换任务 ${nativeTask.job_id} 已交给桌面资源管理器。`
           continue
@@ -349,8 +437,9 @@ async function watchTask(taskId: string, conversionAlreadyStarted: boolean) {
       await wait(1100)
     }
   } catch (failure) {
+    if (!current() || target && !devices.valid(target)) return
     scanError.value = failure instanceof Error ? failure.message : '读取模型导入进度失败。'
-  } finally { workingTasks.delete(taskId) }
+  } finally { if (workingTasks.get(taskId)===token) workingTasks.delete(taskId) }
 }
 
 function setReferenceFile(taskId: string, event: Event) {
@@ -359,20 +448,21 @@ function setReferenceFile(taskId: string, event: Event) {
 }
 
 async function transcribeReference(job: AnifLiveImportJob) {
+  const revision=scopeRevision
   const file = referenceFiles.value[job.task_id]
   if (transcribingTasks.value.includes(job.task_id)) return
   scanError.value = ''
   transcribingTasks.value.push(job.task_id)
   try {
     if (!referenceAssets.value[job.task_id] && !file) return
-    const operation = await transcriptionScope.run(async assertActive => {
+    const operation = await transcriptionScope.run(async (assertActive, port) => {
       let assetId = referenceAssets.value[job.task_id]
       if (!assetId && file) {
-        assetId = (await productApi.uploadTtsAsset('aniflive', file)).asset.asset_id
+        assetId = (await port.uploadTtsAsset('aniflive', file)).asset.asset_id
         assertActive()
         referenceAssets.value[job.task_id] = assetId
       }
-      return productApi.startTtsTranscribe('aniflive', assetId!)
+      return port.startTtsTranscribe('aniflive', assetId!)
     })
     if (operation.state !== 'succeeded' || !operation.result?.text) {
       throw new Error(operation.error || '参考录音转写没有返回文本，请手动填写。')
@@ -381,20 +471,24 @@ async function transcribeReference(job: AnifLiveImportJob) {
   } catch (failure) {
     if (!isTtsOperationAborted(failure)) scanError.value = failure instanceof Error ? failure.message : '参考录音转写失败，请手动填写。'
   } finally {
-    transcribingTasks.value = transcribingTasks.value.filter(id => id !== job.task_id)
+    if(revision===scopeRevision) transcribingTasks.value = transcribingTasks.value.filter(id => id !== job.task_id)
   }
 }
 
 async function importRemoteReference(job: AnifLiveImportJob) {
   if (!remoteMode.value || submitting.value) return
   submitting.value = true; scanError.value = ''
+  let target: Readonly<ServiceTarget> | undefined
   try {
-    const result = await nativeDeviceApi.remoteTtsAssetImport('aniflive', 'asset')
+    target = devices.bind()
+    const result = await devices.remoteTtsAssetImport('aniflive', 'asset', target)
+    devices.check(target)
     if ('cancelled' in result) return
     const { asset } = result
     referenceFiles.value[job.task_id] = undefined
     referenceAssets.value[job.task_id] = asset.asset_id
   } catch (failure) {
+    if (target && !devices.valid(target)) return
     scanError.value = failure instanceof Error ? failure.message : '无法从客户端导入参考录音。'
   } finally { submitting.value = false }
 }
@@ -403,20 +497,24 @@ async function saveReference(job: AnifLiveImportJob) {
   const text = (referenceDrafts.value[job.task_id] || '').trim()
   if (!text) { scanError.value = '请填写参考录音的准确转写。'; return }
   submitting.value = true; scanError.value = ''
+  let target: Readonly<ServiceTarget> | undefined
   try {
+    target = devices.bind()
+    const port = createProductApi(target)
     let assetId = referenceAssets.value[job.task_id]
     const file = referenceFiles.value[job.task_id]
     if (!assetId && file) {
-      const imported = await productApi.uploadTtsAsset('aniflive', file)
+      const imported = await port.uploadTtsAsset('aniflive', file)
       assetId = imported.asset.asset_id
       referenceAssets.value[job.task_id] = assetId
     }
-    const updated = await productApi.completeAnifLiveImportReference(job.task_id, {
+    const updated = await port.completeAnifLiveImportReference(job.task_id, {
       ...(assetId ? { reference_asset_id: assetId } : {}), reference_text: text, reference_language: referenceLanguage.value,
     })
     updateJob(updated)
     void watchTask(job.task_id, false)
   } catch (failure) {
+    if (target && !devices.valid(target)) return
     scanError.value = failure instanceof Error ? failure.message : '保存参考资料失败。'
   } finally { submitting.value = false }
 }

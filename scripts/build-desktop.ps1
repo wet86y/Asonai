@@ -58,6 +58,14 @@ try {
     }
     $Components=$Built -join ','
     if ($BuildTarget -eq 'product' -and $Built -contains 'desktop' -and -not $RequireExisting) {
+      Invoke-DesktopStage '准备固定 DSH（代理执行宿主）电脑控制组件' {
+        & (Join-Path $DesktopRepo '.local/runtimes/python/python.exe') -I -B (Join-Path $PSScriptRoot 'dsh_cua.py')
+        if ($LASTEXITCODE) {throw '原生电脑控制组件构建或完整性核验失败。'}
+        & (Join-Path $DesktopRepo '.local/runtimes/python/python.exe') -I -B (Join-Path $PSScriptRoot 'dsh_animator.py')
+        if ($LASTEXITCODE) {throw '官方光标绘制组件本地装配失败。'}
+        & (Join-Path $DesktopRepo '.local/runtimes/python/python.exe') -I -B (Join-Path $PSScriptRoot 'dsh_app_cast.py')
+        if ($LASTEXITCODE) {throw '官方应用投屏组件构建或完整性核验失败。'}
+      }
       Invoke-DesktopStage '准备固定原生 AEC（回声消除）依赖' {
         & (Join-Path $PSScriptRoot 'prepare-native-audio.ps1')
         & (Join-Path $PSScriptRoot 'prepare-libopus.ps1')

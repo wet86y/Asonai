@@ -417,14 +417,14 @@ def test_voice_window_screenshot_uses_title_and_delivers_one_unmarked_image():
     from voice_terminal.agent.decision_envelope import Action, DecisionEnvelope, SpeechDecision
     from voice_terminal.agent.episode import AgentEpisodeRuntime
     from voice_terminal.agent.shadow_registry import VoiceShadowRegistry
-    from voice_terminal.devices.registry import DeviceRegistry
+    from voice_terminal.devices.manager import Devices
     from voice_terminal.devices.screen import ScreenCaptureRouter
     from voice_terminal.session.runtime import ConversationRuntime
 
     async def scenario():
-        devices = DeviceRegistry()
-        connection = devices.connect("local")
-        devices.commit_switch(devices.prepare_switch("local", devices.generation))
+        devices = Devices()
+        connection = devices.connect("server")
+        devices.commit_switch(devices.prepare_switch("server", devices.generation))
         source = packet()["attachments"][0]
         rect = dict(x=-1600, y=0, width=1600, height=900)
         window = dict(windowId=12, processId=91, className="Fixture", title="测试窗口", rect=rect)

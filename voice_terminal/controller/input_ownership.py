@@ -39,6 +39,9 @@ class WakePreparation:
 class InputOwnershipMixin(ContinuousInputMixin):
     async def set_wake_settings(self, worker, settings) -> None:
         """set_wake_settings（热更新唤醒）：保留正在处理的语句，关闭待机时交给识别。"""
+        if getattr(self, "text_wake", None):
+            self.configure_text_wake(settings)
+            return
         previously_enabled = self.wake_always_on
         await self._cancel_wake_preparation()
         if (not settings.enabled and self.state.listening and self.state.input_owner == "kws"):
@@ -67,12 +70,13 @@ class InputOwnershipMixin(ContinuousInputMixin):
             await self._return_to_kws(self._activation_generation)
 
     async def start_listening(self) -> None:
-        # Analysis is optional and never becomes a mandatory start prerequisite.
-        status = self.state.services.pop("analysis", "DISABLED")
+        if not self.state.listening and self.options.smart_turn and not await self._refresh_analysis_health():
+            self._revoke_asr_stream()
+            await self._error("SMART_TURN_NOT_READY", "SmartTurn（语音结束判断）尚未加载或预热完成，请先恢复分析组件。", recoverable=True)
+            return
         try:
             await super().start_listening()
         finally:
-            self.state.services["analysis"] = status
             if not self.state.listening:
                 self._revoke_asr_stream()
         if self.state.listening and (self._asr_sender is None or self._asr_sender.done()):
@@ -81,13 +85,12 @@ class InputOwnershipMixin(ContinuousInputMixin):
 
     async def _reset_owner_boundary(self) -> None:
         self.state.response_latency.clear()
+        self._retire_barge_source("input_owner_changed")
         self._revoke_asr_stream()
         self._drain_asr_queue()
-        self._observation_boundary = None
-        self._observation_idle = False
-        self._observation_speech_until = 0.
         self._asr_queue_overflow = False
         self._asr_queue_overflow_at = None
+        self._asr_queue_last_dropped_range = None  # 识别发送队列最近丢弃且可定位的采样范围。
         self._recent.clear()
         self._last_frame = None
         self._vad_origin = None
@@ -162,6 +165,11 @@ class InputOwnershipMixin(ContinuousInputMixin):
     async def _fail_wake_preparation(self, context, message: str) -> None:
         if not self._wake_preparation_valid(context):
             return
+        gesture = getattr(self, "active_gesture", None)
+        if gesture:
+            gesture.failures.append("语音识别服务未就绪")
+            if gesture.release_time is not None:
+                await gesture.release()
         self._revoke_asr_stream()
         await self._cancel_wake_preparation()
         if context.generation != self._activation_generation or not self.state.listening:
@@ -215,7 +223,7 @@ class InputOwnershipMixin(ContinuousInputMixin):
             busy = getattr(self, "_output_is_busy", None)
             if callable(busy) and busy():
                 raise RuntimeError("正式播报仍占有输出，跳过提示音以保护正在生成的语音。")
-            player.play_wake_cue(f"cue-{context.source_id}")
+            await player.play_wake_cue(f"cue-{context.source_id}")
             context.workspace.timings["wake_cue_submitted"] = time.monotonic()
             await player.wait_until_output_complete(timeout_seconds=2.0)
             context.workspace.timings["wake_cue_completed"] = time.monotonic()
@@ -285,7 +293,7 @@ class InputOwnershipMixin(ContinuousInputMixin):
                             (time.monotonic() - context.workspace.timings["wake_detected"]) * 1000)
         return True
 
-    async def _activate_kws_detection(self, detection=None) -> None:
+    async def _activate_kws_detection(self, detection=None, *, shortcut=False) -> None:
         if not self.wake_always_on or not self.state.listening or self.state.input_owner != "kws":
             return
         if getattr(self, "_wake_preparation", None) is not None:
@@ -325,8 +333,12 @@ class InputOwnershipMixin(ContinuousInputMixin):
                     if start != context.next_sample:
                         await self._fail_wake_preparation(context, "检测结果后的音频保留窗口存在缺口。")
                         return
+                    offset = start - frame.start_sample
                     context.frames.append(replace(
-                        frame, pcm=frame.pcm[(start - frame.start_sample) * 2:], start_sample=start,
+                        frame, pcm=frame.pcm[offset * 2:], start_sample=start,
+                        device_time_us=(frame.device_time_us + round(offset * 1_000_000 / 16000)
+                                        if frame.device_time_us is not None else None),
+                        adc_at=frame.adc_at + offset / 16000 if frame.adc_at is not None else None,
                     ))
                     context.next_sample = frame.end_sample
             logger.info("controller.wake_detected source_id=%s label=%s start_sample=%s end_sample=%s",
@@ -335,6 +347,15 @@ class InputOwnershipMixin(ContinuousInputMixin):
             recent.clear()
         self.kws.reset()
         self._last_frame = None
+        if shortcut:
+            # 快捷键借用唤醒录音缓冲，不播放唤醒提示或单独启动推理。
+            context.cue_done.set()
+            self._ensure_speaker_policy()
+            self.speaker_policy.activate("kws")
+            task = asyncio.create_task(self._prepare_wake_asr(context))
+            context.tasks.append(task)
+            self._track(task)
+            return
         self._start_tts_prewarm(ws)
         for operation in (self._play_wake_cue(context), self._prepare_wake_asr(context),
                           self._on_kws_activated(source_id, generation)):
@@ -348,6 +369,8 @@ class InputOwnershipMixin(ContinuousInputMixin):
         Returns ``True`` only when this call really moved input ownership, so
         the caller can arm the matching silence window.
         """
+        if getattr(self, "text_wake", None):
+            return await self.set_silenced(False, cause="system")
         if getattr(self, "_wake_preparation", None) is not None:
             return False
         if not self.wake_always_on or not self.state.listening or self.state.input_owner != "kws":
@@ -389,6 +412,8 @@ class InputOwnershipMixin(ContinuousInputMixin):
             return False
         if generation is not None and generation != self._activation_generation:
             return False
+        if getattr(self, "text_wake", None):
+            return await self.set_silenced(True, cause="idle")
         expected_generation = self._activation_generation
         await self._cancel_wake_preparation()
         episode = getattr(self, "episode", None)
@@ -471,7 +496,7 @@ class InputOwnershipMixin(ContinuousInputMixin):
         await self._cancel_wake_preparation()
 
         self.state.services["asr"] = "ERROR"
-        if self.wake_always_on and self.state.listening:
+        if self.wake_always_on and self.state.listening and not getattr(self, "text_wake", None):
             sender = self._asr_sender
             if sender is not None and sender is not asyncio.current_task() and not sender.done():
                 sender.cancel()
@@ -586,13 +611,20 @@ class InputOwnershipMixin(ContinuousInputMixin):
         try:
             self._asr_queue.put_nowait(item)
         except asyncio.QueueFull:
+            if not self._asr_queue_overflow:
+                self._asr_queue_last_dropped_range = None
             self._asr_queue_overflow = True
             self._asr_queue_overflow_at = time.monotonic()
+            frame = self._last_frame
+            if (isinstance(item, AudioChunk) and not item.is_final
+                    and frame is not None and item.pcm is frame.pcm):
+                self._asr_queue_last_dropped_range = (frame.start_sample, frame.end_sample)
             logger.warning(
-                "controller.asr_queue_overflow queue_capacity=%d item_type=%s turn_id=%s",
+                "controller.asr_queue_overflow queue_capacity=%d item_type=%s turn_id=%s last_dropped_range=%s",
                 self._asr_queue.maxsize,
                 type(item).__name__,
                 getattr(item, "turn_id", item),
+                getattr(self, "_asr_queue_last_dropped_range", None),
             )
 
     def _drain_asr_queue(self) -> None:
@@ -664,7 +696,14 @@ class InputOwnershipMixin(ContinuousInputMixin):
             "actual_start_sample": frame.start_sample,
             "dropped_chunks": capture_diagnostics.get("dropped_chunks"),
             "asr_queue_depth": self._asr_queue.qsize(),
+            "last_capture_received_range": capture_diagnostics.get("last_received_range"),
+            "last_capture_dropped_range": capture_diagnostics.get("last_dropped_range"),
+            "last_capture_tap_dropped_range": capture_diagnostics.get("tap_last_dropped_range"),
+            "last_asr_queue_dropped_range": getattr(self, "_asr_queue_last_dropped_range", None),
+            "asr_source": capture_diagnostics.get("asr_source"),
         }
+        if expected_start_sample is not None and expected_start_sample < frame.start_sample:
+            detail["controller_missing_range"] = (expected_start_sample, frame.start_sample)  # 控制器未收到的采样范围。
         if error is not None:
             # A per-frame controller exception is just as unsafe to append to
             # the in-flight ASR segment as a physical sample gap.  Preserve
@@ -674,27 +713,30 @@ class InputOwnershipMixin(ContinuousInputMixin):
             detail["error"] = str(error)[:300]
         logger.warning(
             "controller.input_continuity_recovered reason=%s turn_id=%s expected_start_sample=%s "
-            "actual_start_sample=%s asr_queue_depth=%d",
+            "actual_start_sample=%s asr_queue_depth=%d controller_missing_range=%s",
             reason,
             ws.turn_id if ws else None,
             expected_start_sample,
             frame.start_sample,
             self._asr_queue.qsize(),
+            detail.get("controller_missing_range"),
         )
         self._drain_asr_queue()
         self._revoke_asr_stream()
         self._asr_queue_overflow = False
         self._asr_queue_overflow_at = None
+        self._asr_queue_last_dropped_range = None
         if ws is not None:
             await self._cancel_turn(reason=reason, record=True)
         self._recent.clear()
         self._last_frame = frame
-        self._vad_origin = frame.start_sample
+        # 触发恢复的帧不送入检测器；下一次送检从其末尾开始。
+        self._vad_origin = frame.end_sample
         self._speech_start_sample = None
         self._speech_end_sample = None
         self._speech_samples = 0
         self._resume_started = None
-        self.barge_in_gate.reset()
+        self._retire_barge_source(reason)
         self._vad_generation += 1
         if self.vad is not None:
             await asyncio.to_thread(self.vad.reset)

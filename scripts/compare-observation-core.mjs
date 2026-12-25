@@ -29,9 +29,9 @@ function pixels(kind, n, width=64, height=36) {
 const timeBits = t => { const b=Buffer.alloc(8); b.writeDoubleLE(t); return b.toString('hex'); };
 const cases = [];
 for (let kind=0; kind<7; kind++) {
-  const scorer = createScorer({width:64,height:36,gateMcRadius:4,bgWindow:6,bgModel:true,bgRefWindow:24,futureMinScore:12,scoreNormalize:true});
+  const scorer = createScorer({width:64,height:36,gateMcRadius:4,bgWindow:6,bgModel:true,bgRefWindow:24,futureMinScore:7,scoreNormalize:true});
   const selected = [], scores = [];
-  const detector = createDetector({width:64,height:36,floorGapK:2,floorMin:2,floorMax:20}, s => selected.push([timeBits(s.t),s.via]));
+  const detector = createDetector({width:64,height:36,cutAbs:7,cutFutureBuildMinScore:7,floorGapK:1.2,floorMin:2,floorMax:20}, s => selected.push([timeBits(s.t),s.via]));
   for (let n=0; n<=250; n++) {
     const buf = pixels(kind,n), r = scorer(buf);
     scores.push([r.score,r.mcScore??0,r.mcBox??0,r.mcFill??0,r.mcSpanY,r.guardY,r.bgScore,r.bgStable,r.bgChanged]);
@@ -43,7 +43,7 @@ for (let kind=0; kind<7; kind++) {
 const core = new ObservationCore({cycleId:'fixture',width:64,height:36});
 const gridCases=[];
 for (const [width,height] of [[1050,600],[1279,719]]) {
-  const scorer=createScorer({width,height,gateMcRadius:4,bgWindow:6,bgModel:true,bgRefWindow:24,futureMinScore:12,scoreNormalize:true});
+  const scorer=createScorer({width,height,gateMcRadius:4,bgWindow:6,bgModel:true,bgRefWindow:24,futureMinScore:7,scoreNormalize:true});
   const scores=[];
   for(let n=0;n<24;n++) {
     const r=scorer(pixels(5,n,width,height));

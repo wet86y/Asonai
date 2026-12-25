@@ -4,7 +4,7 @@ from unittest.mock import patch
 import pytest
 
 from voice_terminal.devices.clock_sync import media_clock
-from voice_terminal.devices.registry import DeviceRegistry
+from voice_terminal.devices.manager import Devices
 from voice_terminal.screen_observation.service import ScreenObservationService
 from voice_terminal.session.ledger import SessionLedger
 from tests.test_observation_coordinator import Transport as PushTransport
@@ -32,12 +32,12 @@ class Provider:
 
 
 def owner():
-    registry = DeviceRegistry()
-    registry.connect("local")
-    registry.commit_switch(registry.prepare_switch("local", registry.generation))
+    registry = Devices()
+    registry.connect("server")
+    registry.commit_switch(registry.prepare_switch("server", registry.generation))
     ledger, provider = SessionLedger(), Provider()
-    runtime = SimpleNamespace(device_registry=registry, history=ledger, llm=provider,
-        config=SimpleNamespace(screen_observation=SimpleNamespace(enabled=True)),
+    runtime = SimpleNamespace(devices=registry, history=ledger, llm=provider, asr=SimpleNamespace(offline_ready=True),
+        config=SimpleNamespace(screen_observation=SimpleNamespace(enabled=True), audio_enhancements=SimpleNamespace(dual_pass=True)),
         state=SimpleNamespace(listening=True, input_owner="asr"))
     episode = SimpleNamespace(ledger=ledger, provider=provider, closed=False,
         input_scope_closed=False, episode_id="episode", _wake=lambda event: None)
@@ -72,7 +72,7 @@ def test_start_failure_retries_with_backoff_without_new_device_lease(tmp_path):
             assert len(calls) == 2 and service.cycle is not None
             # 无关设备上线不影响观察当前交互客户端。
             cycle = service.cycle
-            runtime.device_registry.connect("unrelated")
+            runtime.devices.connect("unrelated")
             service.check_target()
             assert service.cycle is cycle and not cycle.closed
             await service.close()
@@ -84,8 +84,8 @@ def test_supported_provider_switch_clears_failed_start_target(tmp_path):
     async def run():
         runtime, episode = owner()
         service = ScreenObservationService(runtime, tmp_path)
-        runtime.llm = episode.provider = Provider("inline")
-        with pytest.raises(RuntimeError, match='不支持官方图片附件'):
+        runtime.llm = episode.provider = Provider("unsupported")
+        with pytest.raises(RuntimeError, match='不支持图片附件'):
             await control(service, episode, 'start')
         assert service.cycle is None and service.target is None
         replacement = Provider()
@@ -169,7 +169,7 @@ def test_checkpoint_selects_ready_prefix_without_waiting_for_later_capture(tmp_p
         from tests.test_observation_coordinator import Transport
         from voice_terminal.screen_observation.coordinator import ObservationCycle
         runtime, _ = owner(); service = ScreenObservationService(runtime, tmp_path)
-        transport = Transport(); cycle = ObservationCycle(tmp_path, transport, runtime.history.secondary_mailbox, device_id='local', cycle_id='cycle')
+        transport = Transport(); cycle = ObservationCycle(tmp_path, transport, runtime.history.secondary_mailbox, device_id='server', cycle_id='cycle')
         service.cycle = cycle
         await cycle.start(); await transport.push()
         mailbox = runtime.history.secondary_mailbox; frozen = mailbox.snapshot()
@@ -197,7 +197,7 @@ def test_ready_batch_requires_matching_snapshot_and_is_never_resealed(tmp_path):
         from voice_terminal.screen_observation.coordinator import ObservationCycle
         runtime, _ = owner(); service = ScreenObservationService(runtime, tmp_path)
         transport = Transport(); transport.sequence = 64
-        cycle = ObservationCycle(tmp_path, transport, runtime.history.secondary_mailbox, device_id='local', cycle_id='cycle'); service.cycle = cycle
+        cycle = ObservationCycle(tmp_path, transport, runtime.history.secondary_mailbox, device_id='server', cycle_id='cycle'); service.cycle = cycle
         await cycle.start(); await transport.push()
         mailbox = runtime.history.secondary_mailbox; current = mailbox.snapshot(); older = deepcopy(current)
         next(iter(older.values()))['payload']['through_seq'] = 50
@@ -220,7 +220,7 @@ def test_archive_full_keeps_material_without_blocking_voice_or_empty_wakes(tmp_p
         from voice_terminal.screen_observation.coordinator import ObservationCycle
         runtime, _ = owner(); service = ScreenObservationService(runtime, tmp_path)
         transport = Transport(); cycle = ObservationCycle(tmp_path, transport, runtime.history.secondary_mailbox,
-            device_id='local', cycle_id='cycle', capacity_bytes=1); service.cycle = cycle
+            device_id='server', cycle_id='cycle', capacity_bytes=1); service.cycle = cycle
         await cycle.start()
         with pytest.raises(BufferError): await transport.push()
         assert cycle.received_through == cycle.consumed_through == 0
@@ -242,21 +242,21 @@ def test_switched_client_stops_capture_but_keeps_same_voice_archive_before_next_
         service = ScreenObservationService(runtime, tmp_path)
         transport = Transport()
         cycle = ObservationCycle(tmp_path, transport, runtime.history.secondary_mailbox,
-                                 device_id="local", cycle_id="cycle")
+                                 device_id="server", cycle_id="cycle")
         cycle.voice_session_id = episode.episode_id
         service.cycle = cycle
         service._requested_episode_id = episode.episode_id
-        _, lease = runtime.device_registry.interaction_snapshot()
-        service.target = (lease, runtime.device_registry.connection(lease.device_id))
+        _, lease = runtime.devices.interaction_snapshot()
+        service.target = (lease, runtime.devices.connection(lease.device_id))
         cycle.on_ready = service._capture_ready
         await cycle.start()
         await transport.push()
         await service._reference_task
         assert service._baseline['asset']['asset_id'] == '1'
         service.record_point(at="1970-01-01T00:00:01+00:00", focus="只观察原客户端")
-        runtime.device_registry.connect("replacement")
-        runtime.device_registry.commit_switch(runtime.device_registry.prepare_switch(
-            "replacement", runtime.device_registry.generation))
+        runtime.devices.connect("replacement")
+        runtime.devices.commit_switch(runtime.devices.prepare_switch(
+            "replacement", runtime.devices.generation))
         try:
             if entry == "status":
                 assert service.status()["state"] == "idle"
@@ -278,7 +278,7 @@ def test_switched_client_stops_capture_but_keeps_same_voice_archive_before_next_
             assert cycle.capture_stopped and not cycle.closed and service.cycle is None
             assert service._baseline is None
             await service._reference_task
-            assert '__segment_start__' not in str(service._retained_history)
+            assert not getattr(service, '_retained_history', ())
             assert not service.status()["requested"]
             assert service.status()['attention_points'][0]['focus'] == '只观察原客户端'
             assert cycle.archive.path.exists()
@@ -297,7 +297,7 @@ def test_stale_voice_control_cannot_replace_stop_or_read_new_session_cycle(tmp_p
         runtime.conversation = SimpleNamespace(conversation_id="current-episode")
         service = ScreenObservationService(runtime, tmp_path)
         cycle = ObservationCycle(tmp_path, Transport(), runtime.history.secondary_mailbox,
-                                 device_id="local", cycle_id="current-cycle")
+                                 device_id="server", cycle_id="current-cycle")
         cycle.voice_session_id = "current-episode"
         service.cycle = cycle
         service._requested_episode_id = "current-episode"
@@ -320,16 +320,17 @@ def test_tool_readiness_retires_previous_voice_session_without_waiting_for_heart
         runtime.conversation = SimpleNamespace(conversation_id=episode.episode_id)
         service = ScreenObservationService(runtime, tmp_path)
         cycle = ObservationCycle(tmp_path, Transport(), runtime.history.secondary_mailbox,
-                                 device_id="local", cycle_id="previous-cycle")
+                                 device_id="server", cycle_id="previous-cycle")
         cycle.voice_session_id = episode.episode_id
         service.cycle = cycle
         service._requested_episode_id = episode.episode_id
-        registry = VoiceShadowRegistry(available=False, supports_images=True, observation_service=service)
+        registry = VoiceShadowRegistry(available=False, supports_images=True)
         try:
-            assert registry.service_status("record_observation_point") == "READY"
+            assert service.has_materials and registry.service_status("record_observation_point") == "DISABLED"
             runtime.conversation.conversation_id = "next-episode"
             assert registry.service_status("recall_observation") == "DISABLED"
             assert registry.service_status("record_observation_point") == "DISABLED"
+            assert not service.has_materials
             assert cycle.closed and service.cycle is None
             assert service.status()["state"] == "idle"
             assert not service.status()["requested"]
@@ -342,8 +343,8 @@ def test_window_companion_binds_observed_device_and_shares_one_cycle(tmp_path):
         runtime, episode = owner()
         service = ScreenObservationService(runtime, tmp_path)
         window = {"window_id": 100, "process_id": 200, "class_name": "Fixture"}
-        conn = runtime.device_registry.connection("local")
-        route = {"device_id": "local", "connection_generation": conn.connection_generation,
+        conn = runtime.devices.connection("server")
+        route = {"device_id": "server", "connection_generation": conn.connection_generation,
                  "executor_generation": conn.executor_generation}
         class Transport(PushTransport):
             async def open(self, cycle):
@@ -402,8 +403,24 @@ def test_window_companion_binds_observed_device_and_shares_one_cycle(tmp_path):
             same = service.cycle
             await control(service, episode, "start", window=window, route=route, region=region)
             assert service.cycle is same
-            await control(service, episode, "start", target="desktop", region=region, monitor_id="fixture-screen")
-            assert same.capture_stopped and not same.closed and factory.call_args.kwargs == {"region":region, "monitor_id":"fixture-screen"}
+            # 同一几何范围的检测模式变化要新建采集段，重复声明或仅重引导则沿用原段。
+            focused = {**region, "detection": "local", "focus_color": "#a1B2c3", "color_tolerance": 24}
+            state = await control(service, episode, "start", window=window, route=route, region=focused)
+            assert same.capture_stopped and not same.closed and service.cycle.archive is same.archive
+            assert state["region"] == focused and factory.call_args.kwargs == {"region": focused, "window": window}
+            focused_cycle = service.cycle
+            await control(service, episode, "start", window=window, route=route, region=focused)
+            assert service.cycle is focused_cycle
+            assert (await control(service, episode, "start"))["region"] == focused
+            assert service.cycle is focused_cycle
+            with pytest.raises(ValueError, match="专注色"):
+                await control(service, episode, "start", window=window, route=route, region={**focused, "detection": "scene"})
+            with pytest.raises(RuntimeError, match="连接已变化"):
+                await control(service, episode, "start", window=window, route={**route, "executor_generation": 0}, region=focused)
+            assert service.cycle is focused_cycle and service.status()["region"] == focused
+            state = await control(service, episode, "start", target="desktop", region=region, monitor_id="fixture-screen")
+            assert focused_cycle.capture_stopped and not focused_cycle.closed
+            assert state["region"] == region and factory.call_args.kwargs == {"region":region, "monitor_id":"fixture-screen"}
             await control(service, episode, "stop")
             assert cycle.capture_stopped and not cycle.closed and "window" not in service.status()
             await service.close()
@@ -414,7 +431,7 @@ def test_remote_window_uses_explicit_open_and_never_downgrades_to_desktop(tmp_pa
 
     async def run():
         runtime, episode = owner()
-        registry = runtime.device_registry
+        registry = runtime.devices
         conn = registry.connect("fixture", capabilities=("screen_capture", "file_transfer"))
         registry.commit_switch(registry.prepare_switch("fixture", registry.generation))
         calls = []
@@ -456,8 +473,8 @@ def test_failed_target_restart_keeps_archive_and_provider_until_voice_end(tmp_pa
             async def close(self): pass
         transports=iter([Transport(),Transport(True),Transport()])
         window={'window_id':100,'process_id':200,'class_name':'Fixture'}
-        conn=runtime.device_registry.connection('local')
-        route={'device_id':'local','connection_generation':conn.connection_generation,
+        conn=runtime.devices.connection('server')
+        route={'device_id':'server','connection_generation':conn.connection_generation,
                'executor_generation':conn.executor_generation}
         try:
             with patch.dict('os.environ',{'VOICE_PROCESS_HOST':'fixture'}), patch(
@@ -496,4 +513,23 @@ def test_start_returns_starting_without_waiting_on_observation_handshake(tmp_pat
                 release.set();await service.task
                 assert service.status()["state"]=="running"
         finally:release.set();await service.close()
+    asyncio.run(run())
+
+
+def test_delegated_capture_ignores_interaction_change_but_not_reconnect(tmp_path):
+    async def run():
+        runtime, episode = owner()
+        service = ScreenObservationService(runtime, tmp_path)
+        registry = runtime.devices
+        registry.connect("other", capabilities=("screen_capture",))
+        with patch.object(service, "tick"):
+            await service.control(episode, "start", target="desktop", device_id="other")
+        service.target = service._capture_target()
+        assert service.target[1].device_id == "other"
+        service.check_target()
+        assert service._requested_episode_id == episode.episode_id
+        registry.disconnect("other", service.target[1].connection_generation)
+        service.check_target()
+        assert service._requested_episode_id is None and service.target is None
+        await service.close()
     asyncio.run(run())

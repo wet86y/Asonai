@@ -199,13 +199,13 @@ def test_secondary_checkpoints_do_not_dispatch_without_mailbox_and_final_is_sing
     value = scheduler()
     value.arm(0.0, wall_time=123.0)
     value.advance(3.6)
-    assert value.secondary_due(0) is False
+    assert value.listening_due(0) is False
     value.advance(4.0)
-    assert value.secondary_due(9) is True
-    assert value.secondary_candidate(now=4.0)["window_index"] == 10
+    assert value.listening_due(9) is True
+    assert value.listening_candidate(now=4.0)["window_index"] == 10
     assert value.forced_due(now=4.0) is None
     value.advance(8.0)
-    assert value.secondary_due(10) is True
+    assert value.listening_due(10) is True
     assert value.forced_due(now=8.0) is None
 
     value.advance(30.0)
@@ -224,7 +224,7 @@ def test_secondary_checkpoints_do_not_dispatch_without_mailbox_and_final_is_sing
     assert value.forced_due(now=20.0) is None
 
 
-def test_secondary_progress_coalesces_and_only_dispatches_at_four_second_checkpoint():
+def test_progress_coalesces_and_joins_reserved_listening_opportunity():
     async def scenario():
         class CapturingProvider(_BlockingProvider):
             def stream_events(self, messages, *, json_mode=False):
@@ -243,6 +243,7 @@ def test_secondary_progress_coalesces_and_only_dispatches_at_four_second_checkpo
         await _shadow_progress(runtime, "正在核对", "progress-3")
         assert runtime._secondary_pending == {"agent": 2}
         assert runtime.snapshot()["secondary_mailbox"]["enqueued"] == 2
+        runtime.listening.request(1, scope=runtime.listening.scope, logical_id="listen-246")
         await runtime._on_heartbeat(3.6)
         assert provider.calls == 0
         await runtime._on_heartbeat(4.0)
@@ -258,7 +259,8 @@ def test_secondary_progress_coalesces_and_only_dispatches_at_four_second_checkpo
         assert "secondary_mailbox" in tail
         assert "runtime.secondary_items" in tail["secondary_update"]
         assert "progress" not in snapshot["shadow"]
-        assert [(row["source"], row["payload"]["text"]) for row in snapshot["runtime"]["secondary_items"]] == [("agent", "正在核对")]
+        assert [(row["source"], row["payload"]) for row in snapshot["runtime"]["secondary_items"]] == [
+            ("agent", {"text": "正在核对"}), ("main_llm", {})]
         assert all(entry.kind != "shadow_event" for entry in runtime.ledger.entries)
         await _finish_blocking_request(runtime, provider)
         await runtime._on_heartbeat(8.0)
@@ -356,6 +358,7 @@ def test_speaking_or_active_request_retains_secondary_progress_for_later_checkpo
         runtime.scheduler.start_heartbeat(0.0)
         runtime.scheduler.arm(0.0, turn_id="turn-a")
         await _shadow_progress(runtime, "进度一", "progress-1")
+        runtime.listening.request(1, scope=runtime.listening.scope, logical_id="listen-359")
         runtime.user_speaking = True
         await runtime._on_heartbeat(4.0)
         assert provider.calls == 0
@@ -369,6 +372,7 @@ def test_speaking_or_active_request_retains_secondary_progress_for_later_checkpo
             await asyncio.sleep(0)
         assert provider.calls == 1
         await _shadow_progress(runtime, "进度二", "progress-2")
+        runtime.listening.request(1, scope=runtime.listening.scope, logical_id="listen-372")
         await runtime._on_heartbeat(12.0)
         assert provider.calls == 1
         assert runtime._secondary_pending
@@ -391,10 +395,11 @@ def test_backoff_retains_secondary_progress_until_next_checkpoint():
         runtime.scheduler.start_heartbeat(0.0)
         runtime.scheduler.arm(0.0, turn_id="turn-a")
         await _shadow_progress(runtime, "待评估进度", "progress-1")
+        runtime.listening.request(1, scope=runtime.listening.scope, logical_id="listen-394")
         runtime.backoff_until = time.monotonic() + 60
         await runtime._on_heartbeat(4.0)
         assert provider.calls == 0
-        assert runtime._secondary_pending == {"agent": 1}
+        assert runtime._secondary_pending == {"agent": 1, "main_llm": 2}
         assert runtime.snapshot()["secondary_mailbox"]["skipped_busy"] == 1
 
         runtime.backoff_until = 0
@@ -421,7 +426,7 @@ def test_ending_episode_clears_secondary_progress():
     asyncio.run(scenario())
 
 
-def test_final_silence_wins_over_secondary_mailbox_at_same_checkpoint():
+def test_passive_environment_does_not_displace_silence_handoff():
     async def scenario():
         provider = _BlockingProvider()
         runtime = _speaking_runtime(provider)
@@ -436,14 +441,14 @@ def test_final_silence_wins_over_secondary_mailbox_at_same_checkpoint():
             await asyncio.sleep(0)
         assert provider.calls == 1
         assert runtime.active_dispatch_context["prompt_kind"] == "final_silence"
-        assert runtime.scheduler.final_dispatched is True
-        assert runtime.snapshot()["secondary_mailbox"]["cleared_final"] == 1
+        assert runtime.scheduler.final_dispatched
+        assert runtime.snapshot()["secondary_mailbox"]["consumed_normal"] == 0 and runtime._secondary_pending == {"agent": 1}
         await _finish_blocking_request(runtime, provider)
 
     asyncio.run(scenario())
 
 
-def test_final_settlement_clears_progress_arriving_during_final_request():
+def test_final_settlement_retains_progress_arriving_during_final_request():
     async def scenario():
         provider = _BlockingProvider()
         runtime = _speaking_runtime(provider)
@@ -459,8 +464,8 @@ def test_final_settlement_clears_progress_arriving_during_final_request():
         await _shadow_progress(runtime, "最终检查中到达", "progress-1")
         assert runtime._secondary_pending
         await _finish_blocking_request(runtime, provider)
-        assert runtime._secondary_pending == {}
-        assert runtime.snapshot()["secondary_mailbox"]["cleared_final"] == 1
+        assert runtime._secondary_pending == {"agent": 1}
+        assert runtime.snapshot()["secondary_mailbox"]["cleared_final"] == 0
 
     asyncio.run(scenario())
 
@@ -528,16 +533,16 @@ def test_secondary_checkpoints_continue_before_and_after_playback_settlement():
     value = scheduler()
     generation = value.defer(0.0, wall_time=100.0, turn_id="turn-a")
     value.advance(4.0)
-    assert value.secondary_due(0) is True
-    candidate = value.secondary_candidate(now=4.0)
-    assert candidate["speech_turn_id"] == "turn-a"
+    assert value.listening_due(0) is True
+    candidate = value.listening_candidate(now=4.0)
+    assert candidate["source_id"].startswith("mailbox-")
     assert candidate["generation"] == generation
     assert value.forced_due(now=4.0) is None
 
     # A late secondary checkpoint can share the final window's number without
     # ending the deferred ladder while the original speech is still playing.
     value.advance(30.0)
-    candidate = value.secondary_candidate(now=30.0)
+    candidate = value.listening_candidate(now=30.0)
     assert candidate["window_index"] == value.FINAL_WINDOW
     value.mark_forced_dispatched(candidate, now=30.0)
     assert value.is_deferred(generation)
@@ -546,19 +551,19 @@ def test_secondary_checkpoints_continue_before_and_after_playback_settlement():
     value.activate_deferred(30.5, wall_time=130.5, turn_id="turn-a",
                             generation=generation, anchor_source="tts_playback_completed")
     value.advance(31.6)
-    assert value.secondary_due(75) is False
+    assert value.listening_due(75) is False
     value.advance(32.0)
-    assert value.secondary_due(79) is True
-    assert value.secondary_candidate(now=32.0)["speech_turn_id"] == "turn-a"
+    assert value.listening_due(79) is True
+    assert value.listening_candidate(now=32.0)["source_id"] == "mailbox-80"
     assert value.forced_due(now=32.0) is None
     value.advance(60.5)
     final = value.forced_due(now=60.5)
     assert final["prompt_kind"] == "final_silence"
     assert final["silence_elapsed_ms"] == 30000
-    assert value.secondary_candidate(now=60.5) is None
+    assert value.listening_candidate(now=60.5)["prompt_kind"] == "secondary_mailbox"
 
 
-def test_secondary_mailbox_dispatches_during_deferred_tts_playback():
+def test_listening_reservation_dispatches_during_deferred_tts_playback():
     async def scenario():
         provider = _BlockingProvider()
         runtime = _speaking_runtime(provider, defer_silence_until_output=True)
@@ -569,6 +574,7 @@ def test_secondary_mailbox_dispatches_during_deferred_tts_playback():
         runtime.output.speak_snapshot = {"queue_status": "speaking", "locked_text": "正在播报"}
         try:
             await _shadow_progress(runtime, "播放期间的新进度", "progress-1")
+            runtime.listening.request(1, scope=runtime.listening.scope, logical_id="listen-572")
             await runtime._on_heartbeat(3.6)
             assert provider.calls == 0
             await runtime._on_heartbeat(4.0)
@@ -578,13 +584,14 @@ def test_secondary_mailbox_dispatches_during_deferred_tts_playback():
                 await asyncio.sleep(0)
             assert provider.calls == 1
             assert runtime.active_dispatch_context["prompt_kind"] == "secondary_mailbox"
-            assert runtime.active_dispatch_context["speech_turn_id"] == "turn-a"
+            assert runtime.active_dispatch_context["speech_turn_id"].startswith("mailbox-")
             assert runtime._secondary_pending == {}
             assert runtime.scheduler.armed is False
             assert runtime.scheduler.final_pending is False
             assert runtime.output.active and runtime.output.busy
 
             await _shadow_progress(runtime, "下一份进度", "progress-2")
+            runtime.listening.request(1, scope=runtime.listening.scope, logical_id="listen-588")
             await runtime._on_heartbeat(8.0)
             assert provider.calls == 1, "播放期间仍只允许一个活动模型请求"
             assert runtime._secondary_pending
@@ -864,8 +871,8 @@ def test_long_pause_keeps_anchor_without_replaying_secondary_checkpoints():
 
     value.advance(8.8)
     assert value.forced_due(now=8.8) is None
-    assert value.secondary_due(0) is True
-    assert value.secondary_candidate(now=8.8)["speech_turn_id"] == "turn-a"
+    assert value.listening_due(0) is True
+    assert value.listening_candidate(now=8.8)["source_id"].startswith("mailbox-")
     assert value.generation == old_generation
     assert value.anchor_monotonic == 0.0
     assert value.anchor_wall_time == 100.0
@@ -874,7 +881,7 @@ def test_long_pause_keeps_anchor_without_replaying_secondary_checkpoints():
     value.advance(30.0)
     final = value.forced_due(now=30.0)
     assert final["prompt_kind"] == "final_silence"
-    assert value.secondary_candidate(now=30.0) is None
+    assert value.listening_candidate(now=30.0)["source_id"] == "mailbox-75"
     assert value.generation == old_generation
 
 
@@ -1160,7 +1167,7 @@ def test_speaking_skips_secondary_check_but_not_final_silence():
         provider = _BlockingProvider()
         runtime = _speaking_runtime(provider)
         runtime.user_speaking = True
-        runtime.scheduler.start_heartbeat(9.6)
+        runtime.scheduler.start_heartbeat(6.0)
 
         runtime.scheduler.arm(6.0, turn_id="turn-a")
         await _shadow_progress(runtime, "尚未评估", "progress-1")
@@ -1168,7 +1175,7 @@ def test_speaking_skips_secondary_check_but_not_final_silence():
         await asyncio.sleep(0)
         assert provider.calls == 0
         assert runtime._secondary_pending == {"agent": 1}
-        assert runtime.snapshot()["secondary_mailbox"]["skipped_speaking"] == 1
+        assert runtime.snapshot()["secondary_mailbox"]["skipped_speaking"] == 0
 
         runtime.scheduler.arm(-19.61, turn_id="turn-a")
         await runtime._on_heartbeat(10.4)
@@ -1288,9 +1295,10 @@ def test_system_check_keeps_system_identity_but_uses_current_speech_turn(prompt_
         }
         runtime.scheduler.arm(0.0, turn_id="turn-a")
         if prompt_kind == "secondary_mailbox":
+            runtime.listening.request(1, scope=runtime.listening.scope, logical_id="listen-1291")
             await _shadow_progress(runtime, "待评估进度", "progress-1")
             runtime.scheduler.advance(4.0)
-            candidate = runtime.scheduler.secondary_candidate(now=4.0)
+            candidate = runtime.scheduler.listening_candidate(now=4.0)
         else:
             runtime.scheduler.advance(30.0)
             candidate = runtime.scheduler.forced_due(now=30.0)
@@ -1300,11 +1308,11 @@ def test_system_check_keeps_system_identity_but_uses_current_speech_turn(prompt_
 
         context = runtime.active_dispatch_context
         assert context["system_check_id"].startswith("system-check-")
-        assert context["speech_turn_id"] == "turn-a"
-        assert runtime.active_request_source_turn_id == "turn-a"
+        assert context["speech_turn_id"] == ("turn-a" if prompt_kind == "final_silence" else "mailbox-10")
+        assert runtime.active_request_source_turn_id == context["speech_turn_id"]
         assert runtime._last_model_speak_state == {
             "state": "speaking",
-            "owner_scope": "current_turn",
+            "owner_scope": "previous_turn",
             "continuation_mode": "none",
             "text_parts": {
                 "committed_prefix": "我先说明第一点。",
@@ -1469,9 +1477,10 @@ def test_new_scheduler_generation_discards_late_system_check_speech(prompt_kind,
         runtime.emit = emit
         runtime.scheduler.arm(0.0, turn_id="turn-a")
         if prompt_kind == "secondary_mailbox":
+            runtime.listening.request(1, scope=runtime.listening.scope, logical_id="listen-1472")
             await _shadow_progress(runtime, "待评估进度", "progress-1")
             runtime.scheduler.advance(4.0)
-            candidate = runtime.scheduler.secondary_candidate(now=4.0)
+            candidate = runtime.scheduler.listening_candidate(now=4.0)
         else:
             runtime.scheduler.advance(30.0)
             candidate = runtime.scheduler.forced_due(now=30.0)
@@ -1486,7 +1495,15 @@ def test_new_scheduler_generation_discards_late_system_check_speech(prompt_kind,
             assert runtime.active_request is request and not request.done()
         else:
             runtime.scheduler.arm(2.0, turn_id="turn-a")
+            await runtime.speech_activity(True)
         provider.release.set()
+        if prompt_kind == "secondary_mailbox" and new_scope != "manual_resume":
+            assert await asyncio.wait_for(request, timeout=1) == "completed"
+            assert runtime.output.begin_calls == 0
+            assert "HELD_SPEECH_REVIEW" in runtime.pending
+            assert runtime._unplayed_text
+            await runtime._finish_active_request(request)
+            return
         assert await asyncio.wait_for(request, timeout=1) == "system_check_stale"
         await runtime._finish_active_request(request)
 
@@ -1496,7 +1513,7 @@ def test_new_scheduler_generation_discards_late_system_check_speech(prompt_kind,
             if kind == "agent.trace" and payload.get("kind") == "SYSTEM_CHECK_STALE"
         ]
         assert len(stale) == 1
-        assert stale[0]["speech_turn_id"] == "turn-a"
+        assert stale[0]["speech_turn_id"] == ("turn-a" if prompt_kind == "final_silence" else "mailbox-10")
         assert stale[0]["stale_system_check_output_discarded"] is True
 
     asyncio.run(scenario())
@@ -1558,9 +1575,10 @@ def test_user_speech_onset_discards_late_system_check_speech_before_asr_final(pr
         runtime.emit = emit
         runtime.scheduler.arm(0.0, turn_id="turn-a")
         if prompt_kind == "secondary_mailbox":
+            runtime.listening.request(1, scope=runtime.listening.scope, logical_id="listen-1569")
             await _shadow_progress(runtime, "待评估进度", "progress-1")
             runtime.scheduler.advance(4.0)
-            candidate = runtime.scheduler.secondary_candidate(now=4.0)
+            candidate = runtime.scheduler.listening_candidate(now=4.0)
         else:
             runtime.scheduler.advance(30.0)
             candidate = runtime.scheduler.forced_due(now=30.0)
@@ -1579,6 +1597,13 @@ def test_user_speech_onset_discards_late_system_check_speech_before_asr_final(pr
         assert not request.cancelled()
 
         provider.release.set()
+        if prompt_kind == "secondary_mailbox":
+            assert await asyncio.wait_for(request, timeout=1) == "completed"
+            assert runtime.output.begin_calls == 0
+            assert "HELD_SPEECH_REVIEW" in runtime.pending
+            assert runtime._unplayed_text
+            await runtime._finish_active_request(request)
+            return
         assert await asyncio.wait_for(request, timeout=1) == "system_check_stale"
         await runtime._finish_active_request(request)
         assert runtime.output.begin_calls == 0

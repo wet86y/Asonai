@@ -1,7 +1,7 @@
 //! 指定窗口的持续陪伴。采集身份来自设备执行层的一次窗口观察。
 use crate::{
     observation_client::{CaptureSource, CaptureRegion},
-    native_screen::{self, ObservationFrame, OBSERVATION_HEIGHT, OBSERVATION_WIDTH},
+    native_screen::{self, ObservationFrame, OriginalFrame},
     window_graphics_capture::{WindowFrame, WindowSession},
 };
 use serde::Deserialize;
@@ -40,13 +40,14 @@ pub(crate) struct WindowSource {
     session: Option<WindowSession>,
     _runtime: native_screen::WindowCaptureRuntime, // 暂停期间仍持有多线程组件运行环境。
     indicator: crate::capture_indicator::Watch,
+    skip_canvas: bool,
 }
 
 impl WindowSource {
     pub(crate) fn new(target: WindowTarget, region: Option<CaptureRegion>) -> Result<Self, String> {
         let runtime = native_screen::WindowCaptureRuntime::default();
         runtime.keep_mta().map_err(|error| format!("窗口图形运行时不可用：{error:?}"))?;
-        let mut source = Self { target, region, session: None, _runtime: runtime, indicator: Default::default() };
+        let mut source = Self { target, region, session: None, _runtime: runtime, indicator: Default::default(),skip_canvas:false };
         source.bounds()?;
         source.open()?;
         Ok(source)
@@ -93,14 +94,17 @@ impl CaptureSource for WindowSource {
         let now = crate::wasapi_capture::monotonic_device_time_us()?;
         let age = now.checked_sub(device_time_us).filter(|age| *age <= 2_000_000).ok_or("窗口画面时间已过期")?;
         let wall = SystemTime::now().duration_since(UNIX_EPOCH).map_err(|_| "窗口采集墙钟无效")?;
+        let original = raw_crop(&frame, crop);
         Ok(Some(ObservationFrame {
-            rgb: canvas(&frame, crop),
+            rgb: if self.skip_canvas { Vec::new() } else { original.canvas() },
+            original: Some(original),
             captured_at: wall.as_secs_f64() - age as f64 / 1e6,
             device_time_us,
             monitor_key: format!("window:{}:{}x{}", self.target.window_id, frame.width, frame.height),
             monitor_bounds: crop,
         }))
     }
+    fn require_canvas(&mut self,required:bool) { self.skip_canvas=!required; }
     fn suspend(&mut self) { self.indicator.suspend(); self.session = None; }
     fn describe(&self) -> Value {
         json!({"capture_engine":"windows_graphics_capture", "capture_time_source":"window_system_relative_time",
@@ -108,20 +112,15 @@ impl CaptureSource for WindowSource {
     }
 }
 
-fn canvas(frame: &WindowFrame, crop: [i32;4]) -> Vec<u8> {
-    let (w, h) = ((crop[2]-crop[0]) as usize, (crop[3]-crop[1]) as usize);
-    let (cw, ch) = (OBSERVATION_WIDTH, OBSERVATION_HEIGHT);
-    let (tw, th) = if w * ch >= h * cw { (cw, (h * cw / w).max(1)) } else { ((w * ch / h).max(1), ch) };
-    let (left, top) = ((cw - tw) / 2, (ch - th) / 2);
-    let mut rgb = vec![0; cw * ch * 3];
-    for y in 0..th {
-        let sy = (2 * y + 1) * h / (2 * th);
-        for x in 0..tw {
-            let sx = (2 * x + 1) * w / (2 * tw);
-            let src = ((sy + (crop[1]-frame.rect[1]) as usize) * frame.width as usize + sx + (crop[0]-frame.rect[0]) as usize) * 4;
-            let dst = ((y + top) * cw + x + left) * 3;
-            rgb[dst..dst + 3].copy_from_slice(&[frame.pixels[src + 2], frame.pixels[src + 1], frame.pixels[src]]);
+fn raw_crop(frame: &WindowFrame, crop: [i32;4]) -> OriginalFrame {
+    let (width, height) = ((crop[2]-crop[0]) as usize, (crop[3]-crop[1]) as usize);
+    let (left,top) = ((crop[0]-frame.rect[0]) as usize,(crop[1]-frame.rect[1]) as usize);
+    let mut rgb = Vec::with_capacity(width*height*3);
+    for row in top..top+height {
+        let start = (row*frame.width as usize+left)*4;
+        for pixel in frame.pixels[start..start+width*4].chunks_exact(4) {
+            rgb.extend_from_slice(&[pixel[2],pixel[1],pixel[0]]);
         }
     }
-    rgb
+    OriginalFrame { rgb: rgb.into(), width, height }
 }

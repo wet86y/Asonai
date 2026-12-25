@@ -76,7 +76,7 @@ def test_history_clock_and_late_time_do_not_rewind_anchor():
     after = manager.project()
     assert after[:len(before)] == before
     assert "[2026-11-22T13:59:59.000+08:00]" in after[-2]["content"]
-    assert after[-1]["content"] == "【交流历史，记录4】[2026-11-22T14:00:04.000+08:00] 新内容"
+    assert after[-1]["content"] == "【记录4】[2026-11-22T14:00:04.000+08:00] 新内容"
     assert len([f for f in after if f.get("context_kind") == "history_clock"]) == 0
 
 
@@ -145,13 +145,16 @@ def test_observation_insertion_preserves_exchange_order_and_capture_order():
     assert after[-1] == exchange[1]
 
 
-def test_legacy_observation_label_does_not_rewrite_raw_findings():
+def test_new_diary_times_preserve_raw_finding_and_milliseconds():
+    import json
+    from voice_terminal.screen_observation.attention import full_time
     manager = ContextGeneration()
-    text = '关注发现（模型观察，须按原图核对，不是用户陈述）：{"finding":"随后跳转活动页","sources（采集时间）":{"from":"2026-12-01T04:00:00+00:00","to":"2026-12-01T04:00:00.125000+00:00"}}'
+    text = json.dumps({"finding": "随后跳转活动页", "sources（采集时间）": {
+        "from": full_time("2026-12-01T04:00:00+00:00"),
+        "to": full_time("2026-12-01T04:00:00.125000+00:00")}}, ensure_ascii=False)
     manager.append(HistoryItem(1, 'user', text, '2026-12-01T12:00:00+08:00', observation=True))
     rendered = manager.project()[0]['content']
-    assert '须按原图核对' not in rendered
-    import json
+    assert text in rendered
     from datetime import datetime
     payload = json.loads(rendered[rendered.index('{'):])
     assert payload['finding'] == '随后跳转活动页'
@@ -180,16 +183,13 @@ def test_mixed_history_keeps_full_prefix_for_new_and_late_exchange_with_retained
     from voice_terminal.session.context_frames import ContextFrame
     manager = ContextGeneration()
     manager.append(HistoryItem(1, 'user', '用户原话', '2026-12-05T12:00:00+08:00'))
-    image = ContextFrame.make(ContextLane.HISTORY, 'user', [
-        {'type': 'text', 'text': '观察历史保留图'}, {'type': 'image', 'data': 'ready'}], context_kind='observation')
-    image.update(observation_sort_at=datetime.fromisoformat('2026-12-05T12:00:01+08:00').timestamp(),
-                 observation_sort_sequence=1)
-    manager.retained_frames = (image,)
+    manager.append(HistoryItem(2, 'user', '用户提交截图', '2026-12-05T12:00:01+08:00',
+        parts=({'type':'image','mime_type':'image/png','data':'ready'},)))
     before = manager.project()
-    for row in [HistoryItem(2, 'system', '时间未知的真实回执'),
-                HistoryItem(3, 'assistant', '迟到交付', '2026-12-05T11:59:59+08:00'),
-                HistoryItem(4, 'user', '观察发现', '2026-12-05T12:00:02+08:00', observation=True),
-                HistoryItem(5, 'user', '新用户输入', '2026-12-05T12:00:03+08:00')]:
+    for row in [HistoryItem(3, 'system', '时间未知的真实回执'),
+                HistoryItem(4, 'assistant', '迟到交付', '2026-12-05T11:59:59+08:00'),
+                HistoryItem(5, 'user', '观察发现', '2026-12-05T12:00:02+08:00', observation=True),
+                HistoryItem(6, 'user', '新用户输入', '2026-12-05T12:00:03+08:00')]:
         manager.append(row)
         after = manager.project()
         assert after[:len(before)] == before

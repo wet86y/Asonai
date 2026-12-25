@@ -20,7 +20,7 @@ from ..speaker.client import SpeakerWorkerClient, SpeakerWorkerError
 from ..speaker.probe import probe as probe_speaker_worker
 from ..speaker.contracts import SpeakerObservation
 from ..speaker.enrollment import ENROLLMENT_REQUIRED_SEGMENTS, EnrollmentRejectedError, centroid_of, check_segments, enrollment_prompts
-from ..speaker.enrollment_capture import MAX_SEGMENT_SECONDS, MIN_SEGMENT_SECONDS, CaptureControl, EnrollmentCaptureError, capture_segment, speech_ms_for_pcm, voiced_ranges_for_windows
+from ..speaker.enrollment_capture import MAX_SEGMENT_SECONDS, MIN_SEGMENT_SECONDS, CapturedSegment, CaptureControl, EnrollmentCaptureError, capture_segment, speech_ms_for_pcm, voiced_ranges_for_windows
 from ..speaker.quality import base_window_quality
 from ..speaker.registry import ENROLLMENT_MAX_CLIPPED_RATIO, SpeakerProfileStore
 from ..speaker.features import CAMPLUS_FRONTEND_VERSION
@@ -657,7 +657,7 @@ class SpeakerRuntimeMixin:
     def cancel_speaker_enrollment(self, enrollment_id: str) -> bool:
         """Discard one in-progress enrollment and every raw PCM reference."""
         session = self._speaker_enrollment.pop(str(enrollment_id or ""), None)
-        for owner, control in getattr(self, "_speaker_captures", {}).values():
+        for owner, control, _ in getattr(self, "_speaker_captures", {}).values():
             if owner == enrollment_id:
                 control.cancel.set()
         if not isinstance(session, dict):
@@ -668,59 +668,169 @@ class SpeakerRuntimeMixin:
         return True
 
     @asynccontextmanager
-    async def _capture_speaker_pcm(self, *, owner: str, seconds: float, capture_id: str | None):
+    async def _capture_speaker_pcm(self, *, owner: str, seconds: float, capture_id: str | None, origin=None):
+        """在第一次等待前固定可信发起设备，并只暂停同设备语音。"""
         from .runtime_operations import runtime_operation
-        async with runtime_operation(self, "speaker_capture", "声纹现场测试" if owner == "test" else "声纹录制",
-                                     phase="recording", pause=True, wait_output=True):
-            async with self._capture_speaker_pcm_paused(owner=owner, seconds=seconds, capture_id=capture_id) as result:
-                yield result
-
-    @asynccontextmanager
-    async def _capture_speaker_pcm_paused(self, *, owner: str, seconds: float, capture_id: str | None):
-        """capture_id（采集请求标识）只绑定一个有界流，取消不能复活已删除的会话。"""
         if isinstance(seconds, bool) or not isinstance(seconds, (int, float)) or not 5 <= seconds <= 10:
             raise ValueError("录制时长必须为 5–10 秒")
         if capture_id is not None and (not isinstance(capture_id, str) or not capture_id or len(capture_id) > 80):
-            raise ValueError("capture_id（采集请求标识）必须为 1–80 个字符")
+            raise ValueError("采集请求标识必须为 1–80 个字符")
         captures = getattr(self, "_speaker_captures", None)
         if captures is None:
             self._speaker_captures = captures = {}
-        if captures or self.state.listening:
-            raise EnrollmentCaptureError("请停止语音会话或当前录音后重试。", code="SPEAKER_INPUT_BUSY")
-        session = self._speaker_enrollment.get(owner) if owner != "test" else None
-        if session and (session.get("committing") or time.monotonic() - session.get("created_at", time.monotonic()) > 15 * 60):
-            raise ValueError("注册正在保存或已过期，请结束后重试")
+        if captures:
+            raise EnrollmentCaptureError("已有一笔声纹采集正在进行。", code="SPEAKER_INPUT_BUSY")
+        target = origin or self.devices.bind("server", purpose="capture")
+        connection = self.devices.check(target)
+        remote = not self.devices.is_server(target.device_id)
+        if remote and not {"speaker_capture", "file_transfer"}.issubset(connection.capabilities):
+            raise EnrollmentCaptureError("发起设备不支持声纹采集。", code="SPEAKER_CAPTURE_UNAVAILABLE")
         key = capture_id or uuid4().hex
         control = CaptureControl()
-        local_audio = getattr(self, "_local_audio", None)
-        recording_device = local_audio() if callable(local_audio) else None
-        captures[key] = (owner, control)
-        capture_task = asyncio.create_task(asyncio.to_thread(
-            capture_segment, sample_rate=self.config.audio.sample_rate,
-            channels=self.config.audio.channels, input_device=self.config.audio.input_device,
-            seconds=seconds, processor=self.audio_processor, control=control, recording_device=recording_device,
-        ))
+        control.target = target
+        control.released = False
+        captures[key] = (owner, control, target)
+        interaction = self.devices.interaction
+        same_input = interaction is not None and interaction.device_id == target.device_id
+        voice_generation = self.devices.generation
+        control.voice_generation = voice_generation
+        control.voice_lease = self.devices.active if same_input else None  # voice_lease（本次暂停的同端语音租约）。
+        capture_task = None
         try:
-            captured = await asyncio.shield(capture_task)
-            if control.cancel.is_set() or (owner != "test" and owner not in self._speaker_enrollment):
-                raise EnrollmentCaptureError("本次采集已取消", code="SPEAKER_CAPTURE_CANCELLED")
-            if not 5000 <= captured.duration_ms <= 10000:
-                raise ValueError("每段录音长度必须在 5 至 10 秒之间")
-            yield captured, control
+            async with runtime_operation(self, "speaker_capture", "声纹现场测试" if owner == "test" else "声纹录制",
+                                         phase="recording", pause=same_input, wait_output=same_input) as operation:
+                self.devices.check(target)
+                if control.cancel.is_set():
+                    raise EnrollmentCaptureError("本次采集已取消", code="SPEAKER_CAPTURE_CANCELLED")
+                if remote:
+                    capture_task = asyncio.create_task(self._capture_remote_speaker(target, key, seconds, control))
+                else:
+                    capture_task = asyncio.create_task(asyncio.to_thread(
+                        capture_segment, sample_rate=self.config.audio.sample_rate,
+                        channels=self.config.audio.channels, input_device=self.config.audio.input_device,
+                        seconds=seconds, processor=self.audio_processor, control=control, recording_device=self._local_audio(),
+                    ))
+                try:
+                    captured = await asyncio.shield(capture_task)
+                    self.devices.check(target)
+                    if control.cancel.is_set() or (owner != "test" and owner not in self._speaker_enrollment):
+                        raise EnrollmentCaptureError("本次采集已取消", code="SPEAKER_CAPTURE_CANCELLED")
+                    if not 5000 <= captured.duration_ms <= 10000:
+                        raise ValueError("每段录音长度必须在 5 至 10 秒之间")
+                    yield captured, control
+                finally:
+                    control.cancel.set()
+                    async def release():
+                        await asyncio.gather(capture_task, return_exceptions=True)
+                        if remote and not control.closed.is_set():
+                            self.__dict__.setdefault("_speaker_uncertain", {})[target.device_id] = target
+                        if same_input and (self.devices.generation != voice_generation or remote and not control.closed.is_set()):
+                            operation.prevent_resume()
+                        if captures.get(key) == (owner, control, target):
+                            captures.pop(key, None)  # 释放已确认或登记待确认后，才撤销准入占用。
+                    cleanup = asyncio.create_task(release())
+                    cancelled = False
+                    while True:
+                        try:
+                            await asyncio.shield(cleanup)
+                            break
+                        except asyncio.CancelledError:
+                            cancelled = True
+                            if cleanup.done():
+                                cleanup.result()
+                                break
+                    if cancelled:
+                        raise asyncio.CancelledError()
         finally:
-            control.cancel.set()
-            try:
-                # 原生录音线程退出后再归还麦克风；取消协程不会取消线程本身。
-                await asyncio.shield(asyncio.gather(capture_task, return_exceptions=True))
-            finally:
+            if capture_task is None:
                 captures.pop(key, None)
+            if not remote:
+                control.closed.set()
 
-    async def stop_speaker_capture(self, owner: str, capture_id: str, *, cancel: bool = False) -> dict[str, Any]:
+    async def _capture_remote_speaker(self, target, capture_id, seconds, control):
+        """已处理客户端采样经原认证任务与内存材料通道交付，不重复处理音频。"""
+        import math
+        from ..devices.file_transfer import device_file_transfer_id
+        connection = self.devices.check(target)
+        router = self.device_router
+        request_id = uuid4().hex
+        ticket = dict(transfer_id=device_file_transfer_id(connection, request_id), device_id=target.device_id,
+                      connection_generation=target.connection_generation, executor_generation=target.executor_generation)
+        files = self.device_file_transfer_store
+        files.prepare_material_upload(**ticket, maximum_bytes=320_000)
+        async def stop(cancel):
+            self.devices.check(target)
+            return await router.read_transient(connection, uuid4().hex, "audio.record.stop",
+                {"capture_id":capture_id, "cancel":cancel}, timeout_seconds=22)
+        control.remote_stop = stop
+        async def cancel_watch():
+            while not control.closed.is_set():
+                if control.cancel.is_set():
+                    try:
+                        await stop(True)
+                    except Exception:
+                        pass  # 原连接失效时设备断线清理与有界硬时限仍负责释放。
+                    return
+                await asyncio.sleep(.02)
+        watcher = asyncio.create_task(cancel_watch())
+        try:
+            response = await router.read_transient(connection, request_id, "audio.record",
+                {"capture_id":capture_id,"seconds":seconds,"transfer_id":ticket["transfer_id"]}, timeout_seconds=60, allow_failed=True)
+            result = response.result
+            control.released = response.succeeded or isinstance(result, dict) and result.get("released") is True
+            if not response.succeeded:
+                raise EnrollmentCaptureError(str(result.get("error", "客户端录音失败"))[:240])
+            self.devices.check(target)
+            if control.cancel.is_set():
+                raise EnrollmentCaptureError("本次采集已取消", code="SPEAKER_CAPTURE_CANCELLED")
+            count, squares, clipped = (result.get(key) for key in ("sample_count","raw_sum_squares","raw_clipped_samples"))
+            if (any(type(value) is not int for value in (count,squares,clipped)) or not 80_000 <= count <= 160_000
+                    or not 0 <= squares <= count * 32768 ** 2 or not 0 <= clipped <= count
+                    or result.get("bytes") != count * 2 or result.get("transfer_id") != ticket["transfer_id"]):
+                raise ValueError("客户端采样统计或材料长度无效")
+            speech_samples = result.get("speech_samples")
+            if type(speech_samples) is not int or not 0 <= speech_samples <= count:
+                raise ValueError("客户端人声检测统计无效")
+            ranges = result.get("voiced_ranges")
+            end = 0
+            if not isinstance(ranges, list) or len(ranges) > 500:
+                raise ValueError("客户端人声区间无效")
+            for row in ranges:
+                if (not isinstance(row, list) or len(row) != 2 or any(type(value) is not int for value in row)
+                        or not end <= row[0] < row[1] <= count):
+                    raise ValueError("客户端人声区间不连续或越界")
+                end = row[1]
+            if sum(row[1]-row[0] for row in ranges) != speech_samples:
+                raise ValueError("客户端人声区间与统计不符")
+            pcm = await files.consume_material(**ticket, expected_bytes=count * 2, expected_sha256=result.get("sha256"))
+            control.duration_ms = count * 1000 // 16000
+            rms = math.sqrt(squares / count) / 32768
+            return CapturedSegment(pcm, control.duration_ms, speech_samples * 1000 // 16000, round(20 * math.log10(rms),2) if rms else -120.0,
+                                   clipped / count, True, tuple(tuple(row) for row in ranges))
+        finally:
+            if control.released:
+                control.closed.set()
+            watcher.cancel()
+            await asyncio.gather(watcher, return_exceptions=True)
+            files.close(**ticket, missing_ok=True)
+
+    async def stop_speaker_capture(self, owner: str, capture_id: str, *, cancel: bool = False, origin=None) -> dict[str, Any]:
         """cancel（取消本段）丢弃采样；普通停止只接受至少五秒的真实采样。"""
         item = getattr(self, "_speaker_captures", {}).get(capture_id)
         if item is None or item[0] != owner:
             return {"stopped": False}
         control = item[1]
+        if origin is not None and origin != item[2]:
+            raise ValueError("停止请求不属于原发起设备")
+        remote_stop = getattr(control, "remote_stop", None)
+        if remote_stop is not None:
+            if cancel:
+                control.cancel.set()  # 先撤销材料接纳资格，网络失败也不能重新接纳。
+            result = await remote_stop(cancel)
+            if result.get("stopped") is True:
+                control.released = True
+                control.closed.set()
+            return result
         if not cancel and control.duration_ms < 5000:
             raise ValueError("录满 5 秒后才可提前停止")
         (control.cancel if cancel else control.stop).set()
@@ -774,7 +884,7 @@ class SpeakerRuntimeMixin:
                 "received": len(session["segments"])}
 
     async def capture_speaker_enrollment_segment(self, enrollment_id: str, *, index: int,
-                                                 label: str, seconds: float, capture_id: str | None = None) -> dict[str, Any]:
+                                                 label: str, seconds: float, capture_id: str | None = None, origin=None) -> dict[str, Any]:
         """Record one segment from the runtime input device.
 
         Enrollment used to run through the browser, which selected a different
@@ -787,10 +897,12 @@ class SpeakerRuntimeMixin:
             raise ValueError("录音会话不存在或已过期")
         if isinstance(index, bool) or not isinstance(index, int) or index not in {0, 1, 2}:
             raise ValueError("录音段编号必须是 0、1 或 2")
-        async with self._capture_speaker_pcm(owner=enrollment_id, seconds=seconds, capture_id=capture_id) as (captured, control):
+        async with self._capture_speaker_pcm(owner=enrollment_id, seconds=seconds, capture_id=capture_id, origin=origin) as (captured, control):
             speech_ms = captured.speech_ms
             measured = speech_ms > 0
-            if not measured:
+            if not self.devices.is_server(control.target.device_id):
+                measured = True  # 客户端原生 VAD（语音检测）已测量，即使结果为零也不重新处理。
+            elif not measured:
                 speech_ms, measured = self._speaker_speech_ms(captured.pcm)
             if captured.rms_dbfs < -50.0:
                 raise ValueError("录音音量过低，请靠近麦克风或在安静环境中重录")
@@ -889,7 +1001,7 @@ class SpeakerRuntimeMixin:
         session = self._speaker_enrollment.get(enrollment_id)
         if session is None:
             raise ValueError("录音会话不存在或已过期")
-        if session.get("committing") or any(owner == enrollment_id for owner, _ in getattr(self, "_speaker_captures", {}).values()):
+        if session.get("committing") or any(owner == enrollment_id for owner, *_ in getattr(self, "_speaker_captures", {}).values()):
             raise ValueError("请结束正在进行的录制或保存后重试")
         segments = session.get("segments") if isinstance(session, dict) else {}
         if not isinstance(segments, dict) or len(segments) != ENROLLMENT_REQUIRED_SEGMENTS:
@@ -984,14 +1096,14 @@ class SpeakerRuntimeMixin:
         self._speaker_test_result = dict(scored)
         return scored
 
-    def _score_speaker_audio(self, pcm: bytes, speech_ms: int) -> dict[str, Any]:
+    def _score_speaker_audio(self, pcm: bytes, speech_ms: int, voiced_ranges=None) -> dict[str, Any]:
         """设置页测试结束即释放临时声纹缓存，异常路径也不会保留第二份模型。"""
         try:
-            return self._score_speaker_audio_owned(pcm, speech_ms)
+            return self._score_speaker_audio_owned(pcm, speech_ms, voiced_ranges)
         finally:
             self._release_speaker_engine()
 
-    def _score_speaker_audio_owned(self, pcm: bytes, speech_ms: int) -> dict[str, Any]:
+    def _score_speaker_audio_owned(self, pcm: bytes, speech_ms: int, voiced_ranges=None) -> dict[str, Any]:
         """Aggregate-slide a test clip exactly like the live turn pipeline.
 
         The previous implementation reported ``max`` over the centroid and
@@ -1017,16 +1129,21 @@ class SpeakerRuntimeMixin:
             (start, start + len(chunk) // 2)
             for start, chunk in sampled
         ]
-        try:
-            window_voiced_ranges, window_speech_measured = voiced_ranges_for_windows(
-                pcm,
-                windows=window_ranges,
-                sample_rate=sample_rate,
-                processor=self.audio_processor,
-            )
-        except Exception:
-            logger.debug("speaker.test_vad_window_measure_failed", exc_info=True)
-            window_voiced_ranges, window_speech_measured = [], False
+        if voiced_ranges is not None:
+            window_voiced_ranges = [[(max(start,left),min(end,right)) for left,right in voiced_ranges
+                                      if max(start,left) < min(end,right)] for start,end in window_ranges]
+            window_speech_measured = True
+        else:
+            try:
+                window_voiced_ranges, window_speech_measured = voiced_ranges_for_windows(
+                    pcm,
+                    windows=window_ranges,
+                    sample_rate=sample_rate,
+                    processor=self.audio_processor,
+                )
+            except Exception:
+                logger.debug("speaker.test_vad_window_measure_failed", exc_info=True)
+                window_voiced_ranges, window_speech_measured = [], False
         if not window_speech_measured:
             window_speech_values = [self._speaker_speech_ms(chunk)[0] for _, chunk in sampled]
             window_speech_sample_values: list[int | None] = [None for _ in sampled]
@@ -1176,7 +1293,7 @@ class SpeakerRuntimeMixin:
             "anti_spoofing": "unavailable",
         }
 
-    async def capture_speaker_test(self, *, seconds: float, capture_id: str | None = None) -> dict[str, Any]:
+    async def capture_speaker_test(self, *, seconds: float, capture_id: str | None = None, origin=None) -> dict[str, Any]:
         """Record and score a live test clip through the runtime chain.
 
         Using the same device and processing as a real turn is what makes the
@@ -1187,11 +1304,11 @@ class SpeakerRuntimeMixin:
             raise ValueError("尚未注册声纹")
         if isinstance(seconds, bool) or not isinstance(seconds, (int, float)):
             raise ValueError("录制时长必须是数字")
-        async with self._capture_speaker_pcm(owner="test", seconds=seconds, capture_id=capture_id) as (captured, control):
+        async with self._capture_speaker_pcm(owner="test", seconds=seconds, capture_id=capture_id, origin=origin) as (captured, control):
             speech_ms = captured.speech_ms
-            if speech_ms <= 0:
+            if speech_ms <= 0 and self.devices.is_server(control.target.device_id):
                 speech_ms, _measured = self._speaker_speech_ms(captured.pcm)
-            result = await asyncio.to_thread(self._score_speaker_audio, captured.pcm, speech_ms)
+            result = await asyncio.to_thread(self._score_speaker_audio, captured.pcm, speech_ms, captured.voiced_ranges)
             result["duration_ms"] = captured.duration_ms
             result["rms_dbfs"] = captured.rms_dbfs
             if control.cancel.is_set():

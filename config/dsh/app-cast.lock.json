@@ -1,0 +1,33 @@
+{
+  "version": "0.3.0-rc.3",
+  "commit": "181d6850adc0aee018af2e4d66def7f42f23e3be",
+  "source": "https://github.com/deepseek-ai/deepseek-harness/tree/181d6850adc0aee018af2e4d66def7f42f23e3be/packages/computer-use/app-cast",
+  "platform": "win32-x64",
+  "license_sha256": "ebb4f09972aee8608be255debaf78451a68e95c290f55c240dec2ecfa16ea6be",
+  "source_files": {
+    "native/windows/CaptureSession.h": "b13ad026890efd8a85605edf0f54e67c017e2c405034d8203fbb2d3a713a4fe1",
+    "native/windows/Graphics.h": "b01cbbab2a11694d7366401cd4493dcd8f041edea97e8060f462ff9dc652c7f1",
+    "native/windows/Main.cpp": "7a37591cdd8b548230b5137f91ddcff178332038de324e0cfd0246d08d1ce338",
+    "native/windows/PresentationWindow.h": "3ce1e99b755da3700b21474e9b907ff267270d98644c9bc357a87af1b7a887a6",
+    "native/windows/Protocol.h": "7f31a272c8457f09715bd7bdbfd9ac799fc0c2028330b180da349266713bf0b1",
+    "native/windows/Window.h": "e48c6708a09550bd35749ae328fa277cc4152022725bd4f3aec1234d19fe886a"
+  },
+  "adapter": {
+    "adapt.py": "f08ea9919db38c9584367601fcdd8c4fa4e9798fea57ba1e1ba136673bacdfda",
+    "PixelTransport.h": "81a2ead29ba2cffe4b4d2b6dc6ffa92fc1448858eb92080bc127c05f021310f7"
+  },
+  "fields": {
+    "version": "官方组件版本",
+    "commit": "锁定官方源码提交",
+    "source": "来源路径",
+    "platform": "构建平台",
+    "license_sha256": "官方许可证安全摘要",
+    "source_files": "官方源码安全摘要",
+    "adapter": "像素输出适配源码安全摘要",
+    "files": "构建产物安全摘要",
+    "manifest_sha256": "已审核构建清单的 SHA-256（安全散列算法）摘要",
+    "host_sha256": "官方投屏宿主状态机源码的 SHA-256（安全散列算法）摘要"
+  },
+  "manifest_sha256": "bc3076fae76ef1bdff94652df0fdcfbe69e321e23c3821a7bf7f2bf9e7e3f84c",
+  "host_sha256": "91230d8c1e0d11ff18bb3c0577d8c287728970b588d3b5aad73a8d5298167070"
+}

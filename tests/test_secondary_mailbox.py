@@ -96,6 +96,7 @@ def test_latest_progress_from_each_source_is_frozen_once_and_does_not_change_his
         await _shadow_progress(runtime, "代理旧状态", "p1")
         await _shadow_progress(runtime, "观察器最新状态", "p2", source="observer")
         await _shadow_progress(runtime, "代理最新状态", "p3")
+        runtime.listening.request(1, scope=runtime.listening.scope, logical_id="listen-99")
         await runtime._on_heartbeat(4.0)
         await wait_for_calls(provider, 1)
         messages = provider.messages[-1]
@@ -109,7 +110,7 @@ def test_latest_progress_from_each_source_is_frozen_once_and_does_not_change_his
             ]
         assert "代理旧状态" not in json.dumps(messages, ensure_ascii=False)
         assert runtime._secondary_pending == {}
-        assert runtime.snapshot()["secondary_mailbox"]["consumed_check"] == 2
+        assert runtime.snapshot()["secondary_mailbox"]["consumed_check"] == 3
         await _finish_blocking_request(runtime, provider)
         await _shadow_progress(runtime, "  代理最新状态  ", "p4")
         await _shadow_progress(runtime, "观察器最新状态", "p5", source="observer")
@@ -200,6 +201,7 @@ def test_information_repeating_already_frozen_progress_does_not_invoke_again():
         runtime.scheduler.start_heartbeat(0.0)
         runtime.scheduler.arm(0.0, turn_id="turn-a")
         await _shadow_progress(runtime, "已核对完毕", "p1")
+        runtime.pending.add("USER_INPUT_FINALIZED")
         await runtime._on_heartbeat(4.0)
         await wait_for_calls(provider, 1)
         await _finish_blocking_request(runtime, provider)
@@ -313,6 +315,7 @@ async def fail_secondary_request(runtime, provider):
     runtime.scheduler.start_heartbeat(0.0)
     runtime.scheduler.arm(0.0, turn_id="turn-a")
     await _shadow_progress(runtime, "原请求进度", "p1")
+    runtime.listening.request(1, scope=runtime.listening.scope, logical_id="listen-316")
     await runtime._on_heartbeat(4.0)
     request = runtime.active_request
     assert request is not None
@@ -340,6 +343,7 @@ def test_transport_retry_keeps_secondary_scope_and_does_not_consume_new_progress
         assert shadow_state(provider.messages[-1])["progress"] == [{"text": "原请求进度", "source": "agent"}]
         assert runtime.ledger.shadow_progress_snapshot()["agent"]["text"] == "后来新进度"
         await _finish_blocking_request(runtime, provider)
+        runtime.listening.request(1, scope=runtime.listening.scope, logical_id="listen-343")
         await runtime._on_heartbeat(8.0)
         await wait_for_calls(provider, 3)
         assert shadow_state(provider.messages[-1])["progress"] == [{"text": "后来新进度", "source": "agent"}]
@@ -385,6 +389,7 @@ def test_long_pause_evaluates_latest_state_once_without_replaying_checkpoints():
         runtime.scheduler.start_heartbeat(0.0)
         runtime.scheduler.arm(0.0, turn_id="turn-a")
         await _shadow_progress(runtime, "最新状态", "p1")
+        runtime.listening.request(1, scope=runtime.listening.scope, logical_id="listen-388")
         await runtime._on_heartbeat(20.1)
         await wait_for_calls(provider, 1)
         await _finish_blocking_request(runtime, provider)
@@ -392,6 +397,7 @@ def test_long_pause_evaluates_latest_state_once_without_replaying_checkpoints():
         await runtime._on_heartbeat(20.5)
         assert provider.calls == 1
         assert runtime._secondary_pending
+        runtime.listening.request(1, scope=runtime.listening.scope, logical_id="listen-395")
         await runtime._on_heartbeat(24.0)
         await wait_for_calls(provider, 2)
         await _finish_blocking_request(runtime, provider)
@@ -399,7 +405,7 @@ def test_long_pause_evaluates_latest_state_once_without_replaying_checkpoints():
     asyncio.run(scenario())
 
 
-def test_delayed_heartbeat_uses_arrival_time_and_prioritizes_final_silence():
+def test_delayed_heartbeat_preserves_changes_before_final_silence():
     async def scenario():
         provider = CapturingProvider()
         runtime = _speaking_runtime(provider)
@@ -410,7 +416,7 @@ def test_delayed_heartbeat_uses_arrival_time_and_prioritizes_final_silence():
         await runtime._on_heartbeat(4.0, pulse=pulse, delivered_at=32.0)
         await wait_for_calls(provider, 1)
         assert runtime.active_dispatch_context["prompt_kind"] == "final_silence"
-        assert runtime.scheduler.final_dispatched
+        assert runtime.scheduler.final_dispatched and runtime._secondary_pending
         await _finish_blocking_request(runtime, provider)
         await runtime._on_heartbeat(32.4)
         assert provider.calls == 1
@@ -443,6 +449,7 @@ async def fail_secondary_protocol_request(runtime, provider):
     runtime.scheduler.start_heartbeat(0.0)
     runtime.scheduler.arm(0.0, turn_id="turn-a")
     await _shadow_progress(runtime, "原评估进度", "p1")
+    runtime.listening.request(1, scope=runtime.listening.scope, logical_id="listen-446")
     await runtime._on_heartbeat(4.0)
     request = runtime.active_request
     assert request is not None
@@ -579,28 +586,29 @@ def test_live_server_bridge_delivers_progress_to_secondary_and_information_to_no
         )
         session.shadow_session = bridge
         observation_registry = VoiceShadowRegistry(available=True, research_port=bridge)
-        runtime.registry.shadow_observation_snapshot = observation_registry.shadow_observation_snapshot
+        runtime.registry = observation_registry
+        from voice_terminal.agent.interaction import Interaction
+        runtime.interaction = Interaction()
         session.controller = SimpleNamespace(episode=runtime, accept_shadow_events=accept)
         session.state.listening = True
         await bridge.request_wake()
         base = bridge._envelope(protocol_version="2.0", context_revision=bridge.last_applied_revision,
                                 activation_id=bridge.activation_id)
-        base.pop("control_generation")  # Outbound controls and plugin event envelopes differ.
+        for field in ("control_generation", "authorization_window", "authorization_sequence", "execution_snapshot"):
+            base.pop(field, None)  # 控制信封和严格事件信封使用各自的字段集合。
         progress = {**base, "request_id": "request-p", "event_id": "p", "event": {"type": "progress", "text": "真实投递进度"}}
         assert await bridge.accept_event(progress) == "accepted"
         assert session.shadow_product.summary == "真实投递进度"
         assert runtime.pending == set()
-        assert "真实投递进度" in runtime.ledger.shadow_progress_snapshot()["observer"]["text"]
+        assert not runtime.ledger.shadow_progress_snapshot()
+        assert "真实投递进度" in bridge.activity_observation_snapshot()["text"]
         await runtime._on_heartbeat(4.0)
-        await wait_for_calls(provider, 1)
-        assert "secondary_mailbox" in tail_entries(provider.messages[-1])
-        assert "真实投递进度" in request_snapshot(provider.messages[-1])["shadow"]["activity_observation"]
-        await _finish_blocking_request(runtime, provider)
+        assert provider.calls == 0
         info = {**base, "request_id": "request-i", "event_id": "i", "event": {"type": "information", "text": "立即普通信息"}}
         assert await bridge.accept_event(info) == "accepted"
         assert runtime.pending == {"SHADOW_INFORMATION"}
         await runtime._on_heartbeat(4.4)
-        await wait_for_calls(provider, 2)
+        await wait_for_calls(provider, 1)
         assert runtime.active_dispatch_context is None
         assert shadow_state(provider.messages[-1])["information"]["text"] == "立即普通信息"
         await _finish_blocking_request(runtime, provider)
@@ -625,8 +633,8 @@ def test_live_server_bridge_delivers_progress_to_secondary_and_information_to_no
         delivery = asyncio.create_task(bridge.accept_activity(activity))
         await asyncio.wait_for(ui_entered.wait(), 1)
         assert not delivery.done()
-        assert "工具返回 · read_file" in runtime.ledger.shadow_progress_snapshot()["observer"]["text"]
-        assert "工具返回 · read_file" in request_snapshot(runtime.messages({"USER_INPUT_FINALIZED"}))["shadow"]["activity_observation"]
+        assert "工具返回 · read_file" in bridge.activity_observation_snapshot()["text"]
+        assert "工具返回 · read_file" not in str(runtime.messages({"USER_INPUT_FINALIZED"}))
         ui_release.set()
         assert await delivery == "accepted"
         bridge.activity_sink = publish_ui
@@ -637,25 +645,18 @@ def test_live_server_bridge_delivers_progress_to_secondary_and_information_to_no
         assert session.history.entries == before_history
         assert session.history.shadow_input_revision == before_revision
         assert runtime.pending == set()
-        assert runtime.ledger.shadow_progress_snapshot()["observer"]["text"] == summary
+        assert not runtime.ledger.shadow_progress_snapshot()
         await runtime._on_heartbeat(8.0)
-        await wait_for_calls(provider, 3)
-        packet = request_snapshot(provider.messages[-1])
-        assert packet["shadow"]["activity_observation"] == summary
-        assert packet["runtime"]["secondary_items"] == [{"source": "observer", "kind": "shadow_progress",
-            "payload": {"text": "DSH 当前进度有更新，参见 shadow.activity_observation。"}}]
+        assert provider.calls == 1
+        packet = request_snapshot(runtime.messages({"USER_INPUT_FINALIZED"}))
+        assert "activity_observation" not in packet["shadow"]
+        assert "secondary_items" not in packet["runtime"]
         assert "不进入主语音对话历史" in summary
         assert "tool-live" not in json.dumps(packet, ensure_ascii=False)
-        prefix = lambda messages: [row for row in messages if row.get("context_lane") != "request_tail"]
-        assert prefix(provider.messages[-1]) == prefix(provider.messages[-2])
         assert runtime._secondary_snapshot() == {}
-        await _finish_blocking_request(runtime, provider)
-        # 消费清掉通知，当前五槽仍可读；没有新变化不会因快照仍在而重复调度。
-        next_view = request_snapshot(runtime.messages({"USER_INPUT_FINALIZED"}))
-        assert next_view["shadow"]["activity_observation"] == summary
-        assert "secondary_items" not in next_view["runtime"]
+        assert bridge.activity_observation_snapshot()["text"] == summary
         await runtime._on_heartbeat(12.0)
-        assert provider.calls == 3
+        assert provider.calls == 1
         session.state.listening = False
         await bridge.accept_activity({**activity, "action_seq": 2, "activity": {
             **activity["activity"], "text": "停听期间的执行变化",
@@ -665,11 +666,13 @@ def test_live_server_bridge_delivers_progress_to_secondary_and_information_to_no
         assert queued == [], "过程观察不跨越停止输入边界"
         session.state.listening = True
         resumed = request_snapshot(runtime.messages({"USER_INPUT_FINALIZED"}))
-        assert "停听期间的执行变化" in resumed["shadow"]["activity_observation"]
+        assert "停听期间的执行变化" in bridge.activity_observation_snapshot()["text"]
+        assert "停听期间的执行变化" not in str(resumed)
         await bridge.accept_activity({**activity, "action_seq": 3, "activity": {
             **activity["activity"], "text": "恢复监听后的最新执行变化",
         }})
-        assert "恢复监听后的最新执行变化" in runtime.ledger.shadow_progress_snapshot()["observer"]["text"]
+        assert "恢复监听后的最新执行变化" in bridge.activity_observation_snapshot()["text"]
+        assert not runtime.ledger.shadow_progress_snapshot()
         assert runtime.max_request_concurrency == 1
         await bridge.cancel()
         assert session.history.shadow_progress_snapshot() == {}
@@ -677,3 +680,63 @@ def test_live_server_bridge_delivers_progress_to_secondary_and_information_to_no
         await bridge.close()
 
     asyncio.run(scenario())
+
+
+def test_consumed_guidance_enters_history_once_and_preview_is_transient():
+    runtime = _speaking_runtime(CapturingProvider())
+    box = runtime.ledger.secondary_mailbox
+    box.publish(source="root", kind="model_guidance", payload={"text": "明确的引导正文"})
+    box.publish(source="observer", kind="observation_finding", payload={"text": "临时画面预览"})
+    captured = box.snapshot()
+    runtime._consume_secondary(captured, prompt_kind="normal")
+    runtime._consume_secondary(captured, prompt_kind="normal")
+    assert box.restore(captured)
+    runtime._consume_secondary(box.snapshot(), prompt_kind="normal")
+    history = str(runtime.ledger.model_context_messages())
+    assert history.count("明确的引导正文") == 1
+    assert "临时画面预览" not in history
+    assert runtime.ledger.shadow_input_revision == 0
+
+
+@pytest.mark.asyncio
+async def test_fresh_card_wakes_voice_without_waiting_for_other_mail():
+    provider = CapturingProvider()
+    runtime = _speaking_runtime(provider)
+    try:
+        runtime.scheduler.start_heartbeat(0)
+        box = runtime.ledger.secondary_mailbox
+        from voice_terminal.session.root_proposals import RootActionProposals
+        proposals = RootActionProposals(SimpleNamespace(history=runtime.ledger, shadow_session=None))
+        for n in (1, 2):
+            assert proposals.create(dict(request_id=str(n), dsh_session_id="root",
+                voice_session_id="voice", epoch=1, activation_id="run", question=f"执行第{n}项吗？"), n)["result"] == "accepted"
+        assert box.wake_pending()
+        await runtime._on_heartbeat(0.4)
+        await wait_for_calls(provider, 1)
+        assert not box.wake_pending() and not runtime.listening.snapshot()["pending"]
+        assert "执行第1项" in str(provider.messages[-1]) and "执行第2项" in str(provider.messages[-1])
+        await _finish_blocking_request(runtime, provider)
+        await runtime._on_heartbeat(4.0)
+        assert provider.calls == 1
+    finally:
+        await runtime.end("test_completed")
+
+
+def test_delivery_flags_survive_merge_and_retry_without_leaking_into_context():
+    ep = _speaking_runtime(CapturingProvider())
+    box = ep.ledger.secondary_mailbox
+    box.publish(source="local", kind="probe", payload={"text": "过期"}, wake=True, coalesce_key="one")
+    stale = box.snapshot()
+    box.publish(source="local", kind="probe", payload={"text": "仅当步"}, coalesce_key="one")
+    assert not box.wake_pending() and not box.restore(stale)
+    box.publish(source="local", kind="probe", payload={"text": "入史"}, wake=True, record_history=True)
+    fresh = box.snapshot()
+    assert box.wake_pending()
+    assert all(set(row) == {"kind", "source", "payload"} for row in box.project(fresh))
+    ep._consume_secondary(fresh, prompt_kind="normal")
+    assert not box.wake_pending()
+    assert len(box.restore(fresh)) == 2 and box.wake_pending()
+    ep._consume_secondary(box.snapshot(), prompt_kind="normal")
+    history = str(ep.ledger.model_context_messages())
+    assert history.count("入史") == 1 and "仅当步" not in history and "过期" not in history
+    assert not box and not box.wake_pending()

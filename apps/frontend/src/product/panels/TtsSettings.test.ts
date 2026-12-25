@@ -8,6 +8,13 @@ import * as desktopBridge from '../desktop-port'
 import TtsSettings from './TtsSettings.vue'
 import { useApplicationHost } from '../application-host'
 import type { ProductLocalTtsStatus, ProductTtsSettings } from '../types'
+import { projectDevices } from '../../testing/device-fixtures'
+
+// 面板交互测试使用注入的业务桩，固定目标工厂另有设备合同回归。
+vi.mock('../api', async importOriginal => {
+  const actual = await importOriginal<typeof import('../api')>()
+  return { ...actual, createProductApi: () => actual.productApi }
+})
 
 const state = vi.hoisted(() => ({ live: undefined as unknown }))
 vi.mock('../useLocalTtsStatus', () => ({ useLocalTtsStatus: () => state.live }))
@@ -16,6 +23,10 @@ describe('音色设置只提供资源完整的本地模型', () => {
   let settings: { tts: ProductTtsSettings }
   beforeEach(() => {
     vi.restoreAllMocks()
+    projectDevices()
+    useApplicationHost().snapshot.value = { instance_id: 'tts-panel', revision: 1, startup_complete: true,
+      voice_api_url: window.__VOICE_APPLICATION__!.voice_api_url, voice_ws_url: window.__VOICE_APPLICATION__!.voice_ws_url,
+      components: [{ id: 'voice', pid: 1, state: 'ready' }], stopping: false } as never
     settings = reactive({ tts: { backend: 'minimax', local_model: 'minimax-female-shaonv-zh' } })
     state.live = { status: ref<ProductLocalTtsStatus>({ backend: 'minimax', local_model: 'minimax-female-shaonv-zh', loaded_model: null,
       load_state: 'disabled', error: null, models: [

@@ -21,12 +21,25 @@ export interface TtsVoiceState {
   inferenceSteps: Record<ProductLocalTtsModelId, number> // 各模型当前推理步数。
   models: Record<ProductLocalTtsModelId, { voices: ProductTtsVoice[]; drafts: Record<string, VoiceDraft> }> // 两套音色与草稿。
 }
-const key: InjectionKey<TtsVoiceState> = Symbol('tts-voices')
+const key: InjectionKey<{ states: Map<string, TtsVoiceState>; owner: () => string }> = Symbol('tts-voices')
 export function createTtsVoiceState(): TtsVoiceState {
   return reactive({ inferenceSteps: {}, models: { aniflive: { voices: [], drafts: {} } } })
 }
-export function provideTtsVoiceState() { const state = createTtsVoiceState(); provide(key, state); return state }
-export function useTtsVoiceState() { return inject(key, undefined) ?? createTtsVoiceState() }
+export function provideTtsVoiceState(owner: () => string = () => '') {
+  const state = createTtsVoiceState()
+  const states = new Map<string, TtsVoiceState>([[owner(), state]])
+  provide(key, { states, owner })
+  return state
+}
+export function useTtsVoiceState() {
+  const provider = inject(key, undefined)
+  if (!provider) return createTtsVoiceState()
+  const { states } = provider
+  const owner = provider.owner()
+  let state = states.get(owner)
+  if (!state) { state = createTtsVoiceState(); states.set(owner, state) }
+  return state
+}
 export function voiceDraft(voice?: ProductTtsVoice): VoiceDraft {
   const referenceLanguage = voice?.reference_language || 'zh' // referenceLanguage（主卡片当前参考录音语言）。
   const source = voice?.default_reference_registered === false ? undefined :

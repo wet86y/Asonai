@@ -80,6 +80,7 @@ def inventory(root: Path, paths: list[str]) -> dict[str, str]:
 
 def paths_for(stage: str, optimization='release', components='desktop,bootstrap', qualification=False):
     native = ['apps/desktop/Cargo.toml', 'apps/desktop/Cargo.lock', 'apps/desktop/common', 'modules/screen-observation/vendor',
+              'modules/screen-observation/overlay',
               'apps/desktop/boot', 'integrations/downloader', 'config/update-kit.lock.json',
               '.local/build/update-kit/native',
               'config/native-audio-sources.lock.json',
@@ -99,14 +100,20 @@ def paths_for(stage: str, optimization='release', components='desktop,bootstrap'
     if stage == 'plugin':
         return (['integrations/dsh/voice-terminal', 'config/dsh', 'config/shadow_agent',
                  'scripts/build-dsh-client.mjs', 'scripts/project-root.mjs',
-                 '.local/build/dsh/source/package.json', '.local/build/dsh/source/pnpm-lock.yaml',
-                 '.local/build/dsh/source/tsconfig.json', '.local/build/dsh/source/tsconfig.base.json'],
+                 '.local/build/dsh/rc3/source/package.json', '.local/build/dsh/rc3/source/pnpm-lock.yaml',
+                 '.local/build/dsh/rc3/source/packages/ptc-runtime/ptc-runtime-node/lib/index.js',
+                 '.local/build/dsh/rc3/source/packages/ptc-runtime/ptc-runtime-node/lib/process.js',
+                 '.local/build/dsh/rc3/source/packages/ptc-runtime/ptc-runtime-node/lib/configuration.js',
+                 '.local/build/dsh/rc3/source/packages/computer-use/app-cast/lib/index.js',
+                 '.local/build/dsh/rc3/source/tsconfig.json', '.local/build/dsh/rc3/source/tsconfig.base.json'],
                 ['.local/build/dsh/bundles/voice-terminal'])
     if stage == 'product':
         outputs = []
         for component in components.split(','):
             if component == 'desktop':
-                native += ['apps/desktop/src-tauri', '.local/build/frontend']
+                native += ['apps/desktop/src-tauri', '.local/build/frontend',
+                           'scripts/dsh_cua.py', 'config/dsh/cua-windows.lock.json', 'integrations/dsh/cua-windows', 'integrations/dsh/app-cast', 'config/dsh/app-cast.lock.json', 'scripts/dsh_app_cast.py', 'scripts/dsh_animator.py', 'config/dsh/cua-animator.lock.json', '.local/build/tools/dsh-cua-animator/win-x64',
+                           '.local/build/tools/dsh-cua/win-x64', '.local/build/tools/dsh-app-cast/win-x64']
                 outputs.append(f'.local/build/desktop/product/{optimization}/VoiceTerminalDesktop.exe')
             elif component == 'bootstrap':
                 native += ['apps/desktop/bootstrap']
@@ -123,6 +130,7 @@ def paths_for(stage: str, optimization='release', components='desktop,bootstrap'
                 [f'.local/build/desktop/{cache}/{optimization}/VoiceTerminalSetup.exe'])
     if stage == 'package':
         return (['voice_terminal', 'apps/server', 'apps/frontend', 'apps/desktop/common', 'modules/screen-observation/vendor',
+                 'modules/screen-observation/overlay',
                  'apps/desktop/bootstrap', 'apps/desktop/src-tauri', 'apps/desktop/Cargo.toml',
                  'apps/desktop/Cargo.lock', 'integrations/dsh/voice-terminal',
                  '.local/build/update-kit/native',
@@ -133,6 +141,7 @@ def paths_for(stage: str, optimization='release', components='desktop,bootstrap'
                  '.local/build/desktop/product/release/VoiceTerminalDesktop.exe',
                  '.local/build/desktop/product/build-stamp.json', '.local/build/tools/desktop-crt',
                  '.local/build/tools/7zip', '.local/build/runtime-lock',
+                 'integrations/dsh/cua-windows', 'integrations/dsh/app-cast', 'config/dsh/app-cast.lock.json', 'scripts/dsh_app_cast.py', 'scripts/dsh_animator.py', 'config/dsh/cua-animator.lock.json', '.local/build/tools/dsh-cua-animator/win-x64', '.local/build/tools/dsh-cua/win-x64', '.local/build/tools/dsh-app-cast/win-x64',
                  '.local/models/speaker/campplus-zh-cn-common'],
                 ['.local/build/program-package/program.zip', '.local/build/program-package/package-info.json'])
     raise ValueError('未知构建阶段')
@@ -173,12 +182,19 @@ def state_path(root: Path, stage: str, optimization: str, components: str, quali
 def inputs_for(root, stage, optimization, components, qualification, build):
     sources, outputs = paths_for(stage, optimization, components, qualification)
     if stage in {'plugin', 'package'}:
-        source = root / '.local/build/dsh/source'
-        if (source / '.git').exists():
+        source = root / '.local/build/dsh/rc3/source'
+        if source.with_suffix('.zip').is_file():
+            import zipfile
+            archive = source.with_suffix('.zip')
+            sources.append(archive.relative_to(root).as_posix())
+            with zipfile.ZipFile(archive) as bundle:
+                sources += ['.local/build/dsh/rc3/source/' + item.filename.partition('/')[2]
+                            for item in bundle.infolist() if not item.is_dir()]
+        elif (source / '.git').exists():
             # 仅盘点上游源码索引与未忽略的新源码，不扫描其已安装依赖和生成物。
             listed = subprocess.check_output(['git', '-C', str(source), 'ls-files', '-z', '--cached',
                                                '--others', '--exclude-standard', '--', 'packages', 'python/sdk-runtime'])
-            sources += ['.local/build/dsh/source/' + name for name in listed.decode('utf-8').split('\0')
+            sources += ['.local/build/dsh/rc3/source/' + name for name in listed.decode('utf-8').split('\0')
                         if name and not any(part in IGNORED for part in Path(name).parts)]
     inputs = inventory(root, sources)
     inputs['<tools>'] = json.dumps(tool_identity(root, stage, inputs), sort_keys=True)

@@ -3,7 +3,7 @@ from pathlib import Path
 import argparse
 import hashlib
 import json
-import subprocess
+import zipfile
 import sys
 
 ROOT = next(p for p in Path(__file__).resolve().parents if (p / 'pyproject.toml').is_file())
@@ -14,15 +14,16 @@ from voice_terminal.paths import atomic_json
 
 def prepare(kind, toolchain):
     local = ROOT / '.local'
-    inputs = [ROOT / 'apps/desktop/Cargo.lock'] if kind == 'desktop' else [ROOT / 'config/dsh/runtime.lock.json', local / 'build/dsh/source/pnpm-lock.yaml']
+    inputs = [ROOT / 'apps/desktop/Cargo.lock'] if kind == 'desktop' else [ROOT / 'config/dsh/runtime.lock.json', local / 'build/dsh/rc3/source/pnpm-lock.yaml']
     stamp = hashlib.sha256(toolchain.encode() + b''.join(p.read_bytes() for p in inputs)).hexdigest()
-    marker = local / f'build/{kind}-cache.json'
+    marker = local / ('build/dsh/rc3/cache.json' if kind == 'dsh' else f'build/{kind}-cache.json')
     before = json.loads(marker.read_text(encoding='utf-8')) if marker.is_file() else None
     if before and before['fingerprint'] != stamp:
         if kind != 'desktop':
-            source = local / 'build/dsh/source'
-            # 保留上游检出及用户源码修改，只回收未跟踪的依赖和编译输出。
-            tracked = subprocess.check_output(['git', '-C', str(source), 'ls-files', '-z']).decode('utf-8').split('\0')
+            source = local / 'build/dsh/rc3/source'
+            # 只处理本版本归档外的编译输出，保留固定源码和其他候选。
+            with zipfile.ZipFile(source.with_suffix('.zip')) as archive:
+                tracked = [name.partition('/')[2] for name in archive.namelist()]
             pending = [source]
             while pending:
                 parent = pending.pop()
@@ -34,7 +35,6 @@ def prepare(kind, toolchain):
                         remove_tree(path, source)
                     else:
                         pending.append(path)
-            remove_tree(local / 'build/dsh/bundles', local)
         print('已登记更新的构建依赖：' + kind, flush=True)
     marker.parent.mkdir(parents=True, exist_ok=True)
     atomic_json(marker, {'fingerprint': stamp, 'fields': {'fingerprint': '当前依赖锁和工具链摘要'}})

@@ -10,7 +10,7 @@ import httpx
 
 from voice_terminal.devices.file_transfer import DeviceFileTransferStore
 from voice_terminal.devices.media_protocol import PROTOCOL_VERSION
-from voice_terminal.devices.registry import DeviceRegistry
+from voice_terminal.devices.manager import Devices
 from voice_terminal.server.http_api import (
     LoopbackDeviceGatewayGuard, _device_gateway_challenge_payload, _device_gateway_payload,
     _device_media_open_payload, _device_media_clock_response, create_app,
@@ -128,10 +128,10 @@ def test_main_application_port_keeps_existing_http_routes() -> None:
 
 def test_file_gateway_accepts_raw_upload_chunks_on_the_original_ticket(tmp_path):
     async def scenario():
-        registry = DeviceRegistry()
+        registry = Devices()
         connection = registry.connect("client-a", capabilities=("file_transfer",))
         store = DeviceFileTransferStore(tmp_path)
-        runtime = SimpleNamespace(device_registry=registry, device_file_transfer_store=store)
+        runtime = SimpleNamespace(devices=registry, device_file_transfer_store=store)
         from tests.device_gateway_support import configure_test_gateway
         port = configure_test_gateway(runtime)
         app = create_app(runtime)
@@ -142,7 +142,7 @@ def test_file_gateway_accepts_raw_upload_chunks_on_the_original_ticket(tmp_path)
             "connection_generation": connection.connection_generation,
             "executor_generation": connection.executor_generation,
         }
-        store.prepare_screen_upload(**ticket)
+        store.prepare_material_upload(**ticket)
         channel = store.open_device_file_channel(**ticket, operation="file.sftp.upload", maximum_bytes=len(raw))
         identity = {**ticket, "channel_token": channel["channel_token"]}
         metadata = {"protocol_version": 1, "action": "upload_chunk", **identity,
@@ -162,7 +162,7 @@ def test_file_gateway_accepts_raw_upload_chunks_on_the_original_ticket(tmp_path)
             response = await client.post(url, content=framed, headers=headers)
             assert response.status_code == 200
         store.finish_device_channel_upload(**identity, expected_bytes=len(raw), expected_sha256=sha256)
-        assert store.consume_screen_upload(**ticket, expected_bytes=len(raw), expected_sha256=sha256) == raw
+        assert store.consume_material_upload(**ticket, expected_bytes=len(raw), expected_sha256=sha256) == raw
         assert not list(store.root.iterdir())
 
     asyncio.run(scenario())

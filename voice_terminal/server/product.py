@@ -61,6 +61,11 @@ class ProductSettingsError(ValueError):
     """Invalid or unsafe product setting."""
 
 
+def _observation_settings(config: ScreenObservationConfig) -> dict:
+    # model_candidates（观察模型候选列表）在磁盘与内存使用相同的数组表示，避免重启误判为损坏。
+    return {**vars(config), "model_candidates": list(config.model_candidates)}
+
+
 def _threshold_to_sensitivity(threshold: float) -> int:
     """Expose sherpa's inverse threshold as an intuitive UI percentage."""
 
@@ -102,7 +107,7 @@ def _default_settings(config: AppConfig) -> dict[str, Any]:
         "inference": {"backend": "deepseek"},  # 旧设置默认保持 DeepSeek（深度求索）。
         "audio_enhancements": config.audio_enhancements.snapshot(),
         "screen_capture": config.screen_capture.snapshot(),
-        "screen_observation": vars(config.screen_observation),
+        "screen_observation": _observation_settings(config.screen_observation),
         "quiet_hours": config.quiet_hours.snapshot(),
         "wake": {
             "enabled": bool(config.wake.enabled),
@@ -230,7 +235,12 @@ def _merge_settings(defaults: dict[str, Any], value: Any, *,
     except (ValueError, TypeError):
         result["screen_capture"] = defaults["screen_capture"]
     result["schema_version"] = PRODUCT_SETTINGS_SCHEMA_VERSION
-    result["screen_observation"] = vars(ScreenObservationConfig())
+    policy = value.get("screen_observation", {})
+    try:
+        result["screen_observation"] = _observation_settings(ScreenObservationConfig(**{key: policy[key] for key in
+            ("max_targets", "model_strategy", "model_candidates", "reasoning_effort") if key in policy}))
+    except (ValueError, TypeError):
+        result["screen_observation"] = _observation_settings(ScreenObservationConfig())
     from ..audio_enhancements import AudioEnhancements
     try:
         result["audio_enhancements"] = AudioEnhancements.from_mapping(
@@ -283,8 +293,6 @@ def _merge_settings(defaults: dict[str, Any], value: Any, *,
         result["quiet_hours"] = QuietHoursConfig(**result["quiet_hours"]).snapshot()
     except ValueError:
         result["quiet_hours"] = defaults["quiet_hours"]
-    if not wake["enabled"]:
-        result["quiet_hours"]["enabled"] = False
     silence = result["silence"]
     try:
         seconds = int(silence.get("seconds"))
@@ -527,10 +535,7 @@ def apply_settings_to_config(config: AppConfig, settings: Mapping[str, Any]) -> 
     next_wake = replace(
         config.wake,
         enabled=enabled,
-        # KWS has one product mode: enabled means the microphone stays in
-        # wake-word standby until the user stops the session.  Keep the
-        # legacy dataclass field synchronized for older controller fixtures,
-        # but do not expose or read a second UI setting.
+        # 仅兼容旧设置，实际准入由对话模式控制。
         always_on=enabled,
         keyword=keywords[0],
         keyword_label=labels[0],
@@ -598,11 +603,9 @@ def apply_settings_to_config(config: AppConfig, settings: Mapping[str, Any]) -> 
                           **(compute.get("fallback_devices") if isinstance(compute.get("fallback_devices"), Mapping) else {})},
     )
     quiet = QuietHoursConfig(**dict(settings.get("quiet_hours", config.quiet_hours.snapshot())))
-    if quiet.enabled and not next_wake.enabled:
-        raise ProductSettingsError("被动静默要求开启 KWS（关键词唤醒）。")
     enhancements = AudioEnhancements.from_mapping(
         settings.get("audio_enhancements", config.audio_enhancements.snapshot()))
-    return replace(config, screen_observation=ScreenObservationConfig(), screen_capture=ScreenCaptureConfig(**settings.get("screen_capture", config.screen_capture.snapshot())), quiet_hours=quiet, wake=next_wake, agent=next_agent,
+    return replace(config, screen_observation=ScreenObservationConfig(**{key: val for key, val in settings.get("screen_observation", {}).items() if key in {"max_targets", "model_strategy", "model_candidates", "reasoning_effort"}}), screen_capture=ScreenCaptureConfig(**settings.get("screen_capture", config.screen_capture.snapshot())), quiet_hours=quiet, wake=next_wake, agent=next_agent,
                    speaker=next_speaker, tts=next_tts, compute=next_compute,
                    asr=replace(config.asr, chunk_size=asr_chunk_size(enhancements.asr_fast_mode)),
                    audio_enhancements=enhancements)
@@ -948,9 +951,6 @@ class ProductSettingsStore:
                 ) from exc
 
     async def save_wake(self, payload: Mapping[str, Any]) -> dict[str, Any]:
-        settings = self.settings_only()
-        if payload.get("enabled") is False and settings["quiet_hours"]["enabled"]:
-            raise ProductSettingsError("请先关闭被动静默时间，再禁用 KWS（关键词唤醒）。")
         if type(payload.get("enabled")) is not bool:
             raise ProductSettingsError("enabled 必须是布尔值。")
         raw_sensitivity = payload.get("sensitivity")
@@ -963,7 +963,6 @@ class ProductSettingsStore:
             MAX_WAKE_KEYWORDS,
             canonical_labels,
             normalize_keyword_list,
-            validate_keywords_file,
         )
 
         # ``keywords`` (a list) is the current contract; ``keyword`` (a string)
@@ -988,23 +987,6 @@ class ProductSettingsStore:
             raise ProductSettingsError(f"唤醒词无法生成有效标签：{str(exc)[:200]}") from exc
         if len(keywords) > MAX_WAKE_KEYWORDS:  # defensive: normalize already caps
             raise ProductSettingsError(f"最多支持 {MAX_WAKE_KEYWORDS} 个唤醒词。")
-        previous = settings["wake"]
-        try:
-            previous_keywords = normalize_keyword_list(
-                previous.get("keywords") if isinstance(previous.get("keywords"), (list, tuple))
-                else [previous.get("keyword") or ""]
-            )
-        except ValueError:
-            previous_keywords = ()
-        compile_required = keywords != previous_keywords
-        if payload["enabled"] and not compile_required:
-            # 首次启用、迁移或文件损坏时，即使唤醒词未改动也需重新生成。
-            try:
-                validate_keywords_file(self.config.kws_keywords_file, labels)
-            except (OSError, UnicodeError, ValueError):
-                compile_required = True
-        if compile_required:
-            await asyncio.to_thread(self._compile_keyword, tuple(zip(keywords, labels)))
         return self._save_wake_value({
             "enabled": payload["enabled"],
             "keyword": keywords[0],
@@ -1015,9 +997,7 @@ class ProductSettingsStore:
 
     @_settings_locked
     def _save_wake_value(self, value: Mapping[str, Any]) -> dict[str, Any]:
-        """编译完成后串行提交，并用最新设置重新核验被动静默依赖。"""
-        if not value["enabled"] and self._settings["quiet_hours"]["enabled"]:
-            raise ProductSettingsError("请先关闭被动静默时间，再禁用 KWS（关键词唤醒）。")
+        """保存词表，兼容旧客户端的启用和灵敏度字段。"""
         previous = self._settings["wake"]
         self._settings["wake"] = dict(value)
         try:
@@ -1027,83 +1007,6 @@ class ProductSettingsStore:
             raise
         return self.snapshot()
 
-    def _compile_keyword(self, entries: Sequence[tuple[str, str]]) -> None:
-        """Compile every wake phrase and atomically replace both keyword files."""
-
-        from ..kws.detector import discover_model_paths
-        from ..kws.keywords import generate_keywords_for, validate_keywords_file
-
-        if not entries:
-            raise ProductSettingsError("请至少填写 1 个唤醒词。")
-        labels = tuple(label for _keyword, label in entries)
-        model_dir = self.config.kws_dir.resolve()
-        target = self.config.kws_keywords_file.resolve()
-        paths = self.config.paths
-        # KWS（关键词唤醒）生成文件随用户配置迁移，唯一受管目录由 AppPaths（路径契约）决定。
-        allowed_root = (paths.keywords.parent if paths and paths.separated else model_dir).resolve()
-        try:
-            if paths and paths.separated:
-                allowed_root.relative_to(paths.data_root.resolve())
-            target.relative_to(allowed_root)
-        except ValueError as exc:
-            raise ProductSettingsError("KWS（关键词唤醒）文件必须位于受管生成资源目录内。") from exc
-        target.parent.mkdir(parents=True, exist_ok=True)
-        raw_target = target.parent / "keywords_raw.txt"
-        with tempfile.TemporaryDirectory(prefix=".product-kws-", dir=str(target.parent)) as temporary_name:
-            temporary = Path(temporary_name)
-            raw_path = temporary / "keywords_raw.txt"
-            compiled_path = temporary / "keywords.txt"
-            try:
-                generate_keywords_for(
-                    model_dir=model_dir,
-                    raw_path=raw_path,
-                    output_path=compiled_path,
-                    entries=tuple(entries),
-                )
-                validate_keywords_file(compiled_path, labels)
-                # Force path discovery/label validation once more before any
-                # live worker can observe the new files.
-                discover_model_paths(model_dir, compiled_path, labels)
-            except Exception as exc:
-                if isinstance(exc, ProductSettingsError):
-                    raise
-                raise ProductSettingsError(f"KWS 唤醒词生成失败：{str(exc)[:300]}") from exc
-
-            backups: list[tuple[Path, Path | None]] = []
-            for destination in (raw_target, target):
-                backup = None
-                if destination.exists():
-                    if not destination.is_file():
-                        raise ProductSettingsError(
-                            f"KWS 目标不是普通文件：{destination.name}。"
-                        )
-                    try:
-                        backup = temporary / f"backup-{destination.name}"
-                        backup.write_bytes(destination.read_bytes())
-                    except OSError as exc:
-                        raise ProductSettingsError(
-                            f"KWS 旧关键词文件无法读取：{destination.name}。"
-                        ) from exc
-                backups.append((destination, backup))
-            try:
-                os.replace(raw_path, raw_target)
-                os.replace(compiled_path, target)
-            except Exception as exc:
-                for destination, backup in backups:
-                    try:
-                        if backup is not None and backup.exists():
-                            os.replace(backup, destination)
-                        elif destination.exists():
-                            # The destination may have been replaced
-                            # successfully before the second file failed.
-                            # Remove that new file when there was no previous
-                            # file to restore, otherwise a raw/compiled
-                            # keyword pair could be left half-new.
-                            destination.unlink()
-                    except OSError:
-                        pass
-                raise ProductSettingsError(f"KWS 关键词文件替换失败：{type(exc).__name__}。") from exc
-
     @_settings_locked
     def save_quiet_hours(self, payload: Mapping[str, Any]) -> dict[str, Any]:
         if set(payload) != {"enabled", "start", "end"}:
@@ -1112,8 +1015,6 @@ class ProductSettingsStore:
             quiet = QuietHoursConfig(**dict(payload))
         except ValueError as exc:
             raise ProductSettingsError(str(exc)) from exc
-        if quiet.enabled and not self._settings["wake"]["enabled"]:
-            raise ProductSettingsError("开启被动静默时间需要先开启 KWS（关键词唤醒）。")
         previous = self._settings["quiet_hours"]
         self._settings["quiet_hours"] = quiet.snapshot()
         try:
@@ -1145,6 +1046,21 @@ class ProductSettingsStore:
             self._settings["silence"] = previous
             raise
         return self.snapshot()
+
+    @_settings_locked
+    def save_observation_policy(self, payload: Mapping[str, Any]) -> dict[str, Any]:
+        """只保存目标数与观察模型偏好，采集状态与存储预算不由此入口写入。"""
+        if set(payload) != {"max_targets", "model_strategy", "model_candidates", "reasoning_effort"}:
+            raise ProductSettingsError("观察偏好字段不完整或包含额外选项")
+        value = _observation_settings(ScreenObservationConfig(**dict(payload)))
+        previous = self._settings
+        self._settings = {**previous, "screen_observation": value}
+        try:
+            self._save_settings()
+        except BaseException:
+            self._settings = previous
+            raise
+        return value
 
     @_settings_locked
     def save_screen_capture(self, payload: Mapping[str, Any]) -> dict[str, Any]:
@@ -1354,9 +1270,15 @@ class ShadowProductProjection:
         self.focus = ""
         self.summary = ""
         self.latest_event: dict[str, str] | None = None  # latest_event（实际投递语音模型的最新事件正文）。
+        self._root_reply: dict[str, str] | None = None  # root_reply（根代理本轮正式答复）。
+        self._reply_activation = ""
+        self._root_scope = None
         self.timeline: deque[dict[str, Any]] = deque(maxlen=5)
         self.activities: deque[dict[str, Any]] = deque(maxlen=96)
+        self._snapshot_seq = 0  # 产品快照序号，阻止乱序回流。
+        self._snapshot_origin = uuid4().hex
         self._activity_run_seq: int | None = None
+        self._checklist_version = None
         self.last_activity_at = ""
 
     def reset(self, *, available: bool | None = None) -> None:
@@ -1368,22 +1290,52 @@ class ShadowProductProjection:
         self.focus = ""
         self.summary = ""
         self.latest_event = None
+        self._root_reply = None
+        self._root_scope = None
         self.timeline.clear()
         self.activities.clear()
         self._activity_run_seq = None
+        self._checklist_version = None
         self.last_activity_at = ""
 
     def update_runtime(self, value: Mapping[str, Any] | None) -> None:
         if not isinstance(value, Mapping):
             return
+        progress = value.get("checklist_progress")
+        scope = (value.get("dsh_session_id"), value.get("epoch"))
+        activation = value.get("activation_id")
+        if ((self._root_scope is not None and scope != self._root_scope)
+                or (activation and activation != self._reply_activation)):
+            self._root_reply = None
+        self._root_scope = scope
+        if isinstance(progress, Mapping) and progress.get("revision") and progress.get("text"):
+            marker = (value.get("dsh_session_id"), value.get("epoch"), progress["id"], progress["revision"])
+            if marker != self._checklist_version:
+                from ..shadow_agent.contracts import ShadowEvent
+                self.update_events([ShadowEvent(event_id=f"checklist-{marker[-2]}-{marker[-1]}", kind="progress",
+                    text=progress["text"], based_on_context_revision=value.get("context_revision", 0))])
+                self._checklist_version = marker
         pending_ids = value.get("pending_approval_ids")
         if isinstance(pending_ids, list) and all(isinstance(item, str) for item in pending_ids):
+            cards = value.get("pending_approvals", [])
+            missing = [card for card in cards if card.get("approval_id") in pending_ids and
+                       not any(x.get("approval_id") == card["approval_id"] and x["run_seq"] == card["run_seq"]
+                               for x in self.activities)]
+            if missing:
+                self.update_activities(missing)
             # 重连和终态快照也清理已失效的审批入口，不能从历史卡片恢复授权。
             for item in self.activities:
-                if (item.get("stream") == "approval" and item.get("phase") == "started"
-                        and item.get("approval_id") not in pending_ids):
+                if item.get("stream") != "approval":
+                    continue
+                key = item.get("approval_id")
+                outcome = value.get("approval_outcomes", {}).get(key)
+                if outcome and outcome["run_seq"] == item["run_seq"] and outcome["decision"] != "settled":
+                    item["phase"] = "completed" if outcome["decision"].startswith("allowed-") else "failed"
+                    item["decision"] = outcome["decision"]
+                    item.pop("awaiting_receipt", None)
+                elif item["phase"] == "started" and key not in pending_ids:
                     item["phase"] = "failed"
-                    item["text"] = (str(item.get("text") or "") + "\n\n权限请求已结束")[-12000:]
+                    item["awaiting_receipt"] = True  # 已撤下按钮，尚未确定真实决定。
         self.available = bool(value.get("available", self.available))
         pending_jobs = any(item.get("run_seq") == self._activity_run_seq
                            and item.get("stream") == "output"
@@ -1401,6 +1353,11 @@ class ShadowProductProjection:
         elif self.phase not in {"completed", "error"}:
             self.phase = "idle"
 
+    def remember_root_reply(self, activation: str, text: str, kind: str = "information") -> None:
+        """同轮的用户提醒可由正式答复替换；保留正文分段。"""
+        self._reply_activation = activation
+        self._root_reply = {"text": text.replace("\x00", "").strip()[:8000], "event_kind": kind}
+
     def update_events(self, events: list[ShadowEvent]) -> None:
         for item in events:
             if item.source == "observer":
@@ -1408,9 +1365,15 @@ class ShadowProductProjection:
             kind = str(item.kind)
             if kind not in self._KIND_LABELS:
                 continue
-            text = _safe_display_text(item.text, limit=320)
-            self.latest_event = {"text": _safe_display_text(item.text, limit=8000), "event_kind": kind,
+            # no_action（无需行动）的原因仅供内部排查，保留本轮已发送的用户提醒。
+            body = "" if kind == "no_action" else item.text
+            text = _safe_display_text(body, limit=320)
+            self.latest_event = {"text": _safe_display_text(body, limit=8000), "event_kind": kind,
                                  "timestamp": getattr(item, "timestamp", "") or utc_now_iso()}
+            if kind in {"result", "input_required", "failed", "information"} and text:
+                self.remember_root_reply(item.activation_id, body, kind)
+            elif kind == "no_action" and self._reply_activation != item.activation_id:
+                self._root_reply = None
             if kind in {"progress", "information"} and text:
                 self.focus = text
                 self.summary = text
@@ -1494,7 +1457,9 @@ class ShadowProductProjection:
             )
             if current_index is not None:
                 existing_phase = self.activities[current_index].get("phase")
-                if existing_phase in {"completed", "failed"} and phase != existing_phase:
+                if stream == "approval" and self.activities[current_index].get("awaiting_receipt") and phase in {"completed", "failed"}:
+                    self.activities[current_index].pop("awaiting_receipt")
+                elif existing_phase in {"completed", "failed"} and phase != existing_phase:
                     # A terminal item is authoritative even if a delayed
                     # provider delta arrives after the relay has completed.
                     continue
@@ -1574,6 +1539,7 @@ class ShadowProductProjection:
 
     def snapshot(self, runtime: Mapping[str, Any] | None = None) -> dict[str, Any]:
         self.update_runtime(runtime)
+        self._snapshot_seq += 1
         context: dict[str, Any] = {}
         provider: dict[str, Any] = {}
         if isinstance(runtime, Mapping):
@@ -1601,6 +1567,9 @@ class ShadowProductProjection:
             provider = {key: value for key, value in provider_values.items() if value is not None}
         return {
             "available": self.available,
+            "snapshot_seq": self._snapshot_seq,
+            "snapshot_origin": self._snapshot_origin,
+            "permissions": runtime.get("permissions") if isinstance(runtime, Mapping) else None,
             "continuous_approval": bool(runtime.get("continuous_approval")) if isinstance(runtime, Mapping) else False,
             "authorization_leases": list(runtime.get("authorization_leases", [])) if isinstance(runtime, Mapping) else [],
             "active": self.active,
@@ -1609,6 +1578,9 @@ class ShadowProductProjection:
             "focus": self.focus,
             "summary": self.summary,
             "latest_event": dict(self.latest_event) if self.latest_event is not None else None,
+            # root_running（根代理本轮是否运行）不受独立后台作业影响。
+            "root_running": bool(runtime.get("root_running", runtime.get("activation_id"))) if runtime else self.active,
+            "root_reply": dict(self._root_reply) if self._root_reply else None,
             "timeline": [dict(item) for item in self.timeline],
             "activities": [dict(item) for item in self.activities],
             "last_activity_at": self.last_activity_at or None,
@@ -1702,7 +1674,11 @@ def sanitize_runtime_snapshot(value: Mapping[str, Any]) -> dict[str, Any]:
         "can_start": bool(value.get("can_start")),
         "wake_always_on": bool(value.get("wake_always_on")),
         "input_owner": value.get("input_owner"),
+        "assistant_enabled": value.get("assistant_enabled", True),
+        "silenced": value.get("silenced", False),
+        "dialogue_mode": value.get("dialogue_mode", "continuous"),
         "inference": value.get("inference", {}),
+        "root_exchange_wake": value.get("root_exchange_wake", True),
         "reasoning_mode": value.get("reasoning_mode", "fast"),  # reasoning_mode（运行模式）：缺省为快速。
         "quiet_hours": {key: bool((value.get("quiet_hours") or {}).get(key))
                         for key in ("passive_quiet", "user_interaction", "within_quiet_hours")},

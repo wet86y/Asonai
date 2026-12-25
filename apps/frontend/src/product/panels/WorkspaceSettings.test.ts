@@ -32,6 +32,54 @@ function controller(workspace: NonNullable<ReturnType<typeof useWorkspaceResourc
 }
 
 describe('WorkspaceSettings（关于页面）', () => {
+  it('切换中和提升后分别显示实际控制状态，不改变启动身份', async () => {
+    vi.useFakeTimers()
+    const permission = { state: 'requesting', source: '', stage: '等待系统授权及宿主启动' }
+    const storagePort = { available: true, workspaceInfo: async () => ({ desktop_elevated: false, permission }) }
+    const wrapper = mount(WorkspaceSettings, { props: { storagePort: storagePort as never,
+      controller: controller({ root: 'local', data_dir: 'data', version: '1', can_manage: true }, true) } })
+    try {
+      await flushPromises()
+      expect(wrapper.text()).toContain('等待系统授权及宿主启动')
+      Object.assign(permission, { state: 'elevated', source: 'on_demand', stage: '空闲' })
+      await vi.advanceTimersByTimeAsync(2000)
+      expect(wrapper.text()).toContain('本机桌面程序运行身份普通权限')
+      expect(wrapper.text()).toContain('管理员权限（按需提升）')
+    } finally { wrapper.unmount(); vi.useRealTimers() }
+  })
+  it('启动偏好保存失败不改变身份，成功后可单独申请重启', async () => {
+    const save = vi.fn().mockRejectedValueOnce(new Error('无法保存启动身份')).mockResolvedValue(undefined)
+    const storagePort = { available: true, setStartupIdentity: save,
+      workspaceInfo: async () => ({ desktop_elevated: false, administrator_startup: false }) }
+    const wrapper = mount(WorkspaceSettings, { props: { storagePort: storagePort as never,
+      controller: controller({ root: 'local', data_dir: 'data', version: '1', can_manage: true }, true) } })
+    try {
+      await flushPromises()
+      const toggle = wrapper.get<HTMLInputElement>('[aria-label="以管理员身份启动"]')
+      await toggle.setValue(true)
+      await flushPromises()
+      expect(toggle.element.checked).toBe(false)
+      expect(wrapper.text()).toContain('无法保存启动身份')
+      await toggle.setValue(true)
+      await flushPromises()
+      expect(save).toHaveBeenLastCalledWith(true, false)
+      expect(wrapper.text()).toContain('本机桌面程序运行身份普通权限')
+      await wrapper.findAll('button').find(b => b.text() === '重启并应用')!.trigger('click')
+      expect(save).toHaveBeenLastCalledWith(true, true)
+    } finally { wrapper.unmount() }
+  })
+
+  it.each([[true, '管理员权限'], [false, '普通权限'], [null, '无法确认'], [undefined, '无法确认']] as const)(
+    '显示本机桌面程序运行身份，兼容缺少字段的旧版宿主 %s', async (identity, expected) => {
+      const storagePort = { available: true, workspaceInfo: async () => ({ desktop_elevated: identity }) }
+      const wrapper = mount(WorkspaceSettings, { props: { storagePort: storagePort as never,
+        controller: controller({ root: 'local', data_dir: 'data', version: '1', can_manage: true }, true) } })
+      try {
+        await flushPromises()
+        expect(wrapper.text()).toContain('本机桌面程序运行身份' + expected)
+      } finally { wrapper.unmount() }
+    })
+
   it('外部调试使用底部滑块，保存失败时恢复原开关状态', async () => {
     const save = vi.fn().mockRejectedValueOnce(new Error('无法保存调试授权')).mockResolvedValueOnce(undefined)
     const port = vi.spyOn(desktop, 'desktopPort').mockReturnValue({ available: true,

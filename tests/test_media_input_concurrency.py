@@ -18,8 +18,24 @@ from voice_terminal.devices.media_protocol import PROTOCOL_VERSION,MediaFrame,Au
 from voice_terminal.devices.remote_playback import decode_playback_frame
 from voice_terminal.devices.trust import device_request_proof_message
 from voice_terminal.model_registry.service import ModelRegistryService
+from voice_terminal.server.media_source import _CoreMediaMessages
 from voice_terminal.server.product import ProductSettingsStore
 from voice_terminal.server.websocket import SessionRuntime,create_app
+
+
+def test_media_controller_backlog_tracks_exact_dropped_samples_and_retains_controls():
+    messages = _CoreMediaMessages()
+    messages.put("control")
+    for index in range(66):
+        messages.put(bytes([index]), sample_range=(index * 320, (index + 1) * 320))
+    assert messages.control_count == 1
+    assert messages.audio_count == 64
+    assert messages.dropped_audio_frames == 2
+    assert messages.last_dropped_range == (320, 640)
+    assert messages.pending[0] == (None, "control")
+    assert list(messages.pending)[1:] == [
+        ((index * 320, (index + 1) * 320), bytes([index])) for index in range(2, 66)
+    ]
 
 
 async def _media_scenario(delay, data, mode):

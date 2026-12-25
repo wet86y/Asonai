@@ -52,6 +52,69 @@ async function withBlockedStore(work) {
   finally { restore() }
 }
 
+test('版本切换归档旧待确认发生，独立日程继续且新发生编号在重启后保持稳定', async t => {
+  const now = Date.parse('2026-12-19T00:00:00Z')
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now })
+  const originalFetch = globalThis.fetch, calls = []
+  const id = 'old-interval', single = 'old-single', future = 'future-task'
+  const date = new Date(now - 60_000).toISOString()
+  const row = (taskId, kind, pending, scheduledAt) => ({ task_id: taskId, target: 'shadow_agent',
+    text: taskId, reference: '旧独立参考', status: 'pending', occurrence: 1, history: [],
+    last_triggered_at: null, created_at: date, updated_at: date,
+    ...(pending ? { delivery_pending: true } : {}),
+    record: { id: taskId, kind, title: taskId, prompt: taskId, scheduledAt,
+      ...(kind === 'every' ? { everySeconds: 60 } : { afterSeconds: 60 }) } })
+  // 使用独立测试文件，恢复本文件其他用例的原有夹具。
+  const previous = readFileSync(store, 'utf8')
+  writeFileSync(store, JSON.stringify({ schema_version: 1, tasks: [
+    { ...row(id, 'every', true, date), loop: false, trigger_count: 1 },
+    row(single, 'after', true, date), row(future, 'after', false, new Date(now + 120_000).toISOString()),
+  ] }), 'utf8')
+  globalThis.fetch = async (_url, options) => {
+    const body = JSON.parse(options.body)
+    calls.push(body.occurrence_id)
+    if (calls.length === 1) throw new TypeError('模拟新发生结果待核对')
+    return { ok: true, json: async () => ({ result: 'accepted', message_id: body.occurrence_id }) }
+  }
+  let service
+  try {
+    service = new TaskService()
+    const rows = service.list()
+    assert.equal(rows.find(item => item.task_id === single).status, 'archived')
+    assert.equal(rows.find(item => item.task_id === id).status, 'pending')
+    assert.equal(rows.find(item => item.task_id === id).occurrence, 1)
+    assert.deepEqual(rows.find(item => item.task_id === single).delivery_history, [])
+    assert.equal(rows.find(item => item.task_id === future).when, new Date(now + 120_000).toISOString())
+    const stored = JSON.parse(readFileSync(store, 'utf8')).tasks
+    for (const taskId of [id, single]) {
+      const task = stored.find(item => item.task_id === taskId)
+      assert.equal(task.delivery_pending, undefined)
+      assert.equal(task.retired_occurrence.occurrence_id, `${taskId}-1`)
+      assert.equal(task.retired_occurrence.status, 'unknown')
+    }
+    // 旧发生不补跑。下一次真正触发使用独立标识，失败重启仍保留同一新标识。
+    t.mock.timers.tick(0)
+    await service.chain
+    assert.deepEqual(calls, [])
+    t.mock.timers.tick(Date.parse(rows.find(item => item.task_id === id).when) - now)
+    await service.chain
+    assert.deepEqual(calls, [`${id}-1-v3`])
+    assert.equal(JSON.parse(readFileSync(store, 'utf8')).tasks.find(item => item.task_id === id).delivery_version, 3)
+    await service.close()
+    service = new TaskService()
+    t.mock.timers.tick(0)
+    await service.chain
+    assert.deepEqual(calls, [`${id}-1-v3`, `${id}-1-v3`])
+    assert.equal(service.list().find(item => item.task_id === id).status, 'archived')
+    assert.equal(service.list().find(item => item.task_id === id).delivery_history.length, 1)
+    assert.equal(service.list().find(item => item.task_id === future).status, 'pending')
+  } finally {
+    if (service) await service.close()
+    globalThis.fetch = originalFetch
+    writeFileSync(store, previous, 'utf8')
+  }
+})
+
 test('preserves project history, keeps native tasks separate, and delivers to the current voice mainline', async () => {
   const calls = []
   const originalFetch = globalThis.fetch

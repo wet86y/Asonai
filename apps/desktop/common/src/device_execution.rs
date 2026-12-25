@@ -19,6 +19,7 @@ const MAX_RESULT: usize = 64_000;
 const MAX_SPILL: usize = 64 * 1024 * 1024;
 #[derive(Clone, Default)]
 pub struct DeviceExecutionManager {
+    privilege: Arc<crate::device_privilege::DevicePrivilegeService>, // privilege（共享设备权限服务）。
     inner: Arc<Mutex<State>>,
 }
 #[derive(Default)]
@@ -31,6 +32,9 @@ struct State {
     pending_cancellation: HashSet<String>,
 }
 impl DeviceExecutionManager {
+    pub fn new(privilege:Arc<crate::device_privilege::DevicePrivilegeService>)->Self {
+        Self {privilege,inner:Default::default()}
+    }
     pub fn scope_changed(
         &self,
         workspace_id: &str,
@@ -128,6 +132,10 @@ impl DeviceExecutionManager {
             .as_str()
             .ok_or("缺少执行作业编号。")?
             .to_owned();
+        // 取消与状态检查不受派发闸门限制。普通文件工具仍走原路径。
+        let permit = if operation=="execution.run" && matches!(request["tool"].as_str(),Some("pwsh"|"bash")) {
+            Some(self.privilege.command(&job,connection,executor)?)
+        } else {None};
         let (workspace, cancel, pwsh) = {
             let mut state = self.inner.lock().map_err(|e| e.to_string())?;
             if state.generation != (connection, executor) {
@@ -179,6 +187,7 @@ impl DeviceExecutionManager {
             &cancel,
             progress,
             &pwsh,
+            permit.as_ref(),
         )
         .and_then(|value| retain_result(value, Path::new(&workspace.temporary_path)));
         self.inner
@@ -239,6 +248,7 @@ fn run(
     cancel: &AtomicBool,
     progress: Arc<dyn Fn(Value) + Send + Sync>,
     pwsh: &Path,
+    permit:Option<&crate::device_privilege::Permit<'_>>,
 ) -> Result<Value, String> {
     let tool = text(request, "tool")?;
     let parameters = request["arguments"].get("_parameters_file");
@@ -274,7 +284,7 @@ fn run(
         return Err("执行已取消。".into());
     }
     if tool == "pwsh" || tool == "bash" {
-        return command(root, temporary, tool, args, request, cancel, progress, pwsh);
+        return command(root, temporary, tool, args, request, cancel, progress, pwsh, permit.ok_or("命令未取得派发许可。")?);
     }
     let target = path(
         root,
@@ -689,6 +699,11 @@ impl Read for SearchReader<'_> {
     }
 }
 #[cfg(windows)]
+fn command_account_scope(elevated: bool) -> &'static str {
+    if elevated { "elevated-user-no-process-sandbox" } else { "ordinary-user-no-process-sandbox" }
+}
+
+#[cfg(windows)]
 fn command(
     root: &Path,
     temporary: &Path,
@@ -698,12 +713,10 @@ fn command(
     cancel: &AtomicBool,
     progress: Arc<dyn Fn(Value) + Send + Sync>,
     pwsh: &Path,
+    permit:&crate::device_privilege::Permit<'_>,
 ) -> Result<Value, String> {
-    if crate::system_maintenance::elevated()? {
-        return Err(
-            "客户端以提升身份运行；通用命令要求普通用户身份，请以普通身份重新启动客户端。".into(),
-        );
-    }
+    // 是否允许执行由设备授权和 DSH 原有审批决定；系统身份只决定子进程实际采用哪个令牌。
+    let elevated = permit.elevated;
     let cwd = path(root, args["workdir"].as_str().unwrap_or("."))?;
     if !within(root, &cwd) && request["allow_outside_write"] != true {
         return Err("显式命令目录超出授权范围。".into());
@@ -732,7 +745,8 @@ fn command(
         .stderr(std::process::Stdio::piped());
     let job = crate::windows::Job::new()?;
     let mut child = job.spawn(&mut process)?;
-    progress(json!({"phase":"spawned","text":"普通账户命令进程已启动。"}));
+    permit.spawned();
+    progress(json!({"phase":"spawned","text":if elevated {"管理员账户命令进程已启动。"} else {"普通账户命令进程已启动。"}}));
     #[derive(Default)]
     struct Output {
         streams: [Vec<u8>; 2],
@@ -792,7 +806,8 @@ fn command(
         json!({"cwd":cwd,"kind":"foreground","exitCode":status.code(),"signal":null,"timedOut":timed_out,"aborted":cancelled,
         "timeoutMs":args["timeoutMs"].as_f64().unwrap_or(120_000.0).min(600_000.0),"stdout":streams[0],"stderr":streams[1],
         "overflow":overflow.load(Ordering::Acquire),
-        "output_bytes":data.total,"elapsed_ms":start.elapsed().as_millis(),"shell_program":program,"account_scope":"ordinary-user-no-process-sandbox"}),
+        "output_bytes":data.total,"elapsed_ms":start.elapsed().as_millis(),"shell_program":program,
+        "account_scope":command_account_scope(elevated)}),
     )
 }
 #[cfg(not(windows))]
@@ -805,6 +820,7 @@ fn command(
     _: &AtomicBool,
     _: Arc<dyn Fn(Value) + Send + Sync>,
     _: &Path,
+    _: &crate::device_privilege::Permit<'_>,
 ) -> Result<Value, String> {
     Err("客户端通用命令目前仅支持 Windows。".into())
 }
@@ -878,6 +894,12 @@ fn prune_temporary(root: &Path, active: &[String]) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(windows)]
+    #[test]
+    fn command_account_scope_follows_actual_token() {
+        assert_eq!(command_account_scope(false), "ordinary-user-no-process-sandbox");
+        assert_eq!(command_account_scope(true), "elevated-user-no-process-sandbox");
+    }
     #[test]
     fn execution_temporary_retention_preserves_pending_receipt_materials() {
         for collect in [false, true] {

@@ -2,21 +2,35 @@
 from __future__ import annotations
 from hashlib import sha256
 
-from .decision_envelope import DecisionEnvelope, ProtocolError
+from .decision_envelope import ActionContractError, DecisionEnvelope, EnvelopeError, ProtocolError
 from .streamed_speech import StreamedSpeechAdmissionState, queue_streamed_speech
+
+
+def validate_decision_context(envelope, dispatch_context, snapshot, *, continuation=False):
+    """在流式和完整响应共用的边界核对原业务场景。"""
+    context = dispatch_context if isinstance(dispatch_context, dict) else {}
+    kind = context.get("origin_prompt_kind") or context.get("prompt_kind")
+    if kind in {"kws_wake", "final_silence"} and envelope.actions:
+        raise ActionContractError("本次唤醒或最终静默检查禁止提交动作。", code="SYSTEM_CHECK_ACTION_FORBIDDEN")
+    if kind == "kws_wake":
+        busy = snapshot.get("queue_status", "empty") != "empty" or bool(snapshot.get("_output_busy"))
+        decision = envelope.speak
+        allowed = (decision.state == "wait" if busy or continuation
+                   else decision.state == "speak" and bool(decision.text.strip()))
+        if not allowed:
+            raise EnvelopeError("唤醒确认在输出空闲时使用简短播报，已有活动语音时等待。",
+                                code="INVALID_WAKE_DECISION", path="$.speak.state")
 
 
 async def apply_decision_v06(self, identity, turn_id, envelope: DecisionEnvelope,
                               *, dispatch_context=None):
     """Commit one fully validated V0.6 decision to the local transaction."""
     decision = envelope.speak
-    if (isinstance(dispatch_context, dict)
-            and dispatch_context.get("prompt_kind") == "kws_wake"
-            and (decision.state != "speak" or not decision.text.strip() or envelope.actions)):
-        raise ProtocolError("kws_wake requires nonempty speak and actions=[]")
     raw_snapshot = getattr(self.output, "speak_snapshot", None)
     snapshot = dict(raw_snapshot) if isinstance(raw_snapshot, dict) else {}
     snapshot["_output_busy"] = bool(getattr(self.output, "speech_busy", getattr(self.output, "busy", False)))
+    admission = getattr(self, "_applying_speech_admission", None)
+    validate_decision_context(envelope, dispatch_context, admission.snapshot if admission is not None else snapshot)
     queue_status = snapshot.get("queue_status", "empty") if isinstance(snapshot, dict) else "empty"
     if decision.state != "cancel":
         await self.log("SPEAK_STATE_CHANGED", identity=identity, turn_id=turn_id,

@@ -56,13 +56,18 @@ async def ready_images_followup(tmp_path, *, failed_reference_upload=False, incl
     client.configure_observation_files(tmp_path / 'files')
     client.begin_observation_cycle(cycle.cycle_id)
     runtime, events = main_voice(client, ledger)
+    # 此场景验收主语音可将历史取证交给根代理，使用真实无参委派定义。
+    from voice_terminal.shadow_agent.contracts import request_shadow_action_definition
+    runtime.registry.action_definitions = lambda: [request_shadow_action_definition()]
     displayed = []
     display_enabled = False
     if include_display:
         from voice_terminal.core.event_bus import EventBus
         from voice_terminal.server.floating_display import FloatingDisplaySession
+        from voice_terminal.devices.manager import Devices
         target = SimpleNamespace(conversation=runtime.conversation, bus=EventBus(displayed.append),
-                                 device_registry=SimpleNamespace(active=None))
+                                 devices=Devices())
+        target.devices.connect("server")
         runtime.floating_display = FloatingDisplaySession(target)
         display_enabled = runtime.floating_display.set_mode('desktop', {'enabled': True, 'generation': 1})
     uploads, requests = [], []
@@ -79,14 +84,10 @@ async def ready_images_followup(tmp_path, *, failed_reference_upload=False, incl
         body = json.loads(request.content)
         images = [part for frame in body['input'] for part in frame['content']
                   if part['type'] == 'input_image']
-        assert len(images) == (1 if not requests or failed_reference_upload else 0)
-        if images:
-            assert images[0]['image_url'].startswith('data:image/png;base64,')
-            assert 'file_id' not in images[0]
+        assert not images
         assert '"observation_ref":' not in json.dumps(body)
         requests.append(body)
-        value = {'speak': {'state': 'wait', 'controls': [], 'text': ''}, 'actions': [],
-                 'observation_note': '构建已开始，继续留意完成状态。' if len(requests) == 1 else None}
+        value = {'speak': {'state': 'wait', 'controls': [], 'text': ''}, 'actions': []}
         if include_display:
             value['display'] = [{'content': '# 构建观察', 'duration_seconds': 12}]
         decision = json.dumps(value)

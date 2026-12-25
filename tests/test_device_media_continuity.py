@@ -45,7 +45,7 @@ def test_authenticated_media_survives_ten_minutes_and_ten_input_restarts(tmp_pat
         device_id = "client-continuity"
         _simulate_native_trust_write(runtime, device_id, _ssh_public_key(private_key))
         connection = await runtime.open_remote_device_session(device_id, ["audio_stream"])
-        lease = await runtime.prepare_interaction_switch(device_id, runtime.device_registry.generation)
+        lease = await runtime.prepare_interaction_switch(device_id, runtime.devices.generation)
         app = create_app(runtime, product_settings=settings)
         handshake = {"protocol_version": PROTOCOL_VERSION, "stream_id": "media-continuity",
                      "connection_generation": connection.connection_generation,
@@ -85,7 +85,7 @@ def test_authenticated_media_survives_ten_minutes_and_ten_input_restarts(tmp_pat
                     input_ids.append(runtime._remote_media_captures[device_id].stream_id)
                 await ping(step)
                 await ping(1000 + step)  # 队列屏障：前一轮同步回执先于本次保活处理。
-                assert runtime.device_registry.active == lease
+                assert runtime.devices.active == lease
             capture = runtime._remote_media_captures[device_id]
             frame = MediaFrame(stream_id=capture.stream_id, device_id=device_id, core_session_id=runtime.core_session_id,
                 connection_generation=lease.connection_generation, executor_generation=lease.executor_generation,
@@ -125,7 +125,7 @@ def test_authenticated_media_survives_ten_minutes_and_ten_input_restarts(tmp_pat
             assert driver is not None
             await driver
             assert len(measurements) >= 61
-            assert runtime.device_registry.active.device_id == "local"
+            assert runtime.devices.active.device_id == runtime.devices.server_id
         finally:
             if driver is not None:
                 if not driver.done():

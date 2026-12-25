@@ -4,7 +4,7 @@ import { createRequire } from 'node:module'
 import { pathToFileURL } from 'node:url'
 import { NativeApprovalTools } from '../../../../../.local/build/dsh/bundles/voice-terminal-test/lib/bridge/native-approval-tools.js'
 
-const hostRequire = createRequire(new URL('../../../../../.local/build/dsh/source/packages/boot/plugin-manager/package.json', import.meta.url))
+const hostRequire = createRequire(new URL('../../../../../.local/build/dsh/rc3/source/packages/boot/plugin-manager/package.json', import.meta.url))
 const { approveEscalation } = await import(pathToFileURL(hostRequire.resolve('@deepseek-ai/dsh-sandbox')).href)
 
 function fixture(mode) {
@@ -13,10 +13,8 @@ function fixture(mode) {
   const signal = new AbortController().signal
   const agent = {
     id: 'root', session: { id: 'root' }, model: { current: () => ({ provider: 'test', model: 'test' }) },
-    inject() {}, followup() {
-      queueMicrotask(() => listeners.get('agent/pre-step')({ agent, signal }, async () => {}))
-    },
-    ctx: { plugin() {}, effect() {}, tools: {
+    inject() {}, followup() { assert.fail('获准操作不得请求额外模型轮次') },
+    ctx: { plugin() {}, effect() {}, tools: { setRoot() { return () => {} },
       get: name => tools.get(name), register: tool => tools.set(tool.name, tool), guard: guard => guards.push(guard),
       async resolve() { return { dispose() {} } },
       async execute({ calls }) {
@@ -73,16 +71,12 @@ function fixture(mode) {
   }
 }
 
-test('plugin_manager uses one asynchronous grant under restricted permissions, then resumes the original tool', async () => {
+test('受限插件管理明确提示手动切换，不创建申请也不运行插件代码', async () => {
   const f = fixture('workspace-write')
-  const receipt = await f.call({ action: 'list_plugins' })
-  assert.equal(receipt.status, 'waiting_approval')
-  assert.equal(f.executions(), 0)
-  assert.equal(f.jobs.length, 1)
-  const result = await f.jobs[0].execute(new AbortController().signal)
-  assert.equal(f.executions(), 1)
-  assert.equal(f.reasons.length, 1)
-  assert.deepEqual(JSON.parse(result.value).entries, ['synthetic-plugin'])
+  await assert.rejects(f.call({action:'list_plugins'}),/开启「完全权限」/)
+  assert.equal(f.executions(),0)
+  assert.equal(f.jobs.length,0)
+  assert.equal(f.reasons.length,0)
 })
 
 test('plugin_manager with full execution permissions uses the original result without any functional approval', async () => {
@@ -96,7 +90,7 @@ test('plugin_manager with full execution permissions uses the original result wi
 test('Voice activations route questions to Voice, while independent console questions remain available', () => {
   const f = fixture('workspace-write')
   const ask = { agent: f.agent, name: 'ask_user_question' }
-  assert.ok(f.guards.some(guard => String(guard(ask) ?? '').includes('request_user_input')))
+  assert.ok(f.guards.some(guard => String(guard(ask) ?? '').includes('user_clarification')))
   f.binding.activationOrigin = 'schedule'
   assert.ok(f.guards.every(guard => !guard(ask)))
   f.binding.activationOrigin = 'voice'

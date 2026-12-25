@@ -141,6 +141,17 @@ struct AudioShared {
     capacity: Condvar,
     notify: Arc<tokio::sync::Notify>,
 }
+impl AudioShared {
+    // 纯程序音没有画面更新。只在语音段开始或结束时唤醒订阅，避免每帧通知。
+    fn set_pending(&self, start: Option<u64>) -> Result<(), String> {
+        let mut buffer = self.buffer.lock().map_err(|_| "程序音状态不可用")?;
+        if buffer.pending_from_us != start {
+            buffer.pending_from_us = start;
+            self.notify.notify_waiters();
+        }
+        Ok(())
+    }
+}
 impl Clip {
     pub(crate) fn metadata(&self, cycle: &str) -> Value {
         json!({"cycle_id":cycle,"sequence":self.sequence,"endpoint":self.endpoint,
@@ -278,6 +289,7 @@ fn run(window: Option<WindowTarget>, shared: &AudioShared) {
                 let mut buffer = buffer.lock().map_err(|_| "程序音暂存不可用")?;
                 buffer.endpoint = Some(stream.endpoint.clone());
                 buffer.error = None;
+                shared.notify.notify_waiters();
             }
             let mut check_at = Instant::now();
             let store = |clip| -> Result<(), String> {
@@ -316,11 +328,7 @@ fn run(window: Option<WindowTarget>, shared: &AudioShared) {
                     if active() {
                         let speaking = vad.is_speech(TARGET_RATE, &frame.pcm)?;
                         store(segmenter.push(frame, speaking))?;
-                        buffer
-                            .lock()
-                            .map_err(|_| "程序音状态不可用")?
-                            .pending_from_us =
-                            segmenter.speech.first().map(|frame| frame.device_time_us);
+                        shared.set_pending(segmenter.speech.first().map(|frame| frame.device_time_us))?;
                     }
                     Ok(())
                 }) {
@@ -332,25 +340,22 @@ fn run(window: Option<WindowTarget>, shared: &AudioShared) {
                         .is_ok_and(|now| now.saturating_sub(at) >= QUIET_FRAMES as u64 * FRAME_US)
                 }) {
                     store(segmenter.seal())?;
-                    buffer
-                        .lock()
-                        .map_err(|_| "程序音状态不可用")?
-                        .pending_from_us = None;
+                    shared.set_pending(None)?;
                 }
             };
             store(segmenter.seal())?;
-            buffer
-                .lock()
-                .map_err(|_| "程序音状态不可用")?
-                .pending_from_us = None;
+            shared.set_pending(None)?;
             result
         };
         let result = capture();
         gap = true;
         if let Err(error) = result {
             if let Ok(mut buffer) = buffer.lock() {
-                buffer.endpoint = None;
-                buffer.error = Some(error);
+                if buffer.error.as_ref() != Some(&error) {
+                    buffer.endpoint = None;
+                    buffer.error = Some(error);
+                    shared.notify.notify_waiters();
+                }
             }
             let until = Instant::now() + Duration::from_secs(1);
             while !stop.load(Ordering::Acquire)

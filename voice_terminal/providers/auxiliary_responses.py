@@ -22,9 +22,10 @@ class AuxiliaryProviderError(RuntimeError):
     failure into an invisible forever-running activation.
     """
 
-    def __init__(self, message: str, *, retryable: bool = True) -> None:
+    def __init__(self, message: str, *, retryable: bool = True, error_code: str = "provider_error") -> None:
         super().__init__(message)
         self.retryable = retryable
+        self.error_code = error_code  # error_code（辅助请求错误分类）：不依赖供应商正文判断。
 
 
 AuxiliaryStreamCallback = Callable[[dict[str, Any]], Awaitable[None] | None]
@@ -139,7 +140,7 @@ class AuxiliaryResponsesProvider:
             "stream": True,
         }
         if text_schema is not None:
-            payload["text"] = {"format": {"type": "json_schema", "name": "shadow_checkpoint", "schema": text_schema}}
+            payload["text"] = {"format": {"type": "json_schema", "name": "shadow_checkpoint", "strict": True, "schema": text_schema}}
         if max_output_tokens is not None:
             payload["max_output_tokens"] = max_output_tokens
         return payload
@@ -156,7 +157,7 @@ class AuxiliaryResponsesProvider:
         on_stream: AuxiliaryStreamCallback | None = None,
     ) -> AuxiliaryResponse:
         if not self.api_key:
-            raise AuxiliaryProviderError("missing DeepSeek API key", retryable=False)
+            raise AuxiliaryProviderError("missing DeepSeek API key", retryable=False, error_code="not_configured")
         try:
             import httpx  # type: ignore
         except ImportError as exc:  # pragma: no cover - deployment dependency
@@ -220,17 +221,22 @@ class AuxiliaryResponsesProvider:
                         candidate = event.get("response")
                         if isinstance(candidate, dict):
                             completed = candidate
+                        else:
+                            raise AuxiliaryProviderError("响应完成帧缺少有效响应对象", error_code="protocol_error")
                         break
                     if kind in {"response.incomplete", "response.failed"}:
                         candidate = event.get("response")
-                        details = candidate.get("error") if isinstance(candidate, dict) else None
+                        details = (candidate.get("incomplete_details") if kind == "response.incomplete" else candidate.get("error")) if isinstance(candidate, dict) else None
                         raise AuxiliaryProviderError(
                             f"Responses {kind}: {str(details)[:300]}", retryable=False,
+                            error_code="protocol_error" if kind == "response.incomplete" else "provider_error",
                         )
         except asyncio.CancelledError:
             raise
         except AuxiliaryProviderError:
             raise
+        except httpx.TimeoutException as exc:
+            raise AuxiliaryProviderError("辅助模型请求超时", error_code="timeout") from exc
         except Exception as exc:
             raise AuxiliaryProviderError(str(exc)[:500] or type(exc).__name__) from exc
         if completed is None:
@@ -241,7 +247,7 @@ class AuxiliaryResponsesProvider:
             raise AuxiliaryProviderError("Responses completed with a terminal non-completed status", retryable=False)
         output = completed.get("output")
         if not isinstance(output, list):
-            raise AuxiliaryProviderError("Responses completed without output", retryable=False)
+            raise AuxiliaryProviderError("Responses completed without output", retryable=True, error_code="protocol_error")
         items = tuple(dict(item) for item in output if isinstance(item, dict) and item.get("status", "completed") == "completed")
         dropped = [
             f"{item.get('type')}:{item.get('status')}" for item in output
@@ -260,18 +266,12 @@ class AuxiliaryResponsesProvider:
 
     @staticmethod
     def normalize_usage(value: Any) -> dict[str, Any]:
-        usage = dict(value) if isinstance(value, dict) else {}
-        input_tokens = int(usage.get("input_tokens") or usage.get("prompt_tokens") or 0)
-        details = usage.get("input_tokens_details")
-        cached = int(details.get("cached_tokens") or 0) if isinstance(details, dict) else 0
-        cached = int(usage.get("prompt_cache_hit_tokens") or cached)
-        miss = int(usage.get("prompt_cache_miss_tokens") or max(0, input_tokens - cached))
-        usage.update({
-            "input_tokens": input_tokens,
-            "cached_tokens": cached,
-            "cache_miss_tokens": miss,
-            "cache_hit_ratio": (cached / input_tokens) if input_tokens else 0.0,
-        })
+        from ..request_audit import normalize_usage
+        official = normalize_usage(value)
+        usage = dict(official)
+        input_tokens, cached = official["input_tokens"], official["cached_tokens"]
+        usage["cache_hit_ratio"] = (cached / input_tokens
+            if input_tokens is not None and input_tokens > 0 and cached is not None else None)
         return usage
 
     async def close(self) -> None:

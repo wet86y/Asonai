@@ -21,7 +21,6 @@ GROUPS = {
     'torch-cpu': ['torch', 'torchaudio', 'funasr'],
     'onnx-cpu': ['onnxruntime', 'transformers', 'librosa', 'kaldi-native-fbank'],
     'onnx-vad': ['funasr-onnx'],
-    'sherpa-cpu': ['sherpa-onnx', 'sherpa-onnx-core'],
     'modelscope-download': ['modelscope', 'modelscope-hub'],
 }
 

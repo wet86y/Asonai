@@ -106,7 +106,9 @@ class SessionJournal:
             raw = json.loads(body)
         kind = str(raw.get("kind", "")) if isinstance(raw, dict) else ""
         metadata = raw.get("metadata", {}) if isinstance(raw, dict) else {}
-        identity = str(metadata.get("turn_id") or metadata.get("speech_id") or "")
+        identity = str(metadata.get("turn_id") or metadata.get("speech_id")
+                       or (metadata.get("request_id") if kind == "observation_submission" else "")
+                       or (raw.get("speech_id") if kind == "voice_delivery" else "") or "")
         pending_row = (body, value, kind, identity)
         pending_size = self._pending_size(key, pending_row)
         with self._lock:
@@ -235,18 +237,41 @@ class SessionJournal:
                                        (bucket, kind, identity)).fetchone()
             return row[0] if row else None
 
+    def find_all(self, bucket: str, kind: str, identity: str) -> list[int]:
+        """返回同一事实身份的全部记录位置，待写观察覆盖磁盘中的旧版本。"""
+        with self._lock:
+            positions = {row[0] for row in self._reader.execute(
+                "SELECT position FROM records WHERE bucket=? AND kind=? AND identity=?", (bucket, kind, identity))}
+            for (source, position), (_, _, row_kind, row_identity) in self.pending.items():
+                if source == bucket:
+                    if row_kind == kind and row_identity == identity:
+                        positions.add(position)
+                    else:
+                        positions.discard(position)
+            return sorted(positions)
+
     def select_kinds(self, bucket, kinds, decode):
         """恢复节点读取所需身份所属的记录；不逐条污染正文读取缓存。"""
         kinds = tuple(kinds)
         with self._lock:
             rows = self._reader.execute(
                 f"SELECT position, body FROM records WHERE bucket=? AND kind IN ({','.join('?' for _ in kinds)})",
-                (bucket, *kinds)).fetchall()
+                (bucket, *kinds))
             pending = {position: value for (source, position), (_, value, kind, _) in self.pending.items()
                        if source == bucket and kind in kinds}
-        for position, body in rows:
-            if position not in pending:
-                yield decode(json.loads(body))
+        # 同一快照逐条恢复，避免为手势编号同时加载所有长文本。
+        try:
+            while True:
+                with self._lock:
+                    row = rows.fetchone()
+                if row is None:
+                    break
+                position, body = row
+                if position not in pending:
+                    yield decode(json.loads(body))
+        finally:
+            with self._lock:
+                rows.close()
         yield from pending.values()
 
     def flush(self, timeout: float = 5) -> bool:
@@ -271,6 +296,16 @@ class SessionJournal:
                 # 源文件保留无损结构；文档拆行与既有文件读取工具兼容。
                 stream.write("\n".join(piece for line in text.splitlines()
                              for piece in ([line[i:i+1500] for i in range(0, len(line), 1500)] or [""])) + "\n")
+            from .observation_diary import build_diary
+            grouped = {kind: [] for kind in ("observation_submission", "observation_finding", "observation_receipt_delivery")}
+            for kind, body in self._reader.execute("SELECT kind, body FROM records WHERE kind IN (?,?,?) AND bucket NOT GLOB '_shadow_frames-*' ORDER BY bucket, position", tuple(grouped)):
+                grouped[kind].append(json.loads(body)["content"])
+            diary = build_diary(grouped["observation_submission"], grouped["observation_finding"],
+                                grouped["observation_receipt_delivery"])
+            if diary["items"]:
+                stream.write("\n## 正式观察日记\n\n按已提交批次关联发现与最终已知回执。\n")
+                for row in diary["items"]:
+                    stream.write("\n### 观察提交记录\n\n" + json.dumps(row, ensure_ascii=False, indent=2) + "\n")
             stream.flush(); os.fsync(stream.fileno())
         os.replace(temporary, target)
 
@@ -356,6 +391,9 @@ class StoredSequence(Sequence):
     def find(self, kind, identity):
         index = self.journal.find(self.bucket, kind, identity)
         return self[index] if index is not None else None
+
+    def find_all(self, kind, identity):
+        return [self[index] for index in self.journal.find_all(self.bucket, kind, identity)]
 
     def select_kinds(self, kinds):
         return self.journal.select_kinds(self.bucket, kinds, self.decode)

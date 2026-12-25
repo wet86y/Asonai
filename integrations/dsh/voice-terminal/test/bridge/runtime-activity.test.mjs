@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { registerSessionEvents, sendApprovalActivity, sendRuntimeActivity, stopRuntimeActivity } from '../../../../../.local/build/dsh/bundles/voice-terminal-test/lib/bridge/events.js'
+import { registerSessionEvents, sendRuntimeActivity, stopRuntimeActivity } from '../../../../../.local/build/dsh/bundles/voice-terminal-test/lib/bridge/events.js'
 import { installRootTools } from '../../../../../.local/build/dsh/bundles/voice-terminal-test/lib/bridge/tools.js'
 import { stopRuntimeReminder } from '../../../../../.local/build/dsh/bundles/voice-terminal-test/lib/bridge/context.js'
 import { clearActivationIfCurrent } from '../../../../../.local/build/dsh/bundles/voice-terminal-test/lib/bridge/messages.js'
+import { createProgramTool } from '../../../../../.local/build/dsh/bundles/voice-terminal-test/lib/device-control/program-tools.js'
+import { registerProgramAuthority } from '../../../../../.local/build/dsh/bundles/voice-terminal-test/lib/shared/program-authority.js'
 
 function fixture(t) {
   const listeners = new Map()
@@ -32,7 +34,7 @@ function fixture(t) {
   const event = (type, data, owner = session) => listeners.get('session/event')(owner, { type, data })
   const status = value => listeners.get('agent/status')({ agent, status: value })
   const callbacks = () => received.filter(value => value.path.endsWith('/shadow.activity')).map(value => value.payload)
-  const claim = (source, owner = agent) => listeners.get('agent/inbox/claimed')({ agent: owner, message: { id: 'task-input', source: { kind: source } } })
+  const claim = (source, owner = agent) => listeners.get('agent/inbox/claimed')?.({ agent: owner, message: { id: 'task-input', source: { kind: source } } })
   return { binding, received, frame, start, delta, end, event, status, callbacks, agent, controller, claim }
 }
 
@@ -81,7 +83,20 @@ test('正常结束却遗漏终态工具时仍只允许一次协议恢复', async
   assert.match(rows[0].payload.event.message, /结束回合工具/)
 })
 
-test('空闲根代理领取定时任务后登记新激活，再按顺序回传思考、工具及终态', async t => {
+test('长期根评估自然结束只确认本次运行，不生成恢复或语音提醒', async t => {
+  const f = fixture(t)
+  f.binding.continuous = true
+  f.event('turn/end', { turn: 1, reason: { kind: 'completed' } })
+  await new Promise(resolve => setImmediate(resolve))
+  const rows = f.received.filter(row => row.path.endsWith('/shadow.event'))
+  assert.equal(rows.length, 1)
+  assert.deepEqual(rows[0].payload.event, { type: 'no_action' })
+  assert.equal(f.binding.activationId, undefined)
+  assert.equal(Boolean(f.binding.protocolRecoveryPending), false)
+  assert.equal(f.received.filter(row => row.path.endsWith('/voice.publish')).length, 0)
+})
+
+test('定时任务沿用会话执行资格，真实推理步骤按顺序回传思考、工具及终态', async t => {
   const f = fixture(t)
   delete f.binding.activationId
   f.binding.terminalActivationId = 'old-activation'
@@ -89,7 +104,10 @@ test('空闲根代理领取定时任务后登记新激活，再按顺序回传�
   f.binding.nextReminderMs = 60_000
   f.claim('unrelated')
   assert.equal(f.binding.activationId, undefined)
+  f.binding.executionId = 'stable-root'
   f.claim('schedule')
+  assert.equal(f.binding.activationId, undefined)
+  f.event('step/start', {turn: 1, step: 1})
   const activation = f.binding.activationId
   assert.ok(activation && activation !== 'old-activation')
   f.claim('schedule')
@@ -102,34 +120,56 @@ test('空闲根代理领取定时任务后登记新激活，再按顺序回传�
   f.status('idle')
   await f.binding.actionQueue
   const rows = f.callbacks()
-  assert.equal(rows[0].run_origin, 'schedule')
+  assert.equal(rows[0].run_origin, 'host')
+  assert.equal(rows[0].execution_id, 'stable-root')
   assert.equal(rows[0].action_seq, 1)
   assert.ok(rows.every(row => row.activation_id === activation))
   assert.deepEqual(rows.map(row => row.action_seq), [1, 2, 3, 4, 5, 6])
   assert.equal(rows.at(-1).state, 'idle')
 })
 
-test('定时起始活动挂起时正式工具、审批和本轮结束直接交付并携带原生归属', async t => {
+test('定时起始活动挂起时正式工具、主语音提醒和本轮结束直接交付并携带原生归属', async t => {
   const f = fixture(t)
   delete f.binding.activationId
   f.binding.reminderIntervalMs = 60_000
   f.binding.nextReminderMs = 60_000
   const blocked = blockActivity(f)
+  f.binding.executionId = 'stable-root'
   f.claim('schedule')
+  assert.equal(f.binding.activationId, undefined)
+  f.event('step/start', {turn: 1, step: 1})
   const activation = f.binding.activationId
   const tools = new Map()
   installRootTools({ tools: { register(tool) { tools.set(tool.name, tool) } } }, f.binding)
   let concluded = 0
   const exec = { agent: f.agent, callId: 'result-1', signal: f.controller.signal, concludeTurn() { concluded++ } }
-  assert.equal((await sendApprovalActivity(f.binding, activation, {
-    stream: 'approval', phase: 'started', item_id: 'approval-1', approval_id: 'approval-1', tool_name: 'bash', text: '审批',
-  })).result, 'accepted')
-  assert.equal((await tools.get('publish_progress').execute({ text: '任务进度' }, exec)).result, 'accepted')
+  assert.equal((await tools.get('publish_voice_information').execute({
+    text:'当前操作超出工作区权限，请开启「完全权限」后重试。',delivery:'user_notice',
+  },exec)).result,'accepted')
+  assert.equal(f.received.at(-1).payload.delivery,'user_notice')
+  assert.equal(concluded,0)
+  assert.equal(tools.has('publish_progress'), false)
+  assert.equal((await tools.get('show_floating_display').execute({ content: '任务进度', duration_seconds: 10 }, exec)).result, 'accepted')
   assert.equal((await tools.get('return_shadow_result').execute({ text: '任务完成' }, exec)).result, 'accepted')
   assert.equal(concluded, 1)
   assert.equal(f.binding.activationId, undefined)
   assert.equal(f.received.length, 3)
-  assert.ok(f.received.every(row => row.payload.run_origin === 'schedule' && row.payload.activation_id === activation))
+  for (const {path,payload} of f.received){
+    if(path.endsWith('/voice.publish')){
+      assert.equal(payload.source_session_id,f.binding.dshSessionId)
+      assert.equal(payload.voice_session_id,f.binding.voiceSessionId)
+      assert.equal(payload.epoch,f.binding.epoch)
+      assert.equal(payload.execution_id,'stable-root')
+      assert.equal(payload.payload.root_cause,exec.callId)
+    }else if(path.endsWith('/display.publish')){
+      assert.equal(payload.activation_id,'stable-root')
+      assert.equal(payload.run_origin,undefined)
+    }else{
+      assert.equal(payload.run_origin,'host')
+      assert.equal(payload.execution_id,'stable-root')
+      assert.equal(payload.activation_id,activation)
+    }
+  }
   blocked.release()
   await f.binding.actionQueue
   assert.equal(f.callbacks().filter(row => !row.activity).length, 1)
@@ -309,4 +349,131 @@ test('释放绑定后停止定时器，排队工作与后续事件不再发送',
   assert.equal(f.received.length, 0)
   assert.equal(f.binding.thinkingTimer, undefined)
   assert.equal(f.binding.pendingThinkingDelta, '')
+})
+
+test('根工具沿用会话执行身份，评估交错不借用新终态，明确撤销仍隔离', async t => {
+  const {rootExecutionId} = await import('../../../../../.local/build/dsh/bundles/voice-terminal-test/lib/shared/execution-identity.js')
+  const f = fixture(t), binding = f.binding
+  assert.equal(rootExecutionId({voiceSessionId:'voice-http',dshSessionId:'dsh-http',epoch:1}), '3266e78bc1a24c4739f755f82ebc7b6b')
+  binding.controlGeneration = 0
+  Object.defineProperty(binding, 'executionId', { get: () => rootExecutionId(binding) })
+  const execution = binding.executionId
+  const tools = new Map()
+  installRootTools({tools:{register(tool){tools.set(tool.name,tool)}}},binding)
+  const exec = {agent:f.agent,callId:'old-step',signal:f.controller.signal,concludeTurn(){assert.fail('旧终态不能结束新评估')}}
+  f.event('step/start',{turn:1,step:1})
+  let reset = 0, released = 0
+  binding.resetComputerProgram = () => { reset++ }
+  binding.releaseHeldInputs = async () => { released++ }
+  assert.ok(clearActivationIfCurrent(binding, 'activation-a'))
+  assert.equal(reset,0)
+  assert.equal(released,1)
+  f.agent.model = { current: () => ({provider:'fixture'}) }
+  const query = () => tools.get('recall_observation').execute({material:'diary',at:'',start:'',end:'',offset:0,limit:8},exec)
+  await query()
+  assert.equal(f.received.at(-1).payload.activation_id,execution)
+  binding.activationId = 'next-evaluation'
+  await query()
+  assert.equal(f.received.at(-1).payload.activation_id,execution)
+  assert.equal((await tools.get('finish_shadow_no_action').execute({},exec)).result,'duplicate')
+  assert.equal(binding.activationId,'next-evaluation')
+  assert.equal(f.received.some(x=>x.path.endsWith('/shadow.event')),false)
+  binding.controlGeneration++
+  assert.notEqual(binding.executionId, execution)
+  await assert.rejects(query, /rejected/)
+})
+
+test('独立消息只在真实宿主步骤开始后登记评估，纯认领不分配执行资格', async t => {
+  const f = fixture(t)
+  f.binding.executionId='stable-execution'
+  delete f.binding.activationId
+  f.claim('schedule')
+  assert.equal(f.binding.activationId, undefined)
+  f.event('step/start',{turn:1,step:1})
+  const first=f.binding.activationId
+  assert.ok(first)
+  assert.equal(f.callbacks()[0].run_origin,'host')
+  assert.equal(f.callbacks()[0].execution_id,'stable-execution')
+  f.event('step/start',{turn:1,step:2})
+  assert.equal(f.binding.activationId,first)
+  f.binding.nativeJobs = new Map([['pending',()=>{}]])
+  f.event('turn/end',{turn:1,reason:{kind:'completed'}})
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.equal(f.binding.activationId,undefined)
+  assert.equal(f.binding.nativeJobs.size,1)
+  assert.equal(f.binding.executionId,'stable-execution')
+})
+
+test('自然终态确认在途时开始独立工作，迟到回执不能清除后继评估', async t => {
+  const f=fixture(t)
+  const ack=Promise.withResolvers()
+  const send=f.binding.callbacks.send
+  f.binding.executionId='same-session'
+  f.binding.continuous=true
+  f.binding.callbacks.send=async (path,payload,...args) => path.endsWith('/shadow.event') ? ack.promise : send(path,payload,...args)
+  f.event('step/start',{turn:1,step:1})
+  f.event('turn/end',{turn:1,reason:{kind:'completed'}})
+  f.event('step/start',{turn:2,step:1})
+  const next=f.binding.activationId
+  assert.ok(next && next!=='activation-a')
+  assert.equal(f.callbacks().at(-1).previous_evaluation,'activation-a')
+  ack.resolve({result:'accepted'})
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.equal(f.binding.activationId,next)
+  assert.equal(f.binding.executionId,'same-session')
+})
+
+test('自然评估结束即释放原设备持续输入，下一评估不等待终态网络回执', async t => {
+  const f = fixture(t)
+  const binding = f.binding
+  Object.assign(binding, { continuous: true, executionId: 'same-session', reminderIntervalMs: 60_000,
+    nextReminderMs: 60_000, resolveExecutionDevice: () => ({deviceId: 'remote', connectionGeneration: 1, executorGeneration: 1}) })
+  const ack = Promise.withResolvers()
+  const release = Promise.withResolvers()
+  const send = binding.callbacks.send
+  binding.callbacks.send = async (path, payload, signal) => {
+    if (path.endsWith('/shadow.event')) await ack.promise
+    return send(path, payload, signal)
+  }
+  const calls = [], releases = []
+  const tool = createProgramTool(binding, async (path, payload) => {
+    if (path.endsWith('device.program.release')) {
+      releases.push(payload)
+      calls.push('松开持续输入')
+      await release.promise
+      return {result: 'released'}
+    }
+    calls.push(payload.arguments.method)
+    return {release_ticket: 'original', task: {request_id: payload.request_id, device_id: 'remote', status: 'succeeded', result: {
+      generation: 'native', value: payload.arguments.method === 'getApp' ? {appHandle:'app', name:'程序', running: true} : {dispatched: true},
+    }}}
+  })
+  const run = (method, params) => {
+    const exec = {token: Symbol(), agent: {id: 'dsh-root'}, signal: f.controller.signal}
+    registerProgramAuthority(exec, () => true)
+    return tool.execute({method, params}, exec)
+  }
+  try {
+    f.event('step/start', {turn: 1, step: 1})
+    await run('getApp', {selector: '程序'})
+    await run('sendKeyEvent', {appHandle: 'app', windowId: 'window', key: 'Shift', direction: 'down'})
+    f.event('turn/end', {turn: 1, reason: {kind: 'completed'}})
+    f.status('idle')
+    f.event('step/start', {turn: 2, step: 1})
+    assert.notEqual(binding.activationId, 'activation-a')
+    const next = run('pressKey', {appHandle: 'app', windowId: 'window', key: 'b'})
+    await new Promise(resolve => setImmediate(resolve))
+    assert.deepEqual(calls, ['getApp', 'sendKeyEvent', '松开持续输入'])
+    assert.equal(releases[0].held_only, true)
+    release.resolve()
+    await next
+    assert.deepEqual(calls, ['getApp', 'sendKeyEvent', '松开持续输入', 'pressKey'])
+    ack.resolve()
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(releases.length, 1)
+    assert.notEqual(binding.activationId, 'activation-a')
+  } finally {
+    release.resolve()
+    ack.resolve()
+  }
 })

@@ -1,17 +1,16 @@
 from __future__ import annotations
 
 import asyncio
-import hashlib
+import base64
 import json
-import struct
 import threading
-import time
+import uuid
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
 
 import pytest
 
-from voice_terminal.asr.client import AsrWorkerClient
+from voice_terminal.asr.client import AsrWorkerClient, AsrWorkerError
 from voice_terminal.asr.protocol import AudioChunk, AudioSegment
 from voice_terminal.asr.worker import AsrWorkerEngine, handle_asr_connection
 from voice_terminal.controller.realtime_controller import RealtimeController
@@ -40,19 +39,27 @@ def test_program_audio_stream_binds_source_cycle_and_cursor():
             MaterialDecoder(identity,window=window).accept({**header,"metadata":metadata},pcm)
 
 
-def test_single_route_requires_settled_user_turn_and_no_lingering_speech():
+def test_offline_route_prioritizes_pending_user_audio_without_requiring_silence():
     controller = SimpleNamespace(state=SimpleNamespace(listening=True, input_owner="asr"),
-        _asr_queue=asyncio.Queue(), _asr_queue_overflow=False, _observation_idle=False,
-        _active_input=False, _speech_start_sample=None, _observation_speech_until=0.)
+        _asr_queue=asyncio.Queue(), _asr_queue_overflow=False,
+        _active_input=False, _speech_start_sample=None, _input_resetting=False)
     permit = lambda: RealtimeController.observation_audio_admission(controller)
-    assert permit() is False  # 单独的静音状态尚未获得用户轮次收尾许可。
-    controller._observation_idle = True
-    controller._observation_speech_until = time.monotonic() + 1
-    assert permit() is False  # 最长轮次结束时仍然讲话，保留用户优先。
-    controller._observation_speech_until = 0.
     assert permit() is True
+    controller._active_input = True
+    controller._speech_start_sample = 1
+    assert permit() is True  # 已送达的用户语音不占用独立离线路。
     controller._asr_queue.put_nowait(object())
-    assert permit() is None  # 有待发送用户音频时，离线路也暂缓派发环境片段。
+    assert permit() is False
+    controller._asr_queue.get_nowait()
+    for flag in ("_asr_queue_overflow", "_input_resetting"):
+        setattr(controller, flag, True)
+        assert permit() is False
+        setattr(controller, flag, False)
+    controller.state.input_owner = "kws"
+    assert permit() is False
+    controller.state.input_owner = "asr"
+    controller.state.listening = False
+    assert permit() is False
 
 
 @pytest.mark.asyncio
@@ -62,17 +69,22 @@ async def test_program_audio_queue_retains_raw_on_failure_and_releases_empty_suc
     audio=cycle.audio
     class Recognizer:
         url="fixture"
+        route="streaming"
         async def connect(self):pass
         async def close(self):pass
-        async def transcribe_observation(self,*_,**__):return {"status":"complete","text":"","route":"offline"}
+        async def transcribe_observation(self,*_,**__):return {"status":"complete","text":"","route":self.route}
     audio._asr=Recognizer()
     try:
         await audio.receive(audio_metadata(),b"\x01\x00"*320)
         key=audio._pending[0][1]
-        await audio._recognize("fixture",False)  # 用户准入撤销时保留原件。
+        await audio._recognize("fixture")  # 用户准入撤销时保留原件。
         assert cycle.archive.storage.get_audio(key) and audio.processed_through==0
-        audio.admission=lambda:("fixture",False)
-        await audio._recognize("fixture",False)
+        audio.admission=lambda:"fixture"
+        await audio._recognize("fixture")  # 旧协议主路回执不能确认或释放原始音频。
+        assert cycle.archive.storage.get_audio(key) and audio.processed_through == 0
+        assert audio._recognition_error == "程序音识别回执无效"
+        audio._asr.route = "offline"
+        await audio._recognize("fixture")
         assert audio.processed_through==1 and not audio._pending
         assert cycle.archive.storage.status()["audio_pending_bytes"]==0
         assert cycle.archive.transcripts(0,3)==[]
@@ -105,44 +117,88 @@ async def recognition_clients(engine):
 
 
 @pytest.mark.asyncio
-async def test_single_model_discards_active_program_result_for_mic_and_retries(tmp_path):
+async def test_single_model_never_borrows_streaming_for_program_audio_even_with_legacy_permit(tmp_path):
     engine = AsrWorkerEngine(model_dir=tmp_path, device="cpu")
     engine._model = SimpleNamespace(alive=True, clear_turn=lambda _: None, close=lambda: None)
     engine.punctuation = None
-    started, release = threading.Event(), threading.Event()
     called = []
 
     def infer(turn, pcm, final):
         called.append((turn, final))
-        if turn.startswith("observation/") and not final:
-            started.set()
-            assert release.wait(3)
-        return ("节目" if turn.startswith("observation/") else "用户") if pcm else ""
+        return "用户" if pcm else ""
 
     engine._infer_sync = infer
     samples = b"\x01\x00" * engine.chunk_stride_samples
     try:
         async with recognition_clients(engine) as (program, user, finals):
-            assert await program.transcribe_observation(samples, allow_streaming=False) == {"status": "deferred"}
-            pending = asyncio.create_task(program.transcribe_observation(samples, allow_streaming=True))
-            assert await asyncio.to_thread(started.wait, 2)
-            job = engine.observation_inference
+            assert await program.transcribe_observation(samples) == {"status": "deferred"}
+            import websockets
+            async with websockets.connect(program.url) as legacy:
+                for allowed in (True, False):
+                    request_id = uuid.uuid4().hex
+                    await legacy.send(json.dumps({"type": "observation.transcribe", "request_id": request_id,
+                        "turn_id": f"observation/{request_id}", "allow_streaming": allowed,
+                        "pcm_base64": base64.b64encode(samples).decode()}))
+                    reply = json.loads(await asyncio.wait_for(legacy.recv(), 2))
+                    assert reply["result"] == {"status": "deferred"}
+            assert not called and engine.observation_inference is None
             await user.send_audio(AudioChunk("user", samples))
             await user.send_audio(AudioChunk("user", b"", is_final=True))
-            async with asyncio.timeout(2):
-                while not job.task.cancelling():
-                    await asyncio.sleep(0)
-            assert not pending.done()
-            release.set()
-            assert await asyncio.wait_for(pending, 2) == {"status": "deferred"}
             assert (await asyncio.wait_for(finals.get(), 2))["text"] == "用户"
-            assert [final for turn, final in called if turn == f"observation/{job.request_id}"] == [False]
-            assert f"observation/{job.request_id}" not in engine._pending_audio_by_turn
-            assert await program.transcribe_observation(samples, allow_streaming=True) == {
-                "status": "complete", "route": "streaming", "text": "节目"}
+            assert called == [("user", False), ("user", True)]
+            assert await program.transcribe_observation(samples) == {"status": "deferred"}
     finally:
-        release.set()
         engine.close()
+
+
+@pytest.mark.asyncio
+async def test_program_client_forbids_legacy_streaming_and_rejects_its_result():
+    import websockets
+
+    async def legacy(socket):
+        request = json.loads(await socket.recv())
+        assert request["allow_streaming"] is False
+        await socket.send(json.dumps({"type": "health", "request_id": request["request_id"],
+            "result": {"status": "complete", "text": "程序音", "route": "streaming"}}))
+
+    async with websockets.serve(legacy, "127.0.0.1", 0) as server:
+        client = AsrWorkerClient(f"ws://127.0.0.1:{server.sockets[0].getsockname()[1]}")
+        try:
+            with pytest.raises(AsrWorkerError, match="程序音离线识别回执无效"):
+                await client.transcribe_observation(b"\x01\x00")
+        finally:
+            await client.close()
+
+
+@pytest.mark.asyncio
+async def test_client_tracks_dual_pass_readiness_from_existing_health_and_configuration_replies():
+    import websockets
+
+    requests = []
+
+    async def worker(socket):
+        async for raw in socket:
+            request = json.loads(raw)
+            requests.append(request["type"])
+            offline = ("READY" if request["type"] == "health" or request.get("dual_pass") else "DISABLED")
+            await socket.send(json.dumps({"type": "health", "request_id": request["request_id"],
+                "status": "READY", "model_loaded": True, "offline": {"status": offline}}))
+
+    async with websockets.serve(worker, "127.0.0.1", 0) as server:
+        client = AsrWorkerClient(f"ws://127.0.0.1:{server.sockets[0].getsockname()[1]}")
+        try:
+            await client.connect()
+            assert client.offline_ready is None and not requests
+            await client.health()
+            assert client.offline_ready is True
+            await client.configure_enhancements(dual_pass=False)
+            assert client.offline_ready is False
+            await client.configure_enhancements(dual_pass=True)
+            assert client.offline_ready is True
+        finally:
+            await client.close()
+        assert client.offline_ready is None
+        assert requests == ["health", "enhancements.configure", "enhancements.configure"]
 
 
 @pytest.mark.asyncio
@@ -172,20 +228,25 @@ async def test_offline_program_submits_only_one_segment_until_user_refinement_fi
     engine.offline.model = OfflineModel()
     try:
         async with recognition_clients(engine) as (program, user, finals):
-            assert await program.transcribe_observation(b"\x01\x00", allow_streaming=True) == {"status": "deferred"}
+            assert await program.transcribe_observation(b"\x01\x00") == {"status": "deferred"}
             engine.offline.enabled = True
-            pending = asyncio.create_task(program.transcribe_observation(b"\x01\x00", allow_streaming=False))
+            engine.punctuation = None
+            engine._infer_sync = lambda turn, pcm, final: "用户主路" if pcm else ""
+            pending = asyncio.create_task(program.transcribe_observation(b"\x01\x00"))
             assert await asyncio.to_thread(program_active.wait, 2)
+            await user.send_audio(AudioChunk("user-main", b"\x01\x00" * engine.chunk_stride_samples))
+            await user.send_audio(AudioChunk("user-main", b"", is_final=True))
+            assert (await asyncio.wait_for(finals.get(), 2))["text"] == "用户主路"
             await user.send_audio(AudioSegment("user", b"\x02\x00", "segment", 0, 1, hotwords=("用户词",)))
-            assert await program.transcribe_observation(b"\x03\x00", allow_streaming=False) == {"status": "deferred"}
+            assert await program.transcribe_observation(b"\x03\x00") == {"status": "deferred"}
             release_program.set()
             assert (await asyncio.wait_for(pending, 2))["route"] == "offline"
             assert await asyncio.to_thread(user_active.wait, 2)
-            assert await program.transcribe_observation(b"\x03\x00", allow_streaming=False) == {"status": "deferred"}
+            assert await program.transcribe_observation(b"\x03\x00") == {"status": "deferred"}
             release_user.set()
             reply = await asyncio.wait_for(finals.get(), 2)
             assert (reply["type"], reply["text"]) == ("asr.refined", "用户精修")
-            assert await program.transcribe_observation(b"\x03\x00", allow_streaming=False) == {
+            assert await program.transcribe_observation(b"\x03\x00") == {
                 "status": "complete", "text": "节目", "route": "offline"}
             assert order == [(b"\x01\x00", "observation"), (b"\x02\x00", "conversation"),
                              (b"\x03\x00", "observation")]
@@ -207,13 +268,12 @@ async def test_observation_recalls_text_without_publishing_secondary_items(tmp_p
         async def connect(self):
             pass
 
-        async def transcribe_observation(self, pcm, *, allow_streaming):
+        async def transcribe_observation(self, pcm):
             self.inputs.append(pcm)
-            assert allow_streaming
             if len(self.inputs) == 1:
                 return {"status": "deferred"}
             assert self.inputs[1] == self.inputs[0]
-            return {"status": "complete", "text": "节目台词", "route": "streaming"}
+            return {"status": "complete", "text": "节目台词", "route": "offline"}
 
         async def close(self):
             pass
@@ -231,7 +291,7 @@ async def test_observation_recalls_text_without_publishing_secondary_items(tmp_p
         await cycle.audio.receive(audio_metadata(), b"\x01\x00" * 320)
         assert cycle.audio.received_through == 1
         assert cycle.audio._recognition is None
-        permit = ("ws://local", True)
+        permit = "ws://local"
         await cycle._poll_and_preserve()
         await cycle.audio._recognition
         assert cycle.audio.processed_through == 0

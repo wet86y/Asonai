@@ -11,8 +11,24 @@ from voice_terminal.session.contracts import ToolExchange
 from voice_terminal.shadow_agent.context import ShadowContextProjector
 from voice_terminal.shadow_agent.contracts import ShadowContextFrame, ShadowContextSnapshot
 from voice_terminal.dsh.bridge import DshBridgeClient, DshBridgeError
+from voice_terminal.session.ledger import SessionLedger
 from voice_terminal.session.reference_materials import ReferenceMaterials
 from voice_terminal.session.context import LLMContextProjector, CurrentInput
+
+
+@pytest.fixture
+def research_ledger(monkeypatch):
+    """研究阅读账本：使用真实资料预准备和入账接口，只额外记录提交。"""
+    ledger = SessionLedger()
+    committed = []
+    commit_tool = ledger.commit_tool
+
+    def record_commit(exchange, **kwargs):
+        commit_tool(exchange, **kwargs)
+        committed.append(exchange)
+
+    monkeypatch.setattr(ledger, "commit_tool", record_commit)
+    return ledger, committed
 
 
 class ResearchPort:
@@ -56,8 +72,13 @@ async def test_frozen_read_action_and_dynamic_disabled_catalog():
     await registry.research_port.start_reference_materials()
     assert registry.service_status("read_research_card") == "READY"
     assert registry.action_definitions() == frozen
-    definition = next(row for row in frozen if row["name"] == "read_research_card")
-    assert definition["parameters"]["properties"]["limit"]["maximum"] == 2500
+    definition = next(row for row in frozen if row["name"] == "read_material")
+    assert definition["parameters"]["required"] == ["ref"]
+    assert set(definition["parameters"]["properties"]) == {"ref"}
+    assert not any(row["name"] == "read_research_card" for row in frozen)
+    from voice_terminal.devices.materials import DeviceMaterials
+    with pytest.raises(ValueError):
+        DeviceMaterials.args({"id":"server", "section":"windows", "limit":2501})
     assert not any(row["name"].startswith("research_tasks") for row in frozen)
 
 
@@ -110,14 +131,15 @@ async def test_reference_projection_repeats_full_snapshot_and_preserves_it_on_tr
 
 
 @pytest.mark.asyncio
-async def test_read_result_committed_once_and_only_original_turn_wakes():
-    committed, wakes = [], []
+async def test_read_result_committed_once_across_speech_changes(research_ledger):
+    ledger, committed = research_ledger
+    wakes = []
 
     async def read(arguments, request_id):
         return {"id": arguments["id"], "body": "已核查资料", "revision": 1, "next_offset": None}
 
     runtime = SimpleNamespace(closed=False, input_scope_closed=False, episode_id="voice", last_turn_id="turn",
-        registry=SimpleNamespace(read_research=read), ledger=SimpleNamespace(commit_tool=committed.append),
+        registry=SimpleNamespace(read_research=read), ledger=ledger,
         _wake=lambda kind, **values: wakes.append((kind, values)))
     arguments = {"id": "card", "revision": 1, "offset": 0, "limit": 2000}
     await AgentEpisodeRuntime._read_research_card(runtime, ("voice", "request"), "turn", arguments)
@@ -129,14 +151,15 @@ async def test_read_result_committed_once_and_only_original_turn_wakes():
     runtime.last_turn_id = "newer"
     await AgentEpisodeRuntime._read_research_card(runtime, ("voice", "request2"), "turn", {**arguments, "offset": 2})
     assert len(committed) == 2
-    assert len(wakes) == 1
+    assert len(ledger.entries) == 2
+    assert len(wakes) == 2
 
 
 @pytest.mark.asyncio
-async def test_late_read_cannot_enter_reset_context():
-    committed = []
+async def test_late_read_cannot_enter_reset_context(research_ledger):
+    ledger, committed = research_ledger
     runtime = SimpleNamespace(closed=False, input_scope_closed=False, episode_id="voice", last_turn_id="turn",
-        ledger=SimpleNamespace(commit_tool=committed.append), _wake=lambda *_args, **_values: pytest.fail("迟到结果不能唤醒"))
+        ledger=ledger, _wake=lambda *_args, **_values: pytest.fail("迟到结果不能唤醒"))
 
     async def read(_arguments, _request_id):
         runtime.episode_id = "new-voice"
@@ -146,11 +169,13 @@ async def test_late_read_cannot_enter_reset_context():
     await AgentEpisodeRuntime._read_research_card(runtime, ("voice", "request"), "turn",
         {"id": "card", "revision": 1, "offset": 0, "limit": 2000})
     assert committed == []
+    assert ledger.entries == []
 
 
 @pytest.mark.asyncio
-async def test_read_waits_for_result_and_failed_logical_read_can_be_retried():
-    committed, wakes = [], []
+async def test_read_waits_for_result_and_failed_logical_read_can_be_retried(research_ledger):
+    ledger, committed = research_ledger
+    wakes = []
     ready, started = asyncio.Event(), asyncio.Event()
     attempts = 0
 
@@ -164,7 +189,7 @@ async def test_read_waits_for_result_and_failed_logical_read_can_be_retried():
         return {"body": "正文", "revision": 1}
 
     runtime = SimpleNamespace(closed=False, input_scope_closed=False, episode_id="voice", last_turn_id="turn",
-        registry=SimpleNamespace(read_research=read), ledger=SimpleNamespace(commit_tool=committed.append),
+        registry=SimpleNamespace(read_research=read), ledger=ledger,
         _wake=lambda kind, **values: wakes.append((kind, values)))
     arguments = {"id": "card", "revision": 1, "offset": 0, "limit": 2000}
     first = asyncio.create_task(AgentEpisodeRuntime._read_research_card(runtime, ("voice", "request"), "turn", arguments))
@@ -177,16 +202,18 @@ async def test_read_waits_for_result_and_failed_logical_read_can_be_retried():
     assert len(committed) == len(wakes) == attempts == 1
     await AgentEpisodeRuntime._read_research_card(runtime, ("voice", "retry-request"), "turn", arguments)
     assert len(committed) == len(wakes) == attempts == 2
+    assert len(ledger.entries) == 2
     assert committed[-1].result["body"] == "正文"
 
 
 @pytest.mark.asyncio
-async def test_read_from_secondary_assessment_wakes_original_user_but_stopped_scope_does_not():
-    committed, wakes = [], []
+async def test_read_from_secondary_keeps_request_origin_but_stopped_scope_does_not(research_ledger):
+    ledger, committed = research_ledger
+    wakes = []
     listening = SimpleNamespace(scope="scope-a")
     runtime = SimpleNamespace(closed=False, input_scope_closed=False, episode_id="voice", last_turn_id="user-turn",
         _system_check_turn_ids={"system-check"}, listening=listening,
-        ledger=SimpleNamespace(commit_tool=committed.append), _wake=lambda kind, **values: wakes.append((kind, values)))
+        ledger=ledger, _wake=lambda kind, **values: wakes.append((kind, values)))
 
     async def read(_arguments, request_id):
         if request_id.endswith("stopped"):
@@ -196,12 +223,13 @@ async def test_read_from_secondary_assessment_wakes_original_user_but_stopped_sc
     runtime.registry = SimpleNamespace(read_research=read)
     arguments = {"id": "card", "revision": 1, "offset": 0, "limit": 2000}
     await AgentEpisodeRuntime._read_research_card(runtime, ("voice", "secondary"), "system-check", arguments)
-    assert wakes == [("RESEARCH_CARD_READY", {"turn_id": "user-turn"})]
+    assert wakes == [("RESEARCH_CARD_READY", {"turn_id": "system-check"})]
     await AgentEpisodeRuntime._read_research_card(runtime, ("voice", "stopped"), "user-turn", arguments)
     assert len(committed) == len(wakes) == 1
     await AgentEpisodeRuntime._read_research_card(runtime, ("voice", "late-start"), "user-turn", arguments,
                                                 input_scope="scope-a")
     assert len(committed) == len(wakes) == 1, "异步阅读尚未开始时也要核对发起请求冻结的作用域"
+    assert len(ledger.entries) == 1
 
 
 def test_monitor_and_root_snapshots_include_latest_source_facts():

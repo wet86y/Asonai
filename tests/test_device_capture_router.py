@@ -117,12 +117,12 @@ def test_capture_router_requires_an_explicit_lease_side_local_selection():
     async def run():
         local = _CapturePort()
         remote = _CapturePort()
-        route = SelectableCapturePort(local)
+        route = SelectableCapturePort(local, server_id="host-a")
         await route.start()
         await route.select("device-remote", remote)
         await route.select_local()
 
-        assert route.active_device_id == "local"
+        assert route.active_device_id == "host-a"
         assert local.starts == 2
         assert remote.stops == 1
 

@@ -221,6 +221,7 @@ class EpisodeSpeechOutput(SpeechControlMixin, SpeechContinuationMixin, SpeechFro
         self.handle = None
         self._pending = deque()
         self._settling_speech_ids: set[str] = set()
+        self._playback_ranges = deque(maxlen=128)  # 设备播放的单调时钟范围，供迟到采集帧对齐。
         self._handles_by_token = {}
         self.generation = 0
         self.tasks = set()
@@ -237,7 +238,7 @@ class EpisodeSpeechOutput(SpeechControlMixin, SpeechContinuationMixin, SpeechFro
         # delivery from the preceding turn as a last-resort duplicate guard,
         # but it must not leak back into ``speak_snapshot`` as current speech.
         self.last_completed_speech = None
-        self.short_reply_anchor: tuple[int, float] | None = None
+        self.short_reply_anchor: tuple[int, float] | None = None  # 输入激活代次与设备播完时刻。
         self._next_playback_start: float | None = None
         # Root cause of the duplicate-playback defect: ``speak_snapshot`` used
         # to expose only the queue head, so once an appended successor became
@@ -584,9 +585,12 @@ class EpisodeSpeechOutput(SpeechControlMixin, SpeechContinuationMixin, SpeechFro
         if anchor is None:
             return False
         activation, completed_at = anchor
-        # VAD may report an onset just before a successor started playing.
+        # 语音活动检测可能在下一段开始播放后才报告此前的开口时刻。
         return (activation == input_activation and 0 <= onset - completed_at <= _SHORT_REPLY_WINDOW_SECONDS
                 and (self._next_playback_start is None or onset < self._next_playback_start))
+
+    def playing_at(self, captured_at):
+        return any(start <= captured_at <= end for start, end in reversed(self._playback_ranges.copy()))
 
     def playback_started(self, key):
         h = self.handle
@@ -595,6 +599,10 @@ class EpisodeSpeechOutput(SpeechControlMixin, SpeechContinuationMixin, SpeechFro
             h.workspace.playback_started = True
             h.playback_occurred_at = utc_now_iso()
             started_at = time.monotonic()
+            h.playback_range = [started_at, h.confirmed_playback_end or float("inf")]
+            if not hasattr(self, "_playback_ranges"):
+                self._playback_ranges = deque(maxlen=128)
+            self._playback_ranges.append(h.playback_range)
             if h.confirmed_playback_end is None:
                 self._next_playback_start = started_at
             h.workspace.timings.setdefault("playback", started_at)
@@ -655,7 +663,11 @@ class EpisodeSpeechOutput(SpeechControlMixin, SpeechContinuationMixin, SpeechFro
         elif not self._continuation_current(_continuation_parent):
             return None
         on_model_speech = getattr(self.controller, "_on_model_speech_accepted", None)
-        if callable(on_model_speech) and not getattr(self.runtime, "should_defer_speech", lambda: False)():
+        old_reply = (getattr(getattr(self.controller, "state", None), "silenced", False)
+                     and (identity == getattr(self.controller, "_quiet_request", None)
+                          or turn_id in getattr(self.controller, "_quiet_turns", ())
+                          or _continuation_parent is not None))
+        if not old_reply and callable(on_model_speech) and not getattr(self.runtime, "should_defer_speech", lambda: False)():
             transition = await on_model_speech()
             # 本次受理主动播报自身恢复监听时，允许其补丁通过自身触发的刷新；
             # 其他并发刷新或先前已过期的请求仍必须被代次检查拒绝。
@@ -1548,7 +1560,7 @@ class EpisodeSpeechOutput(SpeechControlMixin, SpeechContinuationMixin, SpeechFro
         )
 
     def _record_playback_completion(self, h):
-        """Publish the device fact before asynchronous stream/telemetry cleanup."""
+        """在异步清理音频流和诊断数据前记录设备播完时刻。"""
         snapshot = h.snapshot
         progress = getattr(self.player, "progress", None)
         if snapshot is None and callable(progress):
@@ -1561,6 +1573,8 @@ class EpisodeSpeechOutput(SpeechControlMixin, SpeechContinuationMixin, SpeechFro
             completed_at = time.monotonic()
             timings["playback_output_completed_at"] = completed_at
         h.confirmed_playback_end = completed_at
+        if getattr(h, "playback_range", None):
+            h.playback_range[1] = completed_at
         if (self.handle is h and h.input_activation is not None
                 and self.state.current.get("tts_status") != "DEGRADED"):
             self._next_playback_start = None
@@ -1743,6 +1757,8 @@ class EpisodeSpeechOutput(SpeechControlMixin, SpeechContinuationMixin, SpeechFro
     async def _settle_output(self, h, delivery):
         """Publish one frozen business completion through the original ledger event."""
         was_active = self.handle is h
+        if getattr(h, "playback_range", None):
+            h.playback_range[1] = h.confirmed_playback_end or time.monotonic()
         delivery["termination"] = h.reason or "completed"
         if h.reason == 'interrupted':
             delivery.update(opening_position_ms=h.workspace.timings.get('opening_position_ms'),

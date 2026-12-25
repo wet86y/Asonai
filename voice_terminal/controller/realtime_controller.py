@@ -60,13 +60,13 @@ class RealtimeController(AudioEnhancementsMixin, InputOwnershipMixin, SpeechPipe
             kwargs.pop(legacy_key, None)
         super().__init__(**kwargs)
         self.options = options
+        self.state.smart_turn_required = options.smart_turn
         self.analysis = analysis or AnalysisClient(options.analysis_url)
         self.analysis_health: dict = {}
         self.shadow_waker = shadow_waker
         self.registry = VoiceShadowRegistry(available=shadow_available,
             research_port=research_port, device_materials=device_materials,
-            capture_service=self.history.screen_capture, supports_images=bool(getattr(self.llm, "supports_images", False)),
-            observation_service=getattr(self.history, "screen_observation", None))
+            capture_service=self.history.screen_capture, supports_images=bool(getattr(self.llm, "supports_images", False)))
         self.workspace: TurnWorkspace | None = None
         self.segmenter = TranscriptSegmenter(options.min_segment_chars, options.max_segment_chars)
         self._endpoint_task: asyncio.Task | None = None
@@ -88,9 +88,6 @@ class RealtimeController(AudioEnhancementsMixin, InputOwnershipMixin, SpeechPipe
         self._sub_id: str | None = None
         self._sub_parts: dict[str, str] = {}
         self._sub_finals: dict[str, asyncio.Event] = {}
-        self._observation_boundary: str | None = None  # 等待正式收尾的用户识别流。
-        self._observation_idle = False
-        self._observation_speech_until = 0.  # 收尾导致检测重置时，保留刚检测到的连续讲话。
         self._asr_queue: asyncio.Queue = asyncio.Queue(maxsize=256)
         self._asr_sender: asyncio.Task | None = None
         self._asr_recovery_task: asyncio.Task | None = None
@@ -320,6 +317,9 @@ class RealtimeController(AudioEnhancementsMixin, InputOwnershipMixin, SpeechPipe
         self._cancel_tts_hold_fallback()
         output = getattr(self, "output", None)
         if not bool(getattr(output, "playback_hold_active", False)):
+            return None
+        review = getattr(getattr(self, "episode", None), "request_held_review", None)
+        if callable(review) and review():
             return None
         release = getattr(output, "release_held", None)
         if callable(release):
@@ -583,23 +583,28 @@ class RealtimeController(AudioEnhancementsMixin, InputOwnershipMixin, SpeechPipe
 
     async def initialize(self) -> None:
         await super().initialize()
+        await self._refresh_analysis_health()
+        await self._state_event(TerminalState.IDLE, listening=False)
+
+    async def _refresh_analysis_health(self) -> bool:
+        """核对启用的断句模型，情绪等可选通道不改变语音启动门禁。"""
+        from ..analysis.readiness import endpoint_ready
         if self.options.smart_turn or self.audio_enhancements.emotion or self.audio_enhancements.acoustic_events:
             try:
                 health = await self.analysis.health()
                 self.analysis_health = health if isinstance(health, dict) else {}
-                status = "READY" if all(health.get(k, {}).get("status") == "READY" for k, enabled in
-                                        (("endpoint", self.options.smart_turn),) if enabled) else "DEGRADED"
+                status = "READY" if not self.options.smart_turn or endpoint_ready(health) else "ERROR"
             except Exception as exc:
                 self.analysis_health = {
                     "endpoint": {"status": "DEGRADED", "error": str(exc) or "health unavailable"},
                     "refine": {"status": "DEGRADED", "error": str(exc) or "health unavailable"},
                 }
-                status = "DEGRADED"
+                status = "ERROR" if self.options.smart_turn else "DEGRADED"
         else:
             self.analysis_health = {}
             status = "DISABLED"
         self.state.services["analysis"] = status
-        await self._state_event(TerminalState.IDLE, listening=False)
+        return not self.options.smart_turn or status == "READY"
 
     def _analysis_meta(self, name: str, *, status: str) -> dict:
         """Return safe model metadata for the current-turn diagnostics."""
@@ -616,14 +621,23 @@ class RealtimeController(AudioEnhancementsMixin, InputOwnershipMixin, SpeechPipe
 
 
     async def handle_frame(self, frame: AudioFrame, *, _wake_replay: bool = False) -> None:
-        await self._handle_input_frame(frame, _wake_replay=_wake_replay)
+        # 麦克风帧可在语音活动检测期间让出事件循环，此时不能提前结算松键。
+        prior = getattr(self, "_shortcut_frame_busy", False)
+        self._shortcut_frame_busy = True
+        try:
+            await self._handle_input_frame(frame, _wake_replay=_wake_replay)
+        finally:
+            self._shortcut_frame_busy = prior
         # Independent recognition can run ahead while the business loop is delayed.
         # Release its events only after the corresponding VAD/business frame has run.
         if getattr(self, "_asr_stream", None) is not None:
             self._release_observed_asr_results(frame)
+        gesture = getattr(self, "active_gesture", None)
+        if gesture and self._last_frame and self._last_frame.end_sample == frame.end_sample:
+            await gesture.advance(frame)
 
     async def _handle_input_frame(self, frame: AudioFrame, *, _wake_replay: bool = False) -> None:
-        if getattr(self, "_input_resetting", False):
+        if getattr(self, "_input_resetting", False) or not getattr(getattr(self, "state", None), "assistant_enabled", True):
             return
         if not hasattr(self, "_vad_generation"):
             self._vad_generation = 0
@@ -658,7 +672,7 @@ class RealtimeController(AudioEnhancementsMixin, InputOwnershipMixin, SpeechPipe
             frame = AudioFrame(
                 processed, frame.start_sample, frame.captured_at, frame.clock_uncertainty_seconds,
                 frame.audio_processing, frame.processing_identity, frame.discontinuity_before,
-                frame.adc_at,
+                frame.adc_at, frame.device_time_us,
             )
         if getattr(self, "_input_resetting", False):
             return  # 原生音频处理等待期间可能开始重置。
@@ -713,6 +727,8 @@ class RealtimeController(AudioEnhancementsMixin, InputOwnershipMixin, SpeechPipe
                 return
             if self.state.input_owner != "asr":
                 return
+        if relay := getattr(self, "_relay", None):
+            relay.feed(frame)
         self._last_frame = frame
         self._recent.append(frame)
         recent_ms = max(4000 if getattr(self, "owner_only_barge_in", False) else 1200, self.wake_preroll_ms)
@@ -744,18 +760,12 @@ class RealtimeController(AudioEnhancementsMixin, InputOwnershipMixin, SpeechPipe
         if generation != self._vad_generation or getattr(self, "_input_resetting", False) or not getattr(getattr(self, "state", None), "listening", True):
             return  # Turn was cancelled while native VAD was running.
         closed_spans, had_start, had_end = self._consume_vad_boundaries(activity)
-        if getattr(activity, "is_speech", activity.speech_started):
-            quiet_ms = max(200, getattr(self.vad, "end_silence_ms", None) or 0)
-            self._observation_speech_until = time.monotonic() + quiet_ms / 1000
-        elif activity.speech_ended:
-            self._observation_speech_until = 0.
-        if had_start:
+        quiet = getattr(self.state, "silenced", False) if getattr(self, "text_wake", None) else False
+        if had_start and not quiet:
             if not self._active_input:
                 self._prime_asr_stream(self._speech_start_sample
                                        if self._speech_start_sample is not None else self._vad_batch_start_sample)
             self._tts_hold_vad_reset_generation = None
-            self._observation_boundary = None
-            self._observation_idle = False
             # A resumed VAD speech interval invalidates both the pending
             # playback fallback and any endpoint result for the prior pause.
             self._cancel_tts_hold_fallback()
@@ -763,20 +773,26 @@ class RealtimeController(AudioEnhancementsMixin, InputOwnershipMixin, SpeechPipe
             self._endpoint_task = None
             if stale_task is not None:
                 stale_task.cancel()
-        if had_end and not activity.is_speech:
+        if not quiet and had_end and not activity.is_speech:
             # VAD（语音活动检测）已包含自身的静默判定窗口；2 秒从此事件开始。
             self._start_tts_hold_fallback()
-        if getattr(self, "speaker_sensor", None) is not None:
+        if getattr(self, "speaker_sensor", None) is not None or getattr(self, "_source_text", None) is not None:
             output = getattr(self,"output",None)
             handle = getattr(output,"handle",None)
             playing = bool(getattr(getattr(handle,"workspace",None),"playback_started",False)
                            and getattr(output,"active",False))
+            if getattr(output, "_playback_ranges", None):
+                playing = output.playing_at(frame.captured_at)
             speech = bool(activity.is_speech)
             if playing:
                 speech = speech and self._barge_in_protected_available() and self._near_voice_activity() is True
-            self.speaker_sensor.submit_frame(
-                frame.pcm, start_sample=frame.start_sample, speech=speech,
-            )
+            self._observe_transcript_frame(frame, playing, speech)
+            if getattr(self, "speaker_sensor", None) is not None:
+                self.speaker_sensor.submit_frame(
+                    frame.pcm, start_sample=frame.start_sample, speech=speech,
+                )
+        if getattr(self, "text_wake", None) and self.state.silenced:
+            return  # 继续识别和声纹采样，不打断播报或创建正式输入。
         if self.workspace is not None and self._active_input and (had_start or had_end):
             self._refresh_vad_tts_prewarm(self.workspace, trigger="vad_start" if activity.is_speech else "vad_end")
 
@@ -794,9 +810,17 @@ class RealtimeController(AudioEnhancementsMixin, InputOwnershipMixin, SpeechPipe
             if self._active_input:
                 self._queue_asr(AudioChunk(self._sub_id, frame.pcm))
 
-        activity = await self._observe_activity(activity, frame)
+        detected = activity
+        activity = await self._observe_activity(detected, frame)
         self._restore_tts_hold_after_vad_reset()
-        if activity is None or getattr(self, "_input_resetting", False):
+        if (getattr(self, "_input_resetting", False) or generation != self._vad_generation
+                or not getattr(getattr(self, "state", None), "listening", True)):
+            return
+        if activity is None:
+            # 打断未准入只禁止新建输入。已登记的结束边界属于原输入，不能等下一帧重放。
+            if (workspace_before_activity is not None and self.workspace is workspace_before_activity
+                    and self._active_input):
+                await self._settle_input_frame(self.workspace, frame, detected, closed_spans)
             return
         self._perception_frame(frame, activity)
         ws = self.workspace
@@ -812,6 +836,10 @@ class RealtimeController(AudioEnhancementsMixin, InputOwnershipMixin, SpeechPipe
                 # A detection is a hard boundary: no queued suffix from the
                 # wake phrase may trigger a second turn after this one ends.
                 self.kws.reset()
+            elif getattr(self, "_wake_seed", None) and self._wake_seed[2] and not activity.is_speech:
+                await self._new_turn(frame)
+                await self._freeze("vad_end", frame)
+                return
             elif not (activity.speech_started or activity.is_speech):
                 return
             await self._new_turn(frame)
@@ -827,6 +855,13 @@ class RealtimeController(AudioEnhancementsMixin, InputOwnershipMixin, SpeechPipe
 
 
         if not self._active_input:
+            if getattr(getattr(ws, "active_gesture", None), "released", False):
+                # 松键已经封定上一段识别，保留新发言的起点，禁止普通续说撤销上一段定稿。
+                if had_start and getattr(ws, "following_start", None) is None:
+                    onset = self._speech_start_sample if activity.is_speech else self._vad_batch_start_sample
+                    ws.following_start = max(onset if onset is not None else frame.start_sample,
+                                             ws.active_gesture.edge or 0)
+                return
             if had_start:
                 self._resume_started = (self._speech_start_sample if activity.is_speech
                                         else self._vad_batch_start_sample)
@@ -901,9 +936,16 @@ class RealtimeController(AudioEnhancementsMixin, InputOwnershipMixin, SpeechPipe
                 self._resume_started = None
             return
 
+        await self._settle_input_frame(ws, frame, activity, closed_spans)
+
+    async def _settle_input_frame(self, ws, frame, activity, closed_spans):
+        """只结算现有输入，不以播放保护状态决定断句、静音或最长时限。"""
+        had_end = bool(closed_spans)
         if had_end:
             self._close_vad_spans(ws, closed_spans)
             await self._segment(ws.raw_partial, pause=True)
+            if self.workspace is not ws or not self._active_input:
+                return
         elapsed_ms = (frame.captured_at - ws.started_at) * 1000
         if elapsed_ms >= self.options.max_turn_ms:
             ws.hard_closed = True
@@ -934,6 +976,13 @@ class RealtimeController(AudioEnhancementsMixin, InputOwnershipMixin, SpeechPipe
         )
         if self._speaker_turn_start_sample is None:
             self._speaker_turn_start_sample = frame.start_sample
+        seed = getattr(self, "_wake_seed", None)
+        if getattr(self, "text_wake", None):
+            if seed and not seed[2] and self._speech_start_sample is not None and self._speech_start_sample >= seed[1]:
+                self._wake_seed = seed = None
+            self._dialogue_turn = turn_id
+            self._speaker_turn_start_sample = (seed[0] if seed else
+                max(self._speaker_turn_start_sample, getattr(self, "_wake_floor", 0)))
         self.state.clear_current()
         self.conversation.begin_turn(turn_id)
         self.workspace = ws = TurnWorkspace(
@@ -962,7 +1011,7 @@ class RealtimeController(AudioEnhancementsMixin, InputOwnershipMixin, SpeechPipe
         self._active_input = True
         if bool(getattr(self.tts, "vad_prewarm", False)):
             self._start_tts_prewarm(ws)
-        self.barge_in_gate.reset()
+        self._reset_barge("input_started", keep_onset=True)
         self._turn_cancel = asyncio.Event()
         self._sub_parts.clear()
         self._sub_origins.clear()
@@ -999,18 +1048,13 @@ class RealtimeController(AudioEnhancementsMixin, InputOwnershipMixin, SpeechPipe
                 generation=ws.generation, started_at=ws.started_at, filtering=ws.speaker_mode == "filter")
             ws.admission_phase = turn.phase
 
-    def observation_audio_admission(self) -> bool | None:
-        """返回是否可使用空闲主路；None（当前也暂缓派发离线程序音）。"""
-        if (not self.state.listening or self.state.input_owner != "asr"
-                or not self._asr_queue.empty() or self._asr_queue_overflow
-                or getattr(self, "_input_resetting", False)):
-            return None
-        return bool(self._observation_idle and not self._active_input and self._speech_start_sample is None
-                    and time.monotonic() >= self._observation_speech_until)
+    def observation_audio_admission(self) -> bool:
+        """双路离线程序音准入，优先处理尚未送达识别进程的用户音频。"""
+        return (self.state.listening and self.state.input_owner == "asr"
+                and self._asr_queue.empty() and not self._asr_queue_overflow
+                and not getattr(self, "_input_resetting", False))
 
     def _new_sub(self, pcm: bytes) -> None:
-        self._observation_boundary = None
-        self._observation_idle = False
         self._ensure_speaker_policy()
         self._sub_sequence += 1
         self._sub_id = f"{self.workspace.turn_id}/asr/{self._sub_sequence}"
@@ -1023,6 +1067,11 @@ class RealtimeController(AudioEnhancementsMixin, InputOwnershipMixin, SpeechPipe
         start = self._speaker_turn_start_sample
         if start is None:
             start = self._sub_origins[self._sub_id]
+        seed = getattr(self, "_wake_seed", None)
+        if seed:
+            self._wake_seed = None
+            self.workspace.wake_seed = (self._sub_id, *seed)
+            start = seed[1]
         claimed = self._claim_asr_stream(self._sub_id, start)
         self._register_enhancement_stream()
         if not claimed:
@@ -1099,7 +1148,7 @@ class RealtimeController(AudioEnhancementsMixin, InputOwnershipMixin, SpeechPipe
             tts_output_estimated_ms=0, tts_remaining_ms=0,
             delivery={},
         )
-        self.barge_in_gate.reset()
+        self._reset_barge("input_resumed")
         # New ASR cache for the resumed subsegment; earlier final callbacks still
         # update their own part and cannot overwrite the resumed part.
         seed = b"".join(f.pcm for f in self._recent if f.end_sample > (self._resume_started or frame.start_sample))
@@ -1139,6 +1188,8 @@ class RealtimeController(AudioEnhancementsMixin, InputOwnershipMixin, SpeechPipe
             await asyncio.gather(analysis_task, return_exceptions=True)
 
     async def _freeze(self, reason: str, frame: AudioFrame) -> None:
+        if getattr(self, "active_gesture", None) and reason in {"vad_end", "smart_turn", "hard_silence"}:
+            return
         if not self._active_input:
             return
         ws = self.workspace
@@ -1155,8 +1206,6 @@ class RealtimeController(AudioEnhancementsMixin, InputOwnershipMixin, SpeechPipe
         token = ws.freeze()
         if ws.hard_closed and self._speech_start_sample is not None:
             self._resume_started = frame.end_sample
-        # 原有正式收尾包括语义判定、最长轮次及现有停顿兜底；单独的声学闭段不开放主路。
-        self._observation_boundary = self._sub_id
         self._queue_asr(AudioChunk(self._sub_id, b"", is_final=True))
         ws.timings["endpoint_accepted"] = time.monotonic()
         if "last_speech" not in ws.timings or (reason == "max_duration" and self._speech_start_sample is not None):
@@ -1199,6 +1248,8 @@ class RealtimeController(AudioEnhancementsMixin, InputOwnershipMixin, SpeechPipe
             if not ws.refinement_available:
                 ws.refined_text = ""
             valid_samples = self._speech_samples + (max(0, self._last_frame.end_sample - self._speech_start_sample) if self._speech_start_sample is not None else 0)
+            if getattr(ws, "wake_seed", None) and ws.wake_seed[3]:
+                valid_samples = max(valid_samples, ws.wake_seed[2] - ws.wake_seed[1])
             if valid_samples < self.vad_min_speech_ms * 16:
                 ws.final_text = ""
             ws.committed = True
@@ -1227,6 +1278,14 @@ class RealtimeController(AudioEnhancementsMixin, InputOwnershipMixin, SpeechPipe
                 await self._finish_v2(ws, ws.staged_response)
 
     async def _on_asr_result(self, message: dict) -> None:
+        if self._consume_transcript_slice(message):
+            return
+        if message.get("type") == "asr.transcript":
+            source = getattr(self, "_source_text", None)
+            if source is not None and source.source == message.get("stream_id"):
+                source.pending.extend(message["segments"])
+                self._flush_source_text(source)
+            return
         if "stream_id" in message and message.get("type") in {"asr.partial", "asr.final"}:
             current = getattr(self, "_asr_stream", None)
             if (current is not None and current["stream_id"] == message["stream_id"]
@@ -1280,6 +1339,13 @@ class RealtimeController(AudioEnhancementsMixin, InputOwnershipMixin, SpeechPipe
             spans = [{"revision": len(text), "text_delta": delta, "audio_start_sample": 0,
                       "audio_end_sample": max(0, (self._last_frame.end_sample if self._last_frame else 0)-self._sub_origins.get(sub_id, 0))}]
         origin = self._sub_origins.get(sub_id, 0)
+        seed = getattr(ws, "wake_seed", None)
+        if seed and seed[0] == sub_id and seed[3]:
+            text = seed[3] + text
+            if not getattr(ws, "wake_seed_ingested", False):
+                spans = [{"revision": 0, "text_delta": seed[3], "audio_start_sample": seed[1] - origin,
+                          "audio_end_sample": 0}, *spans]
+                ws.wake_seed_ingested = True
         for span in spans:
             if not isinstance(span, dict): continue
             self.speaker_policy.ingest(turn_id=ws.turn_id, generation=ws.generation,
@@ -1315,9 +1381,6 @@ class RealtimeController(AudioEnhancementsMixin, InputOwnershipMixin, SpeechPipe
         if message.get("type") == "asr.final":
             ws.timings.setdefault("asr_final", time.monotonic())
             self._sub_finals[sub_id].set()
-            if sub_id == getattr(self, "_observation_boundary", None):
-                self._observation_boundary = None
-                self._observation_idle = True
         if self._active_input:
             await self._publish_partial_transcript(ws)
         await self._latency(ws)
@@ -1516,7 +1579,7 @@ class RealtimeController(AudioEnhancementsMixin, InputOwnershipMixin, SpeechPipe
         self.workspace = None
         self.turns.invalidate()
         self._active_input = False
-        self.barge_in_gate.reset()
+        self._reset_barge(reason, keep_onset=reason == "interrupted")
         if self.player and snapshot is None:
             # Gate and snapshot the old playback before sending a network
             # cancellation.  A late audio callback then has no route into the
@@ -1570,9 +1633,6 @@ class RealtimeController(AudioEnhancementsMixin, InputOwnershipMixin, SpeechPipe
         self._sub_generations.clear()
         self._sub_finals.clear()
         self._resume_started = None
-        self._observation_boundary = None
-        self._observation_idle = False
-        self._observation_speech_until = 0.
         self._speech_samples = 0
         self._speech_start_sample = self._speech_end_sample = None
         self._vad_origin = None
@@ -1581,9 +1641,6 @@ class RealtimeController(AudioEnhancementsMixin, InputOwnershipMixin, SpeechPipe
 
     async def stop_listening(self) -> None:
         self._revoke_asr_stream()
-        self._observation_boundary = None
-        self._observation_idle = False
-        self._observation_speech_until = 0.
         if bool(getattr(self.tts, "vad_prewarm", False)):
             await self._cancel_tts_prewarm()
         await self._cancel_wake_preparation()

@@ -1,4 +1,4 @@
-// 使用正式审批作业实现；夹具可以等待终态，产品调用仍立即返回待批编号。
+// 历史协议夹具，模拟旧授权元数据。产品入口使用直接派发。
 
 export function approvalHarness(binding, approve, ApprovalJobs) {
   const pending = new Map(), tools = new Map()
@@ -23,7 +23,16 @@ export function approvalHarness(binding, approve, ApprovalJobs) {
   const jobs = new ApprovalJobs(context, binding)
   jobs.installResultTool({ tools: { register(tool) { tools.set(tool.name, tool) }, guard() {} } })
   const resultTool = tools.get('approval_job_result')
-  return { submit: jobs.submit, jobs, resultTool, completion: id => pending.get(id),
+  // 历史测试显式构造旧版外层调用，生产工具已不提供分类字段。
+  function submit(exec,spec) {
+    if (spec.category) return jobs.submit(exec,spec)
+    const category = {device_file:'file_write',device_clipboard:'file_write',device_process:'process_control',
+      device_application:'process_control',device_control:'window_control'}[spec.toolName]
+    const extra = spec.toolName==='device_file' ? {requiresApproval:spec.outsideWorkspace} :
+      spec.toolName==='device_control' && spec.reason?.includes('替换并保留剪贴板') ? {additionalCategories:['file_write']} : {}
+    return jobs.submit(exec,{...spec,category,...extra})
+  }
+  return { submit, jobs, resultTool, completion: id => pending.get(id),
     async finish(value, exec) {
       if (!value.job_id) return value
       await pending.get(value.job_id)

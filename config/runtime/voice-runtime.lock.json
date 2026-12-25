@@ -230,10 +230,6 @@
       "typing-extensions",
       "urllib3"
     ],
-    "sherpa-cpu": [
-      "sherpa-onnx",
-      "sherpa-onnx-core"
-    ],
     "modelscope-download": [
       "certifi",
       "cffi",
@@ -1314,28 +1310,6 @@
       "groups": [
         "torch-cpu",
         "onnx-cpu"
-      ]
-    },
-    {
-      "file": "sherpa_onnx-1.13.7-cp312-cp312-win_amd64.whl",
-      "url": "https://files.pythonhosted.org/packages/46/3d/7b5cdf6a1c01080b6c579134fba082c4fc35b13bc6e35d85285ab8fc9380/sherpa_onnx-1.13.7-cp312-cp312-win_amd64.whl",
-      "size": 2282452,
-      "sha256": "d6b8adb339e0e89cf9914de610c85d2d5e4715b09f566eaf796a92eb72c014d1",
-      "name": "sherpa-onnx",
-      "version": "1.13.7",
-      "groups": [
-        "sherpa-cpu"
-      ]
-    },
-    {
-      "file": "sherpa_onnx_core-1.13.7-py3-none-win_amd64.whl",
-      "url": "https://files.pythonhosted.org/packages/20/87/2ac78c15d4b6bc8ba663b4fef8a9d01ef32a09c336b828d27af3e4962116/sherpa_onnx_core-1.13.7-py3-none-win_amd64.whl",
-      "size": 16526006,
-      "sha256": "cbcb78ef8a3bb74acf0b9d0a8715e9b857491be8e2b1e8f589f09ecf3d2f2a0b",
-      "name": "sherpa-onnx-core",
-      "version": "1.13.7",
-      "groups": [
-        "sherpa-cpu"
       ]
     },
     {

@@ -63,7 +63,7 @@ Windows（操作系统）的 SSH 登录与交互桌面使用不同登录会话�
 
 多个网页共用服务端 DSH 的浏览器所属身份、会话集合、插件与设置，不产生独立账户或工作区。上游有明确的[多标签页用例](https://github.com/deepseek-ai/deepseek-harness/blob/b830ec950faba0a46dda564be3e2d854afed94f1/packages/client/connection/tests/node-half.host.spec.ts#L854)。浏览器草稿及布局继续遵循上游本地存储；重启客户端或切换目标后来源变化，浏览器偏好不作迁移承诺。
 
-完整网页具有 DSH 原生管理能力。项目插件的设备绑定、模型工具只读策略及逐次审批继续生效，但这些规则不把整套网页管理界面变成只读页面。
+完整网页具有 DSH（代理执行宿主）原生管理能力。项目插件的设备绑定、模型工具只读策略及[执行审批规则](approvals.md)继续生效。独立控制台会话沿用宿主审批，不能继承语音代理的本轮权限。网页管理界面仍可执行管理操作。
 
 Voice Terminal（语音终端）插件的模型及推理强度与 DSH 共用 `agent-default-model`（全局模型设置）条目，选项由 `session.modelCatalog()`（正式模型目录接口）提供，不维护插件专属覆盖或等级枚举。新建语音会话读取当前全局选择，已有和恢复的会话保留原选择；详见[插件设置说明](../guides/dsh-console.md#voice-terminal-插件设置)。
 

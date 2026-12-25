@@ -20,8 +20,8 @@ from voice_terminal.paths import atomic_json
 
 async def qualify(workspace: Path) -> dict:
     workspace = workspace.resolve()
-    if not workspace.is_relative_to(ROOT.parent / '测试') or not workspace.name.startswith('dsh-npm-'):
-        raise ValueError('只能在项目旁测试目录中的 dsh-npm-（包安装验收）独立工作区运行。')
+    if workspace.parent != (ROOT / '.local/tmp').resolve() or not workspace.name.startswith('dsh-npm-'):
+        raise ValueError('只能在本仓库 .local/tmp（临时目录）中的 dsh-npm-（包安装验收）独立工作区运行。')
     program, runtime = workspace / 'app', workspace / 'runtimes/dsh'
     spec = target_spec(program)
     print('正在核验独立工作区的完整 DSH（代理宿主）组件。', flush=True)

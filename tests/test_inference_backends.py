@@ -58,7 +58,7 @@ def test_settings_18_upgrade_to_current_schema_defaults_and_selection_roundtrip(
     assert legacy.effective_config().llm.model == "deepseek-flash"
     store.save_inference({"backend": "minimax"})
     restored = ProductSettingsStore(path=path, config=config)
-    assert restored.effective_config().llm.model == "MiniMax-M3.1-Flash"
+    assert restored.effective_config().llm.model == "DeepSeek-Flash"
     assert restored.effective_config().llm.api_key_env == "MINIMAX_API_KEY"
     assert restored.settings_only()["silence"]["seconds"] == 25
     for invalid in ({}, {"backend": "other"}, {"backend": []}, {"backend": "deepseek", "model": "other"}):
@@ -93,8 +93,8 @@ def test_switch_waits_for_preparation_active_recovery_and_retry_and_preserves_st
         assert episode.pending == {"USER_INPUT_FINALIZED"}
         assert episode.provider is runtime.llm and runtime.llm.session_id == "same-conversation"
         assert runtime.llm.api_key == "rotated-during-wait"
-        assert runtime.inference_snapshot()["reasoning_mode_selectable"] is False
-        assert runtime.reasoning_mode == "deep"
+        assert runtime.inference_snapshot()["reasoning_mode_selectable"] is True
+        assert runtime.reasoning_mode == "fast"
         await runtime.switch_inference("deepseek")
         assert runtime.reasoning_mode == "fast" and runtime.inference_snapshot()["reasoning_mode_selectable"]
         assert episode.pending == {"USER_INPUT_FINALIZED"}
@@ -118,9 +118,9 @@ def test_switch_failure_retains_effective_client_and_saved_selection(tmp_path, f
     asyncio.run(scenario())
 
 
-def test_minimax_all_provider_entry_paths_force_low_and_failure_does_not_fallback():
+def test_minimax_entry_paths_preserve_effort_and_failure_does_not_fallback():
     async def scenario():
-        client = DeepSeekClient(provider="minimax", base_url="https://api.minimaxi.com/v1", model="MiniMax-M3.1-Flash", api_key="test", transport="responses", allowed_reasoning=("low",))
+        client = DeepSeekClient(provider="minimax", base_url="https://api.minimax.cn/v1", model="DeepSeek-Flash", api_key="test", transport="responses", allowed_reasoning=("off", "low"))
         seen = []
         async def stream(_messages, **kwargs):
             seen.append(kwargs["reasoning_effort"])
@@ -131,7 +131,7 @@ def test_minimax_all_provider_entry_paths_force_low_and_failure_does_not_fallbac
             with pytest.raises(RuntimeError, match="MiniMax"):
                 async for _ in client.stream_events([], schema={}, reasoning_effort=effort):
                     pass
-        assert seen == ["low"] * 4 and client.provider == "minimax"
+        assert seen == ["off", "off", "off", "low"] and client.provider == "minimax"
     asyncio.run(scenario())
 
 
@@ -141,10 +141,13 @@ def test_multi_tool_actions_validate_whole_list_before_effects():
         runtime = AgentEpisodeRuntime(None, registry, SimpleNamespace(status="IDLE"), AsyncMock(), conversation=ConversationRuntime(), ledger=SessionLedger())
         runtime.tools_enabled = True
         effects = []
-        runtime._submit_shadow_actions = AsyncMock(side_effect=lambda *_: effects.append("shadow"))
+        def submit_shadow(_identity, _turn, _actions, *, request_key):
+            assert request_key == "r"
+            effects.append("shadow")
+        runtime._submit_shadow_actions = AsyncMock(side_effect=submit_shadow)
         runtime._capture_screen_action = AsyncMock(side_effect=lambda *_: effects.append("screen"))
         runtime.listening.request = Mock(return_value={"accepted": 1})
-        actions = (Action("request_shadow", {"request": True}), Action("capture_screen", {"request": True}), Action("continue_listening", {"count": 1}))
+        actions = (Action("request_shadow", {}), Action("capture_screen", {"request": True}), Action("continue_listening", {"count": 1}))
         for size in (2, 3):
             await runtime._dispatch_actions_v06(("c", "r"), "turn", DecisionEnvelope(SpeechDecision("wait", "calm", ""), actions[:size]))
             await asyncio.sleep(0)
@@ -166,7 +169,7 @@ def test_merged_filler_cleanup_is_only_an_explicit_legacy_entry():
     assert AgentContextMixin._normalize_schema_envelope(runtime, envelope) == envelope
     runtime.legacy_merged_schema = True
     legacy = AgentContextMixin._normalize_schema_envelope(runtime, envelope)
-    assert legacy.actions[0].arguments == {"request": True, "unknown": True}
+    assert legacy.actions[0].arguments == {"unknown": True}
 
 
 def test_request_credentials_freeze_until_request_finishes_and_new_request_uses_new_key():
@@ -199,7 +202,7 @@ def test_two_neutral_images_survive_provider_file_transport_and_switch():
         prepared = deepseek.prepare_messages(original)
         assert sum("file_id" in part for frame in prepared for part in frame["content"] if isinstance(frame["content"], list)) == 2
         assert ledger.context_messages("") == original
-        mini = DeepSeekClient(provider="minimax", base_url="https://api.minimaxi.com/v1", model="MiniMax-M3.1-Flash", api_key="mini")
+        mini = DeepSeekClient(provider="minimax", base_url="https://api.minimax.cn/v1", model="DeepSeek-Flash", api_key="mini")
         mini.restore_image_transport(deepseek.image_transport_snapshot())
         inline = mini.prepare_messages(ledger.context_messages(""))
         wire = mini._responses_payload(inline, model=mini.model, schema=decision_schema([]), schema_name="test", reasoning_effort="low", max_output_tokens=393216)
@@ -261,15 +264,25 @@ def test_switch_waiting_retry_retains_original_turn_when_new_input_arrives():
     asyncio.run(scenario())
 
 
-def test_invalid_action_recovers_with_typed_field_feedback_and_bounded_budget():
+@pytest.mark.parametrize("invalid_arguments", [{"request": False}, {}, {"request": True}, {"defer": True}])
+def test_invalid_action_recovers_with_typed_field_feedback_and_bounded_budget(invalid_arguments):
+    import json
     from tests.test_json_schema_shadow import _runtime
+    from voice_terminal.agent.decision_schema import ACTION_SHAPE_GUIDANCE
     async def scenario():
+        requests = []
         class Provider:
             transport = "responses"
             supports_decision_schema = True
             protocol_recovery_limit = 1
             async def stream_events(self, _messages, **_kwargs):
-                yield {"type": "content", "text": '{"speak":{"state":"wait","controls":[],"text":""},"actions":[{"name":"request_shadow","arguments":{"request":false}}]}'}
+                requests.append(DeepSeekClient._responses_payload(_messages, model="deepseek-flash",
+                    schema=runtime._decision_schema(), schema_name="voice_decision_v06",
+                    reasoning_effort="low", max_output_tokens=800))
+                yield {"type": "content", "text": json.dumps({
+                    "speak": {"state": "wait", "controls": [], "text": ""},
+                    "actions": [{"name": "request_shadow", "arguments": invalid_arguments}],
+                })}
                 yield {"type": "usage", "usage": {"prompt_tokens": 100}}
                 yield {"type": "finish", "finish_reason": "stop"}
         runtime = _runtime(Provider())
@@ -279,12 +292,22 @@ def test_invalid_action_recovers_with_typed_field_feedback_and_bounded_budget():
         runtime._identity_turns[first] = "turn-a"
         assert await runtime._step(first, {"USER_INPUT_FINALIZED"}) == "recovery_queued"
         signal = runtime.recovery_queue.popleft()
-        assert signal.contract_feedback == {"type": "action_contract", "code": "CONST_MISMATCH", "path": "$.actions[0].arguments.request"}
+        assert signal.contract_feedback == {"type": "action_contract", "code": "INVALID_ACTION_SHAPE", "path": "$.actions"}
         assert not runtime._background_tools
         second = (runtime.episode_id, "request-recovery")
         runtime._identity_turns[second] = "turn-a"
         assert await runtime._step(second, {"LLM_RECOVERY"}, recovery=True, recovery_signal=signal) == "recovery_exhausted"
         assert not runtime.recovery_queue and not runtime._background_tools
+        assert len(requests) == 2
+        for wire in requests:
+            assert ACTION_SHAPE_GUIDANCE in wire["instructions"]
+            assert "动作包装为" not in wire["instructions"]
+            choices = wire["text"]["format"]["schema"]["properties"]["actions"]["items"]["anyOf"]
+            root = next(row for row in choices if row["properties"]["name"]["enum"] == ["request_shadow"])
+            assert root["required"] == ["name"] and set(root["properties"]) == {"name"}
+        assert "只发动作名，不附参数" in ACTION_SHAPE_GUIDANCE
+        assert ACTION_SHAPE_GUIDANCE in str(requests[1]["input"])
+        assert "独立参数对象" not in str(requests[1]["input"])
         await runtime.end("test")
     asyncio.run(scenario())
 

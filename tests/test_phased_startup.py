@@ -1,6 +1,7 @@
 """Phased startup（分阶段启动）：轻量入口、原生加载、依赖汇合和代理绑定。"""
 import asyncio
 from dataclasses import replace
+from io import BytesIO
 import os
 from pathlib import Path
 from threading import Event
@@ -11,8 +12,10 @@ import httpx
 import pytest
 
 from voice_terminal.config import AppConfig, PersonaConfig, DshConfig, WakeConfig
+from voice_terminal.model_registry import ModelRegistryService
 from voice_terminal.server.websocket import SessionRuntime, create_app
 from voice_terminal.server.product import ProductSettingsStore
+from tests.test_model_registry import FakeVault
 
 
 @pytest.fixture
@@ -77,6 +80,52 @@ def test_light_lifespan_restores_credentials_before_early_dsh_without_model_load
     fake.dsh.close.assert_awaited_once()
 
 
+def test_stale_optional_credential_does_not_block_startup_balance_or_live_save(runtime, tmp_path, monkeypatch):
+    """模拟旧语音合成凭据失效，主模型密钥仍可读的覆盖更新现场。"""
+    from apps.server import main as server
+
+    registry = ModelRegistryService(config=runtime.config, registry_path=tmp_path / "config/model-registry.json",
+                                    vault=FakeVault())
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "")
+    monkeypatch.setenv("MINIMAX_API_KEY", "")
+    monkeypatch.delenv("VOICE_APP_SKIP_DSH_STARTUP", raising=False)
+    startup_keys = []
+    monkeypatch.setattr(runtime, "begin_dsh_start", lambda: startup_keys.append(runtime._api_key("DEEPSEEK_API_KEY")))
+    monkeypatch.setattr(server, "SessionRuntime", Mock(return_value=runtime))
+    monkeypatch.setattr(server, "ModelRegistryService", Mock(return_value=registry))
+    monkeypatch.setattr(server, "WindowsCredentialVault", Mock(return_value=registry.vault))
+    monkeypatch.setattr(server, "_runtime_build_info", Mock(return_value={}))
+    monkeypatch.setattr(server, "ProductSettingsStore", Mock(return_value=runtime.product_settings))
+    monkeypatch.setattr(server, "application_report", Mock())
+    monkeypatch.setattr(runtime, "sync_minimax_dsh", AsyncMock())
+    app, _ = server.build_application(tmp_path / "unused.yaml")
+
+    async def run():
+        await registry.save_fixed_credentials({"deepseek_api_key": "language-before", "minimax_api_key": "stale"})
+        reference = registry._load()["fixed_credentials"]["minimax"]
+        registry.vault.delete(reference)
+        async with app.router.lifespan_context(app):
+            assert startup_keys == ["language-before"]
+            assert os.environ["DEEPSEEK_API_KEY"] == "language-before"
+            assert not os.environ.get("MINIMAX_API_KEY")
+            await runtime._initialize_llm()
+            assert runtime.state.services["llm"] == "READY"
+            assert runtime.llm.api_key == "language-before"
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+                with patch("urllib.request.urlopen", return_value=BytesIO(b'{"balance":123}')) as request:
+                    usage = await client.get("/api/v1/models/credentials/deepseek/usage")
+                    assert usage.json()["data"]["balance"] == 123
+                    assert request.call_args.args[0].get_header("Authorization") == "Bearer language-before"
+                saved = await client.put("/api/v1/models/credentials", json={"deepseek_api_key": "language-after"})
+                assert saved.status_code == 200
+                assert saved.json()["providers"] == {"deepseek": {"configured": True}, "minimax": {"configured": False}}
+                assert "language-after" not in saved.text
+                assert runtime.llm.api_key == "language-after"
+                assert registry._load()["fixed_credentials"]["minimax"] == reference
+
+    asyncio.run(run())
+
+
 def test_local_and_session_controls_are_idempotent_and_require_local_completion(runtime):
     async def run():
         first = await runtime.application_control("initialize-session")
@@ -95,9 +144,22 @@ def test_local_and_session_controls_are_idempotent_and_require_local_completion(
                 runtime.application_control("initialize-local") for _ in range(2))))
             assert all(item["ok"] for item in await asyncio.gather(*(
                 runtime.application_control("initialize-session") for _ in range(2))))
+            runtime.state.set_service("asr", "STREAMING")
+            runtime.state.set_service("audio", "RUNNING")
+            assert (await runtime.application_control("initialize-session"))["ok"]
             load.assert_awaited_once()
             join.assert_awaited_once()
     asyncio.run(run())
+
+
+@pytest.mark.parametrize("action,method", [("initialize-local", "initialize_local"), ("initialize-session", "initialize_session")])
+def test_failed_initialization_reports_stage_without_exposing_session_content(runtime, action, method):
+    runtime._application_local_ready = action == "initialize-session"
+    with patch.object(runtime, method, AsyncMock(side_effect=NameError("私有会话内容"))):
+        result = asyncio.run(runtime.application_control(action))
+    assert result["ok"] is False and result["session_initialized"] is False
+    assert "NameError" in result["message"] and "私有会话内容" not in result["message"]
+    assert not runtime.health_payload()["can_start"]
 
 
 def test_early_bridge_does_not_bind_or_report_ready_until_session_exists(runtime):
@@ -115,6 +177,52 @@ def test_early_bridge_does_not_bind_or_report_ready_until_session_exists(runtime
         assert (await runtime.application_delegated_status())["dsh"]["state"] == "ready"
         await runtime.application_delegated_status()
         reconnect.assert_awaited_once()
+    asyncio.run(run())
+
+
+def test_first_session_dispatches_root_events_and_exchange_without_reinitialization(runtime):
+    """首次启动直接建立根监控，不能依赖重建流程补齐生命周期字段。"""
+    async def run():
+        wake = AsyncMock(return_value="started")
+        runtime.shadow_session = SimpleNamespace(available=True, request_wake=wake)
+        controller = SimpleNamespace(
+            initialize=AsyncMock(), set_reasoning_mode=Mock(),
+            episode=SimpleNamespace(user_speaking=False, active_request=None,
+                                    registry=SimpleNamespace(begin_turn=Mock())),
+        )
+        try:
+            with patch("voice_terminal.server.websocket.EpisodeController", return_value=controller), \
+                 patch.object(runtime.instruction_matcher, "configure", new=AsyncMock()), \
+                 patch.object(runtime.hotwords, "configure", new=AsyncMock()), \
+                 patch.object(runtime, "configure_dsh_approvals"), \
+                 patch.object(runtime.session_heartbeat, "start"):
+                await runtime._initialize_controller()
+            box = runtime.root_mailbox
+            box.trigger("research_completed", "first-result")
+            assert box.task is not None, "首次启动后，独立结果必须能立即调度根代理"
+            await box.task
+            assert wake.await_count == 1 and not box.direct
+
+            runtime.history.commit_input("turn-1", "继续处理")
+            revision = runtime.history.shadow_input_revision
+            box.anchor -= 4
+            assert not runtime.session_heartbeat.listeners
+            await asyncio.sleep(0)  # 新交流本身安排合并到期，根未订阅语音心跳。
+            await box.task
+            assert wake.await_count == 2 and box.pending == revision, "根代理必须按窗口直接监控新交流"
+            assert box.claimed == 0, "唤醒受理不代表交流已写入"
+            session = runtime.shadow_session
+            session.context_source = runtime.shadow_context
+            session.activation_id = "first-root"
+            session.last_applied_revision = revision
+            assert box.step_exchange(session, box.epoch, "first-root", written=[revision]) == {}
+            assert box.claimed == revision
+        finally:
+            if runtime.root_mailbox is not None:
+                await runtime.root_mailbox.close()
+            await runtime.session_heartbeat.close()
+            await runtime.close_background_services()
+
     asyncio.run(run())
 
 
@@ -388,7 +496,8 @@ def test_direct_voice_start_and_retries_do_not_bypass_loading_or_shutdown(runtim
 
 def test_reinitialize_reports_asr_session_when_other_voice_core_services_are_missing(runtime):
     """本地 ASR 会话可恢复时，不把缺少 LLM/TTS 凭据误作工作进程重连失败。"""
-    async def initialize_with_missing_remote_services():
+    async def initialize_with_missing_remote_services(*, _session_lock_held):
+        assert _session_lock_held and runtime._session_lock.locked()
         for name, status in (("audio", "READY"), ("asr", "READY"),
                              ("llm", "ERROR"), ("tts", "ERROR")):
             runtime.state.set_service(name, status)
@@ -539,10 +648,11 @@ def test_gateway_control_requires_private_host_token_and_bounded_fields(runtime,
             path = "/internal/application/device-gateway"
             assert (await client.post(path, json={"enabled": True, "host_id": "host-a"})).status_code == 403
             headers = {"authorization": "Bearer isolated-test-token"}
-            for value in ({"enabled": "true", "host_id": "host-a"}, {"enabled": True, "host_id": "bad id"}, {"enabled": True}):
+            for value in ({"enabled": "true", "host_id": "host-a", "name":"书房"}, {"enabled": True, "host_id": "bad id", "name":"书房"}, {"enabled": True}):
                 assert (await client.post(path, json=value, headers=headers)).status_code == 422
-            result = await client.post(path, json={"enabled": True, "host_id": "host-a"}, headers=headers)
+            result = await client.post(path, json={"enabled": True, "host_id": runtime.devices.server_id, "name":"书房"}, headers=headers)
             assert result.status_code == 200 and result.json()["ready"]
-            assert runtime.device_host_id == "host-a"
+            assert runtime.devices.server.name == "书房"
+            assert (await client.post(path, json={"enabled":True,"host_id":"another-host","name":"书房"}, headers=headers)).status_code == 409
             runtime._device_gateway.set_enabled.assert_awaited_once_with(True)
     asyncio.run(run())

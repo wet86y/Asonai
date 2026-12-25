@@ -54,7 +54,7 @@ const page = ref<PreviewPage>(
   ),
 );
 function setPreviewPage(section: DesktopSettingsSection) {
-  if (section === 'devices') return
+  if (section === 'devices' || section === 'shortcuts') return
   page.value = section
 }
 const scene = ref<PreviewScene>(
@@ -83,6 +83,10 @@ const overlay = ref<PreviewOverlay>(
 const confirmPurpose = ref<"apply" | "exit">("apply");
 const toolsOpen = ref(false);
 const reasoningMode = ref<ReasoningMode>("fast"); // reasoningMode（运行模式）：默认快速。
+const silenced = ref(false)
+const dialogueMode = ref<'continuous' | 'wake'>('continuous')
+const rootExchangeWake = ref(true); // 根代理同步开关样例
+const demoFullAccess = ref(false); // 展示权限开关只修改样例。
 const feedback = ref("");
 const feedbackError = ref(false);
 const resetKey = ref(0);
@@ -94,12 +98,12 @@ function cancelSessionOperation() {
   sessionOperation.value = null;
 }
 function performSessionOperation(operation: SessionOperation) {
-  if (sessionOperation.value || voiceSession.active.value || replayMode.value || scene.value === 'loading') return;
+  if (sessionOperation.value || replayMode.value || scene.value === 'loading') return;
   sessionOperation.value = operation;
   sessionOperationTimer = setTimeout(() => {
     sessionOperationTimer = undefined;
     sessionOperation.value = null;
-    notify(operation === 'compact' ? '上下文整理完成，会话已重置' : '旧会话已归档，全新会话已就绪');
+    notify(operation === 'compact' ? '上下文已压缩，当前会话继续' : '旧会话已归档，全新会话已就绪');
   }, operation === 'compact' ? 1800 : 350);
 }
 // effectiveRuntimeState（有效运行状态）：错误场景优先，其次固定回放状态。
@@ -227,14 +231,16 @@ const workbenchModel = computed<WorkbenchModel>(() => ({
     : "开始语音会话",
   disabled: replayMode.value || scene.value === "loading" || Boolean(sessionOperation.value),
   modeDisabled: replayMode.value || Boolean(sessionOperation.value),
-  canReset: !replayMode.value && !voiceSession.active.value && effectiveRuntimeState.value === "standby",
+  rootExchangeWake: rootExchangeWake.value,
+  canReset: !replayMode.value && (voiceSession.active.value || effectiveRuntimeState.value === "standby"),
+  silenced: voiceSession.active.value && silenced.value, dialogueMode: dialogueMode.value,
   mode: reasoningMode.value,
-  modeVisible: demoInferenceBackend.value !== 'minimax',
+  modeVisible: true,
   latency: replayMode.value ? voiceShadowReplayDemo.latency : voiceSession.active.value
     ? voiceSession.latencyMs.value === null ? '—' : `${voiceSession.latencyMs.value} ms`
     : currentRuntime.value.latency,
   latencyPending: !replayMode.value && voiceSession.latencyPending.value,
-  voiceModel: demoInferenceBackend.value === 'minimax' ? 'MiniMax M3.1 Flash' : 'DeepSeek Flash',
+  voiceModel: demoInferenceBackend.value === 'minimax' ? 'DeepSeek Flash（MiniMax 提供）' : 'DeepSeek Flash（官方）',
   shadowModel: replayMode.value ? '历史活动回放' : "代理宿主管理",
   conversation: conversationModel.value,
   partial: effectiveRuntimeState.value === "listening" ? "我想整理一下今天的安排…" : "",
@@ -260,12 +266,16 @@ const workbenchModel = computed<WorkbenchModel>(() => ({
       v-show="page === 'home'"
       :model="workbenchModel"
       console-enabled
+      :full-access="demoFullAccess" permissions-enabled @permissions="demoFullAccess = $event"
       @settings="page = 'wake'"
       @console="notify('控制台入口')"
       @action="toggleVoiceSession"
+      @silence="silenced = $event"
+      @dialogue="dialogueMode = $event; silenced = $event === 'wake'"
       @compact="performSessionOperation('compact')"
       @clear="performSessionOperation('clear')"
       @mode="reasoningMode = $event"
+      @root-wake="rootExchangeWake = $event"
     />
     <SettingsFrame
       v-show="page !== 'home'"

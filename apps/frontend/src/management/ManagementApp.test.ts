@@ -26,7 +26,7 @@ describe('ManagementApp（组件管理）启动校验与并行配置', () => {
   const audioEnhancements = vi.fn() // audioEnhancements（音频增强设置接口替身）。
 
   async function expandCategory(category: string) {
-    const toggle = wrapper!.get(`[data-category="${category}"] .local-category-toggle`)
+    const toggle = wrapper!.get(`[data-category="${category}"] .local-category-disclosure`)
     if (toggle.attributes('aria-expanded') !== 'true') await toggle.trigger('click')
   }
 
@@ -113,11 +113,14 @@ describe('ManagementApp（组件管理）启动校验与并行配置', () => {
     expect(wrapper.get('[data-error-source="credentials"]').text()).toContain('临时读取凭据失败')
     expect(wrapper.get('.start-program').attributes('disabled')).toBeDefined()
     const provider = await expandComponent('deepseek', 'inference')
+    expect(provider.findAll('select[id="inference-deepseek"] option').map(item => item.text())).toEqual(['DeepSeek Flash（官方）', 'DeepSeek Flash（MiniMax 提供）'])
     await provider.get('select[id="inference-deepseek"]').setValue('minimax')
     expect(provider.get('.provider-settings-detail').attributes('data-provider')).toBe('minimax')
     expect(inferenceBackend).toBe('deepseek')
     await provider.get('.local-device-editor button').trigger('click'); await flushPromises()
     expect(inferenceBackend).toBe('minimax')
+    expect(provider.get('.local-device-editor small').text()).toContain('DeepSeek Flash（MiniMax 提供）')
+    expect(provider.text()).not.toContain('M3.1')
     expect(wrapper.get('.start-program').attributes('disabled')).toBeUndefined()
     expect(wrapper.find('[data-error-source="credentials"]').exists()).toBe(false)
     expect(start).not.toHaveBeenCalled()
@@ -586,7 +589,7 @@ describe('ManagementApp（组件管理）启动校验与并行配置', () => {
     jobs = [{ job_id: 'model-download', resource_id: 'paraformer-streaming', state: 'running', phase: '正在下载模型', completed_bytes: 40, total_bytes: 100 }]
     wrapper = mount(ManagementApp)
     await flushPromises()
-    await wrapper.get('[data-category="inference"] .local-category-toggle').trigger('click')
+    await wrapper.get('[data-category="inference"] .local-category-disclosure').trigger('click')
     await wrapper.get('[data-component="deepseek"] .local-component-action').trigger('click')
     const input = wrapper.get<HTMLInputElement>('[data-provider="deepseek"] .provider-key-settings input')
     expect(input.attributes('disabled')).toBeUndefined()
@@ -611,14 +614,14 @@ describe('ManagementApp（组件管理）启动校验与并行配置', () => {
     expect(wrapper.get('.start-program').attributes('disabled')).toBeDefined()
     await wrapper.get('button[aria-label="返回工作台"]').trigger('click')
     expect(wrapper.text()).toContain('请配置 DeepSeek 接口密钥')
-    await wrapper.get('[data-category="inference"] .local-category-toggle').trigger('click')
+    await wrapper.get('[data-category="inference"] .local-category-disclosure').trigger('click')
     await wrapper.get('[data-component="deepseek"] .local-component-action').trigger('click')
     const deepseek = wrapper.get<HTMLInputElement>('[data-provider="deepseek"] .provider-key-settings input')
     await deepseek.setValue('test-language-key')
     await wrapper.get('[data-provider="deepseek"] .save-button').trigger('click')
     await flushPromises()
     expect(wrapper.get('.start-program').attributes('disabled')).toBeDefined()
-    await wrapper.get('[data-category="tts"] .local-category-toggle').trigger('click')
+    await wrapper.get('[data-category="tts"] .local-category-disclosure').trigger('click')
     await wrapper.get('[data-component="minimax"] .local-component-action').trigger('click')
     const minimax = wrapper.get<HTMLInputElement>('[data-provider="minimax"] .provider-key-settings input')
     await minimax.setValue('test-speech-key')
@@ -634,7 +637,7 @@ describe('ManagementApp（组件管理）启动校验与并行配置', () => {
     saveCredentials.mockRejectedValueOnce(new Error('系统凭据存储不可用'))
     wrapper = mount(ManagementApp)
     await flushPromises()
-    await wrapper.get('[data-category="inference"] .local-category-toggle').trigger('click')
+    await wrapper.get('[data-category="inference"] .local-category-disclosure').trigger('click')
     await wrapper.get('[data-component="deepseek"] .local-component-action').trigger('click')
     await wrapper.get('[data-provider="deepseek"] .provider-key-settings input').setValue('test-draft-key')
     await wrapper.get('[data-provider="deepseek"] .save-button').trigger('click')

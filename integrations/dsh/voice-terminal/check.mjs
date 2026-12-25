@@ -2,6 +2,7 @@
 import { readFile, readdir, access } from 'node:fs/promises'
 import { dirname, resolve, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { createHash } from 'node:crypto'
 const here = dirname(fileURLToPath(import.meta.url))
 const manifest = JSON.parse(await readFile(resolve(here, 'package.json'), 'utf8'))
 const declaration = JSON.parse(await readFile(resolve(here, 'components.json'), 'utf8'))
@@ -28,6 +29,19 @@ for (const component of components.values()) {
   await access(resolve(here, component.entry))
   if (!component.description || !component.runtime_entry) throw new Error(`组件缺少职责或运行入口：${component.id}`)
 }
+const originLock = JSON.parse(await readFile(resolve(here, '../../../config/dsh/subagents-upstream.lock.json'), 'utf8'))
+const jobsLock = JSON.parse(await readFile(resolve(here, '../../../config/dsh/tool-jobs-upstream.lock.json'), 'utf8'))
+if (jobsLock.commit !== originLock.commit || jobsLock.version !== manifest.engines.dsh || createHash('sha256').update(await readFile(resolve(here, '../../../licenses/dsh-tool-jobs-MIT.txt'))).digest('hex') !== jobsLock.license_sha256) throw new Error('作业控制来源或许可不匹配')
+for (const imported of [...originLock.imported_files, ...jobsLock.imported_files]) {
+  const original = await readFile(resolve(here, '../../../.local/build/dsh/rc3/source', imported.source)).catch(error => {
+    if (error.code === 'ENOENT') return undefined
+    throw error
+  })
+  if (original && createHash('sha256').update(original).digest('hex') !== imported.source_sha256) throw new Error(`派生基线原文摘要不符：${imported.source}`)
+}
+const license = await readFile(resolve(here, '../../../licenses/dsh-subagent-MIT.txt'))
+if (createHash('sha256').update(license).digest('hex') !== originLock.license_sha256) throw new Error('子代理派生组件原始许可摘要不符')
+const assertionExceptions = originLock.type_assertion_exceptions ?? []
 const declared = { ...manifest.dependencies, ...manifest.peerDependencies, ...manifest.devDependencies }
 async function inspect(directory) {
   for (const entry of await readdir(directory, { withFileTypes: true })) {
@@ -35,7 +49,12 @@ async function inspect(directory) {
     if (entry.isDirectory()) { await inspect(path); continue }
     if (!/\.tsx?$/u.test(entry.name)) continue
     const source = await readFile(path, 'utf8')
-    if (/:\s*any\b|as\s+any\b|as\s+unknown\s+as\b/u.test(source)) throw new Error(`禁止绕过公开类型契约：${path}`)
+    let checkedSource = source
+    for (const exception of assertionExceptions.filter(entry => resolve(here, '../../../', entry.path) === path)) {
+      if (source.split(exception.source).length - 1 !== exception.count) throw new Error(`派生源码的官方类型片段已变化：${path}`)
+      checkedSource = checkedSource.replaceAll(exception.source, '')
+    }
+    if (/:\s*any\b|as\s+any\b|as\s+unknown\s+as\b/u.test(checkedSource)) throw new Error(`禁止绕过公开类型契约：${path}`)
     const owner = relative(resolve(here, 'src'), path).replaceAll('\\', '/').split('/')[0]
     for (const match of source.matchAll(/(?:from\s*|import\s*\()['"]([^'"]+)['"]/gu)) {
       const specifier = match[1]

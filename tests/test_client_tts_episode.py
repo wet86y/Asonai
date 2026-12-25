@@ -9,7 +9,7 @@ import pytest
 from tests.test_speech_continuation import ContinuationHarness
 from voice_terminal.devices.client_tts import RemoteClientTtsOutbox
 from voice_terminal.devices.media_protocol import create_tts_control
-from voice_terminal.devices.registry import InteractionLease
+from voice_terminal.devices.manager import InteractionLease
 from voice_terminal.providers.client_tts import ClientAwareMiniMaxTtsClient
 from voice_terminal.tts.router import TtsBackendRouter
 

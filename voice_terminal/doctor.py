@@ -11,7 +11,6 @@ from pathlib import Path
 from typing import Any
 
 from .config import load_config
-from .kws.keywords import validate_keywords_file
 from .model_setup import validate_models
 from .server.product import ProductSettingsStore
 
@@ -122,16 +121,6 @@ def run_checks(config_path: Path, *, online: bool = False, model_dir: Path | Non
                 checks.append(_check(f"python:{module}", True, "installed"))
             except ImportError:
                 checks.append(_check(f"python:{module}", False, "missing; analysis will degrade", warning=True))
-    wake_name = "/".join(config.wake.keywords) or config.wake.keyword
-    if config.wake.enabled:
-        try:
-            validate_keywords_file(config.kws_keywords_file, config.wake.keyword_labels)
-            checks.append(_check(f"kws:{wake_name}", True, str(config.kws_keywords_file)))
-        except Exception as exc:
-            checks.append(_check(f"kws:{wake_name}", False, str(exc)))
-    else:
-        checks.append(_check(f"kws:{wake_name}", True, "disabled by wake.enabled=false"))
-
     checks.extend(_port_allocation_checks(config))
 
     for env_name in (config.llm.api_key_env, config.tts.api_key_env):

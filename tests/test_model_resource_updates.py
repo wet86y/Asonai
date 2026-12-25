@@ -152,7 +152,7 @@ def test_old_runtime_receipt_does_not_bypass_current_dependency_gate(workspace):
     runtime = root / "runtimes/python/runtime.json"
     _json(runtime, {"schema": 1, "profile": "cu128"})
     assert "语音运行环境需要更新" in inspect_model_resources(program, root / "models", {"voice": ["test-model"]})["voice"]
-    groups = ["voice-core", "torch-cpu", "onnx-cpu", "sherpa-cpu", "modelscope-download"]
+    groups = ["voice-core", "torch-cpu", "onnx-cpu", "modelscope-download"]
     _json(runtime, {"schema": 2, "lock_sha256": hashlib.sha256(lock.read_bytes()).hexdigest(), "groups": groups})
     assert "语音运行环境需要更新" in inspect_model_resources(program, root / "models", {"voice": ["test-model"]})["voice"]
     _json(runtime, {"schema": 2, "lock_sha256": hashlib.sha256(lock.read_bytes()).hexdigest(), "groups": groups + ["onnx-vad"]})

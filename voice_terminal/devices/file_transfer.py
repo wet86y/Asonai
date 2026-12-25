@@ -51,8 +51,9 @@ class _Transfer:
     sha256: str | None = None
     expected_bytes: int | None = None
     expected_sha256: str | None = None
-    screen_upload: bool = False  # screen_upload（截屏票据）：编码结束后由设备登记准确长度。
-    screen_data: bytes | None = field(default=None, repr=False)  # 瞬时截图直接交付内存，不要求中转文件耐久化。
+    material_limit: int = MAX_SCREEN_UPLOAD_BYTES  # material_limit（本票据材料容量上限）。
+    material_upload: bool = False  # material_upload（瞬时材料票据）：编码结束后由设备登记准确长度。
+    material_data: bytes | None = field(default=None, repr=False)  # 瞬时截图直接交付内存，不要求中转文件耐久化。
     target_path: str | None = None
     modified_ns: int | None = None
     touched_at: float = 0.0
@@ -102,7 +103,7 @@ class StreamingDeviceFile:
     def __init__(self, store, record, key, channel):
         self.store, self.record, self.key, self.channel = store, record, key, channel
         self.handle = None
-        self.memory = bytearray() if record.screen_upload and not channel["ready"] else None
+        self.memory = bytearray() if record.material_upload and not channel["ready"] else None
         self.closed = False
         self.offset = channel["next_offset"] if channel["operation"] == "file.sftp.upload" else 0
         if not channel["ready"] and self.memory is None:
@@ -156,7 +157,7 @@ class StreamingDeviceFile:
         if self.record.close_requested:
             raise DeviceFileTransferError("原业务已关闭文件票据。")
         self._close_handle()
-        if self.record.screen_data is not None:
+        if self.record.material_data is not None:
             if self.record.bytes != expected_bytes or self.record.sha256 != expected_sha256:
                 raise DeviceFileTransferError("原截图材料与重复完成声明不一致。")
             return self.store._device_channel_snapshot(self.record)
@@ -172,7 +173,7 @@ class StreamingDeviceFile:
             if (expected_bytes != record.expected_bytes or len(raw) != expected_bytes
                     or hashlib.sha256(raw).hexdigest() != expected_sha256):
                 raise DeviceFileTransferError("完整截图材料长度或内容标识不匹配。")
-            record.screen_data, record.sha256 = raw, expected_sha256
+            record.material_data, record.sha256 = raw, expected_sha256
             record.state, record.channel_completed = "ready", True
             record.channel_touched_at = record.touched_at = time.monotonic()
             self.memory = None
@@ -223,35 +224,41 @@ class DeviceFileTransferStore:
                            transfer_id, expected_bytes=expected_bytes)
         if record.tts_import_ticket is not None:
             raise DeviceFileTransferError("TTS 音频导入票据不能复用为 DSH 文件读取票据。")
-        if record.screen_upload:
-            raise DeviceFileTransferError("截屏票据不能复用为 DSH 文件读取票据。")
+        if record.material_upload:
+            raise DeviceFileTransferError("瞬时材料票据不能复用为 DSH 文件读取票据。")
         return record.snapshot()
 
-    def prepare_screen_upload(self, *, transfer_id: str, device_id: str,
-                              connection_generation: int, executor_generation: int) -> None:
-        """prepare_screen_upload（登记截屏上传）：先预留双图预算，首个签名请求锁定实际字节数。"""
+    def prepare_material_upload(self, *, transfer_id: str, device_id: str,
+                              connection_generation: int, executor_generation: int,
+                              expected_bytes: int | None = None, maximum_bytes: int = MAX_SCREEN_UPLOAD_BYTES) -> None:
+        """prepare_material_upload（登记瞬时材料上传）：先预留双图预算，首个签名请求锁定实际字节数。"""
+        if type(maximum_bytes) is not int or not 0 < maximum_bytes <= MAX_SCREEN_UPLOAD_BYTES:
+            raise DeviceFileTransferError("材料容量上限无效。")
+        if expected_bytes is not None and (type(expected_bytes) is not int or not 0 < expected_bytes <= maximum_bytes):
+            raise DeviceFileTransferError("截屏上传的锁定长度无效。")
         with self._lock:
             if transfer_id in self._records:
                 raise DeviceFileTransferError("截屏上传票据已登记。")
             record = self._new(device_id, connection_generation, executor_generation, "device_upload",
-                               transfer_id, expected_bytes=MAX_SCREEN_UPLOAD_BYTES)
-            record.screen_upload = True
-            record.expected_bytes = None
+                               transfer_id, expected_bytes=maximum_bytes)
+            record.material_limit = maximum_bytes
+            record.material_upload = True
+            record.expected_bytes = expected_bytes
 
-    def consume_screen_upload(self, *, transfer_id: str, device_id: str, connection_generation: int,
+    def consume_material_upload(self, *, transfer_id: str, device_id: str, connection_generation: int,
                               executor_generation: int, expected_bytes: int, expected_sha256: str) -> bytes:
-        """consume_screen_upload（读取并释放截图暂存）：关闭读句柄后清除本次文件。"""
+        """consume_material_upload（读取并释放截图暂存）：关闭读句柄后清除本次文件。"""
         with self._transfer_lock(transfer_id):
             record = self._get(transfer_id, device_id, connection_generation, executor_generation)
-            if not record.screen_upload:
+            if not record.material_upload:
                 raise DeviceFileTransferError("原上传票据没有绑定双图。")
         try:
             with self._transfer_lock(transfer_id):
-                if record.screen_data is not None:
+                if record.material_data is not None:
                     if (record.state != "ready" or record.bytes != expected_bytes
                             or record.sha256 != expected_sha256):
-                        raise DeviceFileTransferError("截屏任务回执与双图材料不匹配。")
-                    return record.screen_data
+                        raise DeviceFileTransferError("截屏任务回执与设备材料不匹配。")
+                    return record.material_data
                 self._verify_ready_file(record)
                 if (type(expected_bytes) is not int or record.bytes != expected_bytes
                         or record.sha256 != expected_sha256):
@@ -265,10 +272,10 @@ class DeviceFileTransferStore:
             self.close(transfer_id=transfer_id, device_id=device_id, connection_generation=connection_generation,
                        executor_generation=executor_generation)
 
-    async def consume_screen_material(self, **binding):
+    async def consume_material(self, **binding):
         """完整材料交给一个消费者；票据清理与兼容磁盘生产者都不占用事件循环。"""
         import asyncio
-        return await asyncio.to_thread(self.consume_screen_upload, **binding)
+        return await asyncio.to_thread(self.consume_material_upload, **binding)
 
     def open_stream(self, **binding) -> "StreamingDeviceFile":
         """复用原票据与授权，一次取得读写句柄；数据帧不重复摘要或经过控制 API。"""
@@ -279,10 +286,10 @@ class DeviceFileTransferStore:
             if record.streaming or record.close_requested:
                 raise DeviceFileTransferError("文件票据已有流所有者或已被原业务关闭。")
             channel = self.open_device_file_channel(**binding)
-            if record.screen_upload:
+            if record.material_upload:
                 with self._lock:
                     reserved = sum(item.expected_bytes or 0 for item in self._records.values()
-                                   if item.screen_upload and item.expected_bytes is not None)
+                                   if item.material_upload and item.expected_bytes is not None)
                 if reserved > MAX_SCREEN_UPLOAD_BYTES:
                     record.channel_token = None
                     raise DeviceFileTransferError("并行截图内存材料超过原双图预算。")
@@ -713,11 +720,11 @@ class DeviceFileTransferStore:
             expected_direction = "device_upload" if operation == "file.sftp.upload" else "core_upload"
             if record.direction != expected_direction:
                 raise DeviceFileTransferError("固定文件通道操作与已审批文件传输方向不匹配。")
-            if record.screen_upload and (maximum_bytes > MAX_SCREEN_UPLOAD_BYTES
+            if record.material_upload and (maximum_bytes > record.material_limit
                     or record.expected_bytes is not None and maximum_bytes != record.expected_bytes):
                 raise DeviceFileTransferError("截屏文件超过双图暂存预算或与原长度不一致。")
             if record.expected_bytes is None:
-                if not record.screen_upload or expected_sha256 is not None:
+                if not record.material_upload or expected_sha256 is not None:
                     raise DeviceFileTransferError("固定文件通道缺少已登记的文件长度。")
                 record.expected_bytes = maximum_bytes
             if record.expected_bytes > maximum_bytes:
@@ -960,7 +967,7 @@ class DeviceFileTransferStore:
         with self._transfer_lock(transfer_id):
             record = self._get(transfer_id, device_id, connection_generation, executor_generation)
             if (record.reading or record.direction not in {"local_upload", "device_upload"}
-                    or record.screen_upload or record.tts_import_ticket is not None):
+                    or record.material_upload or record.tts_import_ticket is not None):
                 raise DeviceFileTransferError("票据未开放为可用的设备文件读取流。")
             self._verify_ready_file(record)
             handle = record.path.open("rb")
@@ -995,9 +1002,11 @@ class DeviceFileTransferStore:
                         "sha256": "文件内容 SHA-256 摘要"}}
 
     def close(self, *, transfer_id: str, device_id: str, connection_generation: int,
-              executor_generation: int) -> bool:
+              executor_generation: int, missing_ok: bool = False) -> bool:
         """关闭传输租约；验收保留策略启用时保留现场文件。"""
-        with self._transfer_lock(transfer_id):
+        with self._transfer_lock(transfer_id, missing=missing_ok):
+            if missing_ok and transfer_id not in self._records:
+                return True
             record = self._get(transfer_id, device_id, connection_generation, executor_generation)
             if record.reading:
                 raise DeviceFileTransferError("暂存文件正在读取，由读取流负责释放。")
@@ -1006,10 +1015,10 @@ class DeviceFileTransferStore:
                 return True
             with self._lock:
                 self._records.pop(transfer_id, None)
-            if record.screen_data is not None:
-                record.screen_data = None
+            if record.material_data is not None:
+                record.material_data = None
                 return True
-            if self.preserve_staged_files and not record.screen_upload:
+            if self.preserve_staged_files and not record.material_upload:
                 return True
             for path in (record.partial_path, record.path, Path(f"{record.path}.{record.transfer_id}.part")):
                 try:
@@ -1048,7 +1057,7 @@ class DeviceFileTransferStore:
                 return existing
             if len(self._records) >= MAX_TRANSFERS:
                 raise DeviceFileTransferError("核心文件传输并行数已达上限。")
-            reserved = sum(MAX_SCREEN_UPLOAD_BYTES if item.screen_upload and item.expected_bytes is None
+            reserved = sum(item.material_limit if item.material_upload and item.expected_bytes is None
                            else item.expected_bytes or 0 for item in self._records.values())
             if reserved + expected_bytes > MAX_STAGING_BYTES:
                 raise DeviceFileTransferError("核心并行文件暂存预留容量已达上限。")
@@ -1233,6 +1242,9 @@ class DeviceFileTransferStore:
         with record.operation_lock:
             with self._lock:
                 if self._records.get(transfer_id) is not record:
+                    if missing and transfer_id not in self._records:
+                        yield
+                        return
                     raise DeviceFileTransferError("文件传输租约已关闭或被替换。")
             yield
 
@@ -1253,7 +1265,7 @@ class DeviceFileTransferStore:
                             or now - record.touched_at < TRANSFER_TTL_SECONDS):
                         continue
                     self._records.pop(key)
-                if not self.preserve_staged_files or record.screen_upload:
+                if not self.preserve_staged_files or record.material_upload:
                     for path in (record.partial_path, record.path, Path(f"{record.path}.{record.transfer_id}.part")):
                         try:
                             if path.is_file() and not self._is_reparse(path):

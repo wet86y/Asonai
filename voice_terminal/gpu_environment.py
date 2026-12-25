@@ -6,8 +6,8 @@ import os
 from pathlib import Path
 
 MODEL_RESOURCES={'paraformer':'paraformer-streaming','voice_vad':'fsmn-vad','emotion':'emotion2vec-plus-base',
-                 'smart_turn':'smart-turn','campplus':'campplus-zh-cn-common','kws':'kws-sherpa-onnx'}
-ROLES={'asr':('paraformer',),'analysis':('emotion','smart_turn'),'voice':('voice_vad','kws','campplus')}
+                 'smart_turn':'smart-turn','campplus':'campplus-zh-cn-common'}
+ROLES={'asr':('paraformer',),'analysis':('emotion','smart_turn'),'voice':('voice_vad','campplus')}
 
 
 def managed_runtime(install: Path, program: Path) -> bool:
@@ -112,14 +112,5 @@ def probe_model(name:str,program:Path,install:Path)->dict:
         model.load()
         model.embed_pcm(probe_pcm())
         if model.device!='cuda':raise RuntimeError(model.load_error or '模型回退到中央处理器')
-    elif name=='kws':
-        from .kws.detector import KwsDetector
-        from .kws.keywords import generate_keywords_for
-        folder=models/'kws/sherpa-onnx-kws-zipformer-zh-en-3M'
-        raw=install/'tmp/gpu-check/keywords.raw.txt';keywords=raw.with_name('keywords.txt')
-        raw.parent.mkdir(parents=True,exist_ok=True)
-        generate_keywords_for(model_dir=folder,raw_path=raw,output_path=keywords,entries=[('你好','NIHAO')])
-        model=KwsDetector(model_dir=folder,keywords_file=keywords,keyword_label='NIHAO',provider='cuda')
-        model.accept_pcm(pcm)
     else:raise ValueError('未定义的模型')
     return {'gpu_available':True,'reason':None,'actual_inference':True,'hardware':hardware}

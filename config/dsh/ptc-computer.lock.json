@@ -1,0 +1,36 @@
+{
+  "version": "0.3.0-rc.3",
+  "commit": "181d6850adc0aee018af2e4d66def7f42f23e3be",
+  "source": "https://github.com/deepseek-ai/deepseek-harness/tree/181d6850adc0aee018af2e4d66def7f42f23e3be/packages/ptc-runtime/ptc-runtime-node",
+  "files": {
+    "index.js": "bd5d9bbcf75372ac12fec2ed0b9fe8004a5dcbb9a52bbcba710ac774ec135a84",
+    "process.js": "0756d51f047013623cddd65ab1f3a08d9b5057196d4d9b9a7285ab66653cbe40",
+    "configuration.js": "1ff70e1105287d66a6ca15b90c0da673afcb9f29689e7ee82d81821ca8884147"
+  },
+  "fields": {
+    "version": "官方版本",
+    "commit": "来源提交",
+    "source": "官方来源",
+    "files": "派生前官方构建源码的 SHA-256（安全散列算法）摘要",
+    "licenses": "内联依赖许可证",
+    "path": "固定依赖许可相对路径",
+    "sha256": "许可证安全摘要"
+  },
+  "licenses": {
+    "acorn-MIT.txt": {
+      "version": "8.18.0",
+      "path": "node_modules/.pnpm/acorn@8.18.0/node_modules/acorn/LICENSE",
+      "sha256": "76a876cf886ff9be2a8b5e2e86514fed06223c8c9f0c1e9ee9606e93841e00b7"
+    },
+    "acorn-walk-MIT.txt": {
+      "version": "8.3.5",
+      "path": "node_modules/.pnpm/acorn-walk@8.3.5/node_modules/acorn-walk/LICENSE",
+      "sha256": "c2d8184ea9becd063aa40be243e8c6ec2c4f72828fdfe4b0752664ef73e96ed3"
+    },
+    "birpc-MIT.txt": {
+      "version": "4.2.0",
+      "path": "node_modules/.pnpm/birpc@4.2.0/node_modules/birpc/LICENSE",
+      "sha256": "67cd5e903c1f908edfa27c25606fa806ce629d9a8ddb7d83019d9fd1f83f7fde"
+    }
+  }
+}

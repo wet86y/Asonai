@@ -487,7 +487,7 @@ def check(names, lock=None, compatible_gpu=False, tensor_device=None):
     modules={'fastapi':'fastapi','pyyaml':'yaml','pydantic':'pydantic','numpy':'numpy','psutil':'psutil',
              'httpx':'httpx','uvicorn':'uvicorn','sounddevice':'sounddevice','soundfile':'soundfile',
              'webrtcvad-wheels':'webrtcvad','aec-audio-processing':'aec_audio_processing',
-             'torch':'torch','torchaudio':'torchaudio','funasr':'funasr','onnxruntime':'onnxruntime','sherpa-onnx':'sherpa_onnx',
+             'torch':'torch','torchaudio':'torchaudio','funasr':'funasr','onnxruntime':'onnxruntime',
              'voice-audio-dsp':'voice_audio_dsp'}
     for name in names:
         try:

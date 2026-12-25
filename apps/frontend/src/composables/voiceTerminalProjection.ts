@@ -1,6 +1,20 @@
 import type { AgentTrace, SpeechOutputRecord, TerminalState, TurnDelivery, CurrentTurnSnapshot, LatencyValues, ServiceStatuses, ShadowProductSnapshot, ShadowActivity, ShadowTimelineItem, ServerMessage } from '../types'
 import { TERMINAL_STATES } from '../types'
 import { isRecord } from '../record'
+import { readRootPermissions } from '../root-permissions'
+import type { AgentChecklist } from '../types'
+
+function readChecklist(row: unknown): AgentChecklist[] {
+  if (!isRecord(row) || typeof row.id !== 'string' || !row.id || typeof row.run !== 'string'
+    || typeof row.title !== 'string' || typeof row.state !== 'string'
+    || typeof row.revision !== 'number' || !Number.isSafeInteger(row.revision) || row.revision < 1
+    || typeof row.role !== 'string' || !['root', 'research', 'screen'].includes(row.role) || !Array.isArray(row.todos)) return []
+  const todos = row.todos.filter((item): item is AgentChecklist['todos'][number] =>
+    isRecord(item) && typeof item.content === 'string' && typeof item.status === 'string'
+    && ['pending', 'in_progress', 'completed', 'blocked', 'waiting'].includes(item.status))
+  return [{id: row.id, run: row.run, revision: row.revision, role: row.role as AgentChecklist['role'],
+    title: row.title, state: row.state, todos, ...(typeof row.summary === 'string' ? {summary: row.summary} : {})}]
+}
 
 export const MAX_SHADOW_ACTIVITIES = 96
 
@@ -138,6 +152,8 @@ export function readShadowActivity(value: unknown): ShadowActivity | null {
   for (const key of ['text', 'delta', 'tool_name', 'tool_status', 'approval_id', 'category', 'device_id'] as const) {
     if (typeof value[key] === 'string') result[key] = value[key].slice(0, key === 'delta' ? 2000 : key === 'approval_id' ? 160 : 12000)
   }
+  if (typeof value.decision === 'string') result.decision = value.decision
+  if (value.awaiting_receipt === true) result.awaiting_receipt = true
   if (value.event_kind === 'progress' || value.event_kind === 'information'
     || value.event_kind === 'input_required' || value.event_kind === 'result'
     || value.event_kind === 'no_action'
@@ -200,11 +216,30 @@ export function readShadowProduct(value: unknown): ShadowProductSnapshot | null 
     provider: readTelemetry(value.provider, ['input_tokens', 'cached_tokens', 'cache_hit_ratio', 'output_tokens']),
   }
   if (isRecord(value.provider) && value.provider.usage_scope === 'session') result.provider!.usage_scope = 'session'
+  if (typeof value.snapshot_origin === 'string' && typeof value.snapshot_seq === 'number') {
+    result.snapshot_origin = value.snapshot_origin
+    result.snapshot_seq = value.snapshot_seq
+  }
   if (value.backend === 'dsh') result.backend = value.backend
+  result.permissions = readRootPermissions(value.permissions)
   if (value.model_management === 'dsh_harness') {
     result.model_management = value.model_management
   }
   if (activities !== undefined) result.activities = activities
+  if (typeof value.root_running === 'boolean') result.root_running = value.root_running
+  if (Array.isArray(value.agent_checklists)) result.agent_checklists = value.agent_checklists.flatMap(readChecklist)
+  const reply = value.root_reply
+  if (isRecord(reply) && typeof reply.text === 'string'
+    && (reply.event_kind === 'result' || reply.event_kind === 'failed'
+      || reply.event_kind === 'information' || reply.event_kind === 'input_required')) {
+    result.root_reply = { text: reply.text.slice(0, 8000), event_kind: reply.event_kind }
+  }
+  if (Array.isArray(value.pending_proposals)) {
+    result.pending_proposals = value.pending_proposals.flatMap(row =>
+      isRecord(row) && typeof row.proposal_id === 'string' && typeof row.question === 'string'
+      && typeof row.run_seq === 'number' && Number.isSafeInteger(row.run_seq) && row.run_seq >= 0
+        ? [{ proposal_id: row.proposal_id, question: row.question, run_seq: row.run_seq }] : [])
+  }
   if (isRecord(value.latest_event) && typeof value.latest_event.text === 'string'
     && typeof value.latest_event.timestamp === 'string'
     && ['progress', 'information', 'input_required', 'result', 'no_action', 'failed'].includes(String(value.latest_event.event_kind))) {

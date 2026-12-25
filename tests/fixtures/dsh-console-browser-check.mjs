@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url'
 import { openVoiceSettings } from './dsh-browser-settings.mjs'
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
-const require = createRequire(join(repo, '.local/build/dsh/source/apps/web/package.json'))
+const require = createRequire(join(repo, '.local/build/dsh/rc3/source/apps/web/package.json'))
 const { chromium } = require('playwright')
 const url = process.env.VOICE_TEST_BROWSER_URL
 assert.ok(url && new URL(url).hostname.startsWith('127.'))
@@ -48,9 +48,14 @@ try {
   await notice.waitFor({ state:'hidden' })
   const dialog = await openVoiceSettings(page)
   assert.ok((await dialog.innerText()).length > 20)
-  const monitorSwitch = { name:'预调研监控代理', exact:true, disabled:false }
-  await dialog.getByRole('switch', { ...monitorSwitch, checked:false }).press('Space')
-  await dialog.getByRole('switch', { ...monitorSwitch, checked:true }).waitFor()
+  // 预搜索已由根会话持有。验证当前仍可写的默认工作区设置，并在另一页面恢复。
+  const workspace = { name:'默认工作区 (Default workspace)', exact:true }
+  const selector = dialog.getByRole('button', workspace)
+  const original = (await selector.innerText()).split('\n')[0].trim()
+  assert.ok(original && !original.includes('第二个隔离工作区'))
+  await selector.click()
+  await page.getByText('第二个隔离工作区', {exact:true}).last().click()
+  await selector.getByText('第二个隔离工作区', {exact:true}).waitFor()
   const other = await context.newPage()
   observe(other)
   await other.goto(new URL('/', url).href, { waitUntil:'load' })
@@ -59,14 +64,17 @@ try {
   assert.ok(pluginResponses >= 2, '插件脚本应随原站加载')
   await other.reload({ waitUntil:'load' })
   const otherDialog = await openVoiceSettings(other)
-  await otherDialog.getByRole('switch', { ...monitorSwitch, checked:true }).click()
-  await dialog.getByRole('switch', { ...monitorSwitch, checked:false }).waitFor()
+  await otherDialog.getByRole('button', workspace).getByText('第二个隔离工作区', {exact:true}).waitFor()
+  await otherDialog.getByRole('button', workspace).click()
+  await other.getByText(original, {exact:true}).last().click()
+  await selector.getByText(original, {exact:true}).waitFor()
+  assert.equal(await dialog.getByRole('alert').count(),0)
   assert.deepEqual(errors, [])
   assert.deepEqual(failed, [])
   assert.ok(!(await context.cookies()).some(cookie => cookie.name.startsWith('dsh-auth-')), 'DSH 凭据不得出现在客户端浏览器')
   assert.ok(!(await context.cookies('http://127.0.0.1:1/')).some(cookie => cookie.name.startsWith('voice-dsh-console-')),
     '独立回环主机上的控制台凭据不能被带到其他普通本机服务')
-  console.log(JSON.stringify({ result:'passed', pages:2, plugin_settings:true, monitor_toggle:true, websocket_connections:websocketCount,
+  console.log(JSON.stringify({ result:'passed', pages:2, plugin_settings:true, workspace_sync:true, websocket_connections:websocketCount,
     plugin_resources:pluginResponses, refresh:true, upstream_credentials_exposed:false }))
 } catch (error) {
   if (page) {

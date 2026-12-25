@@ -6,6 +6,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import time
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -49,14 +50,19 @@ async def serve(directory, binary, bundle):
             await run_bridge(directory, binary, bundle, ui.pid)
         finally:
             (directory / "stop").touch()
-            await finish(ui)
+            try:
+                await finish(ui)
+            except RuntimeError:
+                ui_log.flush()
+                print((directory / "window.log").read_text(errors="replace")[-1200:], file=sys.stderr)
+                raise
 
 
 async def run_bridge(directory, binary, bundle, owner):
     files = (directory / "files").resolve()
     killable = await asyncio.create_subprocess_exec("powershell.exe", "-NoProfile", "-NonInteractive",
         "-Command", "[Threading.Thread]::Sleep(120000)", creationflags=subprocess.CREATE_NO_WINDOW)
-    native = await asyncio.create_subprocess_exec(str(binary), str(bundle / "native/win32/device-helper.ps1"), str(directory), str(owner),
+    native = await asyncio.create_subprocess_exec(str(binary), os.environ["VOXLOCK_FIXTURE_DEVICE_HELPER"], str(directory), str(owner),
         stdin=subprocess.PIPE, stdout=subprocess.PIPE, limit=12*1024*1024, creationflags=subprocess.CREATE_NO_WINDOW,
         env={**os.environ, "VOICE_FIXTURE_KILL_PID": str(killable.pid)})
     case = ProductApiTests()
@@ -70,12 +76,25 @@ async def run_bridge(directory, binary, bundle, owner):
         case.setUp()
         initialized = True
         runtime = case.runtime
+        channel_lock = asyncio.Lock()
+
         async def send(identifier, op, args, timeout, connection, executor):
+            started = time.perf_counter()
+            async with channel_lock:
+                acquired = time.perf_counter()
+                result = await exchange(identifier, op, args, timeout, connection, executor)
+                if op in ("windows", "cua.health") and os.environ.get("VOXLOCK_FIXTURE_TIMINGS") == "1":
+                    print(f"设备请求 {op}，排队 {(acquired-started)*1000:.1f} 毫秒，"
+                          f"原生往返 {(time.perf_counter()-acquired)*1000:.1f} 毫秒", file=sys.stderr, flush=True)
+                return result
+
+        async def exchange(identifier, op, args, timeout, connection, executor):
             nonlocal clipboard
             calls.append(op)
             if op == "clipboard" or op == "material.metadata" and args.get("section") == "clipboard":
                 if args.get("action") == "set" and args.get("text") != os.environ["VOXLOCK_FIXTURE_CLIPBOARD"]:
                     raise ValueError("测试剪贴板仅接收本轮标记")
+                starting = clipboard is None  # starting（首次启动）包含窗口站互斥等待。
                 if clipboard is None:
                     clipboard = await asyncio.create_subprocess_exec("powershell.exe", "-NoProfile", "-NonInteractive",
                         "-STA", "-ExecutionPolicy", "Bypass", "-File", str(Path(__file__).with_name("computer-local-clipboard.ps1")),
@@ -83,7 +102,7 @@ async def run_bridge(directory, binary, bundle, owner):
                 body = json.dumps({"protocol_version": 1, "request_id": identifier, "op": op, "args": args}).encode()
                 clipboard.stdin.write(len(body).to_bytes(4, "big") + body)
                 await clipboard.stdin.drain()
-                size = int.from_bytes(await asyncio.wait_for(clipboard.stdout.readexactly(4), 12), "big")
+                size = int.from_bytes(await asyncio.wait_for(clipboard.stdout.readexactly(4), 45 if starting else 12), "big")
                 if not 0 < size < 65536:
                     raise ValueError("剪贴板测试回执长度无效")
                 return json.loads(await asyncio.wait_for(clipboard.stdout.readexactly(size), 12))
@@ -99,9 +118,9 @@ async def run_bridge(directory, binary, bundle, owner):
                 raise RuntimeError(f"本机执行器已退出 {code:#x}")
             result = json.loads(data)
             if not result.get("ok"):
-                print(op, result.get("error"), file=sys.stderr, flush=True)
+                print(op, str((result.get("error") or {}).get("completed_steps", [])[-1:])[:220] if op == "desktop.batch" else result.get("error"), file=sys.stderr, flush=True)
             return result
-        runtime._local_desktop_transport = LocalDesktopHelperTransport(send, file_store=runtime.device_file_transfer_store)
+        runtime._local_desktop_transport = LocalDesktopHelperTransport(send, device_id=runtime.devices.server_id, file_store=runtime.device_file_transfer_store)
         from voice_terminal.devices.materials import DeviceMaterials
         from voice_terminal.session.reference_materials import ReferenceMaterials
         runtime.request_local_desktop_operation = send
@@ -110,7 +129,14 @@ async def run_bridge(directory, binary, bundle, owner):
         from tests.test_observation_service import owner as observation_owner
         from voice_terminal.screen_observation.service import ScreenObservationService
         model_runtime, episode = observation_owner()
-        model_runtime.device_registry = runtime.device_registry
+        model_runtime.devices = runtime.devices
+        model_runtime.device_router = runtime.device_router
+        await runtime.device_router.attach_transport(runtime.devices.server_id, runtime._local_desktop_transport)
+        runtime.state.listening = model_runtime.state.listening  # 桌面验收使用模拟语音周期，不开启真实麦克风。
+        model_runtime.shadow_session = SimpleNamespace(client=SimpleNamespace(
+            call=AsyncMock(return_value={"result": "accepted"}),
+            retire_observation_cycle=AsyncMock(return_value={"result": "accepted"})),
+            voice_session_id="fixture-voice", dsh_session_id="fixture-dsh", epoch=1)
         episode.episode_id = "fixture-voice"
         runtime.controller = SimpleNamespace(episode=episode)
         observation = ScreenObservationService(model_runtime, directory / "observations")
@@ -118,13 +144,53 @@ async def run_bridge(directory, binary, bundle, owner):
         hub = runtime.dsh.bridge_hub
         hub.register(SimpleNamespace(voice_session_id="fixture-voice", dsh_session_id="fixture-dsh", epoch=1,
                                      activation_id="fixture-active", prepare_callback_binding=AsyncMock()))
-        reply({"ready": True, "pid": owner, "kill_pid": killable.pid})
+        device = runtime.devices.server
+        # 可单独对照已就绪与冷启动。常规性能场景仍完整计入首次请求。
+        if os.environ.get("VOXLOCK_FIXTURE_WARM") == "1":
+            started = time.perf_counter()
+            assert await runtime._local_desktop_transport.probe_cua(device)
+            print(f"原生就绪探测 {(time.perf_counter()-started)*1000:.1f} 毫秒", file=sys.stderr, flush=True)
+        reply({"ready": True, "pid": owner, "kill_pid": killable.pid,
+               "server_device_id":device.device_id, "connection_generation":device.connection_generation,
+               "executor_generation":device.executor_generation})
         while line := await asyncio.to_thread(sys.stdin.buffer.readline):
             request = json.loads(line)
             try:
                 if request.get("fixture") == "structure":
                     forced_empty = request["empty"]
                     result = {"empty": forced_empty}
+                elif request.get("fixture") == "watch":
+                    slot = observation.task_service(request["task_id"])
+                    if slot.task:
+                        await asyncio.wait_for(asyncio.shield(slot.task), 10)
+                    cycle = slot.cycle
+                    if not cycle or not cycle.structure:
+                        raise ValueError(slot.error or "控件订阅没有建立")
+                    channel = cycle.structure
+                    if channel.pending:
+                        await asyncio.wait_for(asyncio.shield(channel.pending), 10)
+                    if request.get("refresh"):
+                        channel.next_read = 0
+                        channel.schedule(cycle)
+                        await asyncio.wait_for(asyncio.shield(channel.pending), 10)
+                    if channel.error:
+                        raise RuntimeError(channel.error)
+                    result = {"capabilities": channel.capabilities, "sequence": channel.sequence,
+                              "controls": channel.ready["controls"] if channel.ready else []}
+                elif request.get("fixture") == "capture-exit":
+                    # 直接结束读端，不靠固定延时等待系统帧池收尾。原生夹具单独约束窗口进程。
+                    import ctypes
+                    hwnd = ctypes.windll.user32.FindWindowW(None, "VoxLock canvas " + str(owner))
+                    for image in (False, True):
+                        child = await asyncio.create_subprocess_exec(str(binary), os.environ["VOXLOCK_FIXTURE_DEVICE_HELPER"],
+                            str(directory), str(owner), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                            creationflags=subprocess.CREATE_NO_WINDOW)
+                        body = dict(id="exit", op="window.capture", args=dict(window_id=hwnd, include_image=image),
+                                    connection=1, executor=1)
+                        output, _ = await child.communicate(json.dumps(body).encode() + b"\n")
+                        if child.returncode or not json.loads(output)["ok"]:
+                            raise RuntimeError(f"取帧后立即退出失败，退出码 {child.returncode:#x}")
+                    result = {"exited": True}
                 elif request.get("fixture") == "point":
                     # 从模型收到的真实图片定位绿色测试标记，参考宽高与图片外侧留白决定内容坐标。
                     with Image.open(directory / "marked.png") as image:
@@ -139,7 +205,7 @@ async def run_bridge(directory, binary, bundle, owner):
                 else:
                     path = request["path"]
                     payload = {"protocol_version":"2.0", **request["body"]}
-                    if (not path.startswith("/api/internal/dsh-bridge/device.") and path not in ("/api/internal/dsh-bridge/screen.capture", "/api/internal/dsh-bridge/observation.control")) or payload.get("device_id", "local") != "local":
+                    if (not path.startswith("/api/internal/dsh-bridge/device.") and path not in ("/api/internal/dsh-bridge/screen.capture", "/api/internal/dsh-bridge/observation.control")) or payload.get("device_id", device.device_id) != device.device_id:
                         raise ValueError("仅接收本机设备插件回调")
                     if "path" in payload and not Path(payload["path"]).resolve().is_relative_to(files):
                         raise ValueError("文件目标不属于测试目录")

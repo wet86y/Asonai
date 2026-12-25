@@ -96,7 +96,7 @@ pub fn check_plugin(program: &Path, spec: &Value) -> Result<(), String> {
     }) || peer_dependencies
         .get("@deepseek-ai/cordis")
         .and_then(Value::as_str)
-        != Some("~4.1.0")
+        != Some("~4.2.1")
     {
         return Err("项目插件的宿主依赖版本与 DSH（代理宿主）目标不一致。".into());
     }
@@ -660,9 +660,14 @@ mod tests {
             ("23.0.0", false),
             ("24.0.0", false),
             ("24.8.0", false),
-            ("24.9.0", true),
-            ("24.9.1", true),
-            ("26.0.0", true),
+            ("24.9.0", false),
+            ("24.9.1", false),
+            ("24.22.2", false),
+            ("24.22.3", true),
+            ("25.0.0", false),
+            ("26.0.0", false),
+            ("26.13.0", false),
+            ("26.13.1", true),
         ] {
             assert_eq!(
                 ranges
@@ -690,7 +695,7 @@ mod tests {
             "wake_tasks_locale_zh_cn":"./lib/wake-tasks/locale/zh-CN.json"
         });
         let peer_dependencies = json!({
-            "@deepseek-ai/cordis":"~4.1.0",
+            "@deepseek-ai/cordis":"~4.2.1",
             "@deepseek-ai/dsh-tools":spec["version"],
             "@deepseek-ai/dsh-schedule":spec["version"]
         });
@@ -757,10 +762,12 @@ mod tests {
             std::env::var_os("VOICE_DSH_TEST_ROOT").expect("需要独立测试工作区"),
         );
         let root = crate::canonical_path(&root).unwrap();
-        let sandbox =
-            crate::canonical_path(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../测试"))
-                .unwrap();
-        assert!(root.starts_with(&sandbox));
+        // 仅允许仓库本机临时目录下的独立验收根，避免触及生产组件或仓库外的同名目录。
+        let repo = crate::canonical_path(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.."))
+            .unwrap();
+        let sandbox = repo.join(".local/tmp");
+        assert_eq!(crate::canonical_path(&sandbox).unwrap(), sandbox);
+        assert_eq!(root.parent(), Some(sandbox.as_path()));
         assert!(root
             .file_name()
             .unwrap()

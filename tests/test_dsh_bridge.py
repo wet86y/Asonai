@@ -1,19 +1,64 @@
 from __future__ import annotations
 
 import asyncio
+import io
 import json
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
+from unittest.mock import patch
 
-from voice_terminal.dsh.bridge import DshBridgeError, DshMappingStore, DshShadowAgentSession
+from voice_terminal.dsh.bridge import DshBridgeClient, DshBridgeError, DshMappingStore, DshShadowAgentSession
 from voice_terminal.shadow_agent.contracts import (
     ShadowContextFrame,
     ShadowContextSnapshot,
     ShadowContextUpdate,
 )
-from voice_terminal.providers.auxiliary_responses import AuxiliaryResponse
+
+
+def test_task_api_keeps_configured_timeout_and_long_observation_uses_its_own_route():
+    client = DshBridgeClient(origin="http://127.0.0.1:3081", token="isolated-test-token" * 2, timeout_ms=2500)
+    calls = []
+
+    def response(request, *, timeout):
+        calls.append((request.full_url, timeout))
+        return io.BytesIO(b'{"protocol_version":"2.0","result":"accepted"}')
+
+    with patch("urllib.request.urlopen", side_effect=response):
+        assert asyncio.run(client.task_api("PATCH", "tasks/example", {"text": "稍后再检查"}))["result"] == "accepted"
+        asyncio.run(client.call("observation.step", {}))
+        asyncio.run(client.health())
+    assert calls == [(client.origin + "/api/voice-terminal-wake/v1/tasks/example", 2.5),
+                     (client.origin + "/api/voice-terminal-shadow/v1/observation.step", 120),
+                     (client.origin + "/api/voice-terminal-shadow/v1/health", 2.5)]
+
+
+def test_large_context_keeps_complete_escaped_unicode_payload():
+    client = DshBridgeClient(origin="http://127.0.0.1:3081", token="isolated-test-token" * 2, timeout_ms=2500)
+    sample = "代码🙂\\n" * 200000
+
+    def receive(request, *, timeout):
+        assert request.get_header("Content-type") == "application/x-voice-context-chunks"
+        chunks = list(request.data)
+        assert any(isinstance(chunk, memoryview) for chunk in chunks)
+        data = io.BytesIO(b"".join(chunks))
+        assert len(data.getbuffer()) == int(request.get_header("Content-length"))
+        pieces = []
+        while True:
+            length = data.read(4)
+            assert len(length) == 4
+            n = int.from_bytes(length, "big")
+            if not n:
+                break
+            pieces.append(data.read(n))
+        assert len(pieces) > 1 and not data.read()
+        assert json.loads(b"".join(pieces))["text"] == sample
+        return io.BytesIO(b'{"protocol_version":"2.0","result":"accepted"}')
+
+    with patch("urllib.request.urlopen", side_effect=receive):
+        asyncio.run(client.call("context.update", {"text": sample}))
 
 
 class FakeContext:
@@ -98,7 +143,7 @@ class ReconciliationClient(FakeClient):
                 "activation_id": self.activation_id,
                 "terminal": False, "agent_state": "running" if self.activation_id else "idle",
             }
-        if operation in {"context.snapshot", "context.update"}:
+        if operation in {"context.snapshot", "context.update", "context.promote"}:
             if operation not in self.fail_without_apply:
                 self.state_revision = int(payload["context_revision"])
         if operation == "wake" and operation not in self.fail_without_apply:
@@ -128,25 +173,6 @@ class RetryOnceClient(ReconciliationClient):
                 transport=True,
             )
         return await super().call(operation, payload)
-
-
-class RecordingStatusProvider:
-    def __init__(self) -> None:
-        self.requests: list[dict[str, Any]] = []
-
-    async def complete(self, **kwargs: Any) -> AuxiliaryResponse:
-        self.requests.append(dict(kwargs))
-        return AuxiliaryResponse(output=({
-            "type": "message",
-            "content": [{"type": "output_text", "text": "已提交一个模型步骤，当前没有待处理工具。"}],
-        },), usage={"output_tokens": 18})
-
-
-
-
-
-
-
 
 
 
@@ -184,6 +210,84 @@ class DshBridgeSessionTests(unittest.IsolatedAsyncioTestCase):
                 await self.session.compact_context(manual=True)
         response = {"result": "accepted", "outcomes": {"root": "published", "monitor": "empty"}}
         await self.session.compact_context(manual=True)
+
+    def _permission(self, revision=1, preset="workspace-write"):
+        return {"voice_session_id": self.session.voice_session_id, "dsh_session_id": self.session.dsh_session_id,
+                "epoch": self.session.epoch, "revision": revision, "preset": preset}
+
+    async def test_permissions_idle_callbacks_are_scoped_ordered_and_not_activity(self):
+        self.session._opened = True
+        def callback(value):
+            return {"protocol_version": "2.0", **{key: value[key] for key in ("voice_session_id", "dsh_session_id", "epoch")}, "permissions": value}
+        first = self._permission(2)
+        self.assertIsNone(self.session.activation_id)
+        self.assertEqual(await self.session.accept_permissions(callback(first)), "accepted")
+        self.assertEqual(await self.session.accept_permissions(callback(first)), "duplicate")
+        self.assertEqual(await self.session.accept_permissions(callback(self._permission(1))), "stale")
+        self.assertEqual(await self.session.accept_permissions(callback(self._permission(2, "danger-full-access"))), "conflict")
+        self.assertEqual(await self.session.accept_permissions(callback({**first, "epoch": 2})), "stale")
+        self.assertEqual(await self.session.accept_permissions(callback({**first, "preset": "auto"})), "conflict")
+        self.assertEqual(self.session.snapshot()["permissions"], first)
+        self.assertEqual(self.events, [])
+        self.session.epoch = 2
+        self.assertIsNone(self.session.snapshot()["permissions"])
+
+    async def test_permission_write_accepts_callback_before_response_without_deadlock(self):
+        self.session._opened = True
+        before = self._permission()
+        self.session._accept_permissions(before)
+        target = self._permission(4, "danger-full-access")
+        async def call(operation, body):
+            self.assertEqual(operation, "session.permissions.set")
+            self.assertEqual(body["expected_revision"], 1)
+            payload = {"protocol_version": "2.0", **{key: target[key] for key in ("voice_session_id", "dsh_session_id", "epoch")}, "permissions": target}
+            self.assertEqual(await self.session.accept_permissions(payload), "accepted")
+            return {"result": "accepted", "permissions": target}
+        self.client.call = call
+        request = {key: value for key, value in before.items() if key != "revision"}
+        reply = await asyncio.wait_for(self.session.set_permissions({**request, "preset": "danger-full-access", "expected_revision": 1, "request_id": "permission-write"}), 2)
+        self.assertEqual(reply["permissions"], target)
+
+    async def test_permission_timeout_only_reconciles_without_rewriting_old_value(self):
+        self.session._opened = True
+        before = self._permission()
+        request = {key: value for key, value in before.items() if key != "revision"}
+        calls = []
+        async def call(operation, body):
+            calls.append(operation)
+            if operation == "session.permissions.set":
+                raise DshBridgeError("timeout", transport=True)
+            return {"result": "accepted", "permissions": self._permission(4, "danger-full-access")}
+        self.client.call = call
+        with self.assertRaises(DshBridgeError):
+            await self.session.set_permissions({**request, "preset": "danger-full-access", "expected_revision": 1, "request_id": "timeout"})
+        self.assertEqual(calls, ["session.permissions.set", "session.state"])
+        self.assertEqual(self.session.snapshot()["permissions"]["preset"], "danger-full-access")
+
+    async def test_permission_late_response_cannot_change_new_binding(self):
+        self.session._opened = True
+        before = self._permission()
+        async def call(operation, body):
+            self.session.epoch += 1
+            return {"result": "accepted", "permissions": before}
+        self.client.call = call
+        request = {key: value for key, value in before.items() if key != "revision"}
+        with self.assertRaises(DshBridgeError):
+            await self.session.set_permissions({**request, "expected_revision": 1, "request_id": "late"})
+        self.assertIsNone(self.session.snapshot()["permissions"])
+
+    async def test_permission_missing_or_wrong_binding_receipt_cannot_use_cached_value_as_success(self):
+        self.session._opened = True
+        before = self._permission()
+        self.session._accept_permissions(before)
+        async def call(operation, body):
+            return {"result": "accepted", "permissions": response}
+        self.client.call = call
+        request = {key: value for key, value in before.items() if key != "revision"}
+        for response in (None, {**before, "dsh_session_id": "another-root"}):
+            with self.assertRaises(DshBridgeError):
+                await self.session.set_permissions({**request, "expected_revision": 1, "request_id": "invalid"})
+        self.assertEqual(self.session.snapshot()["permissions"], before)
 
     def _runtime_activity_payload(self, action_seq: int = 1) -> dict[str, Any]:
         """Runtime activity envelope（实时活动信封），使用当前有效绑定。"""
@@ -257,6 +361,87 @@ class DshBridgeSessionTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(self.session.activation_id)
         self.assertEqual(sum(operation == "wake" for operation, _ in self.client.calls), initial_wakes)
 
+    async def test_old_terminal_preserves_new_admitted_context(self):
+        context = MutableContext()
+        self.session.context_source = context
+        await self.session.request_wake()
+        event = {**self._runtime_activity_payload(), "context_revision": 2,
+                 "request_id": "unread", "event_id": "unread", "event": {"type": "result", "text": "完成"}}
+        event.pop("activity")
+        event.pop("action_seq")
+        unread = []
+        self.session.on_unread_context = unread.append
+        context.advance("追加要求")
+        await self.session._sync_context(admit=True)
+        self.assertEqual(await self.session.accept_event(event), "accepted")
+        self.assertEqual(unread, [3])
+        self.assertEqual(await self.session.accept_event(event), "duplicate")
+        self.assertEqual(unread, [3])
+        self.assertEqual(len(self.events), 1)
+
+    async def test_mixed_admission_ignores_passive_receipt_when_requeueing_unread_context(self) -> None:
+        context = MutableContext()
+        self.session.context_source = context
+        await self.session.request_wake()
+        event = {**self._runtime_activity_payload(), "context_revision": 2,
+                 "request_id": "mixed-unread", "event_id": "mixed-unread",
+                 "event": {"type": "result", "text": "完成"}}
+        event.pop("activity")
+        event.pop("action_seq")
+        unread = []
+        self.session.on_unread_context = unread.append
+        context.advance("真正需要处理的新资料")
+        context.shadow_input_revision += 1
+        context.frames.append(ShadowContextFrame(context.shadow_input_revision, "runtime",
+                                                   "observation_receipt_delivery", {"id": "receipt"}))
+        # 先同步程序事实，再由正式请求提升实际未读资料。
+        await self.session._sync_context()
+        await self.session._sync_context(admit=True)
+        self.assertEqual(await self.session.accept_event(event), "accepted")
+        self.assertEqual(unread, [3])
+
+    async def test_background_result_checkpoint_waits_for_real_cold_binding_identity(self) -> None:
+        from voice_terminal.agent.root_scheduler import RootMailbox
+
+        await self.session.request_wake()
+        original_execution = self.session.execution_id
+
+        async def restore_mailbox():
+            client = FakeClient()
+            cold = DshShadowAgentSession(client=client, mapping_store=self.mapping_store,
+                context_source=self.session.context_source, voice_session_id=self.session.voice_session_id,
+                workspace=Path(self.temp.name))
+            calls = []
+
+            async def wake():
+                calls.append(True)
+                return "started"
+
+            cold.request_wake = wake
+            box = RootMailbox(cold, lambda: False, now=0)
+            box.epoch = cold.epoch
+            box.background_execution = original_execution
+            box.pending_background.add("durable-result")
+            self.assertNotEqual(cold.execution_id, original_execution)
+            box.notify()
+            self.assertEqual(box.pending_background, {"durable-result"})
+            await asyncio.sleep(0)
+            if box.task:
+                await box.task
+            self.assertEqual(client.calls, [])  # 本地身份恢复无需任何宿主网络请求。
+            return cold, box, calls
+
+        cold, box, calls = await restore_mailbox()
+        self.assertEqual(cold.execution_id, original_execution)
+        self.assertEqual(calls, [True])
+        self.assertEqual(box.pending_background, {"durable-result"})
+
+        await self.session.cancel()
+        cold, box, calls = await restore_mailbox()
+        self.assertNotEqual(cold.execution_id, original_execution)
+        self.assertEqual(calls, [])
+        self.assertEqual(box.pending_background, set())
+
     async def test_context_sync_accepts_early_new_revision_terminal_without_state_roundtrip(self) -> None:
         context = MutableContext()
         self.session.context_source = context
@@ -310,15 +495,12 @@ class DshBridgeSessionTests(unittest.IsolatedAsyncioTestCase):
         payload = self._runtime_activity_payload()
         payload["activity"] = {"stream": "approval", "phase": "started", "item_id": "approval-demo",
                                "approval_id": "request-demo", "tool_name": "bash", "text": "echo demo\n需要授权"}
-        self.assertEqual(await self.session.accept_activity(payload), "accepted")
-        reply = await self.session.decide_approval("request-demo", "allowed-once", self.session._run_seq)
-        self.assertEqual(reply["result"], "accepted")
-        operation, body = self.client.calls[-1]
-        self.assertEqual(operation, "approval.decide")
-        self.assertEqual(body["activation_id"], payload["activation_id"])
-        self.assertEqual(body["approval_id"], "request-demo")
-        with self.assertRaises(DshBridgeError):
-            await self.session.decide_approval("request-demo", "rejected", self.session._run_seq - 1)
+        before = list(self.client.calls)
+        self.assertEqual(await self.session.accept_activity(payload), "conflict")
+        self.assertEqual(await self.session.accept_activity(payload), "conflict")
+        self.assertEqual(self.session.activation_id, payload["activation_id"])
+        self.assertFalse(hasattr(self.session,"decide_approval"))
+        self.assertEqual(self.client.calls,before)
 
     async def test_runtime_activity_orders_ui_and_transient_voice_observations(self) -> None:
         await self.session.request_wake()
@@ -451,6 +633,73 @@ class DshBridgeSessionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(names.count("context.snapshot"), 1)
         self.assertEqual(names.count("context.update"), 0)
         self.assertEqual(names.count("wake"), 1)
+
+    async def test_written_exchange_queries_only_missing_revisions_and_ignores_foreign_reply(self):
+        from unittest.mock import AsyncMock
+        await self.session.request_wake()
+        self.client.call = AsyncMock(return_value={
+            "result": "accepted", "written_revisions": [True, 2, 2, 9],
+        })
+        self.assertEqual(await self.session.written_exchange([1, 2]), [2])
+        op, body = self.client.call.await_args.args
+        self.assertEqual(op, "session.state")
+        self.assertEqual(body["exchange_revisions"], [1, 2])
+        self.assertNotIn("frames", body)
+
+    async def test_passive_promotion_and_increment_do_not_resend_large_history(self):
+        from voice_terminal.session.ledger import SessionLedger
+        from voice_terminal.shadow_agent.context import ShadowContextProjector
+        from voice_terminal.session.contracts import DeliveryReport
+        ledger = SessionLedger()
+        self.session.context_source = ShadowContextProjector(ledger)
+        full = DeliveryReport(status="full", termination="completed", heard_text="测试")
+        previous = 0
+        for count in (100, 10000):
+            for i in range(previous, count):
+                ledger.commit_delivery(str(i), "测试", full)
+            if not previous:
+                await self.session.request_wake()
+            else:
+                await self.session._sync_context()
+            before = len(self.client.calls)
+            await self.session._sync_context()
+            self.assertEqual(len(self.client.calls), before)
+            ledger.commit_input(str(count), "新内容")
+            await self.session._sync_context()
+            operation, body = self.client.calls[-1]
+            self.assertEqual(operation, "context.update")
+            self.assertEqual(len(body["frames"]), 1)
+            self.assertEqual(body["frames"][0]["content"]["transcript"], "新内容")
+            await self.session.request_wake()
+            operation, body = self.client.calls[-1]
+            self.assertEqual(operation, "context.promote")
+            self.assertNotIn("frames", body)
+            self.assertEqual(body["resume_activation_id"], self.session.activation_id)
+            previous = count
+        self.assertEqual(sum(name == "context.snapshot" for name, _ in self.client.calls), 1)
+
+    async def test_root_audio_capability_changes_sync_without_new_context_revision(self):
+        self.session.context_source = MutableContext()
+        self.session.context_source.screen_observation = SimpleNamespace(audio_available=False)
+        self.assertEqual(await self.session.request_wake(), "started")
+        self.assertEqual([body["audio_available"] for _, body in self.client.calls], [False, False, False])
+        self.session.context_source.screen_observation.audio_available = True
+        await self.session._sync_context()
+        operation, body = self.client.calls[-1]
+        self.assertEqual(operation, "context.promote")
+        self.assertNotIn("frames", body)
+        self.assertEqual(body["context_revision"], 2)
+        self.assertIs(body["audio_available"], True)
+        self.session.context_source.screen_observation.audio_available = False
+        await self.session._sync_context()
+        self.assertIs(self.client.calls[-1][1]["audio_available"], False)
+        self.session.context_source.advance("继续观察")
+        self.session.context_source.screen_observation.audio_available = True
+        await self.session._sync_context()
+        operation, body = self.client.calls[-1]
+        self.assertEqual(operation, "context.update")
+        self.assertEqual(body["context_revision"], 3)
+        self.assertIs(body["audio_available"], True)
 
     async def test_early_silence_requires_current_activation_and_is_idempotent(self) -> None:
         self.assertEqual(await self.session.request_wake(), "started")
@@ -602,13 +851,11 @@ class DshBridgeSessionTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_context_delivery_never_invokes_the_voice_approval_model(self) -> None:
         context = MutableContext()
-        provider = RecordingStatusProvider()
         self.session.context_source = context
-        self.session.approval_provider = provider
         await self.session.request_wake()
         context.advance("straight through without auxiliary inference")
         await asyncio.wait_for(self.session.request_wake(), 1)
-        self.assertEqual(provider.requests, [])
+        self.assertFalse(hasattr(self.session, "approval_provider"))
         self.assertNotIn("observer.snapshot", [name for name, _ in self.client.calls])
         self.assertNotIn("context.guidance", [name for name, _ in self.client.calls])
         update = next(payload for name, payload in self.client.calls if name == "context.update")
@@ -923,6 +1170,190 @@ class DshBridgeSessionTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(third.is_terminal_replay(payload))
         self.assertEqual(await third.accept_event(payload), "duplicate")
 
+    async def test_unreceived_terminal_survives_two_cold_restarts_without_execution_authority(self) -> None:
+        await self.session.request_wake()
+        payload = {"protocol_version": "2.0", "request_id": "first-terminal-request", "event_id": "first-terminal-event",
+            "voice_session_id": "voice-session", "dsh_session_id": self.session.dsh_session_id, "epoch": 1,
+            "context_revision": 2, "activation_id": self.session.activation_id,
+            "event": {"type": "result", "text": "原运行已完成，但首次受理尚未发生"}}
+        def restored():
+            return DshShadowAgentSession(client=self.client, mapping_store=self.mapping_store, context_source=FakeContext(),
+                voice_session_id="voice-session", workspace=Path(self.temp.name), production_sink=self._events)
+        second = restored()
+        await second.prepare_callback_binding(payload, allow_terminal_replay=True)
+        self.assertTrue(second.matches_recoverable_terminal(payload))
+        self.assertIsNone(second.activation_id)
+        self.assertFalse(second._callback_matches(payload), "旧身份不能取得普通控制权限")
+        self.assertFalse(second.matches_recoverable_terminal({**payload, "event": {"type": "progress", "text": "旧进度"}}))
+        async def cold_host(operation, body):
+            self.client.calls.append((operation, body))
+            return {"result": "not_found"} if operation == "session.state" else {"result": "accepted"}
+        self.client.call = cold_host
+        await second._ensure_open()
+        self.assertIsNone(second.activation_id)
+        third = restored()
+        await third.prepare_callback_binding({**payload, "run_origin": "schedule"}, allow_terminal_replay=True)
+        self.assertIsNone(third.activation_id, "补旧终态不能接管成定时执行激活")
+        self.assertEqual(await third.accept_event(payload), "accepted")
+        self.assertEqual(await third.accept_event(payload), "duplicate")
+        self.assertEqual(len(self.events), 1)
+        self.assertEqual(self.events[0].activation_id, payload["activation_id"])
+        self.assertIsNone(third.activation_id)
+        conflict = {**payload, "event": {"type": "result", "text": "不同正文"}}
+        self.assertEqual(await third.accept_event(conflict), "conflict")
+
+    async def test_new_activation_invalidates_unreceived_old_terminal(self) -> None:
+        await self.session.request_wake()
+        payload = {"protocol_version": "2.0", "request_id": "late-request", "event_id": "late-event",
+            "voice_session_id": "voice-session", "dsh_session_id": self.session.dsh_session_id, "epoch": 1,
+            "context_revision": 2, "activation_id": self.session.activation_id,
+            "event": {"type": "failed", "message": "旧运行失败", "code": "agent_execution_error", "infrastructure": True}}
+        second = DshShadowAgentSession(client=self.client, mapping_store=self.mapping_store, context_source=FakeContext(),
+            voice_session_id="voice-session", workspace=Path(self.temp.name), production_sink=self._events)
+        await second.prepare_callback_binding(payload, allow_terminal_replay=True)
+        await second.request_wake()
+        current = second.activation_id
+        self.assertTrue(current)
+        self.assertNotEqual(current, payload["activation_id"])
+        self.assertEqual(await second.accept_event(payload), "stale")
+        self.assertEqual(second.activation_id, current)
+        self.assertEqual(self.events, [])
+
+    async def test_recovery_state_snapshot_cannot_revive_an_already_accepted_terminal(self) -> None:
+        await self.session.request_wake()
+        payload = {"protocol_version": "2.0", "request_id": "state-race", "event_id": "state-race",
+            "voice_session_id": "voice-session", "dsh_session_id": self.session.dsh_session_id, "epoch": 1,
+            "context_revision": 2, "activation_id": self.session.activation_id, "event": {"type": "result", "text": "原运行已完成"}}
+        second = DshShadowAgentSession(client=self.client, mapping_store=self.mapping_store, context_source=FakeContext(),
+            voice_session_id="voice-session", workspace=Path(self.temp.name), production_sink=self._events)
+        entered, release = asyncio.Event(), asyncio.Event()
+        async def stale_snapshot(operation, body):
+            self.assertEqual(operation, "session.state")
+            entered.set()
+            await release.wait()
+            return {"result": "accepted", "context_revision": 2, "activation_id": payload["activation_id"]}
+        self.client.call = stale_snapshot
+        opening = asyncio.create_task(second._ensure_open())
+        await entered.wait()
+        try:
+            self.assertEqual(await second.accept_event(payload), "accepted")
+        finally:
+            release.set()
+            await opening
+        self.assertIsNone(second.activation_id)
+        self.assertFalse(second._callback_matches(payload))
+        self.assertEqual((await self.mapping_store.load("voice-session")).state, "idle")
+
+    async def test_recovery_snapshot_cannot_undo_explicit_cancel(self) -> None:
+        await self.session.request_wake()
+        old = self.session.activation_id
+        second = DshShadowAgentSession(client=self.client, mapping_store=self.mapping_store, context_source=FakeContext(),
+            voice_session_id="voice-session", workspace=Path(self.temp.name), production_sink=self._events)
+        entered, release = asyncio.Event(), asyncio.Event()
+        async def stale_snapshot(operation, body):
+            if operation == "session.cancel":
+                self.assertEqual(body["dsh_session_id"], self.session.dsh_session_id)
+                return {"result": "accepted"}
+            self.assertEqual(operation, "session.state")
+            entered.set()
+            await release.wait()
+            return {"result": "accepted", "context_revision": 2, "activation_id": old}
+        self.client.call = stale_snapshot
+        opening = asyncio.create_task(second._ensure_open())
+        await entered.wait()
+        try:
+            await second.cancel()
+        finally:
+            release.set()
+            await opening
+        self.assertIsNone(second.activation_id)
+        self.assertIsNone(second._recoverable_terminal)
+        self.assertEqual((await self.mapping_store.load("voice-session")).state, "idle")
+
+    async def test_cold_cancel_precedes_state_query_and_survives_restart(self) -> None:
+        await self.session.request_wake()
+        payload = {"protocol_version": "2.0", "request_id": "old", "event_id": "old",
+            "voice_session_id": "voice-session", "dsh_session_id": self.session.dsh_session_id, "epoch": 1,
+            "context_revision": 2, "activation_id": self.session.activation_id, "event": {"type": "result", "text": "旧结果"}}
+        def restore():
+            return DshShadowAgentSession(client=self.client, mapping_store=self.mapping_store, context_source=FakeContext(),
+                voice_session_id="voice-session", workspace=Path(self.temp.name), production_sink=self._events)
+        calls = []
+        async def delayed_state(operation, body):
+            calls.append(operation)
+            self.assertEqual(body["dsh_session_id"], payload["dsh_session_id"])
+            self.assertEqual(body["control_generation"], 1)
+            return {"result": "accepted", "context_revision": 2, "activation_id": payload["activation_id"], "control_generation": 0}
+        self.client.call = delayed_state
+        cold = restore()
+        await cold.prepare_callback_binding(payload, allow_terminal_replay=True)
+        await cold.cancel(strict=True)
+        for session in (cold, restore()):
+            await session._ensure_open()
+            await session.prepare_callback_binding({**payload, "run_origin": "schedule"}, allow_terminal_replay=True)
+            self.assertIsNone(session.activation_id)
+            self.assertFalse(session._callback_matches(payload))
+            self.assertEqual(await session.accept_event(payload), "stale")
+        self.assertEqual(calls, ["session.cancel", "session.state", "session.state"])
+        self.assertEqual(self.events, [])
+        await session.prepare_callback_binding({**payload, "activation_id": "new-timer", "run_origin": "schedule"})
+        self.assertEqual(session.activation_id, "new-timer")
+
+    async def test_failed_activation_save_keeps_waiting_for_user(self) -> None:
+        await self.session.request_wake()
+        payload = {"protocol_version": "2.0", "request_id": "ask", "event_id": "ask",
+            "voice_session_id": "voice-session", "dsh_session_id": self.session.dsh_session_id, "epoch": 1,
+            "context_revision": 2, "activation_id": self.session.activation_id,
+            "event": {"type": "input_required", "question": "继续吗？", "options": []}}
+        self.assertEqual(await self.session.accept_event(payload), "accepted")
+        sequence = self.session._run_seq
+        with patch.object(self.mapping_store, "save", side_effect=OSError("准入写入失败")):
+            with self.assertRaisesRegex(OSError, "准入写入失败"):
+                await self.session.request_wake()
+        self.assertTrue(self.session._waiting_user)
+        self.assertEqual(self.session._run_seq, sequence)
+        self.assertEqual(sum(op == "wake" for op, _ in self.client.calls), 1)
+        await self.session.close()
+        self.assertEqual((await self.mapping_store.load("voice-session")).state, "waiting_user")
+
+    async def test_recoverable_terminal_survives_normal_close_and_cannot_adopt_schedule_control(self) -> None:
+        await self.session.request_wake()
+        payload = {"protocol_version": "2.0", "request_id": "close-recovery", "event_id": "close-recovery",
+            "voice_session_id": "voice-session", "dsh_session_id": self.session.dsh_session_id, "epoch": 1,
+            "context_revision": 2, "activation_id": self.session.activation_id, "event": {"type": "result", "text": "已完成的原结果"}}
+        second = DshShadowAgentSession(client=self.client, mapping_store=self.mapping_store, context_source=FakeContext(),
+            voice_session_id="voice-session", workspace=Path(self.temp.name))
+        await second.prepare_callback_binding(payload)
+        await second._ensure_open()
+        second.last_applied_revision = 2
+        self.assertFalse(await second._adopt_scheduled_activation({**payload, "run_origin": "schedule"}))
+        self.assertIsNone(second.activation_id)
+        await second.close()
+        third = DshShadowAgentSession(client=self.client, mapping_store=self.mapping_store, context_source=FakeContext(),
+            voice_session_id="voice-session", workspace=Path(self.temp.name), production_sink=self._events)
+        await third.prepare_callback_binding(payload, allow_terminal_replay=True)
+        self.assertEqual(await third.accept_event(payload), "accepted")
+
+    async def test_failed_new_activation_admission_preserves_original_terminal_eligibility(self) -> None:
+        await self.session.request_wake()
+        payload = {"protocol_version": "2.0", "request_id": "admission-recovery", "event_id": "admission-recovery",
+            "voice_session_id": "voice-session", "dsh_session_id": self.session.dsh_session_id, "epoch": 1,
+            "context_revision": 2, "activation_id": self.session.activation_id, "event": {"type": "result", "text": "原结果仍可确认"}}
+        second = DshShadowAgentSession(client=self.client, mapping_store=self.mapping_store, context_source=FakeContext(),
+            voice_session_id="voice-session", workspace=Path(self.temp.name), production_sink=self._events)
+        await second.prepare_callback_binding(payload)
+        save = self.mapping_store.save
+        async def failed_admission(mapping):
+            if mapping.state == "active" and mapping.last_activation_id != payload["activation_id"]:
+                raise OSError("新任务准入保存失败")
+            await save(mapping)
+        with patch.object(self.mapping_store, "save", failed_admission):
+            with self.assertRaisesRegex(OSError, "准入保存失败"):
+                await second.request_wake()
+        self.assertIsNone(second.activation_id)
+        self.assertTrue(second.matches_recoverable_terminal(payload))
+        self.assertEqual(await second.accept_event(payload), "accepted")
+
     async def test_information_is_nonterminal_and_late_information_is_stale(self) -> None:
         await self.session.request_wake()
         activation = self.session.activation_id
@@ -978,8 +1409,6 @@ class DshBridgeSessionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.session.last_applied_revision, -1)
 
     async def test_activity_observation_never_fetches_snapshot_or_calls_summary_model(self) -> None:
-        provider = RecordingStatusProvider()
-        self.session.approval_provider = provider
         await self.session.request_wake()
         first = self._runtime_activity_payload()
         self.assertEqual(await self.session.accept_activity(first), "accepted")
@@ -990,7 +1419,7 @@ class DshBridgeSessionTests(unittest.IsolatedAsyncioTestCase):
                 "trace_revision": step, "committed_steps": step,
             }), "accepted")
         await asyncio.sleep(0)
-        self.assertEqual(provider.requests, [], "活动观察不消耗独立模型预算")
+        self.assertFalse(hasattr(self.session, "approval_provider"))
         self.assertNotIn("observer.snapshot", [name for name, _ in self.client.calls])
         self.assertEqual(self.session.snapshot()["trace_revision"], 10)
         self.assertIn("思考中：思考", self.session.snapshot()["status"])

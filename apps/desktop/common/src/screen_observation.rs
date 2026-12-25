@@ -3,6 +3,10 @@ mod core;
 mod cuts;
 mod detector;
 mod image;
+pub use image::encode as encode_rgb_png; // 无损编码原始像素，供主动选图共用。
+mod local;
+mod watch;
+pub(crate) use watch::WatchRegion;
 #[cfg(test)]
 pub(crate) mod audio_strip;
 #[cfg(test)]
@@ -15,14 +19,22 @@ use std::{
     sync::Arc,
 };
 
-pub const OBSERVATION_WIDTH: usize = 1050; // OBSERVATION_WIDTH（标准画布宽度）。
-pub const OBSERVATION_HEIGHT: usize = 600; // OBSERVATION_HEIGHT（标准画布高度）。
+pub const OBSERVATION_WIDTH: usize = 1260; // OBSERVATION_WIDTH（标准画布宽度）。
+pub const OBSERVATION_HEIGHT: usize = 720; // OBSERVATION_HEIGHT（标准画布高度）。
 const MAX_HEADER: usize = 16384; // MAX_HEADER（兼容交付控制头字节上限）。
 const BUFFER_BYTES: usize = 64 * 1024 * 1024; // BUFFER_BYTES（观察缓冲总预算）。
 pub const UPSTREAM_LICENSE: &str =
     include_str!("../../../../modules/screen-observation/vendor/LICENSE"); // UPSTREAM_LICENSE（上游许可证原文）。
 pub const UPSTREAM_NOTICE: &str =
     include_str!("../../../../modules/screen-observation/vendor/NOTICE"); // UPSTREAM_NOTICE（上游版权与声明原文）。
+
+/// Detection（持续观察的选帧方式），每次采集独立持有，未指定时沿用场景检测。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Detection {
+    #[default]
+    Scene, // Scene（场景切换与积分留帧）。
+    Local { focus: Option<([u8; 3], u8)> }, // Local（局部变化，可指定专注色与容差）。
+}
 
 pub struct Frame {
     pub rgb: Vec<u8>,          // rgb（红绿蓝原始像素，转移所有权而非再次复制）。
@@ -45,11 +57,16 @@ pub struct NativeWorker {
 
 impl NativeWorker {
     pub fn start(_root: &Path, cycle_id: &str) -> Result<Self, String> {
-        let core = ObservationCore::new(
+        Self::with_detection(cycle_id, Detection::Scene)
+    }
+
+    pub(crate) fn with_detection(cycle_id: &str, detection: Detection) -> Result<Self, String> {
+        let core = ObservationCore::with_detection(
             cycle_id,
             OBSERVATION_WIDTH,
             OBSERVATION_HEIGHT,
             BUFFER_BYTES,
+            detection,
         )?;
         Ok(Self {
             core,
@@ -57,10 +74,36 @@ impl NativeWorker {
         })
     }
 
+    /// 同一窗口暂时没有合成帧时，局部模式只重开时间覆盖，不把无关刷新当成新基准。
+    pub(crate) fn begin_capture_segment(&mut self, idle_only: bool) -> Result<(), String> {
+        self.core.begin_capture_segment(idle_only)
+    }
+
+    pub(crate) fn suppress_implicit(&mut self) { self.core.suppress_implicit(); }
+
+    /// 仅替换画布内的跟踪框，不触碰主场景的候选、交付水位或历史。
+    pub(crate) fn watch_regions(&mut self, regions: &[WatchRegion], width: usize, height: usize, explicit: bool) -> Result<Vec<WorkerPacket>, String> {
+        self.core.watch_regions(regions, width, height, explicit)?;
+        let mut packets=self.core.drain_ready();
+        packets.push(self.completed(Value::Null));
+        Ok(packets)
+    }
+
     /// push_frame（帧所有权移交）：生产逐帧路径不经过控制头序列化或像素复制。
     pub fn push_frame(&mut self, frame: Frame) -> Result<Vec<WorkerPacket>, String> {
-        self.core.push(frame)?;
+        self.push_source(frame,None)
+    }
+
+    pub(crate) fn push_source(&mut self, frame: Frame, original: Option<&crate::native_screen::OriginalFrame>) -> Result<Vec<WorkerPacket>, String> {
+        self.core.push_source(frame,original)?;
         let mut packets = self.core.drain_ready();
+        packets.push(self.completed(Value::Null));
+        Ok(packets)
+    }
+
+    pub(crate) fn snapshot(&mut self, frame: Frame, width: usize, height: usize, info: Value, id: String) -> Result<Vec<WorkerPacket>,String> {
+        self.core.snapshot(frame,width,height,info,id)?;
+        let mut packets=self.core.drain_ready();
         packets.push(self.completed(Value::Null));
         Ok(packets)
     }

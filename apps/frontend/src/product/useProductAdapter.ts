@@ -1,9 +1,10 @@
+import { devices } from './devices'
 import { SPEAKER_DEFAULTS, SPEAKER_FIELDS, speakerControlsError } from "./speaker-policy"
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useVoiceTerminal } from '../composables/useVoiceTerminal'
 import { useApplicationHost } from './application-host'
 import type { ConversationEntry, ConversationEntryKind, CurrentTurnSnapshot, ReasoningMode, ShadowProductSnapshot, TurnDelivery } from '../types'
-import { productApi, ProductApiError } from './api'
+import { createProductApi, productApi, ProductApiError } from './api'
 import type {
   CustomInstruction,
   DshRuntimeStatus,
@@ -26,12 +27,13 @@ import { mergeInstructionDrafts, mergeSettingsDraft, readSettingsSync } from './
 import { desktopPort } from './desktop-port'
 import { nativeDeviceApi } from './native-device-api'
 import { deviceState } from './device-state'
+import { applicationServiceScope, voiceEndpointIdentity } from './service-identity'
 import { modelComponentOwners } from './component-resources'
 import { speechMessageKey, userMessageKey } from './conversation-identity'
 import { DEFAULT_SETTINGS, DEFAULT_REGISTRY, DEFAULT_DSH, MAX_WAKE_KEYWORDS, defaultCurrent, defaultShadow, normalizeSettings, normalizeRegistry, normalizeRuntimeState, updateSettingsFromResponse } from './normalization'
 export { MAX_WAKE_KEYWORDS } from './normalization'
 
-export type ProductSettingsTab = 'tts' | 'wake' | 'persona' | 'silence' | 'speaker' | 'latency' | 'wakes' | 'compute' | 'system' | 'workspace' | 'hotwords' | 'devices'
+export type ProductSettingsTab = 'tts' | 'wake' | 'persona' | 'silence' | 'speaker' | 'latency' | 'wakes' | 'compute' | 'system' | 'workspace' | 'hotwords' | 'devices' | 'shortcuts'
 export type ProductPage = 'home' | 'settings'
 export type AssignmentSlot = 'voice' | 'status'
 
@@ -61,6 +63,8 @@ export interface ProviderFormState {
 
 /** ConversationRow（会话显示条目）：保持服务端顺序，消息身份不包含结算阶段。 */
 export interface ConversationRow {
+  manualText?: string // manualText（同轮快捷文字，独立于语音修订）。
+  manualStatus?: string // manualStatus（需要展示的快捷文字投递状态）。
   key: string // key（贯穿显示阶段的气泡身份）。
   role: 'user' | 'assistant' | 'tool' // role（消息发送方）。
   attachments?: import('../types').ImageAttachment[] // attachments（图片附件）。
@@ -107,7 +111,7 @@ export function useProductAdapter(options: { webSocketUrl?: string } = {}) {
   let savedApprovalSettings = { ...DEFAULT_SETTINGS.approvals } // savedApprovalSettings（最后一次确认已保存的授权设置）。
   let settingsResponseRevision = 0 // settingsResponseRevision（已接纳回执代次）：拦截保存前发出的旧读取。
   let settingsConnectionGeneration = 0 // settingsConnectionGeneration（目标连接代次）：断开换端后丢弃旧响应。
-  let activeMutationGeneration: number | null = null // activeMutationGeneration（当前提交所属的目标连接）。
+  let pendingSettingsSync: import('./types').SettingsSyncState | undefined // pendingSettingsSync（尚未追平的服务端设置修订）。
   const retiredSettingsInstances = new Set<string>() // retiredSettingsInstances（已退出的服务端设置实例）。
   const computeStatus = ref<ProductComputeStatus | null>(null)
   let computeStatusRevision = 0 // computeStatusRevision（组件状态代次）：旧进程的采样不能覆盖新状态。
@@ -180,6 +184,7 @@ export function useProductAdapter(options: { webSocketUrl?: string } = {}) {
   const speakerStatus = ref<Record<string, unknown>>({})
   const speakerProfile = ref<Record<string, unknown>>({})
   const speakerTestResult = ref<Record<string, unknown> | null>(null)
+  let enrollmentApi = productApi // enrollmentApi（注册会话固定服务目标）。
   const speakerEnrollment = ref<{
     id: string
     segments: number[]
@@ -219,7 +224,7 @@ export function useProductAdapter(options: { webSocketUrl?: string } = {}) {
     settingsRefreshTimer = undefined
     if (currentPage === 'settings') requestSettingsRefresh()
     if (currentPage === 'settings') settingsRefreshTimer = window.setInterval(() => {
-      if (document.visibilityState === 'visible' && voice.connection.value !== 'connected') requestSettingsRefresh()
+      if (!snapshotRequest && document.visibilityState === 'visible' && voice.connection.value !== 'connected') requestSettingsRefresh()
     }, 5000)
     if (computeStatusTimer !== undefined) window.clearInterval(computeStatusTimer)
     computeStatusTimer = undefined
@@ -248,6 +253,7 @@ export function useProductAdapter(options: { webSocketUrl?: string } = {}) {
   let speakerStatusRevision = 0 // speakerStatusRevision（声纹状态修订号）：保存后忽略迟到的旧状态。
   let reconnectTimer: number | undefined
   let settingsRefreshTimer: number | undefined // settingsRefreshTimer（实时通道断开时设置页补读）。
+  let settingsRetryTimer: number | undefined // settingsRetryTimer（修订通知读取失败后的补读，不依赖当前页面）。
   let dshStatusTimer: number | undefined
   let computeStatusTimer: number | undefined
   let speakerStatusTimer: number | undefined
@@ -256,12 +262,33 @@ export function useProductAdapter(options: { webSocketUrl?: string } = {}) {
   let noticeDisplayTimer: ReturnType<typeof setTimeout> | undefined
   let noticeFadeTimer: ReturnType<typeof setTimeout> | undefined
   let mutationQueue: Promise<unknown> = Promise.resolve()
+  const savingTokens = new Set<symbol>() // savingTokens（当前业务范围内实际持有保存忙状态的操作）。
+  let backgroundError: { source: string; message: string } | null = null // backgroundError（由具体后台读取持有的错误，不能清除用户操作错误）。
+  function beginSaving(): () => void {
+    const token = Symbol('saving')
+    savingTokens.add(token); saving.value = true
+    return () => { if (savingTokens.delete(token)) saving.value = savingTokens.size > 0 }
+  }
+  function retireSubmissions() {
+    settingsConnectionGeneration++
+    mutationQueue = Promise.resolve()
+    savingTokens.clear(); saving.value = false
+    snapshotRequest = null; snapshotRefreshNeeded = false; loading.value = false
+    wakeTasksRequest = null
+    instructionWrites = 0; instructionBusy.value = []; instructionErrors.value = {}
+    if (backgroundError && lastError.value === backgroundError.message) lastError.value = ''
+    backgroundError = null
+  }
 
-  function enqueue<T>(operation: () => Promise<T>): Promise<T> {
+  function enqueue<T>(operation: (productApi: typeof import('./api').productApi, mutationCurrent: () => boolean) => Promise<T>, submittedTarget?: ReturnType<typeof devices.bind>): Promise<T | undefined> {
+    let target: ReturnType<typeof devices.bind>
+    try { target = submittedTarget ?? devices.bind() }
+    catch (error) { setError(error); return Promise.resolve(undefined) }
+    const generation = settingsConnectionGeneration
+    const mutationCurrent = () => !adapterDisposed && generation === settingsConnectionGeneration && devices.valid(target)
     const run = async () => {
-      activeMutationGeneration = settingsConnectionGeneration
-      try { return await operation() }
-      finally { activeMutationGeneration = null }
+      if (!mutationCurrent()) return undefined
+      return await operation(createProductApi(target), mutationCurrent)
     }
     const next = mutationQueue.then(run, run)
     mutationQueue = next.then(() => undefined, () => undefined)
@@ -277,6 +304,7 @@ export function useProductAdapter(options: { webSocketUrl?: string } = {}) {
 
   function setNotice(value: string, system = false) {
     clearNoticeTimers()
+    backgroundError = null
     lastError.value = ''
     systemNoticeId.value = system && value ? ++noticeSequence : null
     if (!value) {
@@ -300,6 +328,7 @@ export function useProductAdapter(options: { webSocketUrl?: string } = {}) {
   function setError(error: unknown) {
     // 受管构建会主动暂停业务服务；该窗口期由组件任务展示进度，不能循环弹连接错误。
     if (application.recovery?.value?.suspended) return
+    backgroundError = null
     clearNoticeTimers()
     lastError.value = messageFromError(error)
     notice.value = ''
@@ -307,8 +336,19 @@ export function useProductAdapter(options: { webSocketUrl?: string } = {}) {
     systemNoticeId.value = null
   }
 
-  function applySettingsResult(result: ProductMutationResult) {
-    if (activeMutationGeneration !== null && activeMutationGeneration !== settingsConnectionGeneration) return
+  function setBackgroundError(source: string, error: unknown) {
+    if (error instanceof ProductApiError && error.code === 'STALE_SERVICE_TARGET') return
+    setError(error)
+    backgroundError = { source, message: lastError.value }
+  }
+  function clearBackgroundError(source: string) {
+    if (backgroundError?.source !== source) return
+    if (lastError.value === backgroundError.message) lastError.value = ''
+    backgroundError = null
+  }
+
+  function applySettingsResult(result: ProductMutationResult, current: () => boolean = () => true) {
+    if (!current()) return
     const candidate = result.settings_snapshot ?? result.settings
     if (!isRecord(candidate)) return
     const next = JSON.parse(JSON.stringify(settings)) as ProductSettingsSnapshot
@@ -341,6 +381,10 @@ export function useProductAdapter(options: { webSocketUrl?: string } = {}) {
     for (const key of pendingAudioEnhancements) audio[key] = settings.audio_enhancements![key] ?? DEFAULT_SETTINGS.audio_enhancements![key] ?? false
     const approvals = { ...settings.approvals }
     updateSettingsFromResponse(settings, { settings: next })
+    if (pendingSettingsSync && (retiredSettingsInstances.has(pendingSettingsSync.instance_id)
+      || sync?.instance_id === pendingSettingsSync.instance_id && sync.revision >= pendingSettingsSync.revision)) {
+      pendingSettingsSync = undefined
+    }
     settings.audio_enhancements = audio
     computeSavedDevices.value = { ...next.compute.devices }
     Object.assign(settings.compute.devices, devices)
@@ -365,19 +409,51 @@ export function useProductAdapter(options: { webSocketUrl?: string } = {}) {
   }
 
   watch(voice.settingsSync, sync => {
-    if (sync && (sync.instance_id !== settings.sync?.instance_id || sync.revision > settings.sync.revision)) requestSettingsRefresh()
-  })
+    if (sync && !retiredSettingsInstances.has(sync.instance_id)
+      && (sync.instance_id !== settings.sync?.instance_id || sync.revision > settings.sync.revision)) {
+      if (!pendingSettingsSync || pendingSettingsSync.instance_id !== sync.instance_id
+        || sync.revision > pendingSettingsSync.revision) pendingSettingsSync = sync
+      requestSettingsRefresh()
+    }
+  }, { flush: 'sync' })
 
-  watch([
-    () => application.snapshot.value?.remote_mode === true,
-    () => application.snapshot.value?.host_id,
-    () => application.snapshot.value?.endpoint_revision,
-    () => application.snapshot.value?.voice_api_url,
-  ], () => {
-    settingsConnectionGeneration++
+  const readDrafts = () => JSON.parse(JSON.stringify({ settings, registry:registry.value,
+    computeSavedDevices:computeSavedDevices.value, savedApprovalSettings,
+    wakeForm, silence:silenceSeconds.value, quietHoursForm, personaDocuments, customInstructions:customInstructions.value,
+    speakerForm, providerForm:{...providerForm,apiKey:''}, modelAssignments, wakeTaskDraft, wakeTaskCreateDraft }))
+  const cleanDraft = readDrafts()
+  const drafts = new Map<string, ReturnType<typeof readDrafts>>() // drafts（服务端编号隔离的未提交草稿）。
+  let draftOwnerGeneration = 0 // draftOwnerGeneration（草稿归属代次），同端重连不撤销本地占用清理。
+  watch(devices.ownerKey, (next, previous) => {
+    draftOwnerGeneration++
+    retireSubmissions()
+    if (previous) drafts.set(previous, readDrafts())
+    const saved = drafts.get(next) ?? cleanDraft
+    Object.assign(settings, JSON.parse(JSON.stringify(saved.settings)))
+    registry.value = JSON.parse(JSON.stringify(saved.registry))
+    computeSavedDevices.value = { ...saved.computeSavedDevices }
+    savedApprovalSettings = { ...saved.savedApprovalSettings }
+    for (const [form, value] of [[wakeForm,saved.wakeForm],[quietHoursForm,saved.quietHoursForm],
+      [personaDocuments,saved.personaDocuments],[speakerForm,saved.speakerForm],[providerForm,saved.providerForm],
+      [modelAssignments,saved.modelAssignments],[wakeTaskDraft,saved.wakeTaskDraft],[wakeTaskCreateDraft,saved.wakeTaskCreateDraft]]) Object.assign(form, value)
+    silenceSeconds.value = saved.silence
+    customInstructions.value = JSON.parse(JSON.stringify(saved.customInstructions))
+    snapshot.value = null; computeStatus.value = null; wakeTasks.value = []
+    voice.resetServerProjection()
+    speakerStatus.value = {}; speakerProfile.value = {}; speakerTestResult.value = null
+    void cancelSpeakerEnrollment({notify:false})
+    dsh.value = structuredClone(DEFAULT_DSH); pendingApply = null; applyImpact.value = []
+    settingsResponseRevision++; registryRevision++; computeStatusRevision++; enrollmentGeneration++
+    pendingAudioEnhancements.clear(); audioEnhancementRevision++
+  }, {flush:'sync'})
+
+  watch([() => applicationServiceScope(application.snapshot.value), application.businessReady], (current, previous) => {
+    retireSubmissions()
+    pendingSettingsSync = undefined
+    voice.settingsSync.value = undefined
     settings.sync = undefined
     retiredSettingsInstances.clear()
-    requestSettingsRefresh()
+    if (current[0] !== previous[0]) requestSettingsRefresh()
   }, { flush: 'sync' })
 
   function applySnapshot(value: ProductSnapshot, requestedRegistryRevision: number, requestedDshRevision: number,
@@ -440,22 +516,25 @@ export function useProductAdapter(options: { webSocketUrl?: string } = {}) {
     const requestedInstructionRevision = instructionRevision
     const requestedResponseRevision = settingsResponseRevision
     const requestedConnectionGeneration = settingsConnectionGeneration
-    snapshotRequest = productApi.snapshot().then(async value => {
+    const pending = productApi.snapshot().then(async value => {
       if (adapterDisposed || requestedConnectionGeneration !== settingsConnectionGeneration) return
       const versioned = readSettingsSync(value.settings?.sync) !== undefined
       applySnapshot(value, requestedRegistryRevision, requestedDshRevision, requestedAudioEnhancementRevision, requestedInstructionRevision,
         versioned || requestedResponseRevision === settingsResponseRevision)
+      clearBackgroundError('snapshot')
       if (refreshAuxiliary) await Promise.all([refreshSpeaker(), refreshWakeTasks(), refreshComputeStatus()])
       if (refreshAuxiliary && !adapterDisposed && requestedConnectionGeneration === settingsConnectionGeneration) lastError.value = ''
     }).catch(error => {
       // 端点交接已安排读取当前快照；旧读取失败与旧成功回执一样不再影响新目标。
-      if (refreshAuxiliary && !adapterDisposed && requestedConnectionGeneration === settingsConnectionGeneration) setError(error)
+      if (refreshAuxiliary && !adapterDisposed && requestedConnectionGeneration === settingsConnectionGeneration) setBackgroundError('snapshot', error)
     }).finally(() => {
+      if (snapshotRequest !== pending) return
       if (refreshAuxiliary) loading.value = false
       snapshotRequest = null
       if (snapshotRefreshNeeded) { snapshotRefreshNeeded = false; requestSettingsRefresh() }
     })
-    return snapshotRequest
+    snapshotRequest = pending
+    return pending
   }
 
   async function refreshComputeStatus(refreshCapabilities = false) {
@@ -465,9 +544,12 @@ export function useProductAdapter(options: { webSocketUrl?: string } = {}) {
     const connectionGeneration = settingsConnectionGeneration // connectionGeneration（读取时绑定的端点代次）。
     try {
       const value = await productApi.computeStatus(refreshCapabilities)
-      if (!adapterDisposed && connectionGeneration === settingsConnectionGeneration && revision === computeStatusRevision && request === computeStatusRequest) computeStatus.value = value
+      if (!adapterDisposed && connectionGeneration === settingsConnectionGeneration && revision === computeStatusRevision && request === computeStatusRequest) {
+        computeStatus.value = value
+        clearBackgroundError('compute')
+      }
     } catch (error) {
-      if (!adapterDisposed && connectionGeneration === settingsConnectionGeneration && revision === computeStatusRevision && request === computeStatusRequest) setError(error)
+      if (!adapterDisposed && connectionGeneration === settingsConnectionGeneration && revision === computeStatusRevision && request === computeStatusRequest) setBackgroundError('compute', error)
     }
   }
 
@@ -501,6 +583,8 @@ export function useProductAdapter(options: { webSocketUrl?: string } = {}) {
   /** saveAudioEnhancement（音频增强开关事务）：即时预览目标值，失败时回滚，并保护它不被旧快照覆盖。 */
   async function saveAudioEnhancement(key: AudioEnhancementKey) {
     if (pendingAudioEnhancements.has(key)) return
+    const owner = draftOwnerGeneration
+    const port = createProductApi(devices.bind())
     const previous = settings.audio_enhancements?.[key] ?? DEFAULT_SETTINGS.audio_enhancements![key] ?? false
     const requested = !previous
     audioEnhancementRevision += 1
@@ -509,36 +593,41 @@ export function useProductAdapter(options: { webSocketUrl?: string } = {}) {
       ...DEFAULT_SETTINGS.audio_enhancements!, ...settings.audio_enhancements, [key]: requested,
     }
     try {
-      const response = await productApi.saveAudioEnhancements({ [key]: requested })
+      const response = await port.saveAudioEnhancements({ [key]: requested })
+      if (owner !== draftOwnerGeneration) return
       if (response.settings_snapshot) applySettingsResult({ settings_snapshot: response.settings_snapshot })
       settings.audio_enhancements = { ...DEFAULT_SETTINGS.audio_enhancements!, ...response.settings }
     } catch (failure) {
+      if (owner !== draftOwnerGeneration) return
       settings.audio_enhancements = {
         ...DEFAULT_SETTINGS.audio_enhancements!, ...settings.audio_enhancements, [key]: previous,
       }
       throw failure
     } finally {
-      pendingAudioEnhancements.delete(key)
-      audioEnhancementRevision += 1
+      if (owner === draftOwnerGeneration) {
+        pendingAudioEnhancements.delete(key)
+        audioEnhancementRevision += 1
+      }
     }
   }
 
   async function saveComputeSettings(modelId: string) {
     if (!hotSwitchComputeModelIds.has(modelId as ProductHotSwitchModelId)) return
     const selectedModelId = modelId as ProductHotSwitchModelId
-    await enqueue(async () => {
-      saving.value = true
+    const submitted = settings.compute.devices[selectedModelId]
+    const draftsBefore = { ...settings.compute.devices }
+    await enqueue(async (productApi, mutationCurrent) => {
+      const releaseSaving = beginSaving()
       try {
-        const submitted = settings.compute.devices[selectedModelId]
-        const draftsBefore = { ...settings.compute.devices }
         const result = await productApi.saveCompute({ model_id: selectedModelId, device: submitted })
+        if (!mutationCurrent()) return
         if (result.accepted === true) {
           // 后端已将切换登记到运行操作状态卡；这里结束按钮等待，不提前标记设置已保存。
           void refreshComputeStatus()
           return
         }
         const latestDrafts = { ...settings.compute.devices }
-        applySettingsResult(result)
+        applySettingsResult(result, mutationCurrent)
         for (const id of Object.keys(draftsBefore) as ProductLocalModelId[]) {
           if (id !== selectedModelId || latestDrafts[id] !== submitted) {
             settings.compute.devices[id] = latestDrafts[id] ?? draftsBefore[id]
@@ -549,28 +638,36 @@ export function useProductAdapter(options: { webSocketUrl?: string } = {}) {
           ? '本地模型运行设备设置已保存，重新启动应用后生效。'
           : '本地模型运行设备已切换并即时生效。'))
         await refreshComputeStatus()
+        if (!mutationCurrent()) return
       } catch (error) {
+        if (!mutationCurrent()) return
         setError(error)
       } finally {
-        saving.value = false
+        releaseSaving()
       }
     })
   }
 
   async function refreshWakeTasks() {
+    return refreshWakeTasksFor(productApi)
+  }
+
+  // refreshWakeTasksFor（固定业务接口刷新）：页面点击保持无参入口，不把鼠标事件当接口。
+  async function refreshWakeTasksFor(port: ReturnType<typeof createProductApi>) {
     if (wakeTasksRequest) return wakeTasksRequest
     if (!application.businessReady.value) return
     // 唤醒任务由 DSH（代理执行宿主）提供；缺失资源或正在启动时先等待组件就绪。
     const dsh = application.snapshot.value?.components.find(component => component.id === 'dsh')
     if (!dsh || !['ready', 'external'].includes(dsh.state)) return
     const connectionGeneration = settingsConnectionGeneration
-    wakeTasksRequest = (async () => {
+    const pending = (async () => {
       try {
-        const result = await productApi.wakeTasks()
+        const result = await port.wakeTasks()
         if (!adapterDisposed && connectionGeneration === settingsConnectionGeneration) wakeTasks.value = Array.isArray(result.tasks) ? result.tasks : []
       } catch (error) { if (!adapterDisposed && connectionGeneration === settingsConnectionGeneration) setError(error) }
     })()
-    try { await wakeTasksRequest } finally { wakeTasksRequest = null }
+    wakeTasksRequest = pending
+    try { await pending } finally { if (wakeTasksRequest === pending) wakeTasksRequest = null }
   }
 
   function editWakeTask(task: WakeTask) {
@@ -597,7 +694,8 @@ export function useProductAdapter(options: { webSocketUrl?: string } = {}) {
   }
 
   async function saveWakeTask() {
-    if (!editingWakeTaskId.value) return
+    if (saving.value || !editingWakeTaskId.value) return
+    const taskId = editingWakeTaskId.value
     const intervalSeconds = wakeTaskDraft.ruleKind === 'every'
       ? wakeIntervalSeconds(wakeTaskDraft.intervalHours, wakeTaskDraft.intervalMinutes)
       : null
@@ -606,8 +704,11 @@ export function useProductAdapter(options: { webSocketUrl?: string } = {}) {
       setError(new Error('间隔须为 1 分钟至 24 小时；有限任务的触发次数须为正整数。'))
       return
     }
-    saving.value = true
+    const owner = settingsConnectionGeneration
+    const releaseSaving = beginSaving()
     try {
+      const target = devices.bind()
+      const port = createProductApi(target)
       const calendar = ['daily', 'weekly', 'cron'].includes(wakeTaskDraft.ruleKind)
       const change = wakeTaskDraft.ruleKind === 'every'
         ? { every_seconds: intervalSeconds! }
@@ -617,7 +718,7 @@ export function useProductAdapter(options: { webSocketUrl?: string } = {}) {
           ? { weekly: { time: scheduleTime(wakeTaskDraft.ruleText), time_zone: wakeTaskDraft.timeZone,
             weekdays: wakeTaskDraft.weekdays.split(',').map(value => Number(value.trim())) } }
           : { cron: { expression: wakeTaskDraft.ruleText, time_zone: wakeTaskDraft.timeZone } }
-      await productApi.updateWakeTask(editingWakeTaskId.value, {
+      await port.updateWakeTask(taskId, {
         target: wakeTaskDraft.target, text: wakeTaskDraft.text,
         ...(calendar || wakeTaskDraft.ruleKind === 'every'
           ? { change }
@@ -626,11 +727,15 @@ export function useProductAdapter(options: { webSocketUrl?: string } = {}) {
           ? { loop: wakeTaskDraft.loop, ...(!wakeTaskDraft.loop ? { trigger_count: Number(wakeTaskDraft.triggerCount) } : {}) }
           : {}),
       })
+      devices.check(target)
+      if (adapterDisposed || owner !== settingsConnectionGeneration) return
       editingWakeTaskId.value = ''
-      await refreshWakeTasks()
+      await refreshWakeTasksFor(port)
+      devices.check(target)
+      if (adapterDisposed || owner !== settingsConnectionGeneration) return
       setNotice('唤醒任务已更新。')
-    } catch (error) { setError(error) }
-    finally { saving.value = false }
+    } catch (error) { if (!adapterDisposed && owner === settingsConnectionGeneration) setError(error) }
+    finally { releaseSaving() }
   }
 
   // scheduleTime（调度时间）：官方接口要求秒数，界面分钟值补零，已有秒数保留。
@@ -666,37 +771,52 @@ export function useProductAdapter(options: { webSocketUrl?: string } = {}) {
       setError(new Error('单次触发时间必须晚于当前时间。'))
       return
     }
-    saving.value = true
+    const owner = settingsConnectionGeneration
+    const releaseSaving = beginSaving()
     try {
-      await productApi.createWakeTask({ text,
+      const target = devices.bind()
+      const port = createProductApi(target)
+      await port.createWakeTask({ text,
         ...(draft.ruleKind === 'at' ? { at: date.toISOString() }
           : draft.ruleKind === 'daily' ? { daily: { time: scheduleTime(draft.time), time_zone: draft.timeZone } }
           : draft.ruleKind === 'weekly' ? { weekly: { time: scheduleTime(draft.time), time_zone: draft.timeZone, weekdays } }
             : { every_seconds: intervalSeconds!, loop: draft.loop,
               ...(!draft.loop ? { trigger_count: Number(draft.triggerCount) } : {}) }),
       })
+      devices.check(target)
+      if (adapterDisposed || owner !== settingsConnectionGeneration) return
       addingWakeTask.value = false
-      await refreshWakeTasks()
+      await refreshWakeTasksFor(port)
+      devices.check(target)
+      if (adapterDisposed || owner !== settingsConnectionGeneration) return
       setNotice('任务已保存到 DSH（代理执行宿主），到期进入当时的后台主线。', true)
-    } catch (error) { setError(error) }
-    finally { saving.value = false }
+    } catch (error) { if (!adapterDisposed && owner === settingsConnectionGeneration) setError(error) }
+    finally { releaseSaving() }
   }
 
   async function removeWakeTask(task: WakeTask) {
     if (saving.value) return
-    saving.value = true
+    const owner = settingsConnectionGeneration
+    const { task_id: taskId, status } = task
+    const releaseSaving = beginSaving()
     try {
-      if (task.status === 'pending') await productApi.cancelWakeTask(task.task_id)
+      const target = devices.bind()
+      const port = createProductApi(target)
+      if (status === 'pending') await port.cancelWakeTask(taskId)
       else {
-        const result = await productApi.deleteWakeTask(task.task_id)
+        const result = await port.deleteWakeTask(taskId)
         if (result.deleted !== true) throw new Error('归档删除未成功，请刷新后重试。')
       }
-      wakeTasks.value = wakeTasks.value.filter(item => item.task_id !== task.task_id)
-      if (editingWakeTaskId.value === task.task_id) editingWakeTaskId.value = ''
-      await refreshWakeTasks()
-      setNotice(task.status === 'pending' ? '唤醒任务已取消，记录保存在归档中。' : '归档任务已删除。')
-    } catch (error) { setError(error) }
-    finally { saving.value = false }
+      devices.check(target)
+      if (adapterDisposed || owner !== settingsConnectionGeneration) return
+      wakeTasks.value = wakeTasks.value.filter(item => item.task_id !== taskId)
+      if (editingWakeTaskId.value === taskId) editingWakeTaskId.value = ''
+      await refreshWakeTasksFor(port)
+      devices.check(target)
+      if (adapterDisposed || owner !== settingsConnectionGeneration) return
+      setNotice(status === 'pending' ? '唤醒任务已取消，记录保存在归档中。' : '归档任务已删除。')
+    } catch (error) { if (!adapterDisposed && owner === settingsConnectionGeneration) setError(error) }
+    finally { releaseSaving() }
   }
 
   watch([page, settingsTab, application.businessReady], ([currentPage, tab, ready]) => {
@@ -756,13 +876,13 @@ export function useProductAdapter(options: { webSocketUrl?: string } = {}) {
     }, 1000)
   }
 
-  async function refreshSpeaker() {
+  async function refreshSpeaker(port = productApi) {
     if (!application.businessReady.value) return
     const revision = ++speakerStatusRevision
     const connectionGeneration = settingsConnectionGeneration
     try {
       const [status, profile] = await Promise.all([
-        productApi.speakerStatus(), productApi.speakerProfile(),
+        port.speakerStatus(), port.speakerProfile(),
       ])
       if (adapterDisposed || connectionGeneration !== settingsConnectionGeneration) return
       if (revision === speakerStatusRevision) speakerStatus.value = status
@@ -786,26 +906,29 @@ export function useProductAdapter(options: { webSocketUrl?: string } = {}) {
   }
 
   async function saveSpeaker() {
-    await enqueue(async () => {
-      saving.value = true
+    const submitted = { mode:speakerForm.mode, owner_only_barge_in:speakerForm.owner_only_barge_in,
+      confirm_threshold:speakerForm.confirm_threshold,intra_turn_relaxation:speakerForm.intra_turn_relaxation,
+      continuity_relaxation:speakerForm.continuity_relaxation,session_weight:speakerForm.session_weight }
+    await enqueue(async (productApi, mutationCurrent) => {
+      const releaseSaving = beginSaving()
       try {
         const error = speakerControlsError(speakerForm)
         if (error) throw new Error(error)
         // 只提交可见参数；隐藏值由服务端合并，避免旧页面草稿覆盖内部配置。
-        const submitted = { mode: speakerForm.mode, owner_only_barge_in: speakerForm.owner_only_barge_in,
-          confirm_threshold: speakerForm.confirm_threshold, intra_turn_relaxation: speakerForm.intra_turn_relaxation,
-          continuity_relaxation: speakerForm.continuity_relaxation, session_weight: speakerForm.session_weight }
         const result = await productApi.saveSpeaker(submitted)
+        if (!mutationCurrent()) return
         const changed = SPEAKER_FIELDS.some(field => speakerForm[field.key] !== submitted[field.key])
           || speakerForm.mode !== submitted.mode || speakerForm.owner_only_barge_in !== submitted.owner_only_barge_in
-        applySettingsResult(result)
+        applySettingsResult(result, mutationCurrent)
         if (!changed) Object.assign(speakerForm, settings.speaker)
-        await refreshSpeaker()
+        await refreshSpeaker(productApi)
+        if (!mutationCurrent()) return
         setNotice(result.message || '声纹设置已保存。')
       } catch (error) {
+        if (!mutationCurrent()) return
         setError(error)
       } finally {
-        saving.value = false
+        releaseSaving()
       }
     })
   }
@@ -814,18 +937,23 @@ export function useProductAdapter(options: { webSocketUrl?: string } = {}) {
     // 模式与开关直接保存；未保存的阈值草稿继续由底部按钮提交。
     const submitted = { mode: speakerForm.mode, owner_only_barge_in: speakerForm.owner_only_barge_in,
       confirm_threshold: settings.speaker.confirm_threshold }
-    await enqueue(async () => {
-      saving.value = true
+    await enqueue(async (productApi, mutationCurrent) => {
+      const releaseSaving = beginSaving()
       try {
         const result = await productApi.saveSpeaker(submitted)
-        applySettingsResult(result)
-        await refreshSpeaker()
+        if (!mutationCurrent()) return
+        applySettingsResult(result, mutationCurrent)
+        await refreshSpeaker(productApi)
+        if (!mutationCurrent()) return
         setNotice(result.message || '声纹模式与主人打断设置已立即生效。')
       } catch (error) {
+        if (!mutationCurrent()) return
         if (speakerForm.mode === submitted.mode) speakerForm.mode = settings.speaker.mode
         if (speakerForm.owner_only_barge_in === submitted.owner_only_barge_in) speakerForm.owner_only_barge_in = settings.speaker.owner_only_barge_in
         setError(error)
-      } finally { saving.value = false }
+      } finally {
+        releaseSaving()
+      }
     })
   }
 
@@ -836,11 +964,13 @@ export function useProductAdapter(options: { webSocketUrl?: string } = {}) {
     }
     const generation = ++enrollmentGeneration
     try {
-      const value = await productApi.startSpeakerEnrollment()
+      const api = createProductApi(devices.bind())
+      enrollmentApi = api
+      const value = await api.startSpeakerEnrollment()
       const id = value.enrollment_id
       if (typeof id !== 'string') throw new Error('后端未返回录音会话。')
       if (adapterDisposed || generation !== enrollmentGeneration) {
-        await productApi.cancelSpeakerEnrollment(id).catch(() => {})
+        await api.cancelSpeakerEnrollment(id).catch(() => {})
         return
       }
       const prompts = Array.isArray(value.prompts)
@@ -867,7 +997,7 @@ export function useProductAdapter(options: { webSocketUrl?: string } = {}) {
     speakerEnrollment.value = null
     if (enrollment) {
       try {
-        await productApi.cancelSpeakerEnrollment(enrollment.id)
+        await enrollmentApi.cancelSpeakerEnrollment(enrollment.id)
       } catch {
         // The local UI is already reset.  If the server is offline, its
         // short-lived enrollment session still expires and is never written
@@ -885,14 +1015,17 @@ export function useProductAdapter(options: { webSocketUrl?: string } = {}) {
    * processing chain the live session uses.  Browser capture stays available
    * as a fallback via `addSpeakerEnrollmentSegment`.
    */
-  async function captureSpeakerEnrollmentSegment(index: number, label: string, seconds: number, signal?: AbortSignal, captureId?: string) {
+  async function captureSpeakerEnrollmentSegment(index: number, label: string, seconds: number, signal?: AbortSignal, captureId?: string, target?: Readonly<import('./devices').ServiceTarget>) {
     if (application.snapshot.value?.startup_complete === false) return null
     const enrollment = speakerEnrollment.value
     if (!enrollment) return null
     try {
-      const result = await productApi.captureSpeakerEnrollmentSegment(enrollment.id, {
+      target = target ?? devices.bind()
+      const api = createProductApi(target)
+      const result = await api.captureSpeakerEnrollmentSegment(enrollment.id, {
         index, label, seconds, ...(captureId ? { capture_id: captureId } : {}),
       }, signal)
+      devices.check(target)
       if (adapterDisposed || signal?.aborted || speakerEnrollment.value?.id !== enrollment.id) return null
       if (!enrollment.segments.includes(index)) enrollment.segments.push(index)
       const quality = isRecord(result.quality) ? result.quality : {}
@@ -900,31 +1033,34 @@ export function useProductAdapter(options: { webSocketUrl?: string } = {}) {
       setNotice(`第 ${index + 1} 段已录制：有效人声 ${speech.toFixed(1)} 秒。`)
       return true
     } catch (error) {
+      if (target && !devices.valid(target)) return null
       if (adapterDisposed || signal?.aborted) return null
       const detail = isRecord(error) ? error : {}
       // No server-side capture device: let the caller fall back to browser
       // recording rather than blocking enrollment entirely.
-      if (String(detail.code || '').includes('SPEAKER_CAPTURE_UNAVAILABLE')) return false
       setError(error)
       return null
     }
   }
 
-  async function captureSpeakerTest(seconds: number, signal?: AbortSignal, captureId?: string) {
+  async function captureSpeakerTest(seconds: number, signal?: AbortSignal, captureId?: string, target?: Readonly<import('./devices').ServiceTarget>) {
     if (application.snapshot.value?.startup_complete === false) {
       setError(new Error('组件仍在启动，请稍后再进行声纹测试。'))
       return null
     }
     try {
-      const result = await productApi.captureSpeakerTest({ seconds, ...(captureId ? { capture_id: captureId } : {}) }, signal)
+      target = target ?? devices.bind()
+      const api = createProductApi(target)
+      const result = await api.captureSpeakerTest({ seconds, ...(captureId ? { capture_id: captureId } : {}) }, signal)
+      devices.check(target)
       if (adapterDisposed || signal?.aborted) return null
       speakerTestResult.value = result
       setNotice('现场声纹测试已完成。')
       return true
     } catch (error) {
+      if (target && !devices.valid(target)) return null
       if (adapterDisposed || signal?.aborted) return null
       const detail = isRecord(error) ? error : {}
-      if (String(detail.code || '').includes('SPEAKER_CAPTURE_UNAVAILABLE')) return false
       setError(error)
       return null
     }
@@ -951,42 +1087,57 @@ export function useProductAdapter(options: { webSocketUrl?: string } = {}) {
       setError(new Error(`请先完成${required}段录音。`))
       return
     }
-    saving.value = true
+    const releaseSaving = beginSaving()
+    const generation = settingsConnectionGeneration
+    const enrollmentRevision = enrollmentGeneration
+    const port = enrollmentApi
+    const current = () => !adapterDisposed && generation === settingsConnectionGeneration && enrollmentRevision === enrollmentGeneration
     try {
-      const result = await productApi.commitSpeakerEnrollment(enrollment.id)
-      if (adapterDisposed || speakerEnrollment.value?.id !== enrollment.id) return
+      const result = await port.commitSpeakerEnrollment(enrollment.id)
+      if (!current() || speakerEnrollment.value?.id !== enrollment.id) return
       speakerEnrollment.value = null
-      await refreshSpeaker()
+      await refreshSpeaker(port)
+      if (!current()) return
       const detail = isRecord(result.enrollment) ? result.enrollment : {}
       const weakest = Number(detail.min_similarity)
       const suffix = Number.isFinite(weakest) ? `三段最低相似度 ${weakest.toFixed(2)}。` : ''
       setNotice(`声纹资料已更新；原始录音已删除。${suffix}`)
-    } catch (error) { if (!adapterDisposed && speakerEnrollment.value?.id === enrollment.id) setError(error) }
-    finally { saving.value = false }
+    } catch (error) { if (current() && speakerEnrollment.value?.id === enrollment.id) setError(error) }
+    finally { releaseSaving() }
   }
 
   async function deleteSpeakerTemplate(id: string) {
+    const generation = settingsConnectionGeneration
+    const current = () => !adapterDisposed && generation === settingsConnectionGeneration
     try {
-      const result = await productApi.deleteSpeakerTemplate(id)
+      const port = createProductApi(devices.bind())
+      const result = await port.deleteSpeakerTemplate(id)
+      if (!current()) return
       if (typeof result.downgraded_to === 'string') {
         // Profile loss disables filtering while preserving the independent
         // owner-only toggle so the UI can show that it is selected but inert.
         speakerForm.mode = result.downgraded_to
         settings.speaker.mode = result.downgraded_to as typeof settings.speaker.mode
       }
-      await refreshSpeaker()
+      await refreshSpeaker(port)
+      if (!current()) return
       setNotice(typeof result.downgraded_to === 'string'
         ? '主人声纹资料已删除；依赖声纹的能力当前不可用，主人打断保持选中但不会执行。'
         : '声纹模板已删除。')
-    } catch (error) { setError(error) }
+    } catch (error) { if (current()) setError(error) }
   }
 
   async function setSpeakerTemplateCentroid(id: string, include: boolean) {
+    const generation = settingsConnectionGeneration
+    const current = () => !adapterDisposed && generation === settingsConnectionGeneration
     try {
-      await productApi.setSpeakerTemplateCentroid(id, include)
-      await refreshSpeaker()
+      const port = createProductApi(devices.bind())
+      await port.setSpeakerTemplateCentroid(id, include)
+      if (!current()) return
+      await refreshSpeaker(port)
+      if (!current()) return
       setNotice(include ? '模板已纳入主声纹中心。' : '模板已从主声纹中心移除。')
-    } catch (error) { setError(error) }
+    } catch (error) { if (current()) setError(error) }
   }
 
   async function testSpeakerAudio(pcmBase64: string) {
@@ -1082,24 +1233,43 @@ export function useProductAdapter(options: { webSocketUrl?: string } = {}) {
   }, { immediate: true, flush: 'sync' })
 
   const conversationRows = computed<ConversationRow[]>(() => {
+    const turnKey = (entry: ConversationEntry) => JSON.stringify([entry.conversation_id, entry.turn_id])
+    // attachmentsFor（前台图片投影）：旧框选记录也只显示双图，不读取额外窗口图。
+    const attachmentsFor = (entry: ConversationEntry) => entry.capture_scope === 'selection'
+      ? entry.attachments?.filter(a => a.role === 'global' || a.role === 'local') : entry.attachments
+    const turns = new Set(railEntries.value.filter(e => e.kind === 'user_turn' && (e.text.trim() || e.text_inputs?.length)).map(turnKey))
+    const selections = new Map<string, NonNullable<ConversationEntry['attachments']>>()
+    for (const entry of railEntries.value) {
+      if (entry.capture_scope !== 'selection' || !entry.turn_id || !entry.attachments) continue
+      const key = turnKey(entry)
+      selections.set(key, [...(selections.get(key) ?? []), ...(attachmentsFor(entry) ?? [])])
+    }
     const playingKeys = new Set(voice.playbackQueue.value
       .filter(item => item.state === 'playing')
       .map(item => `${item.conversation_id}\u0000${item.speech_id}`))
     // empty_input（空输入）、speaker_blocked（声纹拦截）：不创建空产品气泡，保留诊断记录及服务端顺序号。
     return railEntries.value
+      .filter(entry => !(entry.capture_scope === 'selection' && turns.has(turnKey(entry))))
       .filter(entry => !(entry.kind === 'user_turn'
-        && ['empty_input', 'speaker_blocked'].includes(entry.status ?? '') && !entry.text.trim()))
+        && ['empty_input', 'speaker_blocked'].includes(entry.status ?? '') && !entry.text.trim() && !entry.text_inputs?.length))
       .map(entry => ({
         key: entry.kind === 'user_turn'
           ? userMessageKey(entry.turn_id || `${entry.conversation_id}:${entry.seq}`)
           : speechMessageKey(entry.conversation_id, entry.speech_id || String(entry.seq)),
-        role: entry.kind === 'screen_capture' ? 'tool' as const : entry.kind === 'user_turn' ? 'user' as const : 'assistant' as const,
-        attachments: entry.attachments?.map(a => ({ ...a, conversation_id: entry.conversation_id })),
+        role: entry.kind === 'user_turn' || entry.capture_scope === 'selection' ? 'user' as const
+          : entry.kind === 'screen_capture' ? 'tool' as const : 'assistant' as const,
+        attachments: (entry.kind === 'user_turn' ? selections.get(turnKey(entry)) ?? attachmentsFor(entry)
+          : attachmentsFor(entry))?.map(a => ({ ...a, conversation_id: entry.conversation_id })),
         kind: entry.kind,
         text: entry.text,
+        manualText: entry.text_inputs?.map(item => item.text).join('\n\n'),
+        manualStatus: entry.text_inputs?.map((item, index, all) =>
+          item.status && item.status !== '已发送'
+            ? (all.length > 1 ? '第' + (index + 1) + '条文字' : '文字') + item.status : ''
+        ).filter(Boolean).join(' · '),
         at: entry.at,
-        status: entry.status,
-        termination: entry.termination,
+        status: entry.text_inputs?.length && !entry.text ? '' : entry.status,
+        termination: entry.text_inputs?.length && !entry.text ? '' : entry.termination,
         delivery: entry.delivery,
         speaking: entry.speech_id ? playingKeys.has(`${entry.conversation_id}\u0000${entry.speech_id}`) : false,
       }))
@@ -1296,117 +1466,134 @@ export function useProductAdapter(options: { webSocketUrl?: string } = {}) {
   }
 
   async function saveWake() {
-    await enqueue(async () => {
-      saving.value = true
+    const draft = { ...wakeForm, keywords: [...wakeForm.keywords] }
+    await enqueue(async (productApi, mutationCurrent) => {
+      const releaseSaving = beginSaving()
       try {
-        const keywords = wakeForm.keywords.map(item => item.trim()).filter(Boolean)
+        const keywords = draft.keywords.map(item => item.trim()).filter(Boolean)
         if (!keywords.length) {
           setError('请至少填写 1 个唤醒词。')
           return
         }
         const result = await productApi.saveWake({
-          enabled: wakeForm.enabled,
+          enabled: draft.enabled,
           keywords,
-          sensitivity: wakeForm.sensitivity,
+          sensitivity: draft.sensitivity,
         })
-        applySettingsResult(result)
-        setNotice(result.message || 'KWS（关键词唤醒）设置已保存并立即生效。')
+        if (!mutationCurrent()) return
+        applySettingsResult(result, mutationCurrent)
+        setNotice(result.message || '唤醒词设置已保存并立即生效。')
       } catch (error) {
+        if (!mutationCurrent()) return
         setError(error)
       } finally {
-        saving.value = false
+        releaseSaving()
       }
     })
   }
 
   async function saveSilence() {
-    await enqueue(async () => {
-      saving.value = true
+    const seconds = silenceSeconds.value
+    await enqueue(async (productApi, mutationCurrent) => {
+      const releaseSaving = beginSaving()
       try {
-        const result = await productApi.saveSilence({ seconds: silenceSeconds.value })
-        applySettingsResult(result)
+        const result = await productApi.saveSilence({ seconds })
+        if (!mutationCurrent()) return
+        applySettingsResult(result, mutationCurrent)
         setNotice(result.message || '静默设置已保存，当前计时窗口立即采用新时长。')
       } catch (error) {
+        if (!mutationCurrent()) return
         setError(error)
       } finally {
-        saving.value = false
+        releaseSaving()
       }
     })
   }
 
   async function saveQuietHours() {
-    await enqueue(async () => {
-      saving.value = true
+    const draft = { ...quietHoursForm }
+    await enqueue(async (productApi, mutationCurrent) => {
+      const releaseSaving = beginSaving()
       try {
-        const result = await productApi.saveQuietHours({ ...quietHoursForm })
-        applySettingsResult(result)
+        const result = await productApi.saveQuietHours(draft)
+        if (!mutationCurrent()) return
+        applySettingsResult(result, mutationCurrent)
         setNotice(result.message || '被动静默时间已即时生效。')
       } catch (error) {
+        if (!mutationCurrent()) return
         setError(error)
       } finally {
-        saving.value = false
+        releaseSaving()
       }
     })
   }
 
   async function saveApprovalSettings() {
     const desired = { ...settings.approvals } // desired（当前希望保存的授权确认设置）。
-    await enqueue(async () => {
-      saving.value = true
+    await enqueue(async (productApi, mutationCurrent) => {
+      const releaseSaving = beginSaving()
       try {
         const result = await productApi.saveApprovals(desired)
-        applySettingsResult(result)
+        if (!mutationCurrent()) return
+        applySettingsResult(result, mutationCurrent)
         savedApprovalSettings = { ...settings.approvals }
         setNotice(result.message || '授权确认设置已即时生效。')
       } catch (error) {
+        if (!mutationCurrent()) return
         Object.assign(settings.approvals, savedApprovalSettings)
         requestSettingsRefresh()
         setError(error)
       } finally {
-        saving.value = false
+        releaseSaving()
       }
     })
   }
 
   async function savePersona() {
-    await enqueue(async () => {
-      saving.value = true
+    const draft = { ...personaDocuments }
+    await enqueue(async (productApi, mutationCurrent) => {
+      const releaseSaving = beginSaving()
       try {
-        const result = await productApi.savePersona({ ...personaDocuments })
-        applySettingsResult(result)
+        const result = await productApi.savePersona(draft)
+        if (!mutationCurrent()) return
+        applySettingsResult(result, mutationCurrent)
         setNotice(result.message || '人格与用户资料已保存；新会话开始后生效。')
       } catch (error) {
+        if (!mutationCurrent()) return
         setError(error)
       } finally {
-        saving.value = false
+        releaseSaving()
       }
     })
   }
 
   async function saveCustomInstructions() {
-    await enqueue(async () => {
-      saving.value = true
+    const owner = settingsConnectionGeneration
+    const draftSnapshot = JSON.stringify(customInstructions.value)
+    const submitted = customInstructions.value.map(item => ({ ...item, keywords: [...new Set((item.keywords ?? []).map(word => word.trim()))] }))
+    await enqueue(async (productApi, mutationCurrent) => {
+      const releaseSaving = beginSaving()
       instructionRevision++; instructionWrites++
       try {
-        const draftSnapshot = JSON.stringify(customInstructions.value) // draftSnapshot（提交前草稿，独立于字段规范化）。
-        const submitted = customInstructions.value.map(item => ({ ...item,
-          keywords: [...new Set((item.keywords ?? []).map(word => word.trim()))],
-        }))
         const result = await productApi.saveCustomInstructions({ custom_instructions: submitted })
+        if (!mutationCurrent()) return
         const changed = JSON.stringify(customInstructions.value) !== draftSnapshot
-        applySettingsResult(result)
+        applySettingsResult(result, mutationCurrent)
         if (!changed) customInstructions.value = settings.custom_instructions.map(item => ({ ...item }))
         setNotice(result.message || '自定义指令已保存，后续模型请求立即使用新内容。')
       } catch (error) {
+        if (!mutationCurrent()) return
         setError(error)
       } finally {
+        if (owner !== settingsConnectionGeneration) return
         instructionRevision++; instructionWrites--
-        saving.value = false
+        releaseSaving()
       }
     })
   }
 
   async function persistInstruction(id: string, operation: 'save' | 'toggle' | 'delete', enabled?: boolean): Promise<boolean> {
+    const owner = settingsConnectionGeneration
     if (instructionBusy.value.includes(id)) return false
     const draft = customInstructions.value.find(item => item.id === id)
     if (!draft) return false
@@ -1422,14 +1609,15 @@ export function useProductAdapter(options: { webSocketUrl?: string } = {}) {
     instructionBusy.value = [...instructionBusy.value, id]
     instructionRevision++; instructionWrites++
     try {
-      return await enqueue(async () => {
+      return (await enqueue(async (productApi, mutationCurrent) => {
         const previous = settings.custom_instructions.find(item => item.id === id)
         if (operation === 'toggle' && !previous) return false
         if (operation !== 'delete' || previous) {
           // 客户端只表达目标条目和操作；合并及最终判断由服务端执行。
           const result = await productApi.saveCustomInstructions(operation === 'save' ? { operation, id, value: submitted }
             : operation === 'toggle' ? { operation, id, enabled } : { operation, id })
-          applySettingsResult(result)
+          if (!mutationCurrent()) return
+          applySettingsResult(result, mutationCurrent)
         }
         const current = customInstructions.value.find(item => item.id === id)
         const stored = settings.custom_instructions.find(item => item.id === id)
@@ -1440,14 +1628,17 @@ export function useProductAdapter(options: { webSocketUrl?: string } = {}) {
         }
         setNotice(operation === 'delete' ? '指令已删除。' : operation === 'toggle' ? '指令启用状态已保存。' : '指令已保存，后续模型请求立即使用新内容。')
         return true
-      })
+      })) ?? false
     } catch (error) {
+      if (owner !== settingsConnectionGeneration) return false
       instructionErrors.value[id] = error instanceof Error ? error.message : '指令保存失败，请重试。'
       requestSettingsRefresh()
       return false
     } finally {
-      instructionRevision++; instructionWrites--
-      instructionBusy.value = instructionBusy.value.filter(key => key !== id)
+      if (owner === settingsConnectionGeneration) {
+        instructionRevision++; instructionWrites--
+        instructionBusy.value = instructionBusy.value.filter(key => key !== id)
+      }
     }
   }
   const saveInstructionEntry = (id: string) => persistInstruction(id, 'save') // 保存单条指令。
@@ -1455,13 +1646,14 @@ export function useProductAdapter(options: { webSocketUrl?: string } = {}) {
   const deleteInstructionEntry = (id: string) => persistInstruction(id, 'delete')
 
   async function scanModels() {
-    await enqueue(async () => {
+    await enqueue(async (productApi, mutationCurrent) => {
       modelScanState.value = 'scanning'
       try {
         applyRegistry(await productApi.scanModels())
         modelScanState.value = 'complete'
         setNotice('已完成真实扫描：现有配置和受管模型目录已同步。')
       } catch (error) {
+        if (!mutationCurrent()) return
         modelScanState.value = 'idle'
         setError(error)
       }
@@ -1572,17 +1764,21 @@ export function useProductAdapter(options: { webSocketUrl?: string } = {}) {
       return
     }
     if (!requireProviderKey()) return
-    await enqueue(async () => {
+    const submitted = providerPayload(modelId)
+    await enqueue(async (productApi, mutationCurrent) => {
       try {
-        const result = await productApi.addProvider(providerPayload(modelId))
+        const result = await productApi.addProvider(submitted)
+        if (!mutationCurrent()) return
         applyRegistry(result)
         providerForm.apiKey = ''
         providerForm.customModelId = ''
         providerStep.value = 'idle'
         setNotice('验证成功，模型已加入产品模型池。')
       } catch (error) {
+        if (!mutationCurrent()) return
         setError(error)
       } finally {
+        if (!mutationCurrent()) return
         // The key is never retained after either outcome.
         providerForm.apiKey = ''
       }
@@ -1590,12 +1786,15 @@ export function useProductAdapter(options: { webSocketUrl?: string } = {}) {
   }
 
   async function updateModel(model: ProductUiModel, changes: Record<string, unknown>) {
-    return await enqueue(async () => {
+    changes = structuredClone(changes)
+    const modelId = model.id
+    return await enqueue(async (productApi, mutationCurrent) => {
       try {
-        applyRegistry(await productApi.updateModel(model.id, changes))
+        applyRegistry(await productApi.updateModel(modelId, changes))
         setNotice(`${model.provider} · ${model.name} 的模型策略已保存。`)
         return true
       } catch (error) {
+        if (!mutationCurrent()) return
         setError(error)
         return false
       }
@@ -1603,12 +1802,13 @@ export function useProductAdapter(options: { webSocketUrl?: string } = {}) {
   }
 
   async function deleteModel(model: ProductUiModel) {
-    return await enqueue(async () => {
+    return await enqueue(async (productApi, mutationCurrent) => {
       try {
         applyRegistry(await productApi.deleteModel(model.id))
         setNotice(`${model.provider} · ${model.name} 已从模型池删除。`)
         return true
       } catch (error) {
+        if (!mutationCurrent()) return
         setError(error)
         return false
       }
@@ -1616,22 +1816,24 @@ export function useProductAdapter(options: { webSocketUrl?: string } = {}) {
   }
 
   async function hideModel(model: ProductUiModel) {
-    await enqueue(async () => {
+    await enqueue(async (productApi, mutationCurrent) => {
       try {
         applyRegistry(await productApi.hideModel(model.id))
         setNotice(`${model.provider} · ${model.name} 已隐藏。`)
       } catch (error) {
+        if (!mutationCurrent()) return
         setError(error)
       }
     })
   }
 
   async function restoreModel(model: ProductUiModel) {
-    await enqueue(async () => {
+    await enqueue(async (productApi, mutationCurrent) => {
       try {
         applyRegistry(await productApi.restoreModel(model.id))
         setNotice(`${model.provider} · ${model.name} 已恢复。`)
       } catch (error) {
+        if (!mutationCurrent()) return
         setError(error)
       }
     })
@@ -1645,13 +1847,15 @@ export function useProductAdapter(options: { webSocketUrl?: string } = {}) {
   }
 
   // pendingApply（待确认分配）：确认时提交用户已看过影响说明的同一组模型。
-  let pendingApply: ReturnType<typeof assignmentPayload> | null = null
+  let pendingApply: { parameters: ReturnType<typeof assignmentPayload>; target: ReturnType<typeof devices.bind> } | null = null
   async function requestModelApply() {
     const proposed = assignmentPayload()
     pendingApply = null
     try {
-      const result = await enqueue(() => productApi.applyAssignments(proposed, false))
-      pendingApply = proposed
+      const target = devices.bind()
+      const result = await enqueue(productApi => productApi.applyAssignments(proposed, false))
+      if (!result) return null
+      pendingApply = { parameters: proposed, target }
       applyImpact.value = Array.isArray(result.impact) ? result.impact.filter(item => typeof item === 'string') : []
       return result
     } catch (error) {
@@ -1661,11 +1865,14 @@ export function useProductAdapter(options: { webSocketUrl?: string } = {}) {
   }
 
   async function confirmModelApply() {
-    const proposed = pendingApply
-    if (!proposed) return null
+    const pending = pendingApply
+    if (!pending) return null
+    const proposed = pending.parameters
     restartState.value = 'restarting'
     try {
-      const result = await enqueue(() => productApi.applyAssignments(proposed, true))
+      devices.check(pending.target)
+      const result = await enqueue(productApi => productApi.applyAssignments(proposed, true), pending.target)
+      if (!result) return null
       if (result.applied === true) {
         const submittedStillCurrent = JSON.stringify(assignmentPayload()) === JSON.stringify(proposed)
         const newerDraft = { ...modelAssignments }
@@ -1729,6 +1936,10 @@ export function useProductAdapter(options: { webSocketUrl?: string } = {}) {
 
   onMounted(() => {
     document.addEventListener('visibilitychange', refreshVisibleSettings)
+    settingsRetryTimer = window.setInterval(() => {
+      // 悬浮模式会隐藏主窗口；已通知的业务设置仍须追平，不能等待工作台重新可见。
+      if (pendingSettingsSync && !snapshotRequest) requestSettingsRefresh()
+    }, 5000)
     connect()
     reconnectTimer = window.setInterval(() => {
       if (remoteMode.value) {
@@ -1756,7 +1967,8 @@ export function useProductAdapter(options: { webSocketUrl?: string } = {}) {
   watch([
     () => application.snapshot.value?.remote_mode === true,
     () => application.snapshot.value?.voice_ws_url ?? '',
-    () => application.snapshot.value?.endpoint_revision,
+    () => application.snapshot.value?.remote_mode ? application.snapshot.value.endpoint_revision
+      : application.snapshot.value ? voiceEndpointIdentity(application.snapshot.value) : '',
     () => application.businessReady.value,
   ], ([remote, url, endpointRevision], [wasRemote, oldUrl, oldEndpointRevision]) => {
     if (remote) {
@@ -1776,7 +1988,7 @@ export function useProductAdapter(options: { webSocketUrl?: string } = {}) {
   // endpoint_revision（端点版本）可覆盖“地址未变但宿主重启”的情况；同时监视两个 URL，
   // 让 Voice（语音服务）动态改绑端口时立即关闭旧 WebSocket 并连接新地址。
   watch([
-    () => application.snapshot.value?.endpoint_revision,
+    () => application.snapshot.value ? voiceEndpointIdentity(application.snapshot.value) : '',
     () => application.snapshot.value?.voice_api_url,
     () => application.snapshot.value?.voice_ws_url,
   ], (current, previous) => {
@@ -1826,6 +2038,7 @@ export function useProductAdapter(options: { webSocketUrl?: string } = {}) {
 
   onBeforeUnmount(() => {
     document.removeEventListener('visibilitychange', refreshVisibleSettings)
+    if (settingsRetryTimer !== undefined) window.clearInterval(settingsRetryTimer)
     if (settingsRefreshTimer !== undefined) window.clearInterval(settingsRefreshTimer)
     if (reconnectTimer !== undefined) window.clearInterval(reconnectTimer)
     if (dshStatusTimer !== undefined) window.clearInterval(dshStatusTimer)

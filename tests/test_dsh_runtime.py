@@ -188,6 +188,18 @@ class DshRuntimeTests(unittest.TestCase):
             )
             self.assertTrue(DshRuntimeManager._profile_patch_preserves_managed_defaults(source, managed))
 
+    def test_console_default_is_a_user_preference(self) -> None:
+        """控制台默认值可变，正式受管宿主对最终装配另行检查。"""
+        source = Path(__file__).resolve().parents[1] / "config/dsh/web-profile.patch.yml"
+        with tempfile.TemporaryDirectory() as directory:
+            managed = Path(directory) / "cordis.patch.yml"
+            original = source.read_bytes().replace(b"shadow-agent", b"standard")
+            managed.write_bytes(original)
+            self.assertTrue(DshRuntimeManager._profile_patch_preserves_managed_defaults(source, managed))
+            self.assertEqual(managed.read_bytes(), original)
+            managed.write_text("- id: [broken", encoding="utf-8")
+            self.assertFalse(DshRuntimeManager._profile_patch_preserves_managed_defaults(source, managed))
+
     def test_profile_patch_validation_requires_managed_defaults(self) -> None:
         """Profile validation rejects missing managed rows（缺失受管配置时校验失败）."""
         with tempfile.TemporaryDirectory() as directory:

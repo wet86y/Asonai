@@ -32,10 +32,12 @@ def image_usage(messages):
     return len(images), total
 
 
-def validate_images(messages):
+def validate_images(messages, *, policy="deepseek"):
     """上传前检查图片数、已知字节与尺寸，避免为必然失败的请求上传附件。"""
     count, total = image_usage(messages)
-    if count > MAX_IMAGES or total > MAX_TOTAL_IMAGE_BYTES:
+    maximum = min(MAX_IMAGES, 200) if policy == "minimax" else MAX_IMAGES
+    image_maximum = min(MAX_IMAGE_BYTES, 10_000_000) if policy == "minimax" else MAX_IMAGE_BYTES
+    if count > maximum or total > MAX_TOTAL_IMAGE_BYTES:
         raise RequestCapacityError("图片请求超过官方数量或总字节限制，已保留全部材料等待压缩或分批")
     dimension = 4096 if count >= 15 else 8192
     for message in messages:
@@ -45,8 +47,12 @@ def validate_images(messages):
             if part.get("type") != "image":
                 continue
             _, size = image_usage([{"content": [part]}])
-            if size > MAX_IMAGE_BYTES:
+            if size > image_maximum:
                 raise RequestCapacityError("图片附件超过官方单图字节限制，已保留原件")
+            width, height = part.get("width"), part.get("height")
+            if policy == "minimax" and type(width) is int and type(height) is int:
+                if min(width, height) <= 0 or max(width, height) > 200 * min(width, height):
+                    raise RequestCapacityError("图片宽高比超过 MiniMax 限制，已保留原件")
             if any(type(part.get(key)) is int and part[key] > dimension for key in ("width", "height")):
                 raise RequestCapacityError("图片尺寸超过官方请求限制，已保留原件")
 

@@ -8,6 +8,7 @@ import { startupIcon } from '../runtime/startup-screen'
 import type { LocalComponentCategory, LocalComponentRow, LocalComponentsModel, ManagedResourceRow } from '../interface/local-components'
 import ResourceInstallDialog from '../product/panels/ResourceInstallDialog.vue'
 import WorkspaceSettings from '../product/panels/WorkspaceSettings.vue'
+import ShortcutSettings from '../product/panels/ShortcutSettings.vue'
 import DeviceSettings from './DeviceSettings.vue'
 import LanVersionDialog from '../interface/LanVersionDialog.vue'
 import { useWorkspaceResources } from '../product/useWorkspaceResources'
@@ -212,8 +213,8 @@ const model = computed<LocalComponentsModel>(() => {
     available: deepseekReady, busy: credentials.loading.value,
     runtime: '',
     description: '选择主语音模型并配置对应密钥。MiniMax 与在线语音合成共用一次填写的密钥。',
-    facts: [{ label: '启动模型', value: credentials.inferenceBackend.value === 'minimax' ? 'MiniMax M3.1 Flash' : 'DeepSeek Flash' }], provider: credentials.providerSettings(inferenceDraft.value),
-      inference: { value: inferenceDraft.value, current: credentials.inferenceBackend.value === 'minimax' ? 'MiniMax M3.1 Flash' : 'DeepSeek Flash', disabled: inferenceSaving.value, change: value => { inferenceDraft.value = value }, save: saveInference },
+    facts: [{ label: '启动模型', value: credentials.inferenceBackend.value === 'minimax' ? 'DeepSeek Flash（MiniMax 提供）' : 'DeepSeek Flash（官方）' }], provider: credentials.providerSettings(inferenceDraft.value),
+      inference: { value: inferenceDraft.value, current: credentials.inferenceBackend.value === 'minimax' ? 'DeepSeek Flash（MiniMax 提供）' : 'DeepSeek Flash（官方）', disabled: inferenceSaving.value, change: value => { inferenceDraft.value = value }, save: saveInference },
       error: inferenceError.value || undefined,
   }
   const voiceServer = findResource('voice-server')
@@ -328,6 +329,7 @@ function exportLogs() {
           <LocalComponents :model="model" @refresh="refresh" @retry="retry" @resource-download="resources.downloadResource" @resource-download-required="resources.downloadRequiredResources" @resource-bundle-download="resourceBundleDownload" @resource-refresh="resources.refreshInventory" @resource-import="resources.importResource" @resource-import-all="resources.importResource()" @open-resource-source="resources.openResourceSource" @cancel-resource="resources.cancelJob" />
         </template>
         <DeviceSettings v-else-if="section === 'devices'" />
+        <ShortcutSettings v-else-if="section === 'shortcuts'" />
         <WorkspaceSettings v-else-if="section === 'workspace'" :controller="resources" @open-settings="section = $event" />
         <section v-else class="environment-required"><h2>请先补齐本地组件</h2><p>全部组件和接口密钥准备好后可以启动语音与业务服务。组件下载、导入和关于页可以在设置中使用。</p><button class="outline-button" @click="section = 'compute'">进入组件管理</button></section>
       </article>

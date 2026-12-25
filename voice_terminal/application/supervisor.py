@@ -57,6 +57,7 @@ class ApplicationHost:
         self._dsh_resource_issue: str | None = None
         self.voice_entry_ready = False  # voice_entry_ready（轻量语音入口已监听）。
         self.voice_local_ready = False  # voice_local_ready（第三路本地模型加载已结束）。
+        self.voice_startup_failure = None  # voice_startup_failure（未完成的启动阶段与原因），接口存活不能清除此故障。
         self.voice_entry_only = False  # voice_entry_only（本次生成采用分阶段启动）。
         self.origin = ""
         self.frontend_origin = ""  # frontend_origin（受管界面来源）：界面服务对业务 API 的可信来源。
@@ -525,9 +526,10 @@ class ApplicationHost:
             raise RuntimeError("本地语音服务入口尚未建立，请等待后重试广播。")
         if enabled and not self._shared_host_role_is_saved():
             raise RuntimeError("本机尚未保存有效的局域网广播配置。")
-        config = json.loads((self.paths.config / "device-runtime.json").read_text(encoding="utf-8")) if enabled else {}
+        config = json.loads((self.paths.config / "device-runtime.json").read_text(encoding="utf-8"))
         result = await self.http(voice_url + "/internal/application/device-gateway",
-                                 payload={"enabled": enabled, "host_id": config.get("device_id")}, timeout=8)
+                                 payload={"enabled": enabled, "host_id": config.get("device_id"),
+                                          "name": config.get("server_name") or "Voice Terminal " + str(config.get("device_id", ""))[-6:]}, timeout=8)
         self.share_device_gateway = enabled
         self.state.update(device_gateway_enabled=result.get("enabled") is True,
                           device_gateway_ready=result.get("ready") is True,
@@ -557,6 +559,22 @@ class ApplicationHost:
             future.cancel()
             raise RuntimeError("创建结果尚未确认，请先刷新任务列表，避免重复提交。")
 
+    def set_dsh_permissions(self, payload: dict) -> dict:
+        """根权限修改只由通过桌面认证的页面或固定远程操作转发。"""
+        from ..dsh.permissions import permission_request
+        request = permission_request(payload)
+        snapshot = self.state.snapshot()
+        if self.loop is None or snapshot.get("stopping") or not snapshot.get("voice_api_url"):
+            raise RuntimeError("语音业务尚未就绪，不能修改根权限。")
+        future = asyncio.run_coroutine_threadsafe(self.http(
+            snapshot["voice_api_url"] + "/internal/application/dsh-permissions",
+            payload=request, timeout=15), self.loop)
+        try:
+            return future.result(timeout=17)
+        except TimeoutError:
+            future.cancel()
+            raise RuntimeError("根权限修改结果待确认，请等待状态同步。")
+
     def decide_dsh_approval(self, payload: dict) -> dict:
         """decide_dsh_approval（转发权限决定）：网页已验证当前桌面会话。"""
         snapshot = self.state.snapshot()
@@ -571,6 +589,14 @@ class ApplicationHost:
             future.cancel()
             raise RuntimeError("权限决定尚未确认，请等待请求状态刷新。")
 
+    def execution_hosts(self, payload: dict) -> dict:
+        """execution_hosts（独立执行主机管理）只接受当前桌面的认证请求。"""
+        if not isinstance(payload, dict) or payload.get("operation") not in (
+            "list", "register", "inspect", "prepare", "remove",
+        ):
+            raise ValueError("独立执行主机操作无效。")
+        return self._local_device_admin("execution-hosts", payload, 20)
+
     def device_pairing(self, payload: dict) -> dict:
         """device_pairing（转发本机配对管理）：仅供已校验桌面管理路由或受门禁的本机控制台调用。"""
         if not isinstance(payload, dict) or payload.get("operation") not in {
@@ -579,23 +605,29 @@ class ApplicationHost:
             raise ValueError("设备配对操作无效。")
         if not self._shared_host_role_is_saved():
             raise RuntimeError("请先在设备设置中保存共享主机角色，再管理设备配对。")
+        return self._local_device_admin("device-pairing", payload, 8)
+
+    def _local_device_admin(self, operation: str, payload: dict, timeout: int) -> dict:
+        """_local_device_admin（本机设备管理转发）仅允许固定路径及已核验的回环核心。"""
+        if operation not in {"device-pairing", "execution-hosts"}:
+            raise ValueError("设备管理路由无效。")
         snapshot = self.state.snapshot()
         voice_url = snapshot.get("voice_api_url")
         if self.loop is None or snapshot.get("stopping") or not isinstance(voice_url, str) or not voice_url:
-            raise RuntimeError("语音核心尚未就绪，不能管理设备配对。")
+            raise RuntimeError("语音核心尚未就绪，暂时不能管理设备。")
         parsed = urlsplit(voice_url)
         if (parsed.scheme != "http" or parsed.hostname != "127.0.0.1" or parsed.port is None
                 or parsed.username is not None or parsed.password is not None or parsed.path not in ("", "/")
                 or parsed.query or parsed.fragment):
             raise RuntimeError("语音核心地址未通过回环安全校验。")
         future = asyncio.run_coroutine_threadsafe(self.http(
-            voice_url.rstrip("/") + "/internal/application/device-pairing",
-            payload=payload, timeout=8), self.loop)
+            voice_url.rstrip("/") + "/internal/application/" + operation,
+            payload=payload, timeout=timeout), self.loop)
         try:
-            return future.result(timeout=10)
+            return future.result(timeout=timeout + 2)
         except TimeoutError:
             future.cancel()
-            raise RuntimeError("设备配对状态未确认，请刷新后重试。")
+            raise RuntimeError("设备管理状态未确认，请先刷新，不要重复提交。")
 
     def _shared_host_role_is_saved(self) -> bool:
         """_shared_host_role_is_saved（本机共享角色门禁）：只接受有效且明确保存的设备配置。"""
@@ -630,9 +662,10 @@ class ApplicationHost:
                 and type(value.get("schema_version")) is int
                 and (value["schema_version"] != 2 or self.share_device_gateway)
                 and ((value["schema_version"] == 2 and set(value) == {"schema_version", "device_id", "desired_role", "audio_mode", "host"})
-                     or (value["schema_version"] == 3 and value.get("mode") == "local" and value.get("broadcast_enabled") is True
+                     or (value["schema_version"] in {3, 4} and value.get("mode") == "local" and value.get("broadcast_enabled") is True
                          and set(value) <= {"schema_version", "device_id", "server_name", "mode", "broadcast_enabled", "client_online_tts_local",
-                                            "audio_compression", "reconnect_suspended_reason", "desired_role", "audio_mode", "paired_host", "host"}))
+                                            "audio_compression", "reconnect_suspended_reason", "desired_role", "audio_mode", "paired_host", "host",
+                                            "other_paired_hosts"} and isinstance(value.get("other_paired_hosts", []), list)))
                 # server_name（服务端显示名称）：与原生设备配置保持相同的可选字段及字符边界。
                 and isinstance(value.get("server_name", ""), str)
                 and len(value.get("server_name", "")) <= 32
@@ -644,7 +677,7 @@ class ApplicationHost:
                 and not any(ord(char) < 32 or ord(char) == 127 for char in value["device_id"])
                 and value.get("desired_role") == "shared_host"
                 and value.get("audio_mode") in {"pcm", "opus_experimental"}
-                and (value["schema_version"] == 3 or value.get("host") is None)
+                and (value["schema_version"] in {3, 4} or value.get("host") is None)
             )
         except (OSError, UnicodeError, ValueError, TypeError):
             return False
@@ -668,11 +701,17 @@ class ApplicationHost:
                 return data.get("status") == "READY" and data.get("model_loaded") is True and data.get("request_id") == request_id
         if key == "analysis":
             url = urlsplit(self.manifest["analysis_url"])
+            self._analysis_endpoint_ready = False  # 探测异常时也撤销旧的就绪缓存。
             data = await self.http(f"http://{url.netloc}/health")
             endpoint = data.get("endpoint", {})
+            self._analysis_endpoint_ready = (endpoint.get("status") == "READY"
+                and endpoint.get("model_loaded") is True and endpoint.get("model_warmed") is True)
             self.state.worker_broadcast_status("analysis", inspect_analysis_runtime(data, self.analysis_broadcast_enabled))
             self.manifest.setdefault("cpu_restart", {})[key] = endpoint.get("device") == "cpu" and endpoint.get("tensor_cuda_build") is True
-            return all(data.get(lane, {}).get("status") == "READY" for lane in self.manifest["analysis_lanes"])
+            return all(data.get(lane, {}).get("status") == "READY"
+                       and data.get(lane, {}).get("model_loaded") is True
+                       and data.get(lane, {}).get("model_warmed") is True
+                       for lane in self.manifest["analysis_lanes"])
         if key == "voice":
             data = await self.http(self.state.value["voice_api_url"] + "/health")
             gateway = data.get("device_gateway", {})
@@ -685,10 +724,28 @@ class ApplicationHost:
                 device_gateway_ready=gateway.get("ready") is True,
                 device_gateway_error=str(gateway.get("error") or "")[:240],
             )
+            if self.voice_startup_failure:
+                phase, error = self.voice_startup_failure
+                self.state.update(voice_api_ready=True, core_available=False, core_phase="failed")
+                self.state.component("voice", state="failed", phase=phase, error=error)
+                return True
             # HTTP readiness（接口就绪）与 core availability（核心能力可用）分别记录。
             services = data.get("services", {})
             names = {"audio": SERVICE_LABELS["audio"], "asr": SERVICE_LABELS["asr"],
                      "llm": SERVICE_LABELS["llm"], "tts": SERVICE_LABELS["tts"]}
+            if "endpoint" in self.manifest.get("analysis_lanes", []):
+                names["analysis"] = SERVICE_LABELS["analysis"]
+                if (services.get("analysis") not in SERVICE_READY_STATES
+                        and getattr(self, "_analysis_endpoint_ready", False)
+                        and "语音结束判断" not in self.state.value.get("worker_broadcast_blockers", {}).get("analysis", [])):
+                    # 模型进程恢复后刷新主语音缓存，避免错误状态令开始按钮永久失效。
+                    try:
+                        refreshed = await self.voice_control("analysis-refresh", timeout=3.0)
+                        services = {**services, "analysis": refreshed.get("analysis", services.get("analysis"))}
+                    except Exception as exc:
+                        log.info("断句状态刷新暂不可用，保留语音接口健康：%s", type(exc).__name__)
+                if "语音结束判断" in self.state.value.get("worker_broadcast_blockers", {}).get("analysis", []):
+                    services = {**services, "analysis": "ERROR"}
             if data.get("wake_enabled"):
                 names["kws"] = SERVICE_LABELS["kws"]
             # 使用语音运行时的就绪契约；开始监听后的 RUNNING（运行中）以及
@@ -733,6 +790,7 @@ class ApplicationHost:
             return
         module = {"asr": "apps.server.asr_worker", "analysis": "apps.server.analysis_worker", "voice": "apps.server.main"}[key]
         if key == "voice":
+            self.voice_startup_failure = None
             self.voice_entry_only = entry_only
             self.voice_entry_ready = self.voice_local_ready = False
             self.state.update(voice_api_ready=False, core_available=False)
@@ -821,20 +879,29 @@ class ApplicationHost:
         self.voice_local_ready = True
         self.state.component("voice", state="starting", phase="本地模型已加载，等待识别与分析服务汇合")
 
+    def _fail_voice_startup(self, phase, error):
+        self.voice_startup_failure = (phase, error)
+        self.capability_rows = []
+        self.state.update(core_available=False, core_phase="failed", unavailable_capabilities=[])
+        self.state.component("voice", state="failed", phase=phase, error=error)
+
     async def finish_voice_startup(self):
         """finish_voice_startup（完整就绪屏障）：依赖汇合后才建立唯一会话调度器。"""
         if not self.voice_local_ready or self.state.snapshot()["stopping"]:
             return
         try:
             response = await self.voice_control("initialize-session", timeout=self.manifest.get("worker_timeout_seconds", 180) + 10)
+            if not response.get("ok") and not response.get("session_initialized"):
+                self._fail_voice_startup("会话初始化失败", response.get("message") or "语音会话初始化未完成")
+                return
+            self.voice_startup_failure = None
             await self.probe("voice")
             ready = response.get("ok") and self.state.value["core_available"]
-            self.state.component("voice", state="ready" if ready else "failed",
-                phase="核心能力已就绪" if ready else "接口就绪，核心能力不可用",
-                error="" if ready else response.get("message", "核心能力尚未完整就绪"))
+            # 会话已建立时，单项能力异常由对应卡片处理，与运行期探测保持一致。
+            self.state.component("voice", state="ready",
+                phase="核心能力已就绪" if ready else "接口就绪，核心能力不可用")
         except Exception as exc:
-            self.state.update(core_available=False)
-            self.state.component("voice", state="failed", phase="会话初始化失败", error=str(exc))
+            self._fail_voice_startup("会话初始化失败", f"语音会话初始化失败：{exc}")
 
     async def watch_delegated_startup(self):
         """watch_delegated_startup（启动状态同步）：模型加载期间持续呈现代理与声纹进度。"""
@@ -856,7 +923,8 @@ class ApplicationHost:
         )
         created = local_tts.get('created_at') if isinstance(local_tts, dict) else None
         self.local_tts_created_at = float(created) if type(created) in {int, float} and created > 0 else None
-        reported = data.get("capabilities", [])
+        # 会话尚未建立时的能力快照不完整，不把未连接的子服务误报成模型故障。
+        reported = [] if self.voice_startup_failure else data.get("capabilities", [])
         enabled = data.get("analysis_enabled")
         if isinstance(enabled, dict) and all(type(enabled.get(key)) is bool for key in ("endpoint", "emotion", "acoustic")):
             self.analysis_broadcast_enabled = {key: enabled[key] for key in ("endpoint", "emotion", "acoustic")}
@@ -916,6 +984,9 @@ class ApplicationHost:
         try:
             issue = self.resource_issues.get(key)
             if issue:
+                if key == "voice" and self.voice_entry_ready:
+                    self._fail_voice_startup("本地资源缺失", issue)
+                    return
                 self.state.component(key, state="failed", phase="本地资源缺失", error=issue, pid=None)
                 return
             if key == "voice" and self.voice_entry_ready:
@@ -923,6 +994,9 @@ class ApplicationHost:
             else:
                 await self.start_service(key)
         except Exception as exc:
+            if key == "voice" and self.voice_entry_ready:
+                self._fail_voice_startup("本地语音模型初始化失败", str(exc))
+                return
             self.state.component(key, state="failed", phase="启动失败", error=f"{exc}；可在应用维护中校验完整性。", pid=None)
 
     def loading_usage(self, keys):
@@ -1090,7 +1164,7 @@ class ApplicationHost:
                 else:
                     if key in {"asr", "analysis"} and "voice" in self.processes and self.processes["voice"].poll() is None:
                         await self.voice_control("pause")
-                    if key == "voice":
+                    if key == "voice" and not self.voice_startup_failure:
                         alive = self.processes.get("voice")
                         if alive is not None and alive.poll() is None:
                             try:
@@ -1118,21 +1192,32 @@ class ApplicationHost:
                         self.stop_group(key)
                         device_event(log, "device.component_process_stopped", capability=key,
                                      exit_code=old.poll(), trigger="component-retry")
+                    if key == "voice" and self.voice_startup_failure:
+                        # 半初始化的控制器不能执行能力级恢复。仅重建语音进程，复用已有识别与分析进程。
+                        await self.start_voice_entry()
+                        if self.voice_entry_ready:
+                            await self.start_component("voice")
+                            await self.finish_voice_startup()
+                            await self.start_delegated()
+                        return
                     await self.start_service(key)
                     if key == "voice":
                         await self.start_delegated()
-                    elif "voice" in self.processes and self.processes["voice"].poll() is None:
-                        response = await self.voice_control("reinitialize")
-                        # reinitialize 的 ok（核心就绪）还包含 LLM/TTS（大语言模型/语音合成）；
-                        # 局部 ASR/Analysis（语音识别/分析）重试以实际会话初始化与 ASR 就绪为成功条件。
-                        session_ready = (
-                            response.get("session_initialized") is True
-                            and response.get("asr_ready") is True
-                        )
-                        if not response.get("ok") and not session_ready:
-                            raise RuntimeError(response.get("message", "语音业务重新连接失败"))
+                    elif not self.voice_startup_failure and "voice" in self.processes and self.processes["voice"].poll() is None:
+                        try:
+                            response = await self.voice_control("reinitialize")
+                        except Exception as exc:
+                            self._fail_voice_startup("会话恢复失败", f"语音会话恢复失败：{exc}")
+                            return
+                        if not response.get("ok") and not response.get("session_initialized"):
+                            self._fail_voice_startup("会话恢复失败", response.get("message") or "语音会话恢复失败")
+                            return
                         await self.probe("voice")
                         await self.delegated_status()
+                        # 只检查本次恢复的通道，避免把其他能力的失败移到当前模型上。
+                        if not response.get("ok") and (key == "asr" or "endpoint" in self.manifest.get("analysis_lanes", [])):
+                            if response.get(f"{key}_ready") is not True:
+                                raise RuntimeError("语音识别连接未恢复" if key == "asr" else "语音结束判断连接未恢复")
             except Exception as exc:
                 self.stop_group("bootstrap")
                 self.state.component(key, state="failed", phase="恢复失败", error=str(exc))
@@ -1273,14 +1358,18 @@ class ApplicationHost:
                     if key == "bootstrap":
                         continue
                     if process.poll() is not None:
+                        if key == "analysis":
+                            self._analysis_endpoint_ready = False
                         self.stop_group(key)
                         endpoint_key = "web" if key == "dev" else key
                         endpoint_owner_generation = self.generations.get(
                             "voice" if endpoint_key in {"speaker", "dsh"} else endpoint_key)
                         self.state.clear_endpoint(endpoint_key, generation=endpoint_owner_generation)
                         self.state.component("web" if key == "dev" else key, state="failed", phase="进程已退出", error="运行中进程退出，请查看组件日志", pid=None)
-                        if key in {"voice", "asr"}:
+                        if key in {"voice", "asr"} or key == "analysis" and "endpoint" in self.manifest.get("analysis_lanes", []):
                             self.state.update(core_available=False)
+                            if key == "analysis":
+                                self.state.worker_broadcast_status("analysis", ["语音结束判断"])
                         if key == "voice":
                             self.state.clear_endpoint("gateway", generation=self.generations.get("voice"))
                             for name in ("dsh", "speaker"):
@@ -1341,8 +1430,10 @@ class ApplicationHost:
                             log.info("组件健康检查恢复：组件=%s，状态=%s", key, recovered_state)
                     elif self._note_probe_failure(key, failure):
                         self.state.component(key, state="failed", phase="应用层探测失败", error="组件连接或模型状态不可用，请重试")
-                        if key == "asr":
+                        if key == "asr" or key == "analysis" and "endpoint" in self.manifest.get("analysis_lanes", []):
                             self.state.update(core_available=False, core_phase="failed")
+                            if key == "analysis":
+                                self.state.worker_broadcast_status("analysis", ["语音结束判断"])
                 self.state.finish()
             try:
                 self.sample_metrics()

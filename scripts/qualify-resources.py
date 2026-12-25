@@ -30,7 +30,6 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 QUALIFICATION_ROOT = REPO_ROOT.parent / "测试"
 DEFAULT_TEST_ROOT = QUALIFICATION_ROOT / "资源验收"
 RESOURCE_IDS = (
-    "kws-sherpa-onnx",
     "paraformer-streaming",
     "fsmn-vad",
     "campplus-zh-cn-common",

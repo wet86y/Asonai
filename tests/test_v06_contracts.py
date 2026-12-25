@@ -14,6 +14,7 @@ from voice_terminal.agent.decision_envelope import (
 )
 from voice_terminal.agent.episode import AgentDecisionScheduler, AgentEpisodeRuntime
 from voice_terminal.agent.options import AgentOptions
+from voice_terminal.agent.region_input import RegionInput
 from voice_terminal.agent.sentences import SentenceStore, map_refinement
 from voice_terminal.config import AppConfig, load_config
 from voice_terminal.controller.episode_output import EpisodeSpeechOutput, SpeechHandle
@@ -98,6 +99,7 @@ def test_real_playback_start_emits_one_observational_event():
         )
         output.handle = SimpleNamespace(
             speech_id="speech_a",
+            confirmed_playback_end=None,  # 首帧之前尚未确认播放结束。
             identity=("conversation_a", "request_a"),
             turn_id="turn_a",
             reason=None,
@@ -140,6 +142,7 @@ def test_real_playback_start_emits_one_observational_event():
 
 def test_subscription_snapshot_uses_live_episode_without_rewriting_cached_agent():
     runtime = object.__new__(SessionRuntime)
+    runtime.config = AppConfig.from_mapping({})
     runtime.local_tts_status_payload = lambda: {"backend": "minimax"}
     runtime.state = RuntimeState()
     runtime.state.agent = {"conversation_id": "stale", "speak_snapshot": {"queue_status": "speaking"}}
@@ -156,6 +159,7 @@ def test_subscription_snapshot_uses_live_episode_without_rewriting_cached_agent(
 
 def test_subscription_snapshot_keeps_cached_agent_without_controller():
     runtime = object.__new__(SessionRuntime)
+    runtime.config = AppConfig.from_mapping({})
     runtime.local_tts_status_payload = lambda: {"backend": "minimax"}
     runtime.state = RuntimeState()
     runtime.state.agent = {"conversation_id": "cached"}
@@ -168,6 +172,7 @@ def test_subscription_snapshot_keeps_cached_agent_without_controller():
 
 def test_subscription_snapshot_falls_back_when_live_episode_snapshot_fails():
     runtime = object.__new__(SessionRuntime)
+    runtime.config = AppConfig.from_mapping({})
     runtime.local_tts_status_payload = lambda: {"backend": "minimax"}
     runtime.state = RuntimeState()
     runtime.state.agent = {"conversation_id": "cached"}
@@ -490,6 +495,7 @@ def rail_controller(*, current_turn_id=None):
     controller.output = SimpleNamespace(active=False)
     controller.state = SimpleNamespace(listening=False)
     controller.episode = SimpleNamespace(last_turn_id=None, log=episode_log)
+    controller.episode.region_input = RegionInput(controller.episode)
     # Capture-scope bookkeeping ``_cancel_turn`` touches after recording the
     # line; the rail tests never own real ASR subscriptions.
     controller.turns = SimpleNamespace(invalidate=lambda: None)
@@ -663,7 +669,7 @@ def test_closing_input_scope_blocks_new_dispatch_and_spares_live_work():
     asyncio.run(scenario())
 
 
-def test_explicit_barge_in_cancels_after_passive_onset_even_if_state_is_unchanged():
+def test_explicit_barge_in_cancels_audio_only_after_passive_onset():
     async def scenario():
         class Output:
             def __init__(self):
@@ -690,7 +696,7 @@ def test_explicit_barge_in_cancels_after_passive_onset_even_if_state_is_unchange
         try:
             await runtime.speech_activity(True, interrupt_reason="user_interrupted")
             await asyncio.sleep(0)
-            assert request.cancelled()
+            assert not request.done()
             assert output.cancelled == ["interrupted"]
         finally:
             if not request.done():
@@ -868,8 +874,7 @@ def test_refinement_is_supplemental_and_never_changes_cancellation_scope():
         "start_ms": 0, "end_ms": 800, "emotion": "HAPPY", "events": ["BGM"],
     }]
     later = runtime.messages(set(), current_turn_id="turn_a")
-    later_updates = request_snapshot(later)["runtime"]["transcript_updates"]["available"]
-    assert all("audio_cues" not in update for update in later_updates)
+    assert "transcript_updates" not in request_snapshot(later)["runtime"]
 
 
 def test_late_refinement_keeps_newest_turn_current_but_targets_original_turn_for_dispatch():
@@ -1017,7 +1022,8 @@ def test_changed_asr_final_keeps_full_text_without_local_relation_classification
         rendered = json.dumps(packet, ensure_ascii=False) + "\n" + "\n".join(
             message["content"] for message in messages
         )
-        assert '"triggered_by":["asr_final"]' in rendered
+        assert "transcript_updates" not in packet["runtime"]
+        assert "最终稿" in packet["runtime"]["输入变化"]
         assert "帮我查明天上海天气" in rendered
 
     asyncio.run(scenario())
@@ -1184,14 +1190,16 @@ def test_runtime_uses_json_mode_and_promotes_only_valid_envelope(display_state):
     async def scenario():
         from voice_terminal.core.event_bus import EventBus
         from voice_terminal.server.floating_display import FloatingDisplaySession
+        from voice_terminal.devices.manager import Devices
 
         seen = {}
         delivered = []
         conversation = ConversationRuntime()
         target_runtime = SimpleNamespace(
             conversation=conversation, bus=EventBus(delivered.append),
-            device_registry=SimpleNamespace(active=None),
+            devices=Devices(),
         )
+        target_runtime.devices.connect("server")
         display = FloatingDisplaySession(target_runtime)
         if display_state != "inactive":
             assert display.set_mode("desktop", {"enabled": True, "generation": 2})
@@ -1204,7 +1212,8 @@ def test_runtime_uses_json_mode_and_promotes_only_valid_envelope(display_state):
                 async def stream():
                     if display_state != "untouched":
                         serialized = json.dumps(_messages, ensure_ascii=False)
-                        assert ("本次 display（悬浮图文）不可用" if display_state == "inactive" else "当前支持 display（悬浮图文）") in serialized
+                        assert "当前支持 display（图文展示）" in serialized
+                        assert "悬浮窗模式" not in serialized
                     if display_state == "stale":
                         assert display.set_mode("desktop", {"enabled": True, "generation": 3})
                     yield {"type": "content", "text": json.dumps(decision, ensure_ascii=False)}
@@ -1250,7 +1259,7 @@ def test_runtime_uses_json_mode_and_promotes_only_valid_envelope(display_state):
     asyncio.run(scenario())
 
 
-def test_runtime_keeps_queued_speak_and_ignores_bad_actions():
+def test_runtime_keeps_queued_speak_and_requests_bad_action_correction():
     async def scenario():
         seen = {"feeds": [], "finishes": 0, "recoveries": []}
 
@@ -1299,7 +1308,7 @@ def test_runtime_keeps_queued_speak_and_ignores_bad_actions():
         assert seen["queued_before_finish"] is True
         assert seen["feeds"] == ["先到", "的回答"]
         assert seen["finishes"] == 1
-        assert seen["recoveries"] == []
+        assert seen["recoveries"] == ["TOOL_PROTOCOL_ERROR"]
         accepted = [
             payload for kind, payload in events
             if kind == "agent.trace" and payload.get("kind") == "LLM_OUTPUT_COMPAT_SPEAK_ACCEPTED"
@@ -1360,7 +1369,7 @@ def test_runtime_keeps_queued_speak_on_truncated_envelope():
         assert await runtime._step(identity, {"USER_INPUT_FINALIZED"}) == "compat_speak_only"
         assert seen["feeds"] == ["保留这段语音"]
         assert seen["finishes"] == 1
-        assert seen["recoveries"] == []
+        assert seen["recoveries"] == ["SPEAK_ENVELOPE_INVALID"]
         assert "SPEAK_COMPAT_ACCEPTED" not in runtime.pending
         accepted = [
             payload for kind, payload in events
@@ -1715,7 +1724,7 @@ def test_streamed_cross_turn_completed_prefix_is_stripped_before_tts():
             item["content"] for item in context if item["role"] == "assistant"
         ]
         assert len(assistant_history) == 1
-        assert assistant_history[0].startswith("【交流历史，记录2】[") and assistant_history[0].endswith(
+        assert assistant_history[0].startswith("【记录2】[") and assistant_history[0].endswith(
             '] <voice_delivery status="full">能听到，你说吧，我在。</voice_delivery>')
         packet = request_snapshot(context)
         speech_context = json.dumps(packet["speech"], ensure_ascii=False)

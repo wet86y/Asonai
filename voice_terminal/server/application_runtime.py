@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from dataclasses import replace
 from ..application.managed import report as application_report
 
@@ -45,7 +46,7 @@ class ApplicationRuntimeMixin:
         async with self._application_dsh_lock:
             process = self.dsh._process
             if (self.dsh.status().state == "ready" and process is not None
-                    and not self.application_initializing
+                    and getattr(self.state, "assistant_enabled", True) and not self.application_initializing
                     and process.pid != getattr(self, "_application_bound_dsh_pid", None)):
                 self._application_bound_dsh_pid = process.pid
                 self._application_dsh_error = ""
@@ -53,6 +54,9 @@ class ApplicationRuntimeMixin:
                     reconnect = getattr(self.shadow_session, "reconnect", None)
                     if reconnect:
                         await reconnect()
+                        if getattr(self, "_paused_work", None):
+                            async with self._assistant_lock:
+                                await self._continue_assistant()
                     elif self.config.shadow_agent.enabled:
                         raise RuntimeError("代理会话尚未建立")
                 except Exception as exc:
@@ -139,6 +143,15 @@ class ApplicationRuntimeMixin:
         if action == "capability-retry":
             # 能力级恢复：只重建一个能力，不重启语音服务进程，也不中断其他能力。
             return await self.retry_capability(str(capability or ""))
+        if action == "analysis-refresh":
+            if self.application_initializing or not self._application_session_ready:
+                return {"ok": False, "message": "语音会话尚未建立。"}
+            async with self._session_lock:
+                if self.application_initializing or self.controller is None or self._closed:
+                    return {"ok": False, "message": "语音会话正在重建或关闭。"}
+                ready = await self.controller._refresh_analysis_health()
+                await self.bus.publish(self.snapshot())
+                return {"ok": ready, "analysis": self.state.services.get("analysis", "OFFLINE")}
         if action in {"initialize-local", "initialize-session"}:
             if not self._application_phased_startup:
                 return {"ok": False, "message": "当前进程未启用分阶段启动。"}
@@ -147,19 +160,30 @@ class ApplicationRuntimeMixin:
                     return {"ok": False, "message": "应用正在退出。"}
                 if action == "initialize-local":
                     if not self._application_local_ready:
-                        await self.initialize_local()
+                        try:
+                            await self.initialize_local()
+                        except Exception as exc:
+                            return self._startup_failure("本地语音模型初始化", exc)
                     application_report("voice", "本地模型已加载，等待工作进程汇合")
                     return {"ok": True}
                 if not self._application_local_ready:
                     return {"ok": False, "message": "本地模型尚未完成加载。"}
                 if not self._application_session_ready:
-                    self._apply_managed_endpoints(endpoint_table)
-                    await self.initialize_session()
-                    await self.restore_startup_compute()
-                    await self.bus.publish(self.snapshot())
+                    try:
+                        self._apply_managed_endpoints(endpoint_table)
+                        await self.initialize_session()
+                        await self.restore_startup_compute()
+                        await self.bus.publish(self.snapshot())
+                    except Exception as exc:
+                        self._application_session_ready = False
+                        return self._startup_failure("语音会话初始化", exc)
                 services = self.health_payload()["services"]
-                ready = all(services.get(key) == "READY" for key in ("audio", "asr", "llm", "tts"))
-                return {"ok": ready, "message": "核心能力未完整就绪，请查看组件状态。" if not ready else ""}
+                required = ("audio", "asr", "llm", "tts", *(("analysis",) if self.config.smart_turn.smart_turn else ()))
+                from ..core.state import SERVICE_READY_STATES
+                # 自动收音可能早于启动回执完成，运行中的组件已就绪。
+                ready = all(services.get(key) in SERVICE_READY_STATES for key in required)
+                return {"ok": ready, "session_initialized": self._application_session_ready,
+                        "message": "核心能力未完整就绪，请查看组件状态。" if not ready else ""}
         if self.application_initializing and action not in {"pause", "dsh-start", "dsh-wait"}:
             return {"ok": False, "message": "组件仍在加载，请等待本轮启动结束后恢复。"}
         if action == "pause":
@@ -183,21 +207,31 @@ class ApplicationRuntimeMixin:
             return {"ok": ready, "message": "声纹工作进程恢复失败" if not ready else ""}
         if action == "reinitialize":
             async with self._session_lock:
+                await self._reload_fixed_credentials()
                 await self.close()
                 self._prepare_for_reinitialize()
                 self._apply_managed_endpoints(endpoint_table)
                 self.startup_errors.clear()
-                await self.initialize()
+                await self.initialize(_session_lock_held=True)
                 await self.bus.publish(self.snapshot())
                 health = self.health_payload()
                 services = health["services"]
-                ready = all(services.get(key) == "READY" for key in ("audio", "asr", "llm", "tts"))
+                analysis_ready = not self.config.smart_turn.smart_turn or services.get("analysis") == "READY"
+                ready = all(services.get(key) == "READY" for key in ("audio", "asr", "llm", "tts")) and analysis_ready
                 # session_initialized（语音会话初始化流程已完成）与 ok（全部 Voice 核心能力就绪）分开报告，
                 # asr_ready（语音服务中的识别会话实际健康就绪）确认本地工作进程重连，同时仍保留缺少 LLM/TTS（大语言模型/语音合成）凭据时的 Voice 不就绪状态。
                 return {
                     "ok": ready,
                     "session_initialized": True,
                     "asr_ready": services.get("asr") == "READY",
+                    "analysis_ready": analysis_ready,  # analysis_ready（启用的断句模型已加载且预热）。
                     "message": "语音业务未完整恢复，请查看核心组件状态" if not ready else "",
                 }
         raise ValueError("未知受管操作")
+
+    @staticmethod
+    def _startup_failure(stage: str, exc: Exception) -> dict:
+        """启动失败只向组件页提供阶段和异常类型，详细堆栈留在本机。"""
+        logging.getLogger(__name__).exception("%s失败", stage)
+        return {"ok": False, "session_initialized": False,  # session_initialized（会话初始化完成）
+                "message": f"{stage}失败（异常类型 {type(exc).__name__}），请重试语音服务。若反复失败，请检查语音服务日志并校验程序完整性。"}

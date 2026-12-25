@@ -5,13 +5,17 @@ import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest'
 import TtsVoiceLibrary from './TtsVoiceLibrary.vue'
 import { provideTtsVoiceState, type TtsVoiceState } from './useTtsVoiceState'
 import type { TtsVoicePort, ProductLocalTtsModelId, ProductTtsOperation, ProductTtsVoice, RemoteTtsAssetImportPort } from './tts-voice-types'
+import { bindTtsAssetImport } from '../product/devices'
 import { nativeDeviceApi } from '../product/native-device-api'
+import { projectDevices } from '../testing/device-fixtures'
+import { invalidateRemoteConnection } from '../product/remote-client-runtime'
 
 beforeEach(() => {
   vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {})
   vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue()
 })
 afterEach(() => {
+  invalidateRemoteConnection()
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
   Reflect.deleteProperty(window, '__VOICE_APPLICATION__')
@@ -230,6 +234,7 @@ describe('本地音色卡片', () => {
 describe('远程音色卡片文件导入', () => {
   beforeEach(() => {
     window.__VOICE_APPLICATION__ = { managed: true, origin: '', voice_api_url: '', voice_ws_url: '', remote_mode: true }
+    projectDevices({remote:true})
   })
 
   it('基础参考通过客户端原生选择器上传，不显示浏览器文件输入', async () => {
@@ -242,7 +247,7 @@ describe('远程音色卡片文件导入', () => {
     const importAsset = vi.spyOn(nativeDeviceApi, 'remoteTtsAssetImport').mockResolvedValue({
       asset: { asset_id: 'remote-reference', duration_ms: 5680 },
     })
-    const view = harness(port, nativeDeviceApi.remoteTtsAssetImport); await flushPromises()
+    const view = harness(port, bindTtsAssetImport()); await flushPromises()
     expect(view.wrapper.findAll('button').some(button => button.text() === '模型导入')).toBe(false)
     await button(view.wrapper, '＋ 添加音色').trigger('click')
 
@@ -251,7 +256,7 @@ describe('远程音色卡片文件导入', () => {
     await view.wrapper.find('button.attachment-upload').trigger('click')
     await flushPromises()
 
-    expect(importAsset).toHaveBeenCalledWith('aniflive', 'asset')
+    expect(importAsset).toHaveBeenCalledWith('aniflive', 'asset', expect.objectContaining({ purpose:'business' }))
     expect(port.uploadTtsAsset).not.toHaveBeenCalled()
     expect(port.startTtsTranscribe).toHaveBeenCalledWith('aniflive', 'remote-reference')
     expect(view.state.models.aniflive.drafts[Object.keys(view.state.models.aniflive.drafts)[0]!]!.source?.asset_id)
@@ -269,7 +274,7 @@ describe('远程音色卡片文件导入', () => {
     const importAsset = vi.spyOn(nativeDeviceApi, 'remoteTtsAssetImport').mockResolvedValue({
       cancelled: true, fields: { cancelled: '用户取消文件选择' },
     })
-    const view = harness(port, nativeDeviceApi.remoteTtsAssetImport); await flushPromises()
+    const view = harness(port, bindTtsAssetImport()); await flushPromises()
     await button(view.wrapper, '＋ 添加音色').trigger('click')
     const draft = view.state.models.aniflive.drafts[Object.keys(view.state.models.aniflive.drafts)[0]!]!
     const previousName = draft.name
@@ -277,7 +282,7 @@ describe('远程音色卡片文件导入', () => {
     await view.wrapper.find('button.attachment-upload').trigger('click')
     await flushPromises()
 
-    expect(importAsset).toHaveBeenCalledWith('aniflive', 'asset')
+    expect(importAsset).toHaveBeenCalledWith('aniflive', 'asset', expect.objectContaining({ purpose:'business' }))
     expect(draft.source).toBeNull()
     expect(draft.name).toBe(previousName)
     expect(port.startTtsTranscribe).not.toHaveBeenCalled()
@@ -297,7 +302,7 @@ describe('远程音色卡片文件导入', () => {
       source: { asset_id: 'remote-source', duration_ms: 8000 },
     }
     const importAsset = vi.spyOn(nativeDeviceApi, 'remoteTtsAssetImport').mockResolvedValue(importResponse)
-    const view = harness(port, nativeDeviceApi.remoteTtsAssetImport); await flushPromises()
+    const view = harness(port, bindTtsAssetImport()); await flushPromises()
     await button(view.wrapper, '＋ 添加音色').trigger('click')
     await button(view.wrapper, '＋ 添加情绪参考').trigger('click')
     await view.wrapper.find('button.expression-expand').trigger('click')
@@ -309,7 +314,7 @@ describe('远程音色卡片文件导入', () => {
     await flushPromises()
 
     expect(importAsset).toHaveBeenCalledOnce()
-    expect(importAsset).toHaveBeenCalledWith('aniflive', 'source_and_asset')
+    expect(importAsset).toHaveBeenCalledWith('aniflive', 'source_and_asset', expect.objectContaining({ purpose:'business' }))
     expect(port.uploadTtsSource).not.toHaveBeenCalled()
     expect(port.uploadTtsAsset).not.toHaveBeenCalled()
     expect(view.state.models.aniflive.drafts[Object.keys(view.state.models.aniflive.drafts)[0]!]!.references[0])

@@ -14,6 +14,45 @@ mod desktop;
 mod verify;
 
 #[test]
+#[ignore = "需要交互桌面，只采集测试窗口覆盖的像素，不移动鼠标或切换前台"]
+fn region_selection_real_window_and_exact_crop() {
+    use base64::Engine;
+    use windows_sys::Win32::{Foundation::POINT, Graphics::Gdi::{MonitorFromPoint,MONITOR_DEFAULTTONEAREST},
+        UI::WindowsAndMessaging::{GetForegroundWindow, SetWindowTextW}};
+    desktop::initialize().unwrap();
+    let monitor = desktop::display(unsafe { MonitorFromPoint(POINT::default(),MONITOR_DEFAULTTONEAREST) }).unwrap();
+    let x = monitor.bounds.0 + 40;
+    let y = monitor.bounds.1 + 40;
+    let target = desktop::Window::create(desktop::WindowKind::Target,desktop::Bounds(x,y,x+224,y+144)).unwrap();
+    let title: Vec<u16> = "VoxLock 框选窗口资料夹具".encode_utf16().chain([0]).collect();
+    assert_ne!(unsafe { SetWindowTextW(target.0, title.as_ptr()) }, 0);
+    let foreground = unsafe { GetForegroundWindow() };
+    target.show(false);
+    let cover = desktop::Window::create(desktop::WindowKind::Cover,desktop::Bounds(x+5,y+7,x+95,y+87)).unwrap();
+    cover.show(false);
+    verify::flush().unwrap();
+    // 模拟悬浮窗遮挡；全图也严格限制在自建测试窗口内。
+    let packet = crate::native_screen::selection_fixture([x,y,x+224,y+144],[x+12,y+14,x+76,y+46],&[cover.0 as usize]).unwrap();
+    let attachments = packet["attachments"].as_array().unwrap();
+    assert_eq!(packet["windows"][0]["windowId"],target.0 as usize);
+    assert_eq!(attachments.len(),2,"主动框选只采集全局图与选区原图");
+    assert_eq!(attachments[0]["role"],"global");
+    assert_eq!(attachments[1]["role"],"local");
+    assert!(packet.get("window_image").is_none() && packet.get("window_error").is_none());
+    assert_eq!(packet["windows"][0]["intersection"],json!([x+12,y+14,x+76,y+46]));
+    assert_eq!(packet["windows"][0]["visible_pixels"],64*32);
+    assert_eq!(packet["windows"][0]["title"], "VoxLock 框选窗口资料夹具");
+    assert!(packet["windows"][0]["processId"].as_u64().is_some_and(|pid| pid > 0));
+    let raw = base64::engine::general_purpose::STANDARD.decode(attachments[1]["base64"].as_str().unwrap()).unwrap();
+    let mut image = png::Decoder::new(std::io::Cursor::new(raw)).read_info().unwrap();
+    let mut pixels = vec![0;image.output_buffer_size().unwrap()];
+    let info = image.next_frame(&mut pixels).unwrap();
+    assert_eq!((info.width,info.height),(64,32));
+    assert_eq!(&pixels[..3],&desktop::BACKGROUND,"选区截图混入了排除的窗口");
+    assert_eq!(unsafe { GetForegroundWindow() },foreground);
+}
+
+#[test]
 #[ignore = "需要 Windows 交互桌面和桌面复制后端；只读取颜色，不保存桌面像素"]
 fn capture_corners_real_backends() {
     let window_runtime = WindowCaptureRuntime::default();

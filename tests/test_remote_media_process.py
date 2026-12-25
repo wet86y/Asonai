@@ -70,7 +70,7 @@ def _run_core(workspace, worker_url: str, public_key: str, pipe) -> None:
         runtime.record_remote_playback_progress = record_playback
         _simulate_native_trust_write(runtime, DEVICE_ID, public_key)
         connection = await runtime.open_remote_device_session(DEVICE_ID, ["audio_stream"])
-        lease = await runtime.prepare_interaction_switch(DEVICE_ID, runtime.device_registry.generation)
+        lease = await runtime.prepare_interaction_switch(DEVICE_ID, runtime.devices.generation)
         gateway = DeviceGateway(create_app(runtime, product_settings=settings), runtime)
         try:
             result = await gateway.set_enabled(True)

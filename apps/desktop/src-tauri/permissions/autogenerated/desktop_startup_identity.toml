@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-desktop-startup-identity"
+description = "Enables the desktop_startup_identity command without any pre-configured scope."
+commands.allow = ["desktop_startup_identity"]
+
+[[permission]]
+identifier = "deny-desktop-startup-identity"
+description = "Denies the desktop_startup_identity command without any pre-configured scope."
+commands.deny = ["desktop_startup_identity"]

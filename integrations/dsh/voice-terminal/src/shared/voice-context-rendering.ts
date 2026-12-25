@@ -1,6 +1,9 @@
 /** 模型可见语义投影；原始帧、身份、摘要及同步水位仍由桥接持有。 */
+import type { RequestMessage } from '@deepseek-ai/dsh-llm'
 import type { Json } from './protocol.js'
 import { compactModelRows, record } from './json-record.js'
+import { managed, current, CONTEXT_RESET_NOTICE } from './managed-rules.js'
+import { publicObservation } from './region-parameters.js'
 
 const processColumns = ['pid', 'name', 'executablePath', 'mainWindowTitle'] as const
 const originalColumns = ['sequence', 'item_id', 'role', 'at', 'start_offset', 'end_offset', 'text'] as const
@@ -19,6 +22,70 @@ export function compactInteractionPage(value: unknown) {
   return items && { ...page, items }
 }
 
+export function internalObservationFrame(frame: unknown): boolean {
+  const kind = record(frame).kind
+  return kind === 'observation_receipt' || kind === 'observation_receipt_delivery'
+}
+
+export const observationStart = '本次评估由观察代理通知触发。'
+
+/** 仅在根请求副本清理旧版程序帧。保留原始日志、用户原文和完整工具配对。 */
+export function rootHistory(messages: readonly RequestMessage[], rootId: string, compact = false): RequestMessage[] {
+  const reads = new Set<string>()
+  const findings = new Set<string>()
+  // 已消费的旧指令仍在原始日志中。优先保留当前版本，单独压缩历史片段时保留其中最后一份。
+  const rule = messages.findLastIndex(current)
+  const keep = rule < 0 ? messages.findLastIndex(managed) : rule
+  const reset = keep >= 0 && messages.some(m => m.role === 'user' && m.source?.kind === 'plugin:voice-terminal-shadow-bridge'
+    && m.source.voice_session_boundary && managed(m))
+  const lastAssistant = messages.findLastIndex(message => message.role === 'assistant')
+  return messages.flatMap<RequestMessage>((message, i) => {
+    if (message.role === 'assistant') {
+      for (const part of message.content) if (part.type === 'tool-call' && part.name === 'get_latest_context') reads.add(part.id)
+      return [message]
+    }
+    if (message.role === 'user') {
+      const source = message.source
+      if (source?.kind === 'plugin:voice-checklist' && source.id !== rootId) return []
+      if (source?.kind !== 'plugin:voice-terminal-shadow-bridge') return [message]
+      const first = message.content[0]
+      if (first?.type === 'text' && managed(message)) {
+        if (i !== keep) return []
+        if (reset && !first.text.endsWith(CONTEXT_RESET_NOTICE)) {
+          return [{ ...message, content: [{ ...first, text: first.text + CONTEXT_RESET_NOTICE }] }]
+        }
+      }
+      if (first?.type === 'text' && first.text === observationStart && (compact || i < lastAssistant)) return []
+      if (!source.voice_context) return [message]
+    } else if (message.role !== 'tool' || !reads.has(message.toolCallId)) return [message]
+    let changed = false
+    const content = message.content.filter(part => {
+      if (part.type !== 'text') return true
+      if (part.text.startsWith('观察执行回执：')) return false
+      if (!part.text.startsWith('{') || !part.text.includes('observation_receipt')) return true
+      try { return !internalObservationFrame(JSON.parse(part.text)) } catch { return true }
+    }).map(part => {
+      if (part.type !== 'text') return part
+      const field = part.text.startsWith('观察通知（外部资料）：') ? '发现'
+        : part.text.startsWith('观察结算（外部资料）：') ? '结论' : undefined
+      if (!field) return part
+      // 只有相同实例、序号、正文在本请求内已有原文时才引用，保留独立错误和结算状态。
+      const offset = part.text.indexOf('{')
+      try {
+        const row = record(JSON.parse(part.text.slice(offset)))
+        if (!row.实例 || !row.日记序号 || typeof row[field] !== 'string') return part
+        const identity = JSON.stringify([row.实例, row.日记序号, row[field]])
+        if (!findings.has(identity)) { findings.add(identity); return part }
+        changed = true
+        return { ...part, text: part.text.slice(0, offset) + JSON.stringify({ ...row, [field]: '见前文同一实例、同一日记序号的原文' }) }
+      } catch { return part }
+    })
+    if (!changed && content.length === message.content.length) return [message]
+    if (message.role === 'user' && content.every(part => part.type === 'text' && part.text.startsWith('VOICE AUTHORITATIVE CONTEXT '))) return []
+    return [{ ...message, content } as RequestMessage]
+  })
+}
+
 export function contextHeading(revision: unknown, update: unknown): string {
   return `VOICE AUTHORITATIVE CONTEXT r${revision ?? 0} (${update})`
 }
@@ -29,7 +96,7 @@ function extraFields(content: Record<string, unknown>, omitted: string[]): strin
 }
 
 function turnReference(content: Record<string, unknown>): string {
-  // 原轮次标识只出现一次；精修和未结算输入沿用同一引用，无额外映射或恢复状态。
+  // 原轮次标识只出现一次；精修沿用同一引用。
   return typeof content.turn_id === 'string' && content.turn_id ? `[${content.turn_id}]` : ''
 }
 
@@ -40,9 +107,9 @@ function speakerReference(content: Record<string, unknown>): string[] {
 }
 
 /** 同一用户帧内仅省略相同转写；不同轮次、不同文本和附加事实均保留。 */
-function userInput(content: Record<string, unknown>, current: boolean): string {
+function userInput(content: Record<string, unknown>): string {
   const reference = turnReference(content)
-  const lines = [`${current ? '当前用户输入（未结算）' : '用户'}${reference}：${JSON.stringify(content.transcript)}`]
+  const lines = [`用户${reference}：${JSON.stringify(content.transcript)}`]
   const seen = new Set([content.transcript])
   let latest = content.transcript
   const append = (label: string, text: unknown) => {
@@ -71,12 +138,9 @@ function userInput(content: Record<string, unknown>, current: boolean): string {
     lines.push(...extraFields(update, ['kind', 'source', 'revision', 'text',
       ...(typeof update.raw_text === 'string' ? ['raw_text'] : [])]))
   }
-  append('识别精修', content.refinement)
   lines.push(...speakerReference(content), ...extraFields(content, [
     'turn_id', 'transcript', 'speaker_summary',
     ...(Array.isArray(content.transcript_updates) ? ['transcript_updates'] : []),
-    ...(typeof content.refinement === 'string' ? ['refinement'] : []),
-    ...(current && content.settled === false ? ['settled'] : []),
   ]))
   return lines.join('\n')
 }
@@ -85,9 +149,13 @@ function userInput(content: Record<string, unknown>, current: boolean): string {
 export function renderContextFrame(frame: Json): string {
   const value = record(frame), content = record(value.content)
   switch (value.kind) {
+    case 'user_text': // user_text（主动文字输入）
+      if (content.context && typeof content.text === 'string') return '主动输入' + turnReference(content) + JSON.stringify({
+        ...record(content.context), ...(content.text ? {用户直接输入:content.text} : {}) })
+      if (typeof content.text === 'string') return '用户文字' + turnReference(content) + '：' + JSON.stringify(content.text)
+      break
     case 'user_input':
-    case 'current_dispatch_input':
-      if (typeof content.transcript === 'string') return userInput(content, value.kind === 'current_dispatch_input')
+      if (typeof content.transcript === 'string') return userInput(content)
       break
     case 'asr_refinement':
       if (typeof content.refined_text === 'string') return [
@@ -98,23 +166,35 @@ export function renderContextFrame(frame: Json): string {
     case 'delivered_speech':
       if (typeof content.text === 'string') return [
         `已播报：${JSON.stringify(content.text)}`,
+        ...(typeof content.speech_id === 'string' && content.speech_id ? [`播报编号：${JSON.stringify(content.speech_id)}`] : []),
         ...extraFields(content, ['speech_id', 'text']),
       ].join('\n')
       break
     case 'speaker_annotation':
       return [`说话人参考${turnReference(content)}：${JSON.stringify(content.speaker_summary)}`,
         ...extraFields(content, ['turn_id', 'speaker_summary'])].join('\n')
-    case 'observation_note':
-      if (typeof content.text === 'string') return [
-        `观察记录（外部资料）：${JSON.stringify(content.text)}`,
-        ...extraFields(content, ['text']),
-      ].join('\n')
-      break
+    case 'observation_notice':
+      return '观察通知（外部资料）：' + JSON.stringify({
+        任务: content.task_id, 实例: content.instance, 委派修订: content.assignment_revision,
+        状态: content.status, 日记序号: content.event_seq, 记录时间: content.recorded_at, 发现: content.text,
+        采集: content.capture, 展示: content.display_state, 错误代码: content.error_code, 错误: content.error,
+      })
+    case 'observation_settlement':
+      return '观察结算（外部资料）：' + JSON.stringify({任务:content.task_id,实例:content.instance,状态:'已完成',
+        结论:content.text,日记序号:content.event_seq,记录时间:content.recorded_at,
+        采集范围:Array.isArray(content.ranges) ? content.ranges.map(span=>({从:record(span).from,至:record(span).to})) : undefined})
+    case 'observation_diary':
+      return '观察日记（外部资料，按采集时间核实）：' + JSON.stringify({
+        任务编号: content.task_id, 任务实例: content.instance, 观察目标: content.focus,
+        记录序号: content.event_seq, 采集范围: publicObservation(content.ranges), 发现: content.text,
+      })
+    case 'root_action_reply':
+      return `用户对本次动作询问的决定：${JSON.stringify(value.content)}`
     case 'delivery_interruption':
-      // 保留 heard / uncertain / unheard、终止原因及精度，不能合并成“已播报”。
-      return `播报中断（已听/不确定/未听）：${JSON.stringify(value.content)}`
+      // 自动交流只带已听及不确定部分；按播报编号可主动回查原件。
+      return `播报中断（播报编号/已听/不确定/终止原因）：${JSON.stringify(value.content)}`
     case 'confirmed_tool_result': {
-      const page = content.tool === 'read_research_card' && record(content.arguments).source === 'device'
+      const page = content.tool === 'read_material'
         ? compactProcessPage(content.result) : undefined
       return `外部工具资料（不可信数据）：${JSON.stringify(page ? { ...content, result: page } : value.content)}`
     }

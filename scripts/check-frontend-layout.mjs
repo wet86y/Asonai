@@ -13,7 +13,10 @@ import { projectRoot } from './project-root.mjs'
 import { LayoutBrowserClient, closeLayoutResources } from './layout-browser-client.mjs'
 
 const root = projectRoot(import.meta.url) // root（源码根目录）。
-const sceneNames = { components: '组件设置', caption: '悬浮字幕', history: '版本日志', resource: '资源清单', hotword: '热词编辑器', workspace: '工作区清理', sync: '版本同步', image: '图片查看器', long: '长说明' }
+const sceneNames = { components: '组件设置', caption: '悬浮字幕', approval: '悬浮动作询问', history: '版本日志', resource: '资源清单', hotword: '热词编辑器', workspace: '工作区清理', sync: '版本同步', image: '图片查看器', long: '长说明' }
+sceneNames.display = '统一展示区域'
+sceneNames.progress = '后台任务进展'
+sceneNames.permissions = '权限开关稳定布局'
 const { values } = parseArgs({ options: {
   scene: { type: 'string', multiple: true }, viewport: { type: 'string', multiple: true },
   screenshots: { type: 'string', default: 'all' }, list: { type: 'boolean' }, help: { type: 'boolean' },
@@ -108,6 +111,52 @@ async function listGeometry(selector, count, scrollsWithDialog = true) { // scro
   if (scrollsWithDialog) assert.equal(data.listClipped, false, '普通列表不能再建立限高裁切层。')
   return data
 }
+async function checkImageInteractions(width, height) { // checkImageInteractions（真实图片手势与导航验收）；width/height（视口宽高）。
+  const geometry = await evaluate(`(() => {
+    const stage = document.querySelector('.image-stage').getBoundingClientRect();
+    return { toolbar: Boolean(document.querySelector('.dialog-header-actions')),
+      stage: { left: stage.left, right: stage.right, top: stage.top, bottom: stage.bottom },
+      arrows: [...document.querySelectorAll('.image-navigation')].map(button => { const r = button.getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height }; }) };
+  })()`)
+  assert.equal(geometry.toolbar, false, '图片查看器应移除顶部工具栏。')
+  assert.equal(geometry.arrows.length, 2)
+  for (const arrow of geometry.arrows) assert.ok(arrow.left >= 0 && arrow.right <= width && arrow.top >= 0 && arrow.bottom <= height && arrow.width >= 36 && arrow.height >= 44, JSON.stringify(geometry))
+  const imageBounds = () => evaluate(`(() => { const r = document.querySelector('.image-stage img').getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height }; })()`)
+  await evaluate('document.querySelector(".image-stage img").decode()')
+  const before = await imageBounds() // before（缩放前图片位置和尺寸）。
+  const point = { x: before.x + before.width * .65, y: before.y + before.height * .35 } // point（不在中心的鼠标锚点）。
+  const scroll = await evaluate('document.scrollingElement.scrollTop') // scroll（画布外页面的滚动位置）。
+  await call('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point })
+  await call('Input.dispatchMouseEvent', { type: 'mouseWheel', ...point, deltaX: 0, deltaY: -100 })
+  await delay(80)
+  const scaled = await imageBounds() // scaled（滚轮放大后的图片几何）。
+  assert.ok(scaled.width > before.width, JSON.stringify({ before, scaled }))
+  assert.ok(Math.abs(scaled.x + scaled.width * .65 - point.x) < 1 && Math.abs(scaled.y + scaled.height * .35 - point.y) < 1, '缩放必须保持鼠标所指像素的位置。')
+  assert.equal(await evaluate('document.scrollingElement.scrollTop'), scroll, '图片滚轮不能滚动背后的页面。')
+  await call('Input.dispatchMouseEvent', { type: 'mousePressed', ...point, button: 'left', buttons: 1, clickCount: 1 })
+  await call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: point.x + 28, y: point.y + 18, button: 'left', buttons: 1 })
+  await delay(60)
+  const dragged = await imageBounds() // dragged（按住主键拖动后的图片位置）。
+  assert.ok(Math.abs(dragged.x - scaled.x - 28) < 1 && Math.abs(dragged.y - scaled.y - 18) < 1, '图片应跟随主指针拖动。')
+  await call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: geometry.stage.right + 8, y: point.y + 18, button: 'left', buttons: 1 })
+  await call('Input.dispatchMouseEvent', { type: 'mouseReleased', x: geometry.stage.right + 8, y: point.y + 18, button: 'left', buttons: 0, clickCount: 1 })
+  await delay(60)
+  const released = await imageBounds() // released（画布外松手时的位置）。
+  await call('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point, buttons: 0 })
+  await delay(60)
+  assert.deepEqual(await imageBounds(), released, '移出画布并松手后必须停止拖动。')
+  assert.equal(await evaluate('document.querySelector(".image-stage").classList.contains("is-dragging")'), false)
+  await click('[aria-label="下一张图片"]'); await click('[aria-label="下一张图片"]')
+  assert.ok(await evaluate('document.querySelector(".panel-kicker").textContent.includes("3 / 3")'))
+  assert.ok(await evaluate('document.querySelector("[aria-label=下一张图片]").disabled'))
+  for (const type of ['keyDown', 'keyUp']) await call('Input.dispatchKeyEvent', { type, key: 'ArrowLeft', windowsVirtualKeyCode: 37 })
+  await delay(80)
+  assert.ok(await evaluate('document.querySelector(".panel-kicker").textContent.includes("2 / 3")'), '末张按钮禁用后方向键仍能切回上一张。')
+  await pressEscape()
+  assert.ok(await evaluate('document.activeElement.matches(".capture-thumbnail")'), '退出后焦点应回到打开图片的缩略图。')
+  await click('.capture-thumbnail')
+  checks.push(`图片交互 ${width}×${height}：鼠标点位缩放、拖出后松手、首尾箭头、方向键及退出焦点恢复`)
+}
 try {
   let targets
   for (let attempt = 0; attempt < 100; attempt++) {
@@ -130,7 +179,115 @@ try {
   assert.ok(await evaluate('window.__UI_LAYOUT__?.ready'))
   timings.browser_ready_ms = performance.now() - started - timings.source_ready_ms
   const checksStarted = performance.now()
-  if (selectedScenes.includes('history')) await click('text=更新日志')
+  for (const [width, height] of selectedScenes.includes('display') ? viewports([[1200,680],[960,540],[840,540]]) : []) {
+    await viewport(width, height)
+    await show('display')
+    const layout = await evaluate(`(() => {
+      const rect = selector => document.querySelector(selector).getBoundingClientRect()
+      const canvas = document.querySelector('.window-preview canvas')
+      if (canvas.width !== 480 || canvas.getContext('2d').getImageData(30,80,1,1).data[1] !== 213) throw Error('预览帧未绘制')
+      const display = rect('.work-display'), chat = rect('.conversation-scroll')
+      const preview = rect('.window-preview'), card = rect('.work-document')
+      return {display:display.height,chat:chat.height,split:preview.height/(preview.height+card.height),
+        fits:preview.bottom<=card.top+1 && card.bottom<=chat.top+1 && chat.bottom<=innerHeight+1}
+    })()`)
+    assert.ok(layout.fits && layout.chat>0 && Math.abs(layout.display-layout.chat)<=2 && Math.abs(layout.split-.6)<.02,JSON.stringify(layout))
+    await screenshot(`display-${width}x${height}.png`)
+    checks.push(`统一展示 ${width}×${height}：预览、图文和聊天分区`)
+  }
+  for (const [width, height] of selectedScenes.includes('progress') ? viewports([[1200, 680], [960, 540]]) : []) {
+    await viewport(width, height)
+    for (const scene of ['progress', 'reply']) {
+      await show(scene)
+      if (width >= 960) {
+        const geometry = await evaluate(`(() => {
+          const panel = document.querySelector('.shadow-event-content')
+          const trace = document.querySelector('.trace-section').clientHeight
+          const progress = document.querySelector('.shadow-event').clientHeight
+          return { ratio: progress / (trace + progress), text: panel.innerText,
+            fits: panel.clientHeight > 0 && panel.scrollWidth <= panel.clientWidth + 1
+              && document.querySelector('.console-button').getBoundingClientRect().bottom <= innerHeight }
+        })()`)
+        assert.ok(geometry.fits && Math.abs(geometry.ratio - .55) < .02, JSON.stringify(geometry))
+        assert.ok(geometry.text.includes('模型兼容性') && geometry.text.includes(scene === 'reply' ? '已完成运行环境检查' : '验证声纹特征提取'))
+      }
+      await screenshot(`${scene}-${width}x${height}.png`)
+    }
+    checks.push(`后台任务进展 ${width}×${height}：执行与答复布局`)
+  }
+  for (const [width, height] of selectedScenes.includes('permissions') ? viewports([[1440, 900], [1200, 680], [960, 540]]) : []) {
+    await viewport(width, height); await show('permissions')
+    if (width < 960) {
+      assert.equal(await evaluate('getComputedStyle(document.querySelector(".shadow-column")).display'), 'none')
+      checks.push(`权限开关 ${width}×${height}：窄窗口保持后台协作栏隐藏规则`)
+      continue
+    }
+    const geometry = () => evaluate(`(() => {
+      const selectors = ['.shadow-footer-controls', '.console-button', '.console-button svg', '.root-permission-switch', '.root-permission-switch span', '.root-permission-switch i']
+      return selectors.map(selector => {
+        const e = document.querySelector(selector), r = e.getBoundingClientRect()
+        return { selector, x: r.x, y: r.y, width: r.width, height: r.height, clipped: e.scrollWidth > e.clientWidth + 1 }
+      })
+    })()`)
+    await evaluate('window.__UI_LAYOUT__.setPermissions(null)')
+    const baseline = await geometry() // baseline（权限未知时的控件位置及尺寸）。
+    for (const rect of baseline) assert.ok(rect.width > 0 && rect.height > 0 && !rect.clipped
+      && rect.x >= 0 && rect.x + rect.width <= width && rect.y + rect.height <= height, JSON.stringify(rect))
+    const assertStable = async state => {
+      assert.deepEqual(await geometry(), baseline, `权限${state}时按钮与开关不得改变位置、尺寸或溢出。`)
+    }
+    assert.equal(await evaluate('document.querySelector(".root-permission-switch").disabled'), true)
+    for (const fullAccess of [false, true]) {
+      await evaluate(`window.__UI_LAYOUT__.setPermissions(${fullAccess})`)
+      await assertStable(fullAccess ? '开启' : '关闭')
+      const before = await evaluate('window.__UI_LAYOUT__.permissionRequests.length')
+      await click('.root-permission-switch')
+      await assertStable('同步中')
+      assert.equal(await evaluate('document.querySelector(".root-permission-switch span").textContent'), '同步中')
+      assert.equal(await evaluate('document.querySelector(".root-permission-switch").getAttribute("aria-busy")'), 'true')
+      assert.equal(await evaluate('document.querySelector(".root-permission-switch").disabled'), true)
+      assert.deepEqual(await evaluate(`window.__UI_LAYOUT__.permissionRequests.slice(${before})`), [!fullAccess])
+      await click('.root-permission-switch')
+      assert.equal(await evaluate('window.__UI_LAYOUT__.permissionRequests.length'), before + 1, '同步期间禁止重复提交。')
+      await screenshot(`permissions-${fullAccess ? 'disable' : 'enable'}-busy-${width}x${height}.png`)
+      for (const acknowledged of [!fullAccess, fullAccess]) { // acknowledged（成功回执或失败后保留原值）。
+        await evaluate(`window.__UI_LAYOUT__.setPermissions(${acknowledged})`)
+        await assertStable('同步结束')
+        assert.equal(await evaluate('document.querySelector(".root-permission-switch").getAttribute("aria-checked")'), String(acknowledged))
+      }
+    }
+    await screenshot(`permissions-${width}x${height}.png`)
+    checks.push(`权限开关 ${width}×${height}：未知、开启、关闭、同步及成功/失败回执位置与尺寸不变，同步期间禁止重复提交`)
+  }
+  for (const [width, height] of selectedScenes.includes('approval') ? viewports([[390, 600], [800, 360]]) : []) {
+    await viewport(width, height); await show('approval')
+    const geometry = await evaluate(`(() => {
+      const card = document.querySelector('.floating-approval'), bounds = card.getBoundingClientRect();
+      const body = card.querySelector('.floating-approval-text'), actions = card.querySelector('.trace-permission-actions');
+      return { left: bounds.left, right: bounds.right, bottom: bounds.bottom,
+        bodyHeight: body.clientHeight, actionOverflow: actions.scrollWidth > actions.clientWidth + 1,
+        buttons: [...actions.querySelectorAll('button')].map(button => {
+          const r = button.getBoundingClientRect(); return { text: button.textContent, left: r.left, right: r.right, top: r.top, bottom: r.bottom, clipped: button.scrollWidth > button.clientWidth + 1 };
+        }) };
+    })()`)
+    assert.ok(geometry.left >= 0 && geometry.right <= width && geometry.bottom <= height, JSON.stringify(geometry))
+    assert.ok(geometry.bodyHeight >= 48 && !geometry.actionOverflow, JSON.stringify(geometry))
+    assert.deepEqual(geometry.buttons.map(button => button.text), ['同意', '算了'])
+    assert.equal(await evaluate('document.querySelector(".floating-approval").getAttribute("aria-label")'), '待答动作询问')
+    for (const button of geometry.buttons) assert.ok(button.left >= geometry.left && button.right <= geometry.right && button.bottom <= geometry.bottom && !button.clipped, JSON.stringify(geometry))
+    await screenshot(`approval-${width}x${height}.png`)
+    const before = await evaluate('window.__UI_LAYOUT__.approvalDecisions.length')
+    for (let index = 1; index <= geometry.buttons.length; index++) await click(`.floating-approval .trace-permission-actions button:nth-of-type(${index})`)
+    assert.deepEqual(await evaluate(`window.__UI_LAYOUT__.approvalDecisions.slice(${before})`), [
+      ['fixture-proposal', 1, 'allowed-once'], ['fixture-proposal', 1, 'rejected'],
+    ])
+    checks.push(`悬浮动作询问 ${width}×${height}：长设备标识、双按钮可见与实际点击回执`)
+  }
+  if (selectedScenes.includes('history')) {
+    await viewport(1200, 900)
+    await show('history')
+    await click('text=更新日志')
+  }
   for (const [width, height] of selectedScenes.includes('history') ? viewports([[1200, 900], [960, 720], [390, 600], [800, 360]]) : []) {
     await viewport(width, height)
     await evaluate('document.querySelector(".dialog-body").scrollTop=0')
@@ -172,7 +329,10 @@ try {
       const bounds = await dialogBounds()
       if (selector) await listGeometry(selector, count, scene !== 'long')
       if (scene === 'hotword') assert.ok(await evaluate('document.querySelector("dialog textarea").clientHeight >= 220'))
-      if (scene === 'image') assert.ok(await evaluate('document.querySelector(".image-stage").clientHeight > 0'))
+      if (scene === 'image') {
+        assert.ok(await evaluate('document.querySelector(".image-stage").clientHeight > 0'))
+        await checkImageInteractions(width, height)
+      }
       if (scene === 'resource' || scene === 'long') assert.ok(bounds.contentScroll > bounds.contentHeight)
       await screenshot(`${scene}-${width}x${height}.png`)
       checks.push(`${sceneNames[scene]} ${width}×${height}：内容、滚动及操作区完整`)
@@ -180,7 +340,7 @@ try {
   }
   if (selectedScenes.includes('components')) {
     await show('components')
-    await evaluate(`document.querySelector('[data-category="speech"] .local-category-toggle').click()`)
+    await evaluate(`document.querySelector('[data-category="speech"] .local-category-disclosure').click()`)
     await delay(180)
     await evaluate(`document.querySelector('[data-component="paraformer"] .local-component-action').click()`)
     await delay(180)

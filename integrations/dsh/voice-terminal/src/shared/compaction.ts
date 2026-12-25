@@ -1,3 +1,4 @@
+import { rootHistory } from './voice-context-rendering.js'
 import { compactSurfaceRegion } from './compaction-region.js'
 import type { Context } from './services.js'
 import schema from '@deepseek-ai/schemastery'
@@ -41,7 +42,7 @@ export async function bindResearchCompaction(ctx: Context, agent: Agent, setting
     if (!settings) return
     const scoped = ctx.isolate('compaction')
     const fiber = scoped.plugin(VoiceCompaction, settings)
-    research.set(agent, { ...scope, settings, engine: () => scoped.get('compaction'), dispose: fiber.dispose })
+    research.set(agent, { ...scope, settings, engine: () => scoped.get('compaction'), dispose: () => fiber.dispose() })
   }
   if (!previous) { mount(); return }
   previous.replacing = previous.dispose().then(() => { research.delete(agent); mount() })
@@ -49,16 +50,8 @@ export async function bindResearchCompaction(ctx: Context, agent: Agent, setting
 }
 
 export type SessionCompressionMode = 'idle' | 'manual'
-const monitors = new WeakMap<Agent, () => Agent | undefined>()
-
-export function registerCompactionMonitor(root: Agent, read: () => Agent | undefined) {
-  monitors.set(root, read)
-  return () => { if (monitors.get(root) === read) monitors.delete(root) }
-}
-
 export async function compactBoundSessions(ctx: Context, root: Agent, mode: SessionCompressionMode, signal: AbortSignal) {
-  const monitor = monitors.get(root)?.()
-  const targets = [{ name: 'root', agent: root }, ...(monitor ? [{ name: 'monitor', agent: monitor }] : [])]
+  const targets = [{ name: 'root', agent: root }]
   const settled = await Promise.allSettled(targets.map(async ({ agent }) => {
     const engine = research.get(agent)?.engine() ?? ctx.agentPresets.serviceFor(agent, 'compaction')
     if (!(engine instanceof VoiceCompaction)) throw new Error('当前会话没有挂载项目压缩器。')
@@ -111,7 +104,7 @@ export default class VoiceCompaction extends BasicCompactionEngine {
   static override inject = [...BasicCompactionEngine.inject, 'agents', 'sessionProjections']
   static override Config = schema.intersect([BasicCompactionEngine.Config, schema.object({
     rootContextTokens: schema.number().step(1).min(1).default(VOICE_CONTEXT_TOKENS).description('语音根会话输入词元软预算。'),
-    researchContextTokens: schema.number().step(1).min(1).default(researchTokens).description('每个监控和卡片会话各自的输入词元软预算。'),
+    researchContextTokens: schema.number().step(1).min(1).default(researchTokens).description('每个卡片工作会话的输入词元软预算。'),
   })])
   readonly settings: SessionCompactionSettings
   private readonly owners = new WeakSet<Agent>()
@@ -171,7 +164,9 @@ export default class VoiceCompaction extends BasicCompactionEngine {
     if (!scope || !header) return
     const prior = this.candidates.get(agent)
     if (prior && this.current(agent, prior) && !prior.controller.signal.aborted) return
-    const pressure = this.ctx.sessionProjections.cachedSnapshot(session, ['contextPressure'])?.values.contextPressure
+    // 日常容量保护采用下一请求的占用估算。共同静默的 35% 边界按最近请求实际输入量判断。
+    const projected = idle ? undefined : this.ctx.sessionProjections.getProjections(session, ['contextPressure'])?.values.contextPressure
+    const pressure = idle ? this.ctx.tokenMeter.contextPressure(session) : projected
     const window = session.requestContext()?.contextWindow ?? pressure?.contextWindow
     const role = research.get(agent)
     const budget = role ? this.settings.researchContextTokens : this.settings.rootContextTokens
@@ -183,7 +178,7 @@ export default class VoiceCompaction extends BasicCompactionEngine {
       const safe = available - this.config.headroomTokens
       threshold = Math.min(threshold, safe > 0 ? safe : Math.floor(available * this.config.thresholdRatio))
     }
-    const used = pressure?.projectedTokens ?? pressure?.pressureTokens
+    const used = projected?.projectedTokens ?? pressure?.pressureTokens
     if (used !== undefined && used < threshold) return
     const measurement = this.ctx.tokenMeter.measure(session)
     if ((used ?? measurement.totalTokens) < threshold) return
@@ -341,7 +336,7 @@ export default class VoiceCompaction extends BasicCompactionEngine {
     const maxTokens = Math.min(this.config.maxTokens, 8192)
     const assembler = new BlockAssembler()
     for await (const part of this.ctx.llm.stream({ provider: route.provider, model: route.model,
-      messages: [...input.messages, { role: 'user', content: [{ type: 'text', text: research.has(agent) ? researchInstruction : instruction }] }],
+      messages: [...(research.has(agent) ? input.messages : rootHistory(input.messages, String(agent.id), true)), { role: 'user', content: [{ type: 'text', text: research.has(agent) ? researchInstruction : instruction }] }],
       ...(input.tools ? { tools: [...input.tools] } : {}), toolHistory: agent.session.toolHistory(),
       sessionId: agent.id, purpose: 'compaction', maxTokens, ...(signal ? { signal } : {}) })) assembler.push(part)
     signal?.throwIfAborted()

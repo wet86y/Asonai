@@ -79,8 +79,12 @@ class ApplicationState:
                                          and not result["stopping"] and not blockers)
             setup_ready = next(c for c in result["components"] if c["id"] == "setup")["state"] == "ready"
             voice_running = next(c for c in result["components"] if c["id"] == "voice")["pid"] is not None
+            # 进程探测通过但语音核心仍无法使用断句通道时，保留分析组件的恢复入口。
+            analysis_failed = any(row.get("id") == "analysis" and row.get("state") in {"ERROR", "OFFLINE", "UNAVAILABLE"}
+                                  for row in result["unavailable_capabilities"])
             for c in result["components"]:
-                c["retry_allowed"] = (c["state"] in {"failed", "blocked"} and not c["retrying"]
+                disconnected = c["id"] == "analysis" and c["state"] == "ready" and analysis_failed and voice_running
+                c["retry_allowed"] = ((c["state"] in {"failed", "blocked"} or disconnected) and not c["retrying"]
                     and c["id"] != "host" and not result["stopping"] and result["startup_complete"]
                     and (c["id"] in {"setup", "web"} or setup_ready)
                     and (c["id"] not in {"speaker", "dsh"} or voice_running))

@@ -93,6 +93,16 @@ export async function install(program, target, npmCli, workspace) {
       await rm(modules, { recursive: true, force: true })
     }
   }
+  await verifyInstalledPackages(target, spec, selectedRegistry, env)
+  const adapter = join(program, 'config/dsh/compatibility-loader.mjs')
+  if (existsSync(adapter)) {
+    const { verifyAdapters } = await import(pathToFileURL(adapter).href)
+    verifyAdapters(safePath(target, spec.modules))
+  }
+}
+
+/** 在独立候选中复用安装后的版本、依赖和实际入口检查，不触发下载。 */
+export async function verifyInstalledPackages(target, spec, selectedRegistry, env) {
   process.stdout.write('VOICE_DSH_PHASE 核对 DSH（代理宿主）版本、资源及启动入口\n')
   const pkg = await readJson(safePath(target, `${spec.modules}/${spec.package_name}/package.json`))
   if (pkg.name !== spec.package_name || pkg.version !== spec.version) throw new Error('已下载 DSH（代理宿主）包名或版本不匹配')

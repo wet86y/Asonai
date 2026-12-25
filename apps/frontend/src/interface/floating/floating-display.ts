@@ -1,6 +1,16 @@
 import type { ApprovalDecision, ApprovalPrompt } from '../approval'
 
+export interface ProjectedCard {
+  id: number // 投递编号
+  document: DisplayDocument // 已验证正文
+  font: number // 紧凑排版字号
+  until: number // 到期时刻，仅用于动画
+  focused: boolean // 鼠标关注
+}
+export interface WindowPreview { id:number; device:string; failure?:string } // 预览实例编号和来源设备名称
 export interface FloatingNotifications {
+  preview?: WindowPreview | null // 当前操作窗口
+  card?: ProjectedCard | null // 主窗口投影的图文
   approvals: ApprovalPrompt[]
   busy: boolean
   continuous: boolean
@@ -52,13 +62,17 @@ export interface DisplayFrame {
 
 /** DisplayEvent（展示窗口回执）：报告排版结果、到期和鼠标关注。 */
 export type DisplayEvent =
+  | {kind:'preview_frame'; id:number; after:number}
+  | {kind:'preview_drawn'; id:number; sequence:number}
+  | {kind:'preview_visibility'; id:number; visible:boolean}
+  | {kind:'projection'; id:number; generation:number; state:'visible'|'enter'|'leave'|'failed'}
   | { kind: 'caption_presence'; generation: number; shown: boolean }
   | { kind: 'hover'; id: number; focused: boolean }
   | { kind: 'display_status'; id: number; status: 'visible' | 'rejected' | 'expired'; reason?: string }
 
 /** DISPLAY_BOUNDS（展示框尺寸）：先在紧凑态验收完整正文。 */
 export const DISPLAY_BOUNDS = { width: 256, height: 160 }
-export const APPROVAL_HEIGHT = 128
+export const APPROVAL_HEIGHT = 192 // APPROVAL_HEIGHT（审批卡片高度）：预留操作详情、设备标识与独立按钮行。
 export const NOTICE_HEIGHT = 44
 
 /** resolveFloatingImage（解析展示图片）：只接受公开图片使用的加密地址。 */
@@ -83,6 +97,7 @@ export interface FloatingDisplayDelivery {
   delivery: number // delivery（本模式下的投递编号）。
   content: string | null // content（已提交的图文正文）。
   duration_seconds: number | null // duration_seconds（展示时长）。
+  remaining_ms?: number // remaining_ms（观察卡原到期时间的剩余毫秒）。
 }
 
 /** FloatingDisplayReceipt（桌面回执）：只返回展示结果及失效原因。 */

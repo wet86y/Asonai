@@ -9,7 +9,7 @@ import pytest
 from voice_terminal.devices.media_protocol import (
     MAX_HEADER_BYTES, MAX_PAYLOAD_BYTES, MediaFrame, MediaProtocolError, decode_frame, encode_frame,
 )
-from voice_terminal.devices.registry import DeviceRegistry
+from voice_terminal.devices.manager import Devices
 from voice_terminal.devices.pcm_stream import PcmInputStream
 
 
@@ -51,7 +51,7 @@ def test_audio_frame_rejects_invalid_metadata(field, value):
 
 
 def test_switch_requires_prepare_and_rejects_late_or_disconnected_leases():
-    registry = DeviceRegistry()
+    registry = Devices()
     a = registry.connect("A")
     b = registry.connect("B")
     first = registry.prepare_switch("A", registry.generation)
@@ -69,7 +69,7 @@ def test_switch_requires_prepare_and_rejects_late_or_disconnected_leases():
 
 
 def test_executor_restart_invalidates_active_and_pending_leases():
-    registry = DeviceRegistry()
+    registry = Devices()
     connected = registry.connect("A")
     active = registry.prepare_switch("A", registry.generation)
     assert registry.commit_switch(active)
@@ -82,7 +82,7 @@ def test_executor_restart_invalidates_active_and_pending_leases():
 
 
 def test_competing_switches_cannot_both_obtain_the_same_generation():
-    registry = DeviceRegistry()
+    registry = Devices()
     registry.connect("A")
     registry.connect("B")
     generation = registry.generation
@@ -102,7 +102,7 @@ def test_competing_switches_cannot_both_obtain_the_same_generation():
 
 
 def test_switch_cannot_overtake_unsettled_switch_even_with_latest_generation():
-    registry = DeviceRegistry()
+    registry = Devices()
     registry.connect("A")
     registry.connect("B")
     pending = registry.prepare_switch("A", registry.generation)
@@ -114,7 +114,7 @@ def test_switch_cannot_overtake_unsettled_switch_even_with_latest_generation():
 
 
 def test_aborted_switch_never_restores_old_audio_lease_without_an_explicit_new_choice():
-    registry = DeviceRegistry()
+    registry = Devices()
     old_connection = registry.connect("B", capabilities=("audio_stream",))
     registry.connect("A", capabilities=("audio_stream",))
     old_lease = registry.prepare_switch("B", registry.generation)
@@ -145,7 +145,7 @@ def test_aborted_switch_never_restores_old_audio_lease_without_an_explicit_new_c
 
 
 def test_pcm_stream_marks_sample_gap_and_discards_late_frame():
-    registry = DeviceRegistry()
+    registry = Devices()
     registry.connect("B")
     lease = registry.prepare_switch("B", registry.generation)
     assert registry.commit_switch(lease)
@@ -163,7 +163,7 @@ def test_pcm_stream_marks_sample_gap_and_discards_late_frame():
 
 
 def test_pcm_stream_preserves_explicit_discontinuity_without_closing_media():
-    registry = DeviceRegistry()
+    registry = Devices()
     registry.connect("B")
     lease = registry.prepare_switch("B", registry.generation)
     assert registry.commit_switch(lease)
@@ -177,7 +177,7 @@ def test_pcm_stream_preserves_explicit_discontinuity_without_closing_media():
 
 
 def test_pcm_stream_retains_clock_mapping_uncertainty():
-    registry = DeviceRegistry()
+    registry = Devices()
     registry.connect("B")
     lease = registry.prepare_switch("B", registry.generation)
     assert registry.commit_switch(lease)
@@ -189,7 +189,7 @@ def test_pcm_stream_retains_clock_mapping_uncertainty():
 
 
 def test_pcm_stream_rejects_old_lease_and_unreliable_clock():
-    registry = DeviceRegistry()
+    registry = Devices()
     connection = registry.connect("B")
     lease = registry.prepare_switch("B", registry.generation)
     assert registry.commit_switch(lease)
@@ -209,7 +209,7 @@ def test_pcm_stream_rejects_old_lease_and_unreliable_clock():
                                         ("connection_generation", True), ("executor_generation", True),
                                         ("interaction_generation", 2), ("interaction_generation", True)])
 def test_pcm_stream_rejects_other_device_core_or_generation(field, value):
-    registry = DeviceRegistry()
+    registry = Devices()
     registry.connect("B")
     lease = registry.prepare_switch("B", registry.generation)
     assert registry.commit_switch(lease)

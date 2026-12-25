@@ -23,7 +23,7 @@ from voice_terminal.download_sources import download, pip_run
 
 PROBE = """
 import importlib,json,sys
-modules=['torch','torchaudio','funasr','funasr_onnx','kaldi_native_fbank','onnxruntime','sherpa_onnx','sounddevice','soundfile','webrtcvad','aec_audio_processing','psutil','fastapi','httpx','keyring']
+modules=['torch','torchaudio','funasr','funasr_onnx','kaldi_native_fbank','onnxruntime','sounddevice','soundfile','webrtcvad','aec_audio_processing','psutil','fastapi','httpx','keyring']
 for name in modules: importlib.import_module(name)
 import torch,onnxruntime,sounddevice
 value=torch.tensor([1.,2.],device='cpu').sum().item()

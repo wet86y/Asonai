@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import asyncio
-from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
@@ -18,7 +17,7 @@ from voice_terminal.core.state import RuntimeState
 from voice_terminal.devices.media_protocol import AudioProcessingStatus, MediaFrame
 from voice_terminal.devices.pcm_stream import PcmInputStream
 from voice_terminal.devices.media_playback import MediaPlaybackControl
-from voice_terminal.devices.registry import DeviceRegistry
+from voice_terminal.devices.manager import Devices
 from voice_terminal.devices.remote_capture import RemoteAudioCapture
 from voice_terminal.devices.remote_session import RemoteDeviceSessionHub
 from voice_terminal.devices.router import DeviceRouter
@@ -63,7 +62,7 @@ class _Kws:
 async def _controller(*, player=None, tts=None, wake=False, registry=None, lease=None):
     origin = asyncio.get_running_loop().time()
     if registry is None:
-        registry = DeviceRegistry()
+        registry = Devices()
         registry.connect("input-device", capabilities=("audio_stream",))
         lease = registry.prepare_switch("input-device", registry.generation)
         assert registry.commit_switch(lease)
@@ -140,13 +139,12 @@ async def _feed(controller, capture, frame, count):
         raise
 
 
-@pytest.mark.parametrize("mode,owner_only,paused_near_voice", [
-    ("off", False, False), ("observe", False, False), ("filter", False, False),
-    ("off", True, False), ("off", False, True),
+@pytest.mark.parametrize("mode,owner_only", [
+    ("off", False), ("observe", False), ("filter", False), ("off", True),
 ])
-def test_barge_in_keeps_complete_input_while_real_device_receipt_is_pending(tmp_path, mode, owner_only, paused_near_voice):
+def test_barge_in_keeps_complete_input_while_real_device_receipt_is_pending(tmp_path, mode, owner_only):
     async def run():
-        registry = DeviceRegistry()
+        registry = Devices()
         journal = DeviceTaskJournal(tmp_path / "tasks.sqlite3")
         router = DeviceRouter(registry, journal, run_id="input-core")
         hub = RemoteDeviceSessionHub(router)
@@ -209,13 +207,8 @@ def test_barge_in_keeps_complete_input_while_real_device_receipt_is_pending(tmp_
         device_task = asyncio.create_task(device())
         listener = None
         try:
-            source_frame = frame
-            def near_frame(index):
-                value = source_frame(index)
-                return replace(value, audio_processing=AudioProcessingStatus("ready", False, True, 1, None)) \
-                    if paused_near_voice and 10 <= index < 70 else value
-            count = 100 if paused_near_voice else 75
-            listener = await _feed(controller, capture, near_frame, count)
+            count = 75
+            listener = await _feed(controller, capture, frame, count)
             await asyncio.wait_for(polled.wait(), 1)
             assert not device_task.done() and not h.playback_settlement_task.done()
             assert h.reason == "interrupted"

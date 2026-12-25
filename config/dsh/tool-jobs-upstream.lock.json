@@ -1,0 +1,19 @@
+{
+  "repository": "https://github.com/deepseek-ai/deepseek-harness",
+  "commit": "181d6850adc0aee018af2e4d66def7f42f23e3be",
+  "version": "0.3.0-rc.3",
+  "license": "MIT",
+  "license_sha256": "ebb4f09972aee8608be255debaf78451a68e95c290f55c240dec2ecfa16ea6be",
+  "imported_files": [
+    {
+      "source": "packages/jobs/tool-jobs/src/index.ts",
+      "source_sha256": "d8ea300447d2bdcc1f46359e7e93f393d627b09fc922321a5d1a09c3aacd1510"
+    },
+    {
+      "source": "packages/jobs/tool-jobs/src/render.ts",
+      "source_sha256": "8dfdd40255e07299cb59e7a89f67eb19cb4d059fd773b9539a5cfaeaf0a604a3"
+    }
+  ],
+  "说明": "作业控制派生。repository（仓库）、commit（提交）、version（版本）、license（许可）、license_sha256（原许可摘要）、imported_files（派生文件）、source（原路径）、source_sha256（原文摘要）。语音根作业独立持有执行身份，后台工具原结果空闲直接续接、忙时随正常步骤领取，正式写入确认消费；连续工具决策沿用宿主自然流程。",
+  "adaptation_revision": 3
+}

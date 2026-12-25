@@ -102,7 +102,7 @@ def test_floating_display_delivery_and_receipts_are_connection_scoped(tmp_path):
         connection.send_json({"type": "command", "request_id": name, "command": name, "payload": payload})
 
     with TestClient(create_app(runtime)) as client:
-        with client.websocket_connect("/ws") as observer, client.websocket_connect("/ws") as desktop:
+        with client.websocket_connect("/ws") as observer, client.websocket_connect("/ws", headers={"origin": "http://testserver"}) as desktop:
             command(observer, "subscribe", {})
             assert observer.receive_json()["type"] == "runtime.snapshot"
             command(desktop, "display.mode", {"enabled": True, "generation": 4})
@@ -152,3 +152,25 @@ def test_floating_display_delivery_and_receipts_are_connection_scoped(tmp_path):
             assert display.target() is None
             client.portal.call(display.submit, owner, conversation_id, "input_a", DisplayDecision("过期内容", 5))
             assert display.feedback == ""
+
+
+@pytest.mark.asyncio
+async def test_root_exchange_wake_applies_live_and_does_not_start_work(tmp_path):
+    from unittest.mock import Mock
+    runtime = SessionRuntime(AppConfig(), runtime_data_dir=tmp_path / "runtime")
+    assert runtime.snapshot().payload["root_exchange_wake"] is True
+    runtime.state.listening = True
+    runtime.root_mailbox = mailbox = Mock()
+    assert await runtime.set_root_exchange_wake(False)
+    mailbox.set_auto_exchange.assert_called_once_with(False)
+    runtime.root_mailbox = None
+    runtime.state.listening = False
+    runtime._listen_resume_requested = True
+    assert await runtime.set_root_exchange_wake(True)
+    assert runtime.snapshot().payload["root_exchange_wake"] is True
+    runtime._listen_resume_requested = False
+    assert not await runtime.set_root_exchange_wake(1)
+    assert await runtime.set_root_exchange_wake(False)
+    assert runtime.snapshot().payload["root_exchange_wake"] is False
+    assert runtime.root_mailbox is None
+    await runtime.close_background_services()

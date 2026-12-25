@@ -6,6 +6,40 @@ import pytest
 from voice_terminal.devices.task_journal import DeviceTaskJournal, TaskConflict
 
 
+def test_pause_after_six_files_and_reconcile_late_receipt(tmp_path):
+    """用隔离文件验证续办所需的原任务编号与晚到回执，不启动真实电脑调用。"""
+    path = tmp_path / "work.sqlite"
+    journal = DeviceTaskJournal(path)
+    writes = []
+
+    def apply(index, run):
+        key = f"original-{index}"
+        item, admitted = journal.begin(request_id=key, device_id="local", operation="write",
+                                       arguments={"file": index}, run_id=run)
+        if not admitted:
+            return item.status
+        assert journal.start(key, run)
+        with (tmp_path / str(index)).open("x") as f:
+            f.write(key)
+        writes.append(index)
+        if index == 6:
+            assert journal.mark_unknown(key, run)
+        else:
+            assert journal.finish(key, run, succeeded=True, result=index)
+
+    for index in range(1, 7):
+        apply(index, "before")
+    journal = DeviceTaskJournal(path)
+    assert apply(6, "after") == "unknown"
+    sixth = journal.get("original-6")
+    assert journal.resolve_unknown(sixth.request_id, device_id=sixth.device_id,
+                                   request_digest=sixth.request_digest, succeeded=True, result=6)
+    for index in range(1, 11):
+        apply(index, "after")
+    assert writes == list(range(1, 11))
+    assert [journal.get(f"original-{i}").run_id for i in range(1, 11)] == ["before"] * 6 + ["after"] * 4
+
+
 def test_duplicate_request_is_not_readmitted_after_restart(tmp_path):
     path = tmp_path / "device-tasks.sqlite"
     journal = DeviceTaskJournal(path)

@@ -28,18 +28,18 @@ def test_user_stop_revokes_resume_during_remote_handoff(tmp_path, abort_first):
         runtime.controller = Mock(start_listening=AsyncMock(), stop_listening=AsyncMock())
         runtime.controller.stop_listening.side_effect = lambda: setattr(runtime.state, "listening", False)
         await runtime.open_remote_device_session("client-stop", ["audio_stream"])
-        lease = await runtime.prepare_interaction_switch("client-stop", runtime.device_registry.generation)
+        lease = await runtime.prepare_interaction_switch("client-stop", runtime.devices.generation)
         if abort_first:
             assert await runtime.abort_interaction_switch(lease)
         await runtime.stop_listening()
         try:
             if abort_first:
                 assert await runtime.recover_local_after_remote_media_loss(lease)
-                assert runtime.device_registry.active.device_id == "local"
+                assert runtime.devices.active.device_id == "server"
             else:
                 capture = RemoteAudioCapture(PcmInputStream(
                     stream_id="stop-audit", core_session_id=runtime.core_session_id, lease=lease,
-                    registry=runtime.device_registry, map_device_time=lambda value: (value / 1_000_000, .001)))
+                    registry=runtime.devices, map_device_time=lambda value: (value / 1_000_000, .001)))
                 await runtime.select_remote_capture(capture, lease)
                 assert not await runtime.complete_remote_interaction_switch(capture, lease)
                 assert not capture.running
@@ -59,12 +59,12 @@ def test_old_media_cleanup_cannot_recover_local_over_a_new_stream_with_the_same_
         runtime = SessionRuntime(config, product_settings=settings, runtime_data_dir=tmp_path / "runtime")
         runtime._capture_router = SelectableCapturePort(_LocalCapture())
         await runtime.open_remote_device_session("client-recovery", ["audio_stream", *(["client_tts"] if client_tts else [])])
-        lease = await runtime.prepare_interaction_switch("client-recovery", runtime.device_registry.generation)
+        lease = await runtime.prepare_interaction_switch("client-recovery", runtime.devices.generation)
 
         async def attach(stream_id):
             capture = RemoteAudioCapture(PcmInputStream(
                 stream_id=stream_id, core_session_id=runtime.core_session_id, lease=lease,
-                registry=runtime.device_registry, map_device_time=lambda value: (value / 1_000_000, .001)))
+                registry=runtime.devices, map_device_time=lambda value: (value / 1_000_000, .001)))
             playback = RemotePlaybackOutbox(device_id=lease.device_id, core_session_id=runtime.core_session_id,
                 connection_generation=lease.connection_generation, executor_generation=lease.executor_generation,
                 interaction_generation=lease.interaction_generation, stream_id=stream_id)
@@ -85,7 +85,7 @@ def test_old_media_cleanup_cannot_recover_local_over_a_new_stream_with_the_same_
         assert not await runtime.clear_remote_capture(old_capture, lease)
         assert not await runtime.abort_interaction_switch(lease)
         assert not await runtime.recover_local_after_remote_media_loss(lease, capture=old_capture)
-        assert runtime.device_registry.active == lease and not new_playback.closed
+        assert runtime.devices.active == lease and not new_playback.closed
         assert runtime._remote_media_captures[lease.device_id] is new_capture
         assert runtime.remote_media_control_ready(lease.device_id, lease.connection_generation)
         assert not runtime.remote_media_control_ready("client-other", lease.connection_generation)
@@ -95,7 +95,7 @@ def test_old_media_cleanup_cannot_recover_local_over_a_new_stream_with_the_same_
         # 新流也已销毁后，旧所有者缓存不得永久阻挡本机恢复；恢复后新处理器收尾保持幂等。
         assert await runtime.recover_local_after_remote_media_loss(lease, capture=old_capture)
         assert await runtime.recover_local_after_remote_media_loss(lease, capture=new_capture)
-        assert runtime.device_registry.active.device_id == "local" and new_playback.closed
+        assert runtime.devices.active.device_id == "server" and new_playback.closed
         assert not runtime.remote_media_control_ready(lease.device_id, lease.connection_generation)
         await runtime.device_remote_sessions.close_all()
 

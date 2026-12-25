@@ -27,13 +27,14 @@ def test_binary_worker_freezes_real_images_without_capturing_screen():
     try:
         send('start')
         for n in range(2):
-            messages = send('frame', bytes([50]) * (1050 * 600 * 3), t=n / 12,
+            messages = send('frame', bytes([50]) * (1260 * 720 * 3), t=n / 12,
                             captured_at=1700000000 + n / 12, device_time_us=round(n * 1e6 / 12))
         assert any(message['event'] == 'ready' for message, _ in messages)
         messages = send('freeze', request_id='request', through_seq=1)
         metadata, data = next((message['asset'], data) for message, data in messages if message['event'] == 'asset')
         assert hashlib.sha256(data).hexdigest() == metadata['sha256']
-        assert (metadata['width'], metadata['height']) == (1050, 600)
+        assert (metadata['width'], metadata['height']) == (1260, 720)
+        assert struct.unpack(">II", data[16:24]) == (1260, 720)
         assert metadata['frames'][0]['captured_at'] == 1700000000
         assert data.startswith(b'\x89PNG\r\n\x1a\n')
         assert send('freeze', request_id='request', through_seq=1)[0][1] == data

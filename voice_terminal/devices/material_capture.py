@@ -68,7 +68,7 @@ async def sample(runtime, connection, section, scope, *, passive=False, watch=Fa
         raise ValueError("屏幕图像已关闭")
     request_id = uuid4().hex
     args = {"section": section, "scope": scope, "passive": passive, "watch": watch}
-    if device == "local":
+    if runtime.devices.is_server(device):
         response = await runtime.request_local_desktop_operation(
             "material-" + request_id, "material.cursor" if section == "cursor" else "material.metadata",
             args, 15000, connection.connection_generation, connection.executor_generation)
@@ -85,16 +85,16 @@ async def sample(runtime, connection, section, scope, *, passive=False, watch=Fa
     files = runtime.device_file_transfer_store
     ticket = dict(transfer_id=device_file_transfer_id(connection, request_id), device_id=device,
                   connection_generation=connection.connection_generation, executor_generation=connection.executor_generation)
-    files.prepare_screen_upload(**ticket)
+    files.prepare_material_upload(**ticket)
     try:
-        receipt = await runtime.device_router.read_material(connection, request_id, {**args, "transfer_id": ticket["transfer_id"]})
+        receipt = await runtime.device_router.read_transient(connection, request_id, "desktop.material", {**args, "transfer_id": ticket["transfer_id"]})
         if receipt.get("transfer_id") != ticket["transfer_id"]:
             raise ValueError("资料回执不属于原设备传输")
     except BaseException:
         files.close(**ticket)
         raise
     # The consumer owns the ticket and closes it exactly once, even if the reader retires.
-    consume = asyncio.create_task(files.consume_screen_material(**ticket, expected_bytes=receipt["bytes"],
+    consume = asyncio.create_task(files.consume_material(**ticket, expected_bytes=receipt["bytes"],
                                                                 expected_sha256=receipt["sha256"]))
     consume.add_done_callback(lambda t: t.exception() if not t.cancelled() else None)
     raw = await asyncio.shield(consume)

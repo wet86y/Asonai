@@ -114,6 +114,10 @@ def build_context_snapshot(
             "content_sha256": hashlib.sha256(content.encode("utf-8")).hexdigest(),
         })
     wire_serialized = _canonical(wire_payload)
+    # 旧摘要保留比较口径；可重建的 Responses（结构化响应）正文另按正式字节顺序核验。
+    from ..providers.request_encoding import json_bytes
+    ordered_body = (json_bytes(wire_payload) if transport == "responses"
+                    and callable(getattr(provider, "_responses_payload", None)) else None)
     from ..screen_capture import image_summary
     safe_messages = image_summary(frozen_messages)
     safe_wire = image_summary(wire_payload)
@@ -142,6 +146,9 @@ def build_context_snapshot(
         "wire_payload": safe_wire,
         "wire_sha256": hashlib.sha256(wire_serialized.encode("utf-8")).hexdigest(),
         "wire_bytes": len(wire_serialized.encode("utf-8")),
+        "wire_ordered_sha256": hashlib.sha256(ordered_body).hexdigest() if ordered_body is not None else None,
+        "wire_ordered_bytes": len(ordered_body) if ordered_body is not None else None,
+        "wire_digest_scope": "reconstructed_responses_body" if ordered_body is not None else "logical_request_comparison",
         "schema_sha256": _digest(schema),
         "message_count": len(frozen_messages),
         "lane_chars": lane_chars,
@@ -150,6 +157,11 @@ def build_context_snapshot(
         "image_count": image_count,
         **{key: metadata[key] for key in ("request_attempt_id", "response_scope", "user_response") if key in metadata},
         "metric_labels": {"lane_chars": "兼容字符数（包含多模态列表表示）",
+            "wire_sha256": "兼容排序后的请求比较摘要，不代表实发字节顺序",
+            "wire_bytes": "兼容排序后的比较正文字节数",
+            "wire_ordered_sha256": "按冻结参数重建的有序响应接口正文摘要",
+            "wire_ordered_bytes": "按冻结参数重建的有序响应接口正文字节数",
+            "wire_digest_scope": "请求摘要适用范围",
             "lane_text_chars": "各层实际文本字符数（排除图片元数据）",
             "history_text_chars": "历史实际文本字符数", "interaction": "用户与助手交互正文",
             "observation": "观察说明正文", "system": "系统语义事实", "image_count": "实际图片内容块数量",

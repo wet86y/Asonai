@@ -19,6 +19,19 @@ logger = logging.getLogger(__name__)
 
 
 class HandoffRuntimeMixin:
+    async def _finish_root_exchange_cutover(self) -> None:
+        """旧根退役后台维护：归档中断可续接，新会话可独立继续。"""
+        from ..session.cutover import archive_before_root_exchange, retire_archived_roots
+
+        try:
+            data = self.paths.history.parent
+            bindings = self._root_cutover_bindings
+            await asyncio.to_thread(archive_before_root_exchange, data, bindings)
+            if await self.dsh.wait_ready():
+                await retire_archived_roots(data, self.dsh.bridge, bindings)
+        except Exception:
+            logger.warning("旧会话归档维护尚未完成，下次启动续接", exc_info=True)
+
     def _on_passive_playback_blocked(self, playback_key: str) -> None:
         """设备线程仅通知；由事件循环停止对应语音事务，保留实际播放前缀。"""
         output = getattr(self.controller, "output", None)
@@ -72,12 +85,23 @@ class HandoffRuntimeMixin:
             raise RuntimeError("；".join(str(error) for error in errors)) from errors[0]
 
     async def _compact_idle_session(self):
-        await self._dispatch_session_compaction(manual=False)
+        if getattr(self.state, "assistant_enabled", True):
+            await self._dispatch_session_compaction(manual=False)
 
     async def compact_session(self, *, _lock_held=False):
+        if not getattr(self.state, "assistant_enabled", True):
+            raise RuntimeError("助手已关闭，未启动摘要推理。")
+        if self.state.listening:
+            self.continuity.user_started()
+            self._session_operation = "compact"
+            try:
+                await self.bus.publish(self.snapshot())
+                await self._dispatch_session_compaction(manual=True)
+            finally:
+                self._session_operation = None
+                await self.bus.publish(self.snapshot())
+            return
         async with self._session_operation_scope("compact", _lock_held=_lock_held):
-            if self.state.listening:
-                raise RuntimeError("请先停止监听再压缩会话。")
             self.continuity.user_started()
             if self._handoff_marker.exists():
                 await self._resume_handoff()
@@ -89,7 +113,8 @@ class HandoffRuntimeMixin:
             recoverable=True))
 
     def _init_handoff(self) -> None:
-        root = self.paths.history
+        root = self._session_root
+        self._transcript_cleanup = root / "transcript-clear.json"
         self.pending_transfer = PendingTransferStore(root / "pending-transfer.json")
         self.pending_transfer.recover_captures()
         self.history.on_transfers_published = self._transfers_published
@@ -148,8 +173,6 @@ class HandoffRuntimeMixin:
 
     async def apply_quiet_hours(self, settings: dict) -> None:
         quiet = QuietHoursConfig(**settings)
-        if quiet.enabled and not self.config.wake.enabled:
-            raise ValueError("开启被动静默时间需要先开启 KWS（关键词唤醒）。")
         self.config = replace(self.config, quiet_hours=quiet)
         self.quiet_policy.config = quiet
         await self._refresh_quiet_policy()
@@ -170,7 +193,49 @@ class HandoffRuntimeMixin:
                     await output.cancel_all_confirmed("passive_quiet")
             await self.bus.publish(self.snapshot())
 
+    async def _open_transcripts(self):
+        """恢复原语音身份后调用。只允许已提交清除事务列出的旧身份。"""
+        from ..session.transcripts import TranscriptStore
+        current = self.conversation.conversation_id
+        store = await asyncio.to_thread(TranscriptStore, self._session_root / "transcripts.sqlite", current)
+        marker = self._transcript_cleanup
+        if marker.exists():
+            pending = json.loads(marker.read_text(encoding="utf-8"))
+            if pending["target"] == current:
+                await asyncio.to_thread(store.clear, pending["previous"], current,
+                                        predecessors=pending.get("predecessors", ()))
+                marker.unlink(missing_ok=True)
+        self.transcript_store = store
+        if self.controller is not None:
+            self.controller.transcript_store = store
+
+    async def _clear_transcripts(self, previous, current):
+        store = getattr(self, "transcript_store", None)
+        marker = getattr(self, "_transcript_cleanup", None)
+        if store is not None and not (marker and marker.exists()):
+            try:
+                await asyncio.to_thread(store.clear, previous, current)
+                return
+            except Exception:
+                logger.exception("转写库清理暂未完成")
+        if marker is None:
+            return
+        predecessors = []
+        if marker.exists():
+            pending = json.loads(marker.read_text(encoding="utf-8"))
+            if pending["target"] in {previous, current}:
+                predecessors = [*pending.get("predecessors", []), pending["previous"]]
+        # 清除凭据只保存会话编号，不携带任何转写。原交接标记在此记录持久化后才能移除。
+        atomic_json(marker, {"previous": previous, "target": current,
+                             "predecessors": list(dict.fromkeys(predecessors))})
+        self.transcript_store = None
+        if self.controller is not None:
+            self.controller.transcript_store = None
+        await self.bus.publish(event("error", code="TRANSCRIPT_CLEAR_PENDING", recoverable=True,
+                                     message="会话已切换，旧转写将在本地存储恢复后自动清除。"))
+
     async def _quiet_clock(self) -> None:
+        next_prune = next_restore = 0.0
         while True:
             try:
                 await self._refresh_quiet_policy()
@@ -178,6 +243,22 @@ class HandoffRuntimeMixin:
             except OSError:
                 logger.warning("handoff.storage_retry_pending captures=%d entries=%d",
                                len(self._capture_retries), len(self._append_retries))
+            store = getattr(self, "transcript_store", None)
+            now = asyncio.get_running_loop().time()
+            if (store is None and now >= next_restore and hasattr(self, "_transcript_cleanup")
+                    and not self._session_lock.locked() and not self._handoff_marker.exists()):
+                next_restore = now + 5
+                try:
+                    async with self._session_lock:
+                        await self._open_transcripts()
+                except Exception:
+                    logger.warning("本地转写库仍待恢复", exc_info=True)
+            if store is not None and now >= next_prune:
+                next_prune = now + 60
+                try:
+                    await asyncio.to_thread(store.prune)
+                except Exception:
+                    logger.exception("现场转写过期清理失败")
             await asyncio.sleep(.25)
 
     async def _export_paired_archive(self, snapshot: list[dict]) -> PairedArchive:
@@ -298,9 +379,16 @@ class HandoffRuntimeMixin:
         atomic_json(self._handoff_marker, marker)
         await self._resume_handoff()
 
+    def _archive_phase(self, active):
+        self._cleanup_in_progress = active
+        mailbox = getattr(self, "root_mailbox", None)
+        if mailbox is not None:
+            mailbox.set_retiring(active)
+
     async def _resume_handoff(self) -> None:
         marker = json.loads(self._handoff_marker.read_text(encoding="utf-8"))
-        self._cleanup_in_progress = True
+        previous_cleanup = self._cleanup_in_progress
+        self._archive_phase(True)
         try:
             if marker.get("schema_version") == 2:
                 if marker.get("phase") not in {"prepared", "document_saved", "consumed"}:
@@ -372,9 +460,14 @@ class HandoffRuntimeMixin:
                     self.llm.set_session_id(self.conversation.conversation_id)
                 if self.controller is not None:
                     self.controller.set_reasoning_mode(self.reasoning_mode)
+            if marker.get("voice_session_id") and marker.get("target_voice_session_id"):
+                await self._clear_transcripts(marker["voice_session_id"], marker["target_voice_session_id"])
+            if getattr(self, "_paused_work", {}).get("voice") == marker.get("voice_session_id") and getattr(self, "_paused_work", None):
+                self._paused_work = {}
+                self._save_assistant()
             self._handoff_marker.unlink(missing_ok=True)
         finally:
-            self._cleanup_in_progress = False
+            self._archive_phase(previous_cleanup)
 
     @asynccontextmanager
     async def _session_operation_scope(self, operation: str, *, _lock_held: bool = False):
@@ -398,6 +491,7 @@ class HandoffRuntimeMixin:
 
     async def _settle_session_for_archive(self) -> None:
         """归档前沿用现有结算和取消逻辑，等待语音与后台记录稳定。"""
+        self._archive_phase(True)
         if self.controller is not None:
             await self.controller.stop_listening()
             await self.controller.reset_session()
@@ -418,11 +512,14 @@ class HandoffRuntimeMixin:
 
     async def clear_session(self) -> None:
         """clear session（清除会话）：完整归档后开启无旧衔接材料的新会话，跳过模型整理。"""
+        compact = getattr(self, "_manual_compaction", None)
+        if compact and not compact.done():
+            compact.cancel()
+            await asyncio.gather(compact, return_exceptions=True)
         async with self._session_operation_scope("clear"):
             if self._handoff_marker.exists():
                 await self._resume_handoff()
             self.continuity.user_started()
-            self._cleanup_in_progress = True
             was_listening = bool(self.state.listening)
             try:
                 await self._settle_session_for_archive()
@@ -444,8 +541,12 @@ class HandoffRuntimeMixin:
                 await self._commit_handoff(result, cleared_voice_event_ids=[item.event_id for item in voice_events])
                 self.quiet_policy.user_interaction = False
                 self._voice_silence_anchor = None
+                if hasattr(self, "_paused_work"):
+                    self._paused_work = {}
+                    self.state.silenced = self.state.dialogue_mode == "wake"
+                    self._save_assistant()
             finally:
-                self._cleanup_in_progress = False
-                if was_listening and self.controller is not None and not self._handoff_marker.exists() and not getattr(getattr(self, "_runtime_operations", None), "holds", 0):
+                self._archive_phase(False)
+                if was_listening and getattr(self.state, "assistant_enabled", True) and self.controller is not None and not self._handoff_marker.exists() and not getattr(getattr(self, "_runtime_operations", None), "holds", 0):
                     self.controller.set_reasoning_mode(self.reasoning_mode)
                     await self.controller.start_listening()

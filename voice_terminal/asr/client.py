@@ -33,6 +33,7 @@ class AsrWorkerClient:
         self._local_worker = urlsplit(url).hostname in {"localhost", "127.0.0.1", "::1"}  # local_worker（本机工作进程）。
         self.on_result = on_result
         self.continuous_stream: bool | None = None
+        self.offline_ready: bool | None = None  # offline_ready（双路离线精修就绪状态，未知时为 None）。
         self._socket: Any = None
         self._receive_task: asyncio.Task[None] | None = None
         self._send_lock = asyncio.Lock()
@@ -87,6 +88,11 @@ class AsrWorkerClient:
                     if waiter is None and request_id is None and len(self._health_waiters) == 1:
                         waiter = next(iter(self._health_waiters.values()))
                     if waiter is not None and not waiter.done():
+                        if "offline" in message:
+                            offline = message["offline"]
+                            self.offline_ready = (message.get("status") == "READY"
+                                                  and message.get("model_loaded") is True
+                                                  and isinstance(offline, dict) and offline.get("status") == "READY")
                         waiter.set_result(message)
                     else:
                         logger.warning("asr.client.unmatched_health_response request_id=%s", request_id)
@@ -166,6 +172,7 @@ class AsrWorkerClient:
             if self._socket is socket:
                 self._socket = None
                 self.continuous_stream = None
+                self.offline_ready = None
                 if not cancelled and not disconnected:
                     # A clean remote close still invalidates an established
                     # Worker connection.  Do not leave a health Future waiting
@@ -256,6 +263,7 @@ class AsrWorkerClient:
                 payload["dual_pass"] = dual_pass
             if asr_fast_mode is not None:
                 payload["asr_fast_mode"] = asr_fast_mode
+            self.offline_ready = None
             await self._send(payload)
             result = await asyncio.wait_for(waiter, 240)
             if result.get("type") == "error":
@@ -271,6 +279,7 @@ class AsrWorkerClient:
         waiter = asyncio.get_running_loop().create_future()
         self._health_waiters[request_id] = waiter
         try:
+            self.offline_ready = None
             await self._send({"type": "compute.configure", "request_id": request_id,
                               "device": device,
                               "allow_cuda_fallback": allow_cuda_fallback})  # device（目标设备模式）；allow_cuda_fallback（回滚时允许旧 GPU 偏好恢复到原 CPU 实际设备）。
@@ -297,20 +306,25 @@ class AsrWorkerClient:
         finally:
             self._retire_request(request_id)
 
-    async def transcribe_observation(self, pcm: bytes, *, allow_streaming: bool) -> dict:
-        """transcribe_observation（闭段程序音转写）：结果受请求编号约束。"""
+    async def transcribe_observation(self, pcm: bytes) -> dict:
+        """transcribe_observation（闭段程序音离线转写）：结果受请求编号约束。"""
         await self.connect()
         request_id = uuid.uuid4().hex
         waiter = asyncio.get_running_loop().create_future()
         self._health_waiters[request_id] = waiter
         try:
             await self._send({"type": "observation.transcribe", "request_id": request_id,
-                              "turn_id": f"observation/{request_id}", "allow_streaming": allow_streaming,
+                              "turn_id": f"observation/{request_id}", "allow_streaming": False,  # 兼容旧工作进程且始终禁止借用主路。
                               "pcm_base64": base64.b64encode(pcm).decode("ascii")})
             response = await asyncio.wait_for(waiter, 30)
             if response.get("type") == "error":
                 raise AsrWorkerError(str(response.get("message")), code="OBSERVATION_ASR_FAILED")
-            return response["result"]
+            result = response.get("result")
+            if not isinstance(result, dict) or (result.get("status") != "deferred" and (
+                    result.get("status") != "complete" or result.get("route") != "offline"
+                    or not isinstance(result.get("text"), str))):
+                raise AsrWorkerError("程序音离线识别回执无效", code="OBSERVATION_ASR_FAILED")
+            return result
         except (asyncio.CancelledError, TimeoutError):
             if self.connected:
                 try:
@@ -384,6 +398,8 @@ class AsrWorkerClient:
             raise AsrWorkerError("ASR Worker health 缺少有效的 model_loaded", code=code)
         if self._socket is socket:
             self.continuous_stream = response.get("continuous_stream") is True
+            if "offline" not in response:
+                self.offline_ready = None
         return response
 
     async def close(self) -> None:
@@ -394,6 +410,7 @@ class AsrWorkerClient:
             await asyncio.gather(task, return_exceptions=True)
         socket, self._socket = self._socket, None
         self.continuous_stream = None
+        self.offline_ready = None
         if socket is not None:
             await socket.close()
         self._health_waiters.clear()

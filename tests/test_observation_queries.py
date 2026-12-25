@@ -1,8 +1,47 @@
 """时间召回与原文读取：只读取已有材料，保留可还原的正文偏移。"""
 import pytest
 
-from voice_terminal.screen_observation.queries import interaction_query, observation_query
+from voice_terminal.screen_observation.queries import interaction_query, observation_query, validate_region
 from voice_terminal.session.context_generation import ContextGeneration, HistoryItem
+from voice_terminal.session.contracts import DeliveryReport
+from voice_terminal.session.ledger import SessionLedger
+
+
+@pytest.mark.parametrize("options", [
+    {}, {"detection": "scene"}, {"detection": "local"}, {"focus_color": "#12aBcD"},
+    {"detection": "local", "focus_color": "#123ABC", "color_tolerance": 0},
+    {"focus_color": "#000000", "color_tolerance": 127},
+])
+def test_observation_region_preserves_legacy_geometry_and_explicit_detection_fields(options):
+    region = dict(x=0, y=1, width=9, height=9, reference_width=10, reference_height=10, **options)
+    validated = validate_region(region)
+    assert validated == region and validated is not region
+
+
+@pytest.mark.parametrize("options", [
+    {"detection": "LOCAL"}, {"detection": None}, {"detection": []}, {"detection": True},
+    {"focus_color": None}, {"focus_color": [255, 0, 0]}, {"focus_color": "FF0000"},
+    {"focus_color": "#fff"}, {"focus_color": "#GG0000"}, {"focus_color": "#ff000000"},
+    {"focus_color": "#123456\n"}, {"focus_color": " #123456"},
+    {"detection": "scene", "focus_color": "#123456"},
+    {"color_tolerance": 32}, {"detection": "local", "color_tolerance": 32},
+    {"focus_color": "#123456", "color_tolerance": True},
+    {"focus_color": "#123456", "color_tolerance": -1},
+    {"focus_color": "#123456", "color_tolerance": 128},
+    {"focus_color": "#123456", "color_tolerance": 2.5},
+    {"focus_color": "#123456", "color_tolerance": None},
+    {"width": 0}, {"width": 11}, {"reference_width": 65536}, {"x": True},
+    {"unexpected": "unknown"},
+])
+def test_observation_region_rejects_invalid_geometry_or_detection_fields(options):
+    region = dict(x=0, y=1, width=9, height=9, reference_width=10, reference_height=10)
+    with pytest.raises(ValueError):
+        validate_region({**region, **options})
+
+
+def test_observation_region_rejects_detection_only_without_geometry():
+    with pytest.raises(ValueError):
+        validate_region({"detection": "local"})
 
 
 def test_original_time_range_pagination_and_exact_item_roundtrip():
@@ -65,3 +104,36 @@ def test_exact_original_lookup_keeps_same_validation_as_paginated_lookup(argumen
     manager.append(HistoryItem(1, "user", "正文"))
     with pytest.raises(ValueError):
         interaction_query(manager, **{"item_id": "1:0:2", **arguments})
+
+
+def test_speech_original_lookup_reads_unknown_and_completely_unheard_without_model_history(tmp_path):
+    ledger = SessionLedger()
+    ledger.attach_storage(tmp_path, cache_bytes=0, resume=True)
+    unknown = DeliveryReport(status="unknown", termination="replaced", uncertain_text="不确定")
+    unheard = DeliveryReport(status="none", termination="replaced", unheard_text="全部未听")
+    try:
+        for report in (unknown, unheard):
+            ledger.commit_delivery("speech-1", "全部未听", report)
+        ledger.commit_delivery("speech-2", "别的播报", unheard)
+        assert not ledger.has_speech("speech-1")
+        result = interaction_query(None, speech_id="speech-1", speech_records=ledger.speech_delivery_records)
+        assert result["speech_id"] == "speech-1"
+        records = result["speech_delivery"]
+        assert [row["text"] for row in records] == ["全部未听", "全部未听"]
+        assert [row["delivery"]["status"] for row in records] == ["unknown", "none"]
+        assert records[0]["delivery"]["uncertain_text"] == "不确定"
+        assert records[1]["delivery"]["unheard_text"] == "全部未听"
+        assert not any("unheard" in frame.content for frame in ledger.shadow_context_snapshot().frames)
+    finally:
+        assert ledger.close_storage()
+    restored = SessionLedger()
+    restored.attach_storage(tmp_path, resume=True)
+    try:
+        assert interaction_query(None, speech_id="speech-1", speech_records=restored.speech_delivery_records) == result
+        for arguments in ({"speech_id": []}, {"speech_id": "missing"},
+                          {"speech_id": "speech-1", "item_id": "1:0:1"},
+                          {"speech_id": "speech-1", "start_offset": 1}):
+            with pytest.raises(ValueError):
+                interaction_query(None, speech_records=restored.speech_delivery_records, **arguments)
+    finally:
+        assert restored.close_storage()

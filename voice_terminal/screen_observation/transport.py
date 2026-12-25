@@ -26,11 +26,19 @@ def _open_selection(window, region, monitor_id):
 
 class NativeObservationTransport(ObservationStream):
     """本机私有长期管道；一次启动认证，持续收件与控制回执分别分派。"""
-    def __init__(self, executable, root, *, window=None, region=None, monitor_id=None):
+    def __init__(self, executable, root, *, window=None, region=None, monitor_id=None, capture_audio=True, capture_images=True, watch_regions=None):
         super().__init__(window=window)
         self.executable = Path(executable).resolve(strict=True)
         self.root = Path(root).resolve(strict=True)
+        self._capture_audio = capture_audio
         self._open_operation, self._selection = _open_selection(window, region, monitor_id)
+        if watch_regions:
+            self._selection["watch_regions"] = watch_regions
+        if not capture_images:
+            if not capture_audio or region is not None or monitor_id is not None or watch_regions:
+                raise ValueError("纯程序音模式需要声音且不能指定图片范围")
+            self._open_operation = "open_audio"
+            self._selection["capture_images"] = False
         self.process = None
         self._reader_task = None
         self._write_lock = asyncio.Lock()
@@ -49,7 +57,7 @@ class NativeObservationTransport(ObservationStream):
             creationflags=0x08000000 if os.name == "nt" else 0)
         self._reader_task = asyncio.create_task(self._read())
         try:
-            return await self.request(self._open_operation, token=token, capture_audio=True, **self._selection)
+            return await self.request(self._open_operation, token=token, capture_audio=self._capture_audio, **self._selection)
         except BaseException:
             await self.close()
             raise
@@ -135,11 +143,19 @@ class NativeObservationTransport(ObservationStream):
 class RemoteObservationTransport(ObservationStream):
     """远端独立观察长连接；任务通道仅负责一次开启，材料不经过文件交付。"""
     def __init__(self, remote, hub, registry, device_id, connection, *, lease=None,
-                 window=None, region=None, monitor_id=None):
+                 window=None, region=None, monitor_id=None, capture_audio=True, capture_images=True, watch_regions=None):
         super().__init__(window=window)
         self.remote, self.hub, self.registry = remote, hub, registry
         self.device_id, self.connection, self.lease = device_id, connection, lease
+        self._capture_audio = capture_audio
         self._open_operation, self._selection = _open_selection(window, region, monitor_id)
+        if watch_regions:
+            self._selection["watch_regions"] = watch_regions
+        if not capture_images:
+            if not capture_audio or region is not None or monitor_id is not None or watch_regions:
+                raise ValueError("纯程序音模式需要声音且不能指定图片范围")
+            self._open_operation = "open_audio"
+            self._selection["capture_images"] = False
         self._socket = None
         self._connected = asyncio.Event()
         self._write_lock = asyncio.Lock()
@@ -158,12 +174,12 @@ class RemoteObservationTransport(ObservationStream):
             self.ensure_current()
             record = await self.remote.execute(request_id=uuid4().hex, device_id=self.device_id,
                 operation="observation.control", arguments={**self._selection,
-                    "operation": self._open_operation, "cycle_id": cycle_id, "capture_audio": True,
-                    "stream_protocol": 1}, timeout_seconds=45., expected_connection=self.connection)
+                    "operation": self._open_operation, "cycle_id": cycle_id, "capture_audio": self._capture_audio,
+                    "stream_protocol": 2}, timeout_seconds=45., expected_connection=self.connection)
             self.ensure_current()
             if record.status != "succeeded" or not isinstance(record.result, dict):
                 raise RuntimeError("远端观察启动失败")
-            if record.result.get("stream_protocol") != 1:
+            if record.result.get("stream_protocol") != 2:
                 # 旧客户端只会启动文件模式。沿原启动任务清理该周期，不等待不存在的流。
                 await self.remote.execute(request_id=uuid4().hex, device_id=self.device_id,
                     operation="observation.control", arguments={"operation": "stop", "cycle_id": cycle_id},
@@ -263,6 +279,13 @@ class RemoteObservationTransport(ObservationStream):
                 await self._send({"type": "ack", "cycle_id": self.cycle_id, **self.received})
             except (OSError, RuntimeError, WebSocketDisconnect):
                 pass  # 接管水位已经发布，重连ready回执会携带同一个累计水位。
+
+    async def stop_capture(self):
+        """正常停止须收到原设备、原周期、原请求的成功回执。断线清理不作确认。"""
+        await self.request("stop")
+        # 客户端回送停止确认后自行关闭信道，清理时不再发送第二次停止。
+        self._closed = True
+        await self.close()
 
     def abort(self):
         if self._closed:

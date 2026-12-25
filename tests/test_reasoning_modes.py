@@ -11,7 +11,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 
 from voice_terminal.agent.decision_application import ProtocolError
-from voice_terminal.agent.decision_envelope import Action, DecisionEnvelope, SpeechDecision
+from voice_terminal.agent.decision_envelope import Action, ActionContractError, DecisionEnvelope, SpeechDecision
 from voice_terminal.agent.decision_schema import decision_schema
 from voice_terminal.agent.episode import AgentEpisodeRuntime
 from voice_terminal.agent.prompts import DEEP_THINKING_PROMPT
@@ -279,10 +279,11 @@ def test_retired_action_is_rejected_before_any_shadow_wake(mode):
         runtime.shadow_waker = Mock()
         envelope = DecisionEnvelope(
             SpeechDecision("speak", "calm", "让我确认一下。"),
-            (Action("request_thinking", {"request": True}), Action("request_shadow", {"request": True})),
+            (Action("request_thinking", {"request": True}), Action("request_shadow", {})),
         )
-        with pytest.raises(ProtocolError, match="unsupported action"):
+        with pytest.raises(ActionContractError) as failure:
             await runtime._dispatch_actions_v06((runtime.episode_id, "request-a"), "turn-a", envelope)
+        assert failure.value.code == "ACTION_UNAVAILABLE"
         runtime.shadow_waker.assert_not_called()
         assert not runtime._background_tools
 

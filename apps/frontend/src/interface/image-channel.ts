@@ -39,6 +39,21 @@ export function acquireImage(a: ImageAttachment): Promise<string> {
   return row.promise
 }
 
+/** acquireImageLease（图片持有凭据）：释放只作用于本次缓存，断线前的引用不能误释放重连后的图片。 */
+export function acquireImageLease(a: ImageAttachment) {
+  const url = acquireImage(a) // url（本次图片加载结果）。
+  const key = keyOf(a), owner = a.preview_url ? undefined : cache.get(key) // key（图片身份）；owner（本次实际持有的缓存条目）。
+  let released = false // released（凭据是否已释放）：重复收尾不重复扣除引用。
+  return {
+    url, // url（图片加载结果）。
+    release() { // release（释放本次图片引用）。
+      if (released) return
+      released = true
+      if (owner && cache.get(key) === owner) releaseImage(a)
+    },
+  }
+}
+
 export function releaseImage(a: ImageAttachment) {
   const key = keyOf(a), row = cache.get(key)
   if (!row || --row.refs > 0) return

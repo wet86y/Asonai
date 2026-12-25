@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import CaptureImages from './CaptureImages.vue'
-import { acquireImage, acceptImageChunk, clearImageChannel, configureImageChannel, releaseImage, suspendImageChannel } from './image-channel'
+import { acquireImage, acceptImageChunk, clearImageChannel, configureImageChannel, releaseImage, resumeImageChannel, suspendImageChannel } from './image-channel'
 import type { ImageAttachment } from '../types'
 
 const attachment = (role: 'global' | 'local'): ImageAttachment => ({ attachment_id: role, conversation_id: 'c', role,
@@ -10,7 +10,7 @@ const attachment = (role: 'global' | 'local'): ImageAttachment => ({ attachment_
 afterEach(() => { clearImageChannel(); vi.restoreAllMocks(); vi.unstubAllGlobals(); document.body.innerHTML = '' })
 
 describe('图片气泡与放大观察', () => {
-  it('双图分别打开，支持切换、实际像素、复位及退出焦点恢复', async () => {
+  it('双图分别打开，用左右箭头切换并在退出后恢复焦点', async () => {
     const wrapper = mount(CaptureImages, { attachTo: document.body, props: { attachments: [attachment('global'), attachment('local')] } })
     await flushPromises()
     expect(wrapper.findAll('.capture-thumbnail')).toHaveLength(2)
@@ -19,10 +19,14 @@ describe('图片气泡与放大观察', () => {
     await thumbnail.trigger('click'); await flushPromises()
     const dialog = document.querySelector('[role="dialog"]')!
     expect(dialog.textContent).toContain('全局画面')
-    const click = async (text: string) => { [...dialog.querySelectorAll('button')].find(b => b.textContent === text)!.click(); await flushPromises() }
-    await click('局部区域'); expect(dialog.querySelector('img')?.alt).toBe('局部区域')
-    await click('实际像素'); expect(dialog.querySelector('img')?.classList.contains('actual')).toBe(true)
-    await click('复位'); expect(dialog.querySelector('img')?.classList.contains('actual')).toBe(false)
+    expect(dialog.querySelector('.dialog-header-actions')).toBeNull()
+    expect(dialog.querySelector('.image-tools')).toBeNull()
+    expect((dialog.querySelector('[aria-label="上一张图片"]') as HTMLButtonElement).disabled).toBe(true)
+    ;(dialog.querySelector('[aria-label="下一张图片"]') as HTMLButtonElement).click(); await flushPromises()
+    expect(dialog.querySelector('img')?.alt).toBe('局部区域')
+    expect((dialog.querySelector('[aria-label="下一张图片"]') as HTMLButtonElement).disabled).toBe(true)
+    ;(dialog.querySelector('[aria-label="上一张图片"]') as HTMLButtonElement).click(); await flushPromises()
+    expect(dialog.querySelector('img')?.alt).toBe('全局画面')
     dialog.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); await flushPromises()
     expect(document.querySelector('[role="dialog"]')).toBeNull()
     expect(document.activeElement).toBe(thumbnail.element)
@@ -55,6 +59,31 @@ describe('图片气泡与放大观察', () => {
     expect(wrapper.text()).toContain('重试')
     expect(wrapper.text()).toContain('全局画面')
     wrapper.unmount()
+  })
+
+  it('缩略图和查看器共享失败图片，重连只发一次请求，关闭查看器不取消缩略图取图', async () => {
+    vi.stubGlobal('URL', { createObjectURL: vi.fn(() => 'blob:reconnected'), revokeObjectURL: vi.fn() })
+    vi.stubGlobal('crypto', {})
+    const send = vi.fn(() => true) // send（会话图片读取请求）。
+    configureImageChannel(send)
+    const pending = { ...attachment('local'), preview_url: undefined } // pending（尚未加载成功的图片）。
+    const wrapper = mount(CaptureImages, { attachTo: document.body, props: { attachments: [attachment('global'), pending] } })
+    try {
+      await flushPromises()
+      await wrapper.get('.capture-thumbnail').trigger('click'); await flushPromises()
+      document.querySelector<HTMLButtonElement>('[aria-label="下一张图片"]')!.click(); await flushPromises()
+      expect(send).toHaveBeenCalledTimes(1)
+      suspendImageChannel(); await flushPromises()
+      expect(document.querySelector('.image-state')?.textContent).toContain('断开')
+      resumeImageChannel(); await flushPromises()
+      expect(send).toHaveBeenCalledTimes(2)
+      document.querySelector<HTMLButtonElement>('[aria-label="关闭图片查看"]')!.click(); await flushPromises()
+      await acceptImageChunk({ conversation_id: 'c', attachment_id: 'local', index: 0, total: 1, mime_type: 'image/png', data: 'AQID' })
+      await flushPromises()
+      expect(wrapper.findAll('.capture-thumbnail')).toHaveLength(2)
+      expect(wrapper.get('[aria-label="放大局部区域"] img').attributes('src')).toBe('blob:reconnected')
+      expect(send).toHaveBeenCalledTimes(2)
+    } finally { wrapper.unmount() }
   })
 
   it('断线终止未完成取图，重试从新连接获取而不复用旧等待', async () => {

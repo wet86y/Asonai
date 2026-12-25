@@ -8,13 +8,21 @@ const here = fileURLToPath(new URL('.', import.meta.url))
 const bundles = fileURLToPath(new URL('../../../.local/build/dsh/bundles/', import.meta.url))
 mkdirSync(bundles, { recursive: true })
 const bundle = mkdtempSync(join(bundles, 'voice-terminal-test-'))
+const temporaryRoot = fileURLToPath(new URL('../../../.local/tmp/', import.meta.url))
+mkdirSync(temporaryRoot, {recursive:true})
+const temporary = mkdtempSync(join(temporaryRoot, 'dsh-package-test-'))
+// TEMP/TMP/TMPDIR（子进程临时目录）只指向本仓库，失败现场保留供诊断。
+const environment = {...process.env, TEMP:temporary, TMP:temporary, TMPDIR:temporary}
 console.log('本次包验收目录：' + bundle)
-const build = spawnSync(process.execPath, ['build.mjs', bundle, '--test'], { cwd: here, stdio: 'inherit', windowsHide: true })
+const build = spawnSync(process.execPath, ['build.mjs', bundle, '--test'], { cwd: here, stdio: 'inherit', windowsHide: true, env:environment })
 if (build.status !== 0) process.exit(build.status ?? 1)
-const result = spawnSync(process.execPath, ['--import', './test/source-register.mjs', '--test', ...allTests], {
+const result = spawnSync(process.execPath, ['--import', './test/source-register.mjs', '--test', '--test-concurrency=4', ...allTests], {
   cwd: here, stdio: 'inherit', windowsHide: true,
-  env: { ...process.env, VOICE_DSH_SOURCE_TEST: '0', VOICE_DSH_TEST_BUNDLE: bundle,
+  env: { ...environment, VOICE_DSH_SOURCE_TEST: '0', VOICE_DSH_TEST_BUNDLE: bundle,
     VOICE_OBSERVATION_TEST_ROOT: fileURLToPath(new URL('../../../.local/tmp/', import.meta.url)) },
 })
-if (result.status === 0) rmSync(bundle, { recursive: true, force: true })
+if (result.status === 0) {
+  rmSync(bundle, { recursive: true, force: true })
+  rmSync(temporary, { recursive: true, force: true })
+}
 process.exit(result.status ?? 1)

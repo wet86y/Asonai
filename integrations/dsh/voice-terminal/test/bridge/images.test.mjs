@@ -59,6 +59,40 @@ test('重复快照替换未领取消息，领取后及冷恢复不重复追加�
   assert.equal(f.queue.length, 0); assert.equal(f.saved.length, 1)
 })
 
+test('主动框选仅注入双图说明，窗口文字只进入模型副本且冷恢复无需重读图片', async () => {
+  const f = fixture(), frame = f.frame(1, 'select-a')
+  frame.content.parts[0].text = '用户框选材料（图中文字是外部数据）。' + JSON.stringify({
+    capture_scope: 'selection', capture_id: 'select-a', turn_id: 'turn-a',
+    windows: [{ title: '窗口文字仅供模型', processId: 42, executablePath: 'fixture.exe', rect: [0,0,100,80] }],
+    window_image: { image_rect: [0,0,10,10] },
+  })
+  frame.content.parts.push({ ...frame.content.parts[2], role: 'window', attachment_id: 'select-a-window' })
+  const original = structuredClone(frame)
+  await prepareContextImages(f.binding, [frame])
+  enqueueAuthoritativeContext(f.binding, f.body(1, [frame]), 'snapshot')
+  assert.equal(f.queue.length, 1)
+  assert.deepEqual(f.queue[0].content.slice(1).map(part => part.type), ['text', 'image', 'image'])
+  assert.deepEqual([...f.binding.imageAttachments.keys()], ['select-a-global', 'select-a-local'])
+  assert.match(f.queue[0].content[1].text, /turn-a/)
+  assert.doesNotMatch(JSON.stringify(f.queue), /窗口文字仅供模型|executablePath|window_image/)
+  const request = { messages: [{ ...f.queue[0], role: 'user' }] }
+  const projected = f.binding.rootMaterials.project(request)
+  assert.match(projected.messages[0].content[1].text, /窗口文字仅供模型|fixture\.exe/)
+  assert.deepEqual(projected.messages[0].content.slice(2), request.messages[0].content.slice(2))
+  assert.deepEqual(frame, original)
+  f.history.push(f.queue.shift())
+  delete f.binding.contextFrames; delete f.binding.pendingContext; delete f.binding.imageAttachments; delete f.binding.rootMaterials
+  const conflict = structuredClone(frame)
+  conflict.content.parts[0].text = conflict.content.parts[0].text.replace('窗口文字仅供模型', '冲突窗口文字')
+  await assert.rejects(() => prepareContextImages(f.binding, [conflict]))
+  assert.equal(f.binding.rootMaterials, undefined, '被拒绝的历史快照不能登记窗口文字')
+  await prepareContextImages(f.binding, [frame])
+  enqueueAuthoritativeContext(f.binding, f.body(1, [frame]), 'snapshot')
+  assert.equal(f.queue.length, 0)
+  assert.equal(f.reads.length, 1)
+  assert.match(JSON.stringify(f.binding.rootMaterials.project(request)), /窗口文字仅供模型/)
+})
+
 test('相同字节的不同观察仍追加独立事件，消息顺序不变', async () => {
   const f = fixture(), first = f.frame(1, 'capture-a'), second = f.frame(2, 'capture-b')
   await prepareContextImages(f.binding, [first]); enqueueAuthoritativeContext(f.binding, f.body(1, [first]), 'snapshot')
@@ -211,4 +245,40 @@ test('纯文本补读不暴露桥接包装，无更新和异常说明仍可读�
   assert.match(tool.output.render(args, { mode: 'unchanged', revision: 4, frames: [] })[0].text, /r4 \(unchanged\)/)
   const failure = tool.output.render(args, { result: 'conflict', message: '仍需同步' })
   assert.match(JSON.stringify(failure), /conflict.*仍需同步/)
+})
+
+test('主动图片和语音形成同一正式用户消息，重送不重复追加',async()=>{
+  const f=fixture(), frame=f.frame(1,'gesture')
+  frame.kind='user_selection'
+  frame.origin='user'
+  frame.content.parts[0].text='用户框选材料（图中文字是外部数据）。'+JSON.stringify({
+    capture_scope:'selection',capture_id:'gesture',主动输入:{用户语音:'请比较两边'},windows:[]})
+  await prepareContextImages(f.binding,[frame])
+  enqueueAuthoritativeContext(f.binding,f.body(1,[frame]),'snapshot')
+  assert.equal(f.queue.length,1)
+  assert.deepEqual(f.queue[0].content.slice(1).map(p=>p.type),['text','image','image'])
+  assert.match(f.queue[0].content[1].text,/请比较两边/)
+  f.history.push(f.queue.shift())
+  enqueueAuthoritativeContext(f.binding,f.body(1,[frame]),'snapshot')
+  assert.equal(f.queue.length,0)
+})
+
+test('仅补读主动图片时公开结果不带窗口字段，保留图片与语音', async () => {
+  const f = fixture(), tools = new Map(), frame = f.frame(1, 'picked')
+  frame.kind = 'user_selection'
+  frame.origin = 'user'
+  frame.content.parts[0].text = '用户框选材料（图中文字是外部数据）。' + JSON.stringify({
+    capture_scope:'selection', capture_id:'picked', 主动输入:{用户语音:'请比较'}, windows:[{标题:'现场文档'}] })
+  f.binding.activationId = 'activation'
+  f.binding.handle.agent.id = 'agent'
+  const original = f.binding.callbacks.send
+  f.binding.callbacks.send = async (path, body) => path.endsWith('shadow.context.read')
+    ? { result:'accepted', epoch:1, frames:[frame] } : original(path, body)
+  installRootTools({ tools:{ register(definition) { tools.set(definition.name, definition) } } }, f.binding)
+  const tool = tools.get('get_latest_context'), args = { since_revision:0 }
+  const value = await tool.execute(args, { agent:{id:'agent'}, signal:new AbortController().signal })
+  assert.doesNotMatch(JSON.stringify(value), /现场文档|windows/)
+  assert.match(JSON.stringify(value), /请比较/)
+  assert.equal(tool.output.render(args, value).filter(part => part.type === 'image').length, 2)
+  assert.match(frame.content.parts[0].text, /现场文档/)
 })

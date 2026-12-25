@@ -3,11 +3,10 @@ import PassiveCollectionSwitch from '../../interface/PassiveCollectionSwitch.vue
 import { useProductContext } from '../product-context';
 import SettingsPageHeader from '../../interface/SettingsPageHeader.vue';
 import InstructionEditorRow from '../../interface/InstructionEditorRow.vue';
-import AuthorizationLeases from '../../interface/AuthorizationLeases.vue';
 const { saving, settings, activePersona, personaDocuments, customInstructions,
   savePersona, saveApprovalSettings, personaItems, addInstructionRow, instructionExpanded,
   instructionBusy, instructionErrors, saveInstructionRow, deleteInstructionRow,
-  toggleInstructionEntry, currentDocument, authorizationLeases, revokeDshAuthorization, approvalBusy } = useProductContext();
+  toggleInstructionEntry, currentDocument } = useProductContext();
 </script>
 <template>
   <SettingsPageHeader section="persona" />
@@ -26,11 +25,9 @@ const { saving, settings, activePersona, personaDocuments, customInstructions,
       <InstructionEditorRow v-for="item in customInstructions" :key="item.id" v-model:expanded="instructionExpanded[item.id]" :row="item" :disabled="saving || instructionBusy.includes(item.id)" :saved="settings.custom_instructions.some(saved => saved.id === item.id)" :error="instructionErrors[item.id]" removable @save="saveInstructionRow(item.id)" @toggle="toggleInstructionEntry(item.id, $event)" @remove="deleteInstructionRow(item.id)" />
     </div>
   </section>
-  <section class="preview-section approval-settings-section" aria-label="授权确认">
-    <div class="section-row"><h3>授权确认</h3></div>
-    <label class="switch-row"><div><strong>连续审批</strong><span>语音明确同意一笔单项审批后，本次录音窗口内连续同意该设备的同类请求。进入关键词待机或停止录音时结束。</span></div><input v-model="settings.approvals.continuous_enabled" type="checkbox" role="switch" :disabled="saving" @change="saveApprovalSettings" /><i></i></label>
+  <section class="preview-section approval-settings-section" aria-label="采集设置">
+    <div class="section-row"><h3>采集设置</h3></div>
     <PassiveCollectionSwitch v-model="settings.approvals.passive_collection_enabled" :disabled="saving" @change="saveApprovalSettings" />
-    <AuthorizationLeases :leases="authorizationLeases" :busy="!!approvalBusy" @revoke="revokeDshAuthorization" />
   </section>
 </template>
 <style scoped>

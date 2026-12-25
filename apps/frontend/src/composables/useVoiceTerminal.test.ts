@@ -131,7 +131,27 @@ describe('V0.6 session protocol', () => {
     expect(socket.sent).toHaveLength(sent)
     terminal.dispose()
   })
-  it('悬浮窗明确停止输入保留当前播报，再次开始沿用原会话命令', () => {
+  it('两处语音球只改变静默准入，压缩期间总开关仍能立即停止', () => {
+    const { terminal, socket } = openTerminal()
+    socket.push('runtime.snapshot', 1, { listening: true, assistant_enabled: true, dialogue_mode: 'continuous',
+      input_owner: 'asr', silenced: false })
+    expect(terminal.assistantEnabled.value).toBe(true)
+    expect(terminal.setDialogue({ mode: 'wake' })).toBe(true)
+    expect(JSON.parse(socket.sent.at(-1)!)).toMatchObject({ command: 'session.dialogue', payload: { mode: 'wake' } })
+    expect(terminal.dialogueMode.value).toBe('continuous')
+    socket.push('runtime.snapshot', 2, { listening: true, assistant_enabled: true, dialogue_mode: 'wake',
+      input_owner: 'asr', silenced: true })
+    expect(terminal.dialogueMode.value).toBe('wake')
+    expect(terminal.silenced.value).toBe(true)
+    expect(terminal.listening.value).toBe(true)
+    terminal.setDialogue({ silenced: false })
+    expect(JSON.parse(socket.sent.at(-1)!)).toMatchObject({ command: 'session.dialogue', payload: { silenced: false } })
+    expect(terminal.compactSession()).toBe(true)
+    expect(terminal.setListening(false)).toBe(true)
+    expect(JSON.parse(socket.sent.at(-1)!).command).toBe('session.stop')
+    terminal.dispose()
+  })
+  it('总开关发送中断请求，客户端播放队列等设备回执更新', () => {
     const { terminal, socket } = openTerminal()
     terminal.listening.value = true
     terminal.playbackQueue.value = [{ conversation_id: 'conversation_a', speech_id: 's1', turn_id: 't1', text: '继续播报', state: 'playing' }]
@@ -207,6 +227,19 @@ describe('V0.6 session protocol', () => {
     expect(terminal.compactSession()).toBe(false)
     expect(terminal.sessionOperation.value).toBeNull()
     expect(terminal.connectionError.value).toBe('连接中断')
+    terminal.dispose()
+  })
+
+  it('根交流开关默认开启，等待服务端快照确认修改', () => {
+    const { socket, terminal } = openTerminal()
+    expect(terminal.rootExchangeWake.value).toBe(true)
+    terminal.setRootExchangeWake(false)
+    expect(JSON.parse(socket.sent.at(-1)!)).toMatchObject({
+      command: 'session.root_exchange_wake', payload: { enabled: false },
+    })
+    expect(terminal.rootExchangeWake.value).toBe(true)
+    socket.push('runtime.snapshot', 1, { root_exchange_wake: false })
+    expect(terminal.rootExchangeWake.value).toBe(false)
     terminal.dispose()
   })
 
@@ -553,6 +586,29 @@ describe('V0.6 session protocol', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  it('用户发言结束或切换不应清空环境播报或复活已结束事务', () => {
+    const { socket, terminal } = openTerminal()
+    socket.push('input.started', 1, {}, { turn_id: 'voice-a' })
+    socket.push('agent.state', 2, { conversation_id: 'episode', request_id: 'decision' })
+    const ids = { speech_id: 'notice', conversation_id: 'episode', output_generation: 2 }
+    socket.push('speech.queued', 3, { ...ids, text: '' })
+    socket.push('runtime.snapshot', 4, { current: { turn_id: null } })
+    expect(terminal.playbackQueue.value[0].speech_id).toBe('notice')
+    socket.push('input.started', 5, {}, { turn_id: 'voice-b' })
+    socket.push('speech.delta', 6, { ...ids, text_delta: '环境变化' })
+    expect(terminal.current.assistant_text).toBe('环境变化')
+    socket.push('speech.progress', 7, { ...ids, audio_played_ms: 40 })
+    expect(terminal.current.tts_played_ms).toBe(40)
+    socket.push('speech.progress', 8, { ...ids, output_generation: 1, audio_played_ms: 10 })
+    expect(terminal.current.tts_played_ms).toBe(40)
+    socket.push('speech.tail_rewritten', 9, { ...ids, text: '新进展', text_revision: 1 })
+    expect(terminal.current.assistant_text).toBe('新进展')
+    socket.push('speech.completed', 10, { ...ids, text: '新进展', status: 'completed' })
+    socket.push('speech.delta', 11, { ...ids, text_delta: '迟到' })
+    expect(terminal.playbackQueue.value).toEqual([])
+    terminal.dispose()
   })
 
   it('尾巴修订直接替换权威文本，并拒绝旧版本、错误代数及已结束事务', () => {
@@ -1063,6 +1119,32 @@ describe('V0.6 session protocol', () => {
     ]))
     expect(terminal.shadowProduct.value.activities?.some(item => item.item_id === 'thinking-8')).toBe(true)
     expect(terminal.shadowProduct.value.activities?.some(item => item.item_id === 'late-7')).toBe(false)
+  })
+
+  it('审批结算后忽略迟到的待批快照和旧活动', () => {
+    const { socket, terminal } = openTerminal()
+    const item = { run_seq: 1, item_id: 'one', stream: 'approval', phase: 'started', approval_id: 'a', timestamp: 'now' }
+    const snapshot = { available: true, active: true, phase: 'working', user_input_required: false,
+      focus: '', summary: '', timeline: [], snapshot_origin: 'one', snapshot_seq: 2,
+      activities: [{ ...item, phase: 'completed' }] }
+    socket.push('shadow.product', 1, snapshot)
+    socket.push('shadow.activity', 2, item)
+    socket.push('shadow.product', 3, { ...snapshot, snapshot_seq: 1, activities: [item], user_input_required: true })
+    expect(terminal.shadowProduct.value.activities?.[0]?.phase).toBe('completed')
+    expect(terminal.shadowProduct.value.user_input_required).toBe(false)
+  })
+
+  it('空闲根权限按独立修订采纳且新绑定不沿用旧权限', () => {
+    const { socket, terminal } = openTerminal()
+    const permissions = {voice_session_id:'voice',dsh_session_id:'root',epoch:1,revision:9,preset:'danger-full-access'}
+    const snapshot = {available:true,active:false,phase:'idle',user_input_required:false,focus:'',summary:'',timeline:[],permissions}
+    socket.push('shadow.product',1,snapshot)
+    socket.push('shadow.product',2,{...snapshot,permissions:{...permissions,revision:3,preset:'workspace-write'}})
+    expect(terminal.shadowProduct.value.permissions?.preset).toBe('danger-full-access')
+    socket.push('shadow.product',3,{...snapshot,permissions:{...permissions,epoch:2,revision:1,preset:'workspace-write'}})
+    expect(terminal.shadowProduct.value.permissions?.preset).toBe('workspace-write')
+    socket.push('shadow.product',4,{...snapshot,permissions:null})
+    expect(terminal.shadowProduct.value.permissions).toBeNull()
   })
 
   it('keeps a DSH observer summary and its activity synchronized in the WebUI', () => {

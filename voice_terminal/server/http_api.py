@@ -1,6 +1,6 @@
 """HTTP and WebSocket routes for the session runtime."""
 from __future__ import annotations
-from dataclasses import replace
+from dataclasses import dataclass, replace
 
 import asyncio
 import base64
@@ -25,8 +25,12 @@ from ..application.ports import validate_endpoint_url
 from ..devices.clock_sync import DeviceClockMapper, MediaClockSync, media_clock
 from ..devices.auxiliary import validate_auxiliary_arguments
 from ..devices.window_observation import observe_window
+from ..devices.desktop_contract import CUA_CAPABILITY, CUA_OPERATIONS, CUA_VERSION
+from ..devices.desktop_cua import is_program_readiness_query, observation_cua, valid_cua_action, validate_program_steps
+from ..devices.desktop_transport import LocalDesktopHelperTransport
 from ..devices.diagnostics import device_event
 from ..devices.file_transfer import MAX_CHUNK_BYTES, device_file_transfer_id
+from ..devices.manager import DeviceConnection
 from ..devices.media_protocol import (
     PROTOCOL_VERSION as MEDIA_PROTOCOL_VERSION, MediaFrame, MediaProtocolError, decode_uplink, parse_tts_control,
 )
@@ -34,7 +38,7 @@ from ..devices.pcm_stream import PcmInputStream
 from ..devices.remote_capture import RemoteAudioCapture
 from ..devices.remote_playback import PlaybackStreamEnd, RemotePlaybackOutbox, encode_playback_frame
 from ..devices.router import DeviceOutcomeUnknown, DeviceTargetChanged, DeviceUnavailable
-from ..devices.task_journal import TaskConflict
+from ..devices.task_journal import TaskConflict, ProgramRequestCancelled
 from ..devices.client_tts import RemoteClientTtsOutbox
 from ..speaker.enrollment import EnrollmentRejectedError
 from ..speaker.enrollment_capture import EnrollmentCaptureError
@@ -67,6 +71,7 @@ DEVICE_MANAGEMENT_OPERATIONS: dict[str, tuple[str, str, bool]] = {
     "product.snapshot": ("GET", "/api/v1/product/snapshot", False),
     "product.devices": ("GET", "/api/v1/devices", False),
     "product.devices.select": ("POST", "/api/v1/devices/interaction", True),
+    "product.devices.name": ("PUT", "/api/v1/devices/name", True),
     "product.compute_status": ("GET", "/api/v1/product/compute-status", False),
     "product.compute_status.refresh": ("GET", "/api/v1/product/compute-status?refresh=true", False),
     "product.dsh_status": ("GET", "/api/v1/dsh/status", False),
@@ -85,6 +90,7 @@ DEVICE_MANAGEMENT_OPERATIONS: dict[str, tuple[str, str, bool]] = {
     "settings.compute.save": ("PUT", "/api/v1/product/settings/compute", True),
     "settings.audio_enhancements.save": ("PUT", "/api/v1/product/settings/audio-enhancements", True),
     "settings.screen_capture.save": ("PUT", "/api/v1/product/settings/screen-capture", True),
+    "settings.observation_policy.save": ("PUT", "/api/v1/product/settings/observation-policy", True),
     "screen_observation.control": ("POST", "/api/v1/product/screen-observation/control", True),
     "settings.tts.save": ("PUT", "/api/v1/product/settings/tts", True),
     "settings.inference.save": ("PUT", "/api/v1/settings/inference", True),
@@ -113,23 +119,24 @@ DEVICE_MANAGEMENT_OPERATIONS: dict[str, tuple[str, str, bool]] = {
     "tts.assets.import.prepare": ("POST", "/internal/application/tts-assets/import/prepare", False),
     "tts.assets.import.commit": ("POST", "/internal/application/tts-assets/import/commit", False),
     "tts.assets.import.abort": ("POST", "/internal/application/tts-assets/import/abort", False),
+    "screen.selection.prepare": ("POST", "/internal/application/region-selection/prepare", False),
     "approval.decide": ("POST", "/internal/application/approval", True),
-    "approval.revoke": ("POST", "/internal/application/approval/revoke", True),
     "dsh.approval.decide": ("POST", "/internal/application/dsh-approval", True),
+    "dsh.permissions.set": ("POST", "/internal/application/dsh-permissions", True),
 }
 
 
 def _approval_decision_fields(payload: Any) -> tuple[str, str, int]:
-    """Validate the shared product approval decision at local and remote ingress."""
-    if not isinstance(payload, dict) or set(payload) != {"approval_id", "decision", "run_seq"}:
-        raise ValueError("DSH 权限答复需要 approval_id、decision 与 run_seq。")
+    """只接收普通根代理动作询问，历史分类审批不能恢复。"""
+    if not isinstance(payload,dict) or payload.get("kind")!="root_proposal" or set(payload)!={"approval_id","decision","run_seq","kind"}:
+        raise ValueError("仅接受当前根代理的动作询问答复。")
     approval_id = payload["approval_id"]
     decision = payload["decision"]
     run_seq = payload["run_seq"]
     if (not isinstance(approval_id, str) or not 1 <= len(approval_id) <= 160
             or approval_id != approval_id.strip() or "\0" in approval_id
             or not isinstance(decision, str)
-            or decision not in {"allowed-once", "allowed-until-silence", "rejected"}
+            or decision not in {"allowed-once", "rejected"}
             or type(run_seq) is not int or not 0 <= run_seq <= (1 << 53) - 1):
         raise ValueError("DSH 权限答复编号、决定或运行序号无效。")
     return approval_id, decision, run_seq
@@ -140,6 +147,7 @@ def _remote_management_request_spec(
 ) -> tuple[str, str, dict[str, Any] | None]:
     """_remote_management_request_spec（固定操作解析）：返回既有路由，不接收任意 URL。"""
     tts_import_fields = {
+        "screen.selection.prepare": {"id", "generation", "conversation_id", "expected_bytes"},
         "tts.assets.import.prepare": {"model_id", "purpose", "filename", "expected_bytes", "parent_request_id"},
         "tts.assets.import.commit": {"model_id", "purpose", "filename", "expected_bytes", "expected_sha256",
                                      "parent_request_id", "transfer_id"},
@@ -149,15 +157,12 @@ def _remote_management_request_spec(
         if set(arguments) != tts_import_fields[operation]:
             raise ValueError("TTS 单文件导入操作字段不符合固定票据契约。")
         return DEVICE_MANAGEMENT_OPERATIONS[operation][0], DEVICE_MANAGEMENT_OPERATIONS[operation][1], dict(arguments)
+    if operation == "dsh.permissions.set":
+        from ..dsh.permissions import permission_request
+        return "POST", "/internal/application/dsh-permissions", permission_request(arguments)
     if operation in {"approval.decide", "dsh.approval.decide"}:
         _approval_decision_fields(arguments)
         return DEVICE_MANAGEMENT_OPERATIONS[operation][0], DEVICE_MANAGEMENT_OPERATIONS[operation][1], dict(arguments)
-    if operation == "approval.revoke":
-        if (not set(arguments) <= {"device_id", "category"}
-                or any(not isinstance(value, str) or not value for value in arguments.values())
-                or arguments.get("category") not in {None, "window_control", "process_control", "file_write", "elevated_run"}):
-            raise ValueError("分类授权撤销字段无效。")
-        return "POST", "/internal/application/approval/revoke", dict(arguments)
     spec = DEVICE_MANAGEMENT_OPERATIONS.get(operation)
     if spec is not None:
         method, path, needs_value = spec
@@ -318,7 +323,7 @@ except ImportError:  # pragma: no cover - optional during doctor/setup
 
 # _GATEWAY_WEBSOCKET_PATHS（回环网关放行的 WebSocket 路径）：媒体通道与语音控制通道；
 # 其余 WebSocket 一律以 1008（策略违规）关闭，避免网关端口变成通用业务入口。
-_GATEWAY_WEBSOCKET_PATHS = frozenset({"/v1/media", "/v1/voice", "/v1/dsh-console", "/v1/observation", "/v2/control", "/v2/files"})
+_GATEWAY_WEBSOCKET_PATHS = frozenset({"/v1/media", "/v1/voice", "/v1/dsh-console", "/v1/observation", "/v1/window-preview", "/v2/control", "/v2/files"})
 
 
 class LoopbackDeviceGatewayGuard:
@@ -781,9 +786,13 @@ class VoiceSocketCommand(StrEnum):
     SESSION_COMPACT = "session.compact"
     SESSION_RESET = "session.reset"  # 兼容已安装客户端的主页命令。
     SESSION_CLEAR = "session.clear"
+    SESSION_DIALOGUE = "session.dialogue"  # 对话模式和手动静默
+    SESSION_ROOT_WAKE = "session.root_exchange_wake"
     SESSION_REASONING_MODE = "session.reasoning_mode"
     DISPLAY_MODE = "display.mode"
     DISPLAY_RECEIPT = "display.receipt"
+    DISPLAY_TEXT = "display.text"  # 主动文字输入
+    DISPLAY_SELECTION = "display.selection"  # 本机悬浮框选松键及同编号图片。
     SHADOW_DEBUG_WAKE = "shadow.debug.wake"
 
 
@@ -882,6 +891,15 @@ async def _validate_minimax_voice_id(runtime: Any, voice_id: str) -> None:
         raise HTTPException(status_code=422, detail="该音色 ID 未出现在 MiniMax 官方音色查询结果中。")
 
 
+@dataclass(frozen=True)
+class _InFlightCommand:
+    """在途命令的原始归属，供同号重投和撤销后的原任务取消核对。"""
+    ownership: dict[str, Any]  # 会话、执行范围和工作区身份
+    connection: DeviceConnection  # 受理时的设备连接
+    session: DshShadowAgentSession  # 取消请求所属的原会话
+    argument_digest: bytes  # 执行参数摘要，无需在登记表保留命令正文
+
+
 def create_app(runtime: SessionRuntime, *, lifespan: Any = None,
                model_registry: ModelRegistryService | None = None,
                product_settings: ProductSettingsStore | None = None) -> Any:
@@ -892,6 +910,9 @@ def create_app(runtime: SessionRuntime, *, lifespan: Any = None,
     from .dsh_attachment_transport import StagedAttachmentResponse, attachment_response, capture_response
 
     app = FastAPI(title="Voice Terminal Server", version=__version__, lifespan=lifespan)
+    if model_registry is not None:
+        # 组件重试与设置保存必须从同一工作区、同一凭据库读取。
+        runtime._model_registry = model_registry
     from .. import agent_debug
     if agent_debug.ENABLED:
         app.router.route_class = agent_debug.route_class()
@@ -958,9 +979,11 @@ def create_app(runtime: SessionRuntime, *, lifespan: Any = None,
         LoopbackDeviceGatewayGuard,
         gateway_port=lambda: getattr(runtime, "_device_gateway_port", None),
         allowed_paths=DEVICE_REQUEST_PATHS | frozenset({"/v1/challenge", "/v1/pairing/request",
-            "/v1/media", "/v1/voice", "/v1/observation", "/v2/control", "/v2/files"}),
+            "/v1/media", "/v1/voice", "/v1/observation", "/v1/window-preview", "/v2/control", "/v2/files"}),
     )
 
+    from ..devices.window_preview import register_preview
+    register_preview(app, runtime, _require_device_gateway_port, _authorize_device_gateway_request)
     from ..screen_observation.gateway import register_observation_gateway
     register_observation_gateway(app, runtime, _require_device_gateway_port, _authorize_device_gateway_request)
     from ..devices.business_channels import register_business_channels
@@ -1113,8 +1136,8 @@ def create_app(runtime: SessionRuntime, *, lifespan: Any = None,
                 raise HTTPException(status_code=422, detail="设备文件通道开始请求字段无效。")
             _authorize_device_gateway_request(runtime, request, payload)
             device_id = request.headers.get("x-voice-terminal-device-id", "")
-            connection = runtime.device_registry.connection(device_id)
-            if (device_id == "local" or connection is None or not connection.connected
+            connection = runtime.devices.connection(device_id)
+            if (device_id == runtime.devices.server_id or connection is None or not connection.connected
                     or "file_transfer" not in connection.capabilities
                     or payload["connection_generation"] != connection.connection_generation
                     or payload["executor_generation"] != connection.executor_generation
@@ -1148,7 +1171,7 @@ def create_app(runtime: SessionRuntime, *, lifespan: Any = None,
                 "executor_generation", "transfer_id", "channel_token", "fields"}
         expected = base | action_fields[action]
         if (set(payload) != expected or not valid_device_request_id(payload.get("device_id"))
-                or payload["device_id"] == "local"
+                or payload["device_id"] in {runtime.devices.server_id, "server", "local"}
                 or type(payload.get("connection_generation")) is not int
                 or type(payload.get("executor_generation")) is not int
                 or not isinstance(payload.get("transfer_id"), str)
@@ -1161,7 +1184,7 @@ def create_app(runtime: SessionRuntime, *, lifespan: Any = None,
                 or any(not isinstance(value, str) or not value.strip() or len(value) > 120
                        for value in payload["fields"].values())):
             raise HTTPException(status_code=422, detail="设备文件通道续传请求字段无效。")
-        connection = runtime.device_registry.connection(payload["device_id"])
+        connection = runtime.devices.connection(payload["device_id"])
         if (connection is None or not connection.connected or "file_transfer" not in connection.capabilities
                 or payload["connection_generation"] != connection.connection_generation
                 or payload["executor_generation"] != connection.executor_generation):
@@ -1215,10 +1238,15 @@ def create_app(runtime: SessionRuntime, *, lifespan: Any = None,
             {
                 "protocol_version": 1,
                 "ready": True,
+                "desktop_cua_version": CUA_VERSION, "window_preview_v2": True,  # 单窗口实时预览
+                "desktop_identity_version": 1,
                 "core_session_id": runtime.core_session_id,
                 "fields": {
                     "protocol_version": "设备网关协议版本",
                     "ready": "核心 HTTP（超文本传输协议）网关是否已就绪",
+                    "window_preview_v2": "支持第二版窗口实时预览协议；执行设备独立核验采集组件",
+                    "desktop_cua_version": "电脑操控协议版本，版本不符请同步升级",
+                    "desktop_identity_version": "只读桌面执行身份查询版本",
                     "core_session_id": "本次权威核心运行编号",
                 },
             },
@@ -1245,7 +1273,7 @@ def create_app(runtime: SessionRuntime, *, lifespan: Any = None,
         payload = await _device_gateway_json(request, label="远程业务操作", max_bytes=1_048_576)
         expected = {
             "protocol_version", "request_id", "target_host_id", "session_generation",
-            "operation", "arguments", "fields",
+            "core_session_id", "executor_generation", "operation", "arguments", "fields",
         }
         if (set(payload) != expected or type(payload.get("protocol_version")) is not int
                 or payload["protocol_version"] != 1
@@ -1263,10 +1291,13 @@ def create_app(runtime: SessionRuntime, *, lifespan: Any = None,
         if payload["target_host_id"] != getattr(runtime, "device_host_id", None):
             raise HTTPException(status_code=409, detail="请求目标服务端身份与当前工作区不匹配。")
         device_id = request.headers.get("x-voice-terminal-device-id", "")
-        connection = runtime.device_registry.connection(device_id)
+        connection = runtime.devices.connection(device_id)
         generation = payload.get("session_generation")
         if (type(generation) is not int or generation < 1 or connection is None
-                or not connection.connected or connection.connection_generation != generation):
+                or not connection.connected or connection.connection_generation != generation
+                or payload.get("core_session_id") != runtime.core_session_id
+                or type(payload.get("executor_generation")) is not int
+                or payload["executor_generation"] != connection.executor_generation):
             raise HTTPException(status_code=409, detail="远程管理会话已失效，请重新连接并读取最新状态。")
         operation = payload["operation"]
         response_status = 200
@@ -1278,6 +1309,7 @@ def create_app(runtime: SessionRuntime, *, lifespan: Any = None,
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         if operation in {
             "tts.assets.import.prepare", "tts.assets.import.commit", "tts.assets.import.abort",
+            "screen.selection.prepare",
         }:
             if "file_transfer" not in connection.capabilities:
                 raise HTTPException(status_code=403, detail="远程设备未获准使用文件传输能力。")
@@ -1297,24 +1329,25 @@ def create_app(runtime: SessionRuntime, *, lifespan: Any = None,
                 application_token = os.environ.get("VOICE_APP_INTERNAL_TOKEN", "")
                 if application_token:
                     internal_headers["Authorization"] = "Bearer " + application_token
-            if internal_path.startswith("/internal/application/tts-assets/"):
+            if internal_path.startswith(("/internal/application/tts-assets/", "/internal/application/region-selection/")):
                 # TTS 素材导入端点只接受本进程 ASGI 转发；令牌留在服务端进程。
                 application_token = os.environ.get("VOICE_APP_INTERNAL_TOKEN", "")
                 if application_token:
                     internal_headers["Authorization"] = "Bearer " + application_token
-            if internal_path in {"/internal/application/approval", "/internal/application/dsh-approval", "/internal/application/approval/revoke"}:
+            if internal_path in {"/internal/application/approval", "/internal/application/dsh-approval", "/internal/application/approval/revoke", "/internal/application/dsh-permissions"}:
                 # DSH approval decisions use the same host-only authorization as the local product endpoint.
                 application_token = os.environ.get("VOICE_APP_INTERNAL_TOKEN", "")
                 if not application_token:
                     raise HTTPException(status_code=503, detail="本次应用宿主权限转发凭据不可用。")
                 internal_headers["Authorization"] = "Bearer " + application_token
-            async with httpx.AsyncClient(transport=transport, base_url="http://127.0.0.1:18764") as client:
-                response = await client.request(
-                    method,
-                    internal_path,
-                    json=internal_body,
-                    headers=internal_headers,
-                )
+            from ..devices.origin import origin
+            target = runtime.devices.bind(device_id, purpose="task")
+            token = origin.set(target)
+            try:
+                async with httpx.AsyncClient(transport=transport, base_url="http://127.0.0.1:18764") as client:
+                    response = await client.request(method, internal_path, json=internal_body, headers=internal_headers)
+            finally:
+                origin.reset(token)
         except HTTPException:
             raise
         except Exception as exc:
@@ -1332,6 +1365,8 @@ def create_app(runtime: SessionRuntime, *, lifespan: Any = None,
             "request_id": payload["request_id"],
             "target_host_id": payload["target_host_id"],
             "session_generation": generation,
+            "core_session_id": runtime.core_session_id,
+            "executor_generation": connection.executor_generation,
             "operation": operation,
             "status": response_status,
             "body": response_body,
@@ -1339,7 +1374,8 @@ def create_app(runtime: SessionRuntime, *, lifespan: Any = None,
                 "protocol_version": "远程管理协议版本",
                 "request_id": "服务端回传的原操作编号",
                 "target_host_id": "本次操作所属服务端设备编号",
-                "session_generation": "本次已认证管理会话代次",
+                "session_generation": "本次已认证任务会话代次",
+                "core_session_id": "原业务核心运行编号", "executor_generation": "原设备执行器代次",
                 "operation": "服务端固定业务操作枚举",
                 "status": "既有服务端业务处理器的原 HTTP 状态码",
                 "body": "既有业务逻辑返回的结果或原始校验错误",
@@ -1572,7 +1608,7 @@ def create_app(runtime: SessionRuntime, *, lifespan: Any = None,
             raise HTTPException(status_code=422, detail="设备会话关闭字段无效。")
         _authorize_device_gateway_request(runtime, request, payload)
         device_id = request.headers.get("x-voice-terminal-device-id", "")
-        closed = await runtime.close_remote_device_session(device_id, payload["connection_generation"])
+        closed = await runtime.close_remote_device_session(device_id, payload["connection_generation"], payload["executor_generation"])
         return JSONResponse({"protocol_version": 1, "result": "closed" if closed else "already_closed",
                              "device_id": device_id,
                              "fields": {"protocol_version": "设备任务通道协议版本",
@@ -1605,7 +1641,7 @@ def create_app(runtime: SessionRuntime, *, lifespan: Any = None,
             return JSONResponse({"protocol_version": 1, "result": "standby"}, headers={"Cache-Control": "no-store"})
         return JSONResponse({
             "protocol_version": 1,
-            "result": "active" if runtime.device_registry.accepts(lease) else "pending_media",
+            "result": "active" if runtime.devices.accepts(lease) else "pending_media",
             "device_id": lease.device_id,
             "core_session_id": runtime.core_session_id,
             "connection_generation": lease.connection_generation,
@@ -1634,7 +1670,7 @@ def create_app(runtime: SessionRuntime, *, lifespan: Any = None,
             raise HTTPException(status_code=422, detail="语音设备切换撤销字段无效。")
         _authorize_device_gateway_request(runtime, request, payload)
         device_id = request.headers.get("x-voice-terminal-device-id", "")
-        lease = runtime.device_registry.pending
+        lease = runtime.devices.pending
         if (lease is None or lease.device_id != device_id
                 or lease.interaction_generation != payload["interaction_generation"]):
             return JSONResponse({"protocol_version": 1, "result": "already_finished",
@@ -1672,9 +1708,9 @@ def create_app(runtime: SessionRuntime, *, lifespan: Any = None,
             if (getattr(runtime, "application_initializing", False) is True
                     or core_session_id != runtime.core_session_id):
                 raise HTTPException(status_code=409, detail="核心服务尚未就绪或运行代次已变化。")
-            connection = runtime.device_registry.connection(device_id)
+            connection = runtime.devices.connection(device_id)
             expected_lease = next((candidate for candidate in (
-                runtime.device_registry.active, runtime.device_registry.pending,
+                runtime.devices.active, runtime.devices.pending,
             ) if candidate is not None and candidate.device_id == device_id
                 and candidate.connection_generation == payload["connection_generation"]
                 and candidate.executor_generation == payload["executor_generation"]
@@ -1683,7 +1719,7 @@ def create_app(runtime: SessionRuntime, *, lifespan: Any = None,
             if (connection is None or not connection.connected
                     or "audio_stream" not in connection.capabilities
                     or lease is None
-                    or not (runtime.device_registry.accepts(lease) or runtime.device_registry.pending == lease)
+                    or not (runtime.devices.accepts(lease) or runtime.devices.pending == lease)
                     or runtime.device_remote_sessions is None
                     or not runtime.device_remote_sessions.is_connected(
                         device_id, lease.connection_generation, lease.executor_generation,
@@ -1755,7 +1791,7 @@ def create_app(runtime: SessionRuntime, *, lifespan: Any = None,
         def input_stream(stream_id: str) -> PcmInputStream:
             return PcmInputStream(
                 stream_id=stream_id, core_session_id=runtime.core_session_id,
-                lease=lease, registry=runtime.device_registry,
+                lease=lease, registry=runtime.devices,
                 map_device_time=lambda device_time_us: mapper.map_time(
                     device_time_us, now=media_clock(),
                 ),
@@ -2027,7 +2063,7 @@ def create_app(runtime: SessionRuntime, *, lifespan: Any = None,
             receive_task = watch(websocket.receive())
             downlink_task = watch(send_downlink())
             while True:
-                if not runtime.device_registry.accepts(lease):
+                if not runtime.devices.accepts(lease):
                     raise MediaProtocolError("活跃语音租约已撤销。")
                 done, _ = await asyncio.wait(
                     media_tasks, timeout=0.25, return_when=asyncio.FIRST_COMPLETED,
@@ -2244,6 +2280,12 @@ def create_app(runtime: SessionRuntime, *, lifespan: Any = None,
             return await call_next(request)
         async with settings_request_locks[path]:
             try:
+                from ..devices.origin import origin
+                if target := origin.get():
+                    try:
+                        runtime.devices.check(target)
+                    except RuntimeError:
+                        return JSONResponse({"detail":"排队期间原设备连接已失效，设置未保存。"}, status_code=409)
                 response = await call_next(request)
                 if response.status_code < 300:
                     content = b"".join([chunk async for chunk in response.body_iterator])
@@ -2291,7 +2333,7 @@ def create_app(runtime: SessionRuntime, *, lifespan: Any = None,
         """application_device_gateway（交接回环入口）：仅接收本次受管宿主的显式开关。"""
         authorize_application(request)
         payload = await request.json()
-        if not isinstance(payload, dict) or set(payload) != {"enabled", "host_id"} or type(payload["enabled"]) is not bool:
+        if not isinstance(payload, dict) or set(payload) != {"enabled", "host_id", "name"} or type(payload["enabled"]) is not bool:
             raise HTTPException(status_code=422, detail="设备网关开关字段无效。")
         gateway = getattr(runtime, "_device_gateway", None)
         if gateway is None or getattr(runtime, "_application_stopping", False):
@@ -2300,7 +2342,14 @@ def create_app(runtime: SessionRuntime, *, lifespan: Any = None,
         if payload["enabled"]:
             if not isinstance(host_id, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}", host_id):
                 raise HTTPException(status_code=422, detail="设备网关主机编号无效。")
-            runtime.device_host_id = host_id
+            if host_id != runtime.devices.server_id:
+                raise HTTPException(status_code=409, detail="网关身份与本次服务程序身份不一致。")
+        if payload["host_id"] != runtime.devices.server_id:
+            raise HTTPException(status_code=409, detail="名称更新不属于当前服务程序。")
+        try:
+            runtime.devices.rename("server", payload["name"])
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
         return await gateway.set_enabled(payload["enabled"])
 
     @app.post("/internal/application/control")
@@ -2309,7 +2358,7 @@ def create_app(runtime: SessionRuntime, *, lifespan: Any = None,
         payload = await request.json()
         if not isinstance(payload, dict) or payload.get("action") not in {
             "pause", "dsh-start", "dsh-retry", "dsh-wait", "speaker-retry", "capability-retry",
-            "reinitialize", "initialize-local", "initialize-session"
+            "reinitialize", "initialize-local", "initialize-session", "analysis-refresh"
         }:
             raise HTTPException(status_code=422, detail="受管操作无效。")
         capability = payload.get("capability")
@@ -2353,7 +2402,7 @@ def create_app(runtime: SessionRuntime, *, lifespan: Any = None,
                 or payload.get("action") not in {"status", "disconnect"}
                 or not isinstance(payload.get("device_id"), str)
                 or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}", payload["device_id"])
-                or payload["device_id"] == "local"):
+                or payload["device_id"] in {runtime.devices.server_id, "server", "local"}):
             raise HTTPException(status_code=422, detail="入站客户端操作或设备编号无效。")
         required = {"action", "device_id"}
         if payload["action"] == "disconnect":
@@ -2361,7 +2410,7 @@ def create_app(runtime: SessionRuntime, *, lifespan: Any = None,
         if set(payload) != required:
             raise HTTPException(status_code=422, detail="入站客户端操作字段无效。")
         device_id = payload["device_id"]
-        connection = runtime.device_registry.connection(device_id)
+        connection = runtime.devices.connection(device_id)
         connected = connection is not None and connection.connected
         if payload["action"] == "disconnect" and connected:
             if (payload["expected_core_session_id"] != runtime.core_session_id
@@ -2377,6 +2426,23 @@ def create_app(runtime: SessionRuntime, *, lifespan: Any = None,
                 "executor_generation": connection.executor_generation if connection is not None else None,
                 "fields": {"device_id": "本次控制的客户端编号", "connected": "当前实际会话连接状态",
                            "core_session_id": "当前核心运行编号", "connection_generation": "客户端连接代次", "executor_generation": "客户端执行器代次"}}
+
+    @app.post("/internal/application/execution-hosts")
+    async def application_execution_hosts(request: Request) -> dict:
+        """独立执行主机登记只通过已验证的本机宿主，配对网关无此入口。"""
+        authorize_application(request)
+        payload = await request.json()
+        if not isinstance(payload, dict) or payload.get("operation") not in (
+            "list", "register", "inspect", "prepare", "remove",
+        ):
+            raise HTTPException(status_code=422, detail="独立执行主机操作格式无效。")
+        bridge = getattr(getattr(runtime, "dsh", None), "bridge", None)
+        if bridge is None:
+            raise HTTPException(status_code=503, detail="代理执行宿主尚未就绪。")
+        try:
+            return await bridge.manage_execution_hosts(payload)
+        except DshBridgeError:
+            raise HTTPException(status_code=503, detail="独立主机管理回执未确认，请先刷新。") from None
 
     @app.post("/internal/application/device-pairing")
     async def application_device_pairing(request: Request) -> JSONResponse:
@@ -2424,7 +2490,7 @@ def create_app(runtime: SessionRuntime, *, lifespan: Any = None,
                     raise HTTPException(status_code=422, detail="设备编号无效。")
                 if not trust_store.revoke(device_id):
                     raise HTTPException(status_code=404, detail="可信设备不存在。")
-                connection = runtime.device_registry.connection(device_id)
+                connection = runtime.devices.connection(device_id)
                 if connection is not None and connection.connected:
                     # 撤销信任后立即使所有能力的受管会话失效，包括仅有音频流的客户端；在途结果由路由结算为未知。
                     await runtime.close_remote_device_session(device_id, connection.connection_generation)
@@ -2524,9 +2590,17 @@ def create_app(runtime: SessionRuntime, *, lifespan: Any = None,
     previous_devices: dict[str, Any] = {}
     device_revision = 0
 
+    def local_desktop_transport() -> LocalDesktopHelperTransport | None:
+        transport = getattr(runtime, "_local_desktop_transport", None)
+        return transport if isinstance(transport, LocalDesktopHelperTransport) else None
+
+    def probe_local_desktop() -> None:
+        if transport := local_desktop_transport():
+            transport.probe_cua(runtime.devices.connection(runtime.devices.server_id))
+
     def device_snapshot() -> dict[str, Any]:
         """device_snapshot（设备状态快照）：界面与已授权代理使用同一来源。"""
-        registry = getattr(runtime, "device_registry", None)
+        registry = getattr(runtime, "devices", None)
         if registry is None:
             raise HTTPException(status_code=503, detail="设备管理器尚未就绪。")
         nonlocal previous_devices, device_revision
@@ -2534,19 +2608,21 @@ def create_app(runtime: SessionRuntime, *, lifespan: Any = None,
         state = runtime.state
         pending = registry.pending
         listen_intent = runtime.listening_intent_pending()
+        interaction = registry.interaction
         sessions = getattr(runtime, "device_remote_sessions", None)
-        devices = [{"device_id": item.device_id, "name": "本机" if item.device_id == "local" else item.device_id,
-                    "connected": item.connected and (item.device_id == "local" or sessions is None or sessions.is_connected(
+        devices = [{"device_id": item.device_id, "name": item.name or ("服务端" if item.device_id == runtime.devices.server_id else item.device_id),
+                    "connected": item.connected and (item.device_id == runtime.devices.server_id or sessions is None or sessions.is_connected(
                         item.device_id, item.connection_generation, item.executor_generation)),
                     "connection_generation": item.connection_generation,
                     "executor_generation": item.executor_generation,
                     "workspaces": sessions.execution_workspaces(item.device_id) if sessions else [],
                     "capabilities": sorted((set(item.capabilities) - {"screen_capture"})
-                                     | ({"desktop_control", "desktop_materials", "terminal_control", "file_transfer"} if item.device_id == "local"
+                                     | ({"desktop_control", "desktop_materials", "file_transfer"} if item.device_id == runtime.devices.server_id
                                         and getattr(runtime, "_local_desktop_transport", None) is not None else set())
+                                     | ({CUA_CAPABILITY} if (local := local_desktop_transport()) and local.cua_ready(item) else set())
                                      | ({"screen_capture"} if runtime.history.screen_capture.available_for(item.device_id) else set())),
-                    "error": None, "interaction_active": bool(active and active.device_id == item.device_id),
-                     "media_ready": item.device_id != "local" and runtime.remote_media_control_ready(
+                    "error": None, "interaction_active": bool(interaction and interaction.device_id == item.device_id),
+                     "media_ready": item.device_id != runtime.devices.server_id and runtime.remote_media_control_ready(
                          item.device_id, item.connection_generation),
                      "recording_phase": runtime.remote_recording_phase(item.device_id)
                                         if active and active.device_id == item.device_id else "idle"}
@@ -2556,18 +2632,22 @@ def create_app(runtime: SessionRuntime, *, lifespan: Any = None,
                  "can_start": bool(state.can_start and not getattr(runtime, "application_initializing", False)),
                  "listening_requested": listen_intent,
                  "pending_device_id": pending.device_id if pending else None,
-                "active_device_id": active.device_id if active is not None else None,
+                "voice_device_id": active.device_id if active is not None else None,
+                "server_device_id": registry.server_id,
+                "interaction_device_id": interaction.device_id if interaction else None,
                 "interaction_generation": interaction_generation,
                 "capability_labels": {
-                    "audio_stream": "语音音频流", "client_tts": "客户端在线语音合成",
+                    "audio_stream": "语音音频流", "speaker_capture": "有界声纹采集", "client_tts": "客户端在线语音合成",
                     "desktop_control": "桌面观察与控制",
                     "desktop_materials": "桌面资料",
-                    "terminal_control": "受限终端",
+                    CUA_CAPABILITY: "原生电脑操控、窗口活动和应用管理",
                     "file_transfer": "设备文件读写",
                     "screen_capture": "屏幕捕获"},
-                "fields": {"active_device_id": "当前获主机授予语音交互租约的设备；空值表示未授予",
+                "fields": {"voice_device_id": "已选中并授予媒体租约的设备；不代表实际监听",
+                           "server_device_id": "当前服务程序的稳定设备编号",
+                           "interaction_device_id": "实际正在监听的设备；停止监听时为空",
                            "interaction_generation": "当前语音占用代次；切换时递增",
-                           "device_id": "设备编号；local 表示本机", "name": "设备名称",
+                           "device_id": "程序稳定编号；server 是当前服务端选择引用", "name": "设备名称",
                            "connected": "设备是否连接", "connection_generation": "连接代次",
                            "executor_generation": "执行器代次", "capabilities": "当前可用能力",
                            "error": "设备错误；当前尚无错误记录", "capability_labels": "能力编号中文说明",
@@ -2585,7 +2665,23 @@ def create_app(runtime: SessionRuntime, *, lifespan: Any = None,
     @app.get("/api/v1/devices")
     async def get_devices() -> JSONResponse:
         """get_devices（读取设备）：仅返回状态，不暴露配对信息或凭据。"""
+        probe_local_desktop()
         return JSONResponse(device_snapshot(), headers={"Cache-Control": "no-store"})
+
+    @app.put("/api/v1/devices/name")
+    async def rename_own_device(body: dict[str, Any]):
+        from ..devices.origin import origin
+        target = origin.get()
+        if target is None:
+            raise HTTPException(status_code=403, detail="设备显示信息只能由已认证原生程序更新。")
+        if set(body) != {"name"}:
+            raise HTTPException(status_code=422, detail="设备名称字段无效。")
+        runtime.devices.check(target)
+        try:
+            runtime.devices.rename(target.device_id, body["name"])
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        return {"device_id":target.device_id,"name":runtime.devices.check(target).name}
 
     @app.post("/api/v1/devices/interaction")
     async def select_interaction_device(payload: dict[str, Any]) -> JSONResponse:
@@ -2599,7 +2695,7 @@ def create_app(runtime: SessionRuntime, *, lifespan: Any = None,
             lease = await runtime.prepare_interaction_switch(
                 payload["device_id"], payload["expected_interaction_generation"], explicit=True,
             )
-            if lease.device_id == "local" and runtime.device_registry.pending == lease:
+            if lease.device_id == runtime.devices.server_id and runtime.devices.pending == lease:
                 await runtime.complete_local_interaction_switch(lease)
         except ValueError as exc:
             raise HTTPException(status_code=409, detail="语音设备状态已变化，请刷新设备列表后重试。") from exc
@@ -2607,7 +2703,7 @@ def create_app(runtime: SessionRuntime, *, lifespan: Any = None,
             raise HTTPException(status_code=409, detail="目标设备未就绪或另一个切换事务正在进行。") from exc
         return JSONResponse({
             "protocol_version": 1,
-            "result": "active" if runtime.device_registry.accepts(lease) else "pending_media",
+            "result": "active" if runtime.devices.accepts(lease) else "pending_media",
             "device_id": lease.device_id,
             "core_session_id": runtime.core_session_id,
             "connection_generation": lease.connection_generation,
@@ -2670,15 +2766,21 @@ def create_app(runtime: SessionRuntime, *, lifespan: Any = None,
         session = runtime.dsh.bridge_hub.resolve(payload)
         if session is None:
             raise HTTPException(status_code=404, detail="binding not found")
-        await session.prepare_callback_binding(payload)
+        await session.prepare_callback_binding(payload, allow_terminal_replay=allow_terminal_replay)
         # 来源由认证插件从官方领取事件映射，同一正式请求可完成运行归属交接。
         # 仅桥接信封使用该标记，下游业务仍使用各自正式参数契约。
         if "run_origin" in payload:
-            if payload.pop("run_origin") != "schedule":
+            origin = payload.pop("run_origin")
+            if origin == "host":
+                payload.pop("previous_evaluation", None)
+                if not session.execution_id or payload.pop("execution_id", None) != session.execution_id:
+                    raise HTTPException(status_code=409, detail="根会话控制代次不匹配")
+            elif origin != "schedule":
                 raise HTTPException(status_code=422, detail="invalid run origin")
         if (payload.get("dsh_session_id") != session.dsh_session_id
                 or payload.get("epoch") != session.epoch):
-            if not (allow_terminal_replay and session.matches_last_terminal_identity(payload)):
+            if not (allow_terminal_replay and (session.matches_last_terminal_identity(payload)
+                    or session.matches_recoverable_terminal(payload))):
                 raise HTTPException(status_code=409, detail="stale binding")
         return payload, session
 
@@ -2724,9 +2826,11 @@ def create_app(runtime: SessionRuntime, *, lifespan: Any = None,
 
     @app.post("/api/internal/dsh-bridge/observation.state")
     async def dsh_observation_state(request: Request) -> JSONResponse:
-        _, session = await dsh_callback_body(request)
-        cycle = bound_observation_cycle(session)
+        payload, session = await dsh_callback_body(request)
         service = getattr(runtime.history, "screen_observation", None)
+        if service and hasattr(service, "material_service"):
+            service = service.material_service(payload)
+        cycle = service.bound_archive(session.voice_session_id) if service else None
         points = service.status().get("attention_points") if cycle is not None and service is not None else None
         return JSONResponse({"protocol_version": BRIDGE_PROTOCOL_VERSION, "result": "accepted",
             "cycle_id": cycle.cycle_id if cycle is not None else None,
@@ -2736,13 +2840,13 @@ def create_app(runtime: SessionRuntime, *, lifespan: Any = None,
     async def dsh_screen_companion(request: Request) -> JSONResponse:
         payload, session = await dsh_callback_body(request)
         activation = payload.get("activation_id")
-        if not activation or activation != session.activation_id:
-            raise HTTPException(status_code=409, detail="持续观察操作所属激活已结束")
+        if not activation or activation != getattr(session, "execution_id", session.activation_id):
+            return JSONResponse({"code": "ACTIVATION_ENDED", "detail": "持续观察操作所属执行范围已失效"}, status_code=409)
         episode = getattr(runtime.controller, "episode", None)
         if episode is None or episode.episode_id != session.voice_session_id:
-            raise HTTPException(status_code=409, detail="持续观察操作不属于当前语音会话")
+            return JSONResponse({"code": "SESSION_MISMATCH", "detail": "持续观察操作不属于当前语音会话"}, status_code=409)
         operation = payload.get("operation")
-        if operation not in ("start", "status", "stop"):
+        if operation not in ("start", "update", "status", "stop"):
             raise HTTPException(status_code=422, detail="持续观察操作无效")
         selection = {}
         if operation == "start" and payload.get("target") == "desktop" and not ({"window", "route"} & payload.keys()):
@@ -2753,18 +2857,58 @@ def create_app(runtime: SessionRuntime, *, lifespan: Any = None,
             selection = {"window": payload["window"], "route": payload["route"]}
         elif operation == "start" or {"target", "window", "route", "region", "monitor_id"} & payload.keys():
             raise HTTPException(status_code=422, detail="观察目标与操作不匹配")
-        selection.update({key: payload[key] for key in ("region", "monitor_id", "device_id") if key in payload})
+        selection.update({key: payload[key] for key in ("region", "monitor_id", "device_id", "capture_audio", "capture_images", "capture_structure", "structure_scope", "structure_seed", "worker_id", "watch_regions") if key in payload})
         service = runtime.history.screen_observation
         try:
-            state = await service.control(episode, operation, **selection)
+            assignment = payload.get("assignment")
+            restart = payload.get("restart", False)
+            if type(restart) is not bool:
+                raise ValueError("restart（重建观察会话）需要布尔值")
+            request_id = payload.get("request_id")
+            if not isinstance(request_id, str) or not 0 < len(request_id) <= 128:
+                raise ValueError("缺少有效观察委派编号")
+            for field in ("lookup_only", "recovery_used"):  # 只查原回执、已用恢复次数
+                if field in payload:
+                    if type(payload[field]) is not bool:
+                        raise ValueError("观察控制标记须为布尔值")
+                    selection[field] = payload[field]
+            if "task_id" in payload:
+                service = service.task_service(payload["task_id"], create=operation=="start")
+            state = await service.delegate(episode, operation, assignment=assignment, restart=restart,
+                                           request_id=request_id, **selection)
+        except ValueError as error:
+            raise HTTPException(status_code=422, detail=str(error)) from error
+        except RuntimeError as error:
+            return JSONResponse({"code": getattr(error, "code", "OBSERVATION_BLOCKED"),
+                                 "detail": str(error)[:320]}, status_code=409)
+        facts = {k: state[k] for k in ("task_id", "tasks", "capture_audio", "capture_images", "capture_structure", "structure", "capture_revision", "transcript_through", "state", "enabled", "requested", "device_id", "pause_reason", "error", "region", "monitor_id", "observer", "watch_regions", "watch_regions_error", "watch_region_details", "watch_region_status") if k in state}
+        if getattr(service, "audio_available", False) is not True:
+            facts.pop("capture_audio", None)
+            facts.pop("transcript_through", None)
+            if "tasks" in facts:
+                facts["tasks"] = [{key: value for key, value in task.items()
+                                   if key not in {"capture_audio", "transcript_through"}} for task in facts["tasks"]]
+        facts["scope"] = "指定窗口" if state.get("window") else ("桌面" if facts.get("requested") else "未启动")
+        return JSONResponse({"protocol_version": BRIDGE_PROTOCOL_VERSION, "companion": facts},
+                            headers={"Cache-Control": "no-store"})
+
+    @app.post("/api/internal/dsh-bridge/observation.action")
+    async def dsh_observation_action(request: Request) -> JSONResponse:
+        payload, _ = await dsh_callback_body(request)
+        service = getattr(runtime.history, "screen_observation", None)
+        if service is None:
+            raise HTTPException(status_code=409, detail="当前观察委派已结束")
+        try:
+            worker = service.material_service(payload).worker
+            result = await worker.act(payload.get("worker_request_id"), payload.get("action_id"),
+                                      payload.get("action"), payload.get("parameters"),
+                                      **{key: payload[key] for key in ("transmitted_updates", "seen_probes") if key in payload})
+            return JSONResponse({"protocol_version": BRIDGE_PROTOCOL_VERSION, "result": result},
+                                headers={"Cache-Control": "no-store"})
         except ValueError as error:
             raise HTTPException(status_code=422, detail=str(error)) from error
         except RuntimeError as error:
             raise HTTPException(status_code=409, detail=str(error)) from error
-        facts = {k: state[k] for k in ("state", "enabled", "requested", "device_id", "pause_reason", "error", "region", "monitor_id") if k in state}
-        facts["scope"] = "指定窗口" if state.get("window") else ("桌面" if facts.get("requested") else "未启动")
-        return JSONResponse({"protocol_version": BRIDGE_PROTOCOL_VERSION, "companion": facts},
-                            headers={"Cache-Control": "no-store"})
 
     @app.post("/api/internal/dsh-bridge/observation.query")
     async def dsh_observation_query(request: Request) -> JSONResponse:
@@ -2774,25 +2918,67 @@ def create_app(runtime: SessionRuntime, *, lifespan: Any = None,
         if not isinstance(parameters, dict):
             raise HTTPException(status_code=422, detail="历史查询参数必须是对象")
         try:
-            if payload.get("query") == "observation":
+            if payload.get("query") == "observation" and parameters.get("material") == "diary":
+                if "worker_request_id" in payload or not payload.get("activation_id") or payload.get("activation_id") != getattr(session, "execution_id", session.activation_id):
+                    raise ValueError("日记查询须由当前根代理发起")
+                result = session.context_source.ledger.diary_query(**{key: value for key, value in parameters.items() if key != "material"})
+            elif payload.get("query") == "observation":
                 service = getattr(runtime.history, "screen_observation", None)
                 if service is None:
                     raise ValueError("当前语音周期没有可召回图片")
-                result = service.query_observation(voice_session_id=session.voice_session_id, **parameters)
+                if hasattr(service, "material_service"):
+                    service = service.material_service(payload)
+                parameters = dict(parameters)
+                if "task_id" in parameters:
+                    if "worker_request_id" in payload:
+                        raise ValueError("受托观察不能切换历史任务")
+                    service = service.task_service(parameters.pop("task_id"))
+                if "worker_request_id" in payload and (not isinstance(payload["worker_request_id"], str)
+                        or not payload["worker_request_id"]):
+                    raise ValueError("受托观察请求编号无效")
+                material = parameters.pop("material", "images")
+                if material == "images" and "snapshot" in parameters:
+                    result = await service.worker.snapshot(payload.get("worker_request_id"),
+                                                           session.voice_session_id, **parameters)
+                elif material == "images":
+                    result = service.query_observation(voice_session_id=session.voice_session_id,
+                        worker_request_id=payload.get('worker_request_id'), **parameters)
+                else:
+                    result = await service.query_material(voice_session_id=session.voice_session_id, material=material,
+                        worker_request_id=payload.get("worker_request_id"), **parameters)
             elif payload.get("query") == "observation_point":
                 activation = payload.get('activation_id')
-                if not activation or activation != session.activation_id:
-                    raise HTTPException(status_code=409, detail='观察点操作所属激活已结束')
+                if not activation or activation != getattr(session, "execution_id", session.activation_id):
+                    raise HTTPException(status_code=409, detail='观察点操作所属执行范围已失效')
                 service = getattr(runtime.history, "screen_observation", None)
                 if service is None:
                     raise ValueError("当前语音会话没有保留的观察材料")
+                if "task_id" in parameters:
+                    parameters = dict(parameters)
+                    service = service.task_service(parameters.pop("task_id"))
                 result = service.record_point(voice_session_id=session.voice_session_id, **parameters)
+            elif payload.get("query") == "transcript":
+                if ("worker_request_id" in payload or not payload.get("activation_id")
+                        or payload["activation_id"] != session.execution_id
+                        or runtime.conversation.conversation_id != session.voice_session_id
+                        or not runtime.state.assistant_enabled):
+                    raise ValueError("仅当前语音会话的根代理可回查转写")
+                if not getattr(runtime, "transcript_store", None):
+                    raise ValueError("当前会话转写库不可用")
+                result = await asyncio.to_thread(runtime.transcript_store.page, session.voice_session_id,
+                    **parameters, project=payload.get("project") is True)
+                if (session.voice_session_id != runtime.conversation.conversation_id
+                        or payload["activation_id"] != session.execution_id):
+                    raise ValueError("转写查询所属会话已经切换")
             elif payload.get("query") == "interaction":
                 active_id = getattr(getattr(runtime, "conversation", None), "conversation_id", None)
                 if active_id != session.voice_session_id:
                     raise ValueError("当前绑定不属于正在运行的语音会话")
-                runtime.history.model_context_messages()
-                result = interaction_query(runtime.history._model_generation, **parameters)
+                if parameters.get("speech_id"):
+                    result = interaction_query(None, speech_records=runtime.history.speech_delivery_records, **parameters)
+                else:
+                    runtime.history.model_context_messages()
+                    result = interaction_query(runtime.history._model_generation, **parameters)
             else:
                 raise ValueError("历史查询类型无效")
         except (ValueError, TypeError, RuntimeError) as error:
@@ -2804,27 +2990,56 @@ def create_app(runtime: SessionRuntime, *, lifespan: Any = None,
     async def dsh_observation_pin(request: Request) -> JSONResponse:
         payload, session = await dsh_callback_body(request)
         service = runtime.history.screen_observation
+        if hasattr(service, 'material_service'):
+            service = service.material_service(payload)
         owner = payload.get('budget_owner')
         if not isinstance(owner, str):
             raise HTTPException(status_code=422, detail='缺少DSH周期预算所有者')
         scope = (session.voice_session_id, session.dsh_session_id, session.epoch)
         try:
+            frozen_subtitles = (service.worker.frozen_subtitles(payload["worker_request_id"], payload.get("asset_ids"))
+                                if "worker_request_id" in payload else None)
             token = service.pin_external(scope,
-                payload.get("request_id"), payload.get("cycle_id"), payload.get("asset_ids"), owner)
+                payload.get("request_id"), payload.get("cycle_id"), payload.get("asset_ids"), owner,
+                capture_cycle_id=service.worker.capture_scope(payload['worker_history_request_id']) if 'worker_history_request_id' in payload else None)
         except (ValueError, RuntimeError, KeyError, BufferError) as error:
             raise HTTPException(status_code=409, detail=str(error)) from error
-        return JSONResponse({"protocol_version": BRIDGE_PROTOCOL_VERSION, "result":"accepted", **service.external_info(scope, token)},
+        return JSONResponse({"protocol_version": BRIDGE_PROTOCOL_VERSION, "result":"accepted", **service.external_info(scope, token),
+            **({"subtitles": frozen_subtitles} if frozen_subtitles is not None and service.audio_available else {})},
                             headers={"Cache-Control":"no-store"})
 
     @app.post("/api/internal/dsh-bridge/observation.release")
     async def dsh_observation_release(request: Request) -> JSONResponse:
-        payload, session = await dsh_callback_body(request)
+        try:
+            payload, session = await dsh_callback_body(request)
+            scope = (session.voice_session_id, session.dsh_session_id, session.epoch)
+        except HTTPException as error:
+            if error.status_code not in (404, 409):
+                raise
+            # 仅已认证宿主、原编号及完整原绑定可归还旧副本；不恢复原读取或工具能力。
+            payload = await request.json()
+            if not isinstance(payload, dict) or payload.get('protocol_version') != BRIDGE_PROTOCOL_VERSION:
+                raise
+            service = runtime.history.screen_observation.material_service(payload)
+            token = payload.get('lease_id')
+            scope = (payload.get('voice_session_id'), payload.get('dsh_session_id'), payload.get('epoch'))
+            if (not isinstance(token, str) or len(token) != 32 or any(char not in '0123456789abcdef' for char in token)
+                    or any(not isinstance(item, str) or not item for item in scope[:2]) or type(scope[2]) is not int):
+                raise
+            previous = service.external_cleanup_scope(token)
+            if previous is None:
+                return JSONResponse({"protocol_version": BRIDGE_PROTOCOL_VERSION, "result": "accepted",
+                                     "state": "already_released"}, headers={"Cache-Control": "no-store"})
+            if previous != scope:
+                raise HTTPException(403, "原观察租约归属冲突") from error
         token = payload.get("lease_id")
         if not isinstance(token, str):
             raise HTTPException(status_code=422, detail="外部观察读取租约标识无效")
         service = runtime.history.screen_observation
         try:
-            service.release_external((session.voice_session_id, session.dsh_session_id, session.epoch), token)
+            if hasattr(service, "material_service"):
+                service = service.material_service(payload)
+            service.release_external(scope, token)
         except ValueError as error:
             raise HTTPException(status_code=409, detail=str(error)) from error
         return JSONResponse({"protocol_version": BRIDGE_PROTOCOL_VERSION, "result":"accepted"},
@@ -2838,27 +3053,41 @@ def create_app(runtime: SessionRuntime, *, lifespan: Any = None,
             if not isinstance(token, str) or not isinstance(payload.get("asset_id"), str):
                 raise HTTPException(status_code=422, detail="外部观察读取参数无效")
             try:
-                _, data = runtime.history.screen_observation.read_external(
+                service = runtime.history.screen_observation
+                if hasattr(service, "material_service"):
+                    service = service.material_service(payload)
+                _, data = await service.read_external(
                     (session.voice_session_id, session.dsh_session_id, session.epoch), token, payload["asset_id"])
                 return attachment_response(data)
-            except (RuntimeError, KeyError) as error:
-                raise HTTPException(status_code=409, detail="外部观察读取租约或图片已失效") from error
+            except (RuntimeError, KeyError, BufferError) as error:
+                raise HTTPException(status_code=409, detail=str(error)) from error
         cycle = bound_observation_cycle(session)
         identity = payload.get("asset_id")
         if cycle is None or cycle.cycle_id != payload.get("cycle_id") or not isinstance(identity, str):
             raise HTTPException(status_code=409, detail="观察周期或图片引用已经失效")
-        try:
+        def read_current_asset():
             with cycle.lease([identity]) as materials:
-                return attachment_response(materials[0][1])
+                return materials[0][1]
+        try:
+            data = await asyncio.to_thread(read_current_asset)
         except KeyError as error:
             raise HTTPException(status_code=404, detail="当前周期没有指定拼图") from error
+        except RuntimeError as error:
+            raise HTTPException(status_code=409, detail="观察周期已经结束") from error
+        if bound_observation_cycle(session) is not cycle:
+            raise HTTPException(status_code=409, detail="观察周期已经结束")
+        return attachment_response(data)
+
+    def device_execution_id(session: DshShadowAgentSession) -> str | None:
+        """设备执行归属跨正常评估保留，撤销及会话换代仍使旧身份失效。"""
+        return getattr(session, "execution_id", session.activation_id)
 
     @app.post("/api/internal/dsh-bridge/device.materials")
     async def dsh_device_materials(request: Request) -> Response:
         payload, session = await dsh_callback_body(request)
         activation = payload.get("activation_id")
-        if not activation or session.activation_id != activation:
-            raise HTTPException(status_code=409, detail="设备资料读取所属激活已失效")
+        if not activation or device_execution_id(session) != activation:
+            raise HTTPException(status_code=409, detail="设备资料读取所属执行范围已失效")
         materials = getattr(runtime, "device_materials", None)
         if materials is None or materials.scope != session.voice_session_id:
             raise HTTPException(status_code=503, detail="设备资料会话尚未就绪")
@@ -2874,7 +3103,7 @@ def create_app(runtime: SessionRuntime, *, lifespan: Any = None,
             result, image = await materials.read(args, reader="dsh:" + activation)
         except (RuntimeError, ValueError) as error:
             raise HTTPException(status_code=422, detail=str(error)[:240]) from error
-        if session.activation_id != activation or materials.scope != session.voice_session_id:
+        if device_execution_id(session) != activation or materials.scope != session.voice_session_id:
             raise HTTPException(status_code=409, detail="读取期间设备资料作用域已变化")
         if args.get("section") == "cursor":
             packet = image["packet"] if image else {}
@@ -2888,42 +3117,96 @@ def create_app(runtime: SessionRuntime, *, lifespan: Any = None,
         """device.list（设备列表）：仅向当前绑定且活跃的根代理返回设备状态。"""
         payload, session = await dsh_callback_body(request)
         activation_id = payload.get("activation_id")
-        if not isinstance(activation_id, str) or not activation_id or session.activation_id != activation_id:
-            raise HTTPException(status_code=409, detail="设备列表请求所属激活已失效。")
+        if not isinstance(activation_id, str) or not activation_id or device_execution_id(session) != activation_id:
+            raise HTTPException(status_code=409, detail="设备列表请求所属执行范围已失效。")
+        probe_local_desktop()
         return JSONResponse({"protocol_version": BRIDGE_PROTOCOL_VERSION, "result": "accepted", **device_snapshot()},
                             headers={"Cache-Control": "no-store"})
 
-    def dsh_device_id(payload: dict[str, Any], session: DshShadowAgentSession, *, allow_omitted: bool = False) -> str:
+    def dsh_device_id(payload: dict[str, Any], session: DshShadowAgentSession, *, allow_omitted: bool = False, original_cancel: bool = False) -> str:
         """dsh_device_id（验证设备编号）：校验回调所属激活和明确的设备目标。"""
         activation_id = payload.get("activation_id")
-        if not isinstance(activation_id, str) or not activation_id or session.activation_id != activation_id:
-            raise HTTPException(status_code=409, detail="设备请求所属 DSH 激活已失效。")
+        if not isinstance(activation_id, str) or not activation_id or not original_cancel and device_execution_id(session) != activation_id:
+            raise HTTPException(status_code=409, detail="设备请求所属 根执行范围已失效。")
         device_id = payload.get("device_id")
         if allow_omitted and device_id is None:
-            device_id = "local"
+            device_id = runtime.devices.server_id
         if not isinstance(device_id, str) or not device_id or len(device_id) > 128 or device_id != device_id.strip():
             raise HTTPException(status_code=422, detail="设备编号无效。")
-        return device_id
+        try:
+            return runtime.devices.identity(device_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     async def dsh_device_target(payload: dict[str, Any], session: DshShadowAgentSession, *,
-                               allow_omitted: bool = False, required_capability: str = "desktop_control"):
-        device_id = dsh_device_id(payload, session, allow_omitted=allow_omitted)
-        connection = runtime.device_registry.connection(device_id)
-        if connection is None or not connection.connected:
-            raise HTTPException(status_code=503, detail="固定目标设备未连接；不会改投本机。")
-        if device_id != "local":
+                               allow_omitted: bool = False, required_capability: str = "desktop_control", original_cancel: bool = False):
+        device_id = dsh_device_id(payload, session, allow_omitted=allow_omitted, original_cancel=original_cancel)
+        try:
+            target = runtime.devices.bind(device_id, purpose="task")
+            connection = runtime.devices.check(target)
+        except (RuntimeError, ValueError) as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
+        if device_id != runtime.devices.server_id:
             if required_capability not in connection.capabilities:
                 raise HTTPException(status_code=403, detail="固定目标设备未声明所需的受管能力。")
             if runtime.device_router is None or not await runtime.device_router.has_transport(device_id):
                 raise HTTPException(status_code=503, detail="固定目标设备没有有效的已认证执行通道；不会改投本机。")
+        try:
+            runtime.devices.check(target)
+        except RuntimeError as exc:
+            raise HTTPException(status_code=409, detail="认证通道核验期间原设备代次已变化。") from exc
+        if not original_cancel and device_execution_id(session) != payload["activation_id"]:
+            raise HTTPException(status_code=409, detail="认证通道核验期间原执行身份已撤销。")
         materials = getattr(runtime, "device_materials", None)
-        if materials and materials.scope == session.voice_session_id:
+        if not original_cancel and materials and materials.scope == session.voice_session_id:
             materials.select(device_id)
         return connection
 
     def valid_device_request_id(value: Any) -> bool:
         from ..devices.remote_session import valid_device_request_id as valid
         return valid(value)
+
+    @app.post("/api/internal/dsh-bridge/device.permission")
+    async def dsh_device_permission(request: Request) -> JSONResponse:
+        from uuid import uuid4
+        payload, session = await dsh_callback_body(request)
+        action = payload.get("action")
+        if action != "status":
+            raise HTTPException(410, "请在目标设备设置管理员启动并重启程序。")
+        keys = {"protocol_version", "request_id", "voice_session_id", "dsh_session_id", "epoch",
+                "context_revision", "activation_id", "device_id", "connection_generation",
+                "executor_generation", "action"}
+        if set(payload)!=keys or not valid_device_request_id(payload["request_id"]) or any(
+                type(payload[k]) is not int for k in ("connection_generation","executor_generation")):
+            raise HTTPException(422,"设备身份查询字段无效。")
+        connection = await dsh_device_target(payload, session)
+        device = connection.device_id
+        def check():
+            if (session is not runtime.shadow_session or device_execution_id(session) != payload["activation_id"]
+                    or runtime.devices.connection(device) != connection
+                    or connection.connection_generation != payload["connection_generation"]
+                    or connection.executor_generation != payload["executor_generation"]):
+                raise HTTPException(409, "权限复核所属任务或设备已更换。")
+
+        def receipt(status, **values):
+            return JSONResponse({"protocol_version": BRIDGE_PROTOCOL_VERSION, "result": "accepted",
+                                 "device_id": device, "status": status, **values},
+                                headers={"Cache-Control": "no-store"})
+
+        check()
+        try:
+            record = await runtime.execute_device_task(request_id=uuid4().hex, device_id=device,
+                operation="desktop.identity", arguments={}, timeout_seconds=5., expected_connection=connection)
+        except (RuntimeError, TimeoutError):
+            return receipt("无法确认", detail="未取得本机运行身份回执。")
+        check()
+        elevated = record.result.get("elevated") if record.status == "succeeded" and isinstance(record.result, dict) else None
+        if type(elevated) is not bool:
+            return receipt("无法确认", detail="未取得有效桌面身份。")
+        return receipt("管理员权限" if elevated else "普通权限", pending=False,
+                       permission_state="elevated" if elevated else "standard",
+                       permission_source="admin_startup" if elevated else "standard",
+                       detail="当前目标设备的实际启动身份。")
 
     @app.post("/api/internal/dsh-bridge/device.windows")
     async def dsh_device_windows(request: Request) -> JSONResponse:
@@ -2937,7 +3220,7 @@ def create_app(runtime: SessionRuntime, *, lifespan: Any = None,
             raise HTTPException(status_code=422, detail="窗口清单请求编号无效。")
         try:
             record = await runtime.execute_device_task(request_id=payload["request_id"],
-                device_id=connection.device_id, operation="windows", arguments={}, timeout_seconds=15.0)
+                device_id=connection.device_id, operation="windows", arguments={}, timeout_seconds=15.0, expected_connection=connection)
         except Exception as exc:
             status = 504 if isinstance(exc, DeviceOutcomeUnknown) else 503
             raise HTTPException(status_code=status, detail="固定目标设备窗口清单未取得可靠回执。") from exc
@@ -2945,8 +3228,8 @@ def create_app(runtime: SessionRuntime, *, lifespan: Any = None,
             raise HTTPException(status_code=504, detail="固定目标设备窗口清单结果未知；请查询原任务。")
         if record.status != "succeeded" or not isinstance(record.result, list):
             raise HTTPException(status_code=503, detail="固定目标设备窗口清单回执无效。")
-        if session.activation_id != payload["activation_id"]:
-            raise HTTPException(status_code=409, detail="窗口读取期间 DSH 激活已结束。")
+        if device_execution_id(session) != payload["activation_id"]:
+            raise HTTPException(status_code=409, detail="窗口读取期间 根执行范围已结束。")
         return JSONResponse({"protocol_version": BRIDGE_PROTOCOL_VERSION, "result": "accepted",
             "device_id": connection.device_id, "connection_generation": connection.connection_generation,
             "executor_generation": connection.executor_generation, "windows": record.result,
@@ -2961,7 +3244,7 @@ def create_app(runtime: SessionRuntime, *, lifespan: Any = None,
         required_fields = {"protocol_version", "request_id", "voice_session_id", "dsh_session_id", "epoch",
                            "context_revision", "activation_id", "device_id", "window_id", "max_elements", "max_depth", "include_pixels"}
         optional_generations = {"connection_generation", "executor_generation"}
-        if (not required_fields.issubset(payload) or set(payload) - required_fields - optional_generations - {"include_image", "visual_only"}
+        if (not required_fields.issubset(payload) or set(payload) - required_fields - optional_generations - {"include_image", "visual_only", "show_diff", "auto_image", "inspect", "target_preview"}
                 or ("connection_generation" in payload) != ("executor_generation" in payload)):
             raise HTTPException(status_code=422, detail="设备观察请求字段无效。")
         connection = await dsh_device_target(payload, session)
@@ -2977,17 +3260,45 @@ def create_app(runtime: SessionRuntime, *, lifespan: Any = None,
                 or type(max_depth) is not int or not 1 <= max_depth <= 16 or type(include_pixels) is not bool):
             raise HTTPException(status_code=422, detail="窗口编号或观察范围无效。")
         include_image, visual_only = payload.get("include_image", False), payload.get("visual_only", False)
-        if type(include_image) is not bool or type(visual_only) is not bool:
-            raise HTTPException(status_code=422, detail="窗口图像及视觉观察开关必须为布尔值。")
+        if type(payload.get("target_preview", False)) is not bool:
+            raise HTTPException(status_code=422, detail="目标复核标记无效。")
+        if type(payload.get("auto_image", False)) is not bool or type(include_image) is not bool or type(visual_only) is not bool or type(payload.get("show_diff", False)) is not bool:
+            raise HTTPException(status_code=422, detail="窗口图像、视觉观察及增量开关必须为布尔值。")
+        native = connection.device_id == runtime.devices.server_id or CUA_CAPABILITY in connection.capabilities
+        if not native:
+            raise HTTPException(status_code=403, detail="目标客户端缺少第六版原生电脑操控能力，请同步更新完整程序和轻客户端。")
         service = runtime.history.screen_capture
         if not service.config.enabled:
             raise HTTPException(status_code=503, detail="屏幕观察能力当前关闭。")
-        if connection.device_id == "local" and not service.available_for("local"):
+        if connection.device_id == runtime.devices.server_id and not service.available_for(runtime.devices.server_id):
             raise HTTPException(status_code=503, detail="本机屏幕观察能力当前不可用。")
+        if "inspect" in payload:
+            from ..screen_observation.structure import structure_controls, validate_scope
+            try:
+                fields = payload["inspect"]
+                scopes = [validate_scope(scope) for scope in fields["scopes"]]
+                if not native or not 1 <= len(scopes) <= 16:
+                    raise ValueError("局部读取需要原生设备及一至十六个控件范围")
+                values = await runtime.device_router.read_transient(connection, payload["request_id"], "cua.watch",
+                    {"windowId": window_id, "processId": fields["process_id"], "className": fields["class_name"],
+                     "inspect": scopes}, timeout_seconds=5.)
+                items = [{"controls": structure_controls(value, scope.get("property")),
+                          "captured_at_ms": value["capturedAt"], "incomplete": value["cua"]["incomplete"]}
+                         for value, scope in zip(values["items"], scopes, strict=True)]
+            except (ValueError, KeyError, TypeError) as exc:
+                raise HTTPException(status_code=422, detail="局部结构范围或回执无效") from exc
+            except RuntimeError as exc:
+                raise HTTPException(status_code=409, detail="原控件失效或无法读取，请重新观察") from exc
+            return JSONResponse({"protocol_version":BRIDGE_PROTOCOL_VERSION, "device_id":connection.device_id,
+                                 "result":"accepted", "items":items}, headers={"Cache-Control":"no-store"})
         try:
             connection, value = await observe_window(runtime, connection, payload,
                 include_image=include_image, visual_only=visual_only)
         except DeviceTargetChanged as exc:
+            current = runtime.devices.connection(connection.device_id)
+            if (current and current.connection_generation == connection.connection_generation
+                    and current.executor_generation > connection.executor_generation):
+                return JSONResponse({"code":"EXECUTOR_CHANGED", "detail":"观察期间原设备执行器已更换。"},status_code=409)
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         except Exception as exc:
             status = 504 if isinstance(exc, DeviceOutcomeUnknown) else 503
@@ -3009,48 +3320,373 @@ def create_app(runtime: SessionRuntime, *, lifespan: Any = None,
                 or type(snapshot.get("foreground")) is not bool or not isinstance(snapshot.get("treeHash"), str)
                 or not isinstance(snapshot.get("shotHash"), str) or type(snapshot.get("elementCount")) is not int):
             raise HTTPException(status_code=503, detail="固定目标设备窗口身份快照无效。")
-        if (session.activation_id != payload["activation_id"]
-                or runtime.device_registry.connection(connection.device_id) != connection):
+        if (device_execution_id(session) != payload["activation_id"]
+                or runtime.devices.connection(connection.device_id) != connection):
             raise HTTPException(status_code=409, detail="观察期间 DSH 激活或设备代次已变化。")
+        from ..devices.window_observation import target_preview
+        preview = await asyncio.to_thread(target_preview, value.get("window_image"))
         return JSONResponse({"protocol_version":BRIDGE_PROTOCOL_VERSION,"result":"accepted","device_id":connection.device_id,
             "connection_generation":connection.connection_generation,"executor_generation":connection.executor_generation,
+            "target_preview":preview,
             "snapshot":snapshot,"elements":elements,"pixels":pixels,
+            **({"cua": evidence} if native and (evidence := observation_cua(value.get("cua"), window_id)) else {}),
             "structure_status":value.get("structure_status"), "structure_error":value.get("structure_error"),
-            "window_image":value.get("window_image"), "image_error":value.get("image_error"),
+            "window_image":None if payload.get("target_preview") else value.get("window_image"), "image_error":value.get("image_error"),
             "fields":{"device_id":"固定执行设备编号","connection_generation":"设备连接代次",
                 "executor_generation":"设备执行器代次","snapshot":"已核对进程身份及窗口内容摘要",
                 "elements":"有界界面自动化元素树","pixels":"有界元素中心像素提示",
+                "cua":"原生组件代次、窗口近期活动及结构变化提示，不代替目标复核",
                 "structure_status":"结构可用、为空或不可用", "structure_error":"结构读取失败或降级原因",
                 "window_image":"仅目标窗口图像；与结构连续采集，不保证原子快照", "image_error":"窗口图像不可用原因"}},
             headers={"Cache-Control":"no-store"})
 
+    # release_ticket（释放票号）只指向已执行程序的原连接、原生代次及不可复用所有者。
+    # 不随根激活/会话重置撤销，不能携带新操作，也不借此恢复管理员授权。
+    program_releases: dict[str, dict[str, Any]] = {}
+    program_requests: dict[str, dict[str, Any]] = {}
+    program_action_locks: dict[str, dict[str, Any]] = {}
+
+    def stop_computer_tasks():
+        for pending in program_requests.values():
+            if not pending["done"].is_set():
+                pending["stop"].set()
+        proposals = getattr(runtime, "root_proposals", None)
+        if proposals is not None:
+            proposals.cancel_pointer_intents()
+
+    runtime.stop_computer_tasks = stop_computer_tasks
+
+    def refresh_pointer_tasks():
+        from ..session.pointer_intents import shared_lease
+        proposals = getattr(runtime, "root_proposals", None)
+        if getattr(proposals, "pointer_intents", None):
+            proposals.cancel_pointer_intents(proposals.pointer_intents.stale(runtime.devices))
+        for pending in program_requests.values():
+            if pending.get("pointer") and not pending["done"].is_set():
+                if pending["lease"] != shared_lease(runtime.devices, pending["connection"].device_id):
+                    pending["stop"].set()
+
+    runtime.refresh_pointer_tasks = refresh_pointer_tasks
+
+    def confirm_program_release(row: dict[str, Any]) -> dict[str, str]:
+        if intents := getattr(getattr(runtime, "root_proposals", None), "pointer_intents", None):
+            intents.finish(row["owner"])
+        # 票号比请求历史更早轮换。将确认状态留在已结算的原请求上，避免反复扫描票号。
+        row["released"] = True
+        for pending in program_requests.values():
+            if (pending["owner"] == row["owner"] and pending["connection"] == row["connection"]
+                    and pending["done"].is_set() and pending.get("generation") == row["generation"]):
+                pending["released"] = True
+        return {"result": "released"}
+
+    async def release_program_record(row: dict[str, Any]) -> dict[str, str]:
+        async with row["lock"]:
+            if row["released"]:
+                return {"result": "released"}
+            connection = row["connection"]
+            record = None
+            if row["request_id"] is not None:
+                record = await runtime.query_device_task(row["request_id"], connection.device_id)
+                if record is not None and record.status not in {"succeeded", "failed"}:
+                    raise HTTPException(503, "原释放任务仍未结算，请按原编号核查；未再次派发。")
+                if record is not None and record.status == "succeeded":
+                    result = record.result
+                    if (isinstance(result, dict) and result.get("generation") == row["generation"]
+                            and isinstance(result.get("value"), dict) and result["value"].get("released") is True):
+                        return confirm_program_release(row)
+            if runtime.devices.connection(connection.device_id) != connection:
+                raise HTTPException(409, "原连接已退役，持续输入释放未确认；未操作新连接。")
+            row["closing"] = True
+            from uuid import uuid4
+            # 固定释放是幂等清理。确定未受理/失败后使用新编号，未知则只核对旧任务。
+            row["request_id"] = uuid4().hex
+            try:
+                record = await runtime.execute_device_task(request_id=row["request_id"], device_id=connection.device_id,
+                    operation="desktop.execute", arguments={"method": "releaseProgram", "params": {},
+                        "owner": row["owner"], "generation": row["generation"]},
+                    timeout_seconds=5., expected_connection=connection)
+            except (RuntimeError, TimeoutError) as exc:
+                raise HTTPException(503, "原程序释放未确认，保留票号供核查；未重放操作。") from exc
+            result = record.result
+            if (record.status != "succeeded" or not isinstance(result, dict)
+                    or result.get("generation") != row["generation"] or not isinstance(result.get("value"), dict)
+                    or result["value"].get("released") is not True):
+                raise HTTPException(409, "原程序释放未取得确认，禁止冲突输入。")
+            return confirm_program_release(row)
+
+    async def release_held_program_inputs(row: dict[str, Any], request_id: str) -> dict[str, str]:
+        """仅释放原程序的按键和鼠标，不注销仍服务于根会话的程序实例。"""
+        async with row["lock"]:
+            if row["released"]:
+                return {"result": "released"}
+            connection = row["connection"]
+            if runtime.devices.connection(connection.device_id) != connection:
+                raise HTTPException(409, "原连接已退役，持续输入释放未确认；未操作新连接。")
+            try:
+                record = await runtime.execute_device_task(request_id=request_id, device_id=connection.device_id,
+                    operation="desktop.execute", arguments={"method": "releaseProgramInputs", "params": {},
+                        "owner": row["owner"], "generation": row["generation"]},
+                    timeout_seconds=5., expected_connection=connection)
+            except (RuntimeError, TimeoutError) as exc:
+                raise HTTPException(503, "原程序持续输入释放未确认。") from exc
+            result = record.result
+            if (record.status != "succeeded" or not isinstance(result, dict)
+                    or result.get("generation") != row["generation"] or not isinstance(result.get("value"), dict)
+                    or result["value"].get("released") is not True):
+                raise HTTPException(409, "原程序持续输入释放未取得确认。")
+            return {"result": "released"}
+
+    @app.post("/api/internal/dsh-bridge/device.program.release")
+    async def dsh_device_program_release(request: Request) -> JSONResponse:
+        remote = request.client.host if request.client else None
+        if not runtime.dsh.bridge_hub.authorize(request.headers.get("authorization"), remote):
+            raise HTTPException(401, "unauthorized")
+        if request.headers.get("content-type", "").split(";", 1)[0].strip().lower() != "application/json":
+            raise HTTPException(415, "application/json required")
+        try:
+            payload = await request.json()
+        except Exception as exc:
+            raise HTTPException(400, "invalid JSON") from exc
+        fields = {"protocol_version", "request_id", "voice_session_id", "dsh_session_id", "epoch",
+                  "context_revision", "activation_id"}
+        if (not isinstance(payload, dict) or set(payload) - {"held_only"} not in (fields | {"release_ticket"}, fields | {"operation_request_id"}) or ("held_only" in payload and payload["held_only"] is not True) or payload.get("protocol_version") != BRIDGE_PROTOCOL_VERSION
+                or not valid_device_request_id(payload.get("request_id")) or type(payload.get("epoch")) is not int
+                or not isinstance(payload.get("release_ticket", payload.get("operation_request_id")), str)):
+            raise HTTPException(422, "程序释放字段无效。")
+        row = program_releases.get(payload.get("release_ticket"))
+        if "operation_request_id" in payload:
+            pending = program_requests.get(payload["operation_request_id"])
+            if pending is None:
+                original_id = payload["operation_request_id"]
+                if not valid_device_request_id(original_id):
+                    raise HTTPException(422, "原程序请求编号无效。")
+                identity = {key: payload[key] for key in ("voice_session_id", "dsh_session_id", "epoch", "activation_id")}
+                try:
+                    cancelled = await asyncio.to_thread(runtime.device_router.journal.cancel_unadmitted_program, original_id, identity)
+                except TaskConflict as exc:
+                    raise HTTPException(403, "原程序取消归属冲突。") from exc
+                # 事务等待期间原动作可能已经登记；重新取得固定原请求后等待真实结算。
+                pending = program_requests.get(original_id)
+                if pending is None:
+                    if cancelled:
+                        return JSONResponse({"result": "released"})
+                    raise HTTPException(503, "原程序已登记，实例归属仍待核查；未重做。")
+            if any(payload.get(key) != pending["identity"][key] for key in pending["identity"]):
+                raise HTTPException(403, "原程序请求归属无效。")
+            try:
+                await asyncio.wait_for(pending["done"].wait(), 5.)
+            except asyncio.TimeoutError as exc:
+                raise HTTPException(503, "原程序请求尚未结算，释放未确认。") from exc
+            if pending.get("released"):
+                return JSONResponse({"result": "released"})
+            row = next((item for item in program_releases.values()
+                if item["owner"] == pending["owner"] and item["connection"] == pending["connection"]), None)
+            if row is None:
+                record = await runtime.query_device_task(payload["operation_request_id"], pending["connection"].device_id)
+                if (record is not None and record.status == "failed" and isinstance(record.result, dict)
+                        and "generation" not in record.result
+                        and record.result.get("code") in {"CUA_UNAVAILABLE", "CUA_PROGRAM_NOT_CREATED", "DEVICE_BUSY", "PROGRAM_NOT_DISPATCHED"}):
+                    pending["released"] = True  # 设备组件在连接原生进程前的明确拒绝，没有创建程序实例。
+                    return JSONResponse({"result": "released"})
+                if record is None or not isinstance(record.result, dict) or not isinstance(record.result.get("generation"), str):
+                    raise HTTPException(503, "原程序实例仍待核查，禁止冲突输入。")
+                from uuid import uuid4
+                row = dict(identity=pending["identity"], connection=pending["connection"], owner=pending["owner"],
+                    generation=record.result["generation"], request_id=None, released=False, closing=False, lock=asyncio.Lock())
+                program_releases[uuid4().hex] = row
+        if row is None or any(payload.get(key) != row["identity"][key] for key in row["identity"]):
+            raise HTTPException(403, "程序释放票号或原归属无效。")
+        if payload.get("held_only") is True:
+            if intents := getattr(getattr(runtime, "root_proposals", None), "pointer_intents", None):
+                intents.finish(row["owner"], held_only=True)
+            return JSONResponse(await release_held_program_inputs(row, payload["request_id"]))
+        result = await release_program_record(row)
+        if "operation_request_id" in payload:
+            pending["released"] = True
+        return JSONResponse(result)
+
     @app.post("/api/internal/dsh-bridge/device.action")
     async def dsh_device_action(request: Request) -> JSONResponse:
-        """device.action（已审批的固定目标设备动作）：固定原观察目标并进入持久设备任务台账。"""
         payload, session = await dsh_callback_body(request)
+        original = dict(payload)
+        request_id = payload.get("request_id")
+        if not valid_device_request_id(request_id):
+            raise HTTPException(422, "设备动作任务编号无效。")
+        entry = program_action_locks.get(request_id)
+        if entry is None:
+            if len(program_action_locks) >= 512:
+                raise HTTPException(503, "电脑动作请求等待队列已满。")
+            entry = program_action_locks[request_id] = {"lock": asyncio.Lock(), "users": 0}
+        entry["users"] += 1
+        try:
+            async with entry["lock"]:
+                return await dsh_device_action_impl(request, payload, session)
+        except HTTPException as exc:
+            try:
+                original = await request.json()
+            except Exception:
+                raise exc
+            if (isinstance(original, dict) and original.get("operation") == "desktop.execute"
+                    and not getattr(request.state, "program_admitted", False)):
+                return JSONResponse({"code": "DEVICE_NOT_DISPATCHED", "detail": exc.detail}, status_code=exc.status_code)
+            raise
+        finally:
+            entry["users"] -= 1
+            if not entry["users"]:
+                program_action_locks.pop(request_id, None)
+            material_binding = getattr(request.state, "program_material_binding", None)
+            if material_binding and runtime.device_file_transfer_store is not None:
+                try:
+                    await asyncio.shield(asyncio.to_thread(runtime.device_file_transfer_store.close, **material_binding, missing_ok=True))
+                except Exception:
+                    logging.getLogger(__name__).warning("远端电脑材料清理失败，保留原操作回执。", exc_info=True)
+
+    async def dsh_device_action_impl(request: Request, payload: dict, session) -> JSONResponse:
+        """device.action（固定目标设备动作）：固定执行设备并进入持久设备任务台账。"""
         expected = {"protocol_version","request_id","voice_session_id","dsh_session_id","epoch","context_revision",
                     "activation_id","device_id","connection_generation","executor_generation","operation","arguments","timeout_ms"}
-        if set(payload) != expected:
+        intent = payload.get("pointer_intent")
+        if set(payload) - {"pointer_intent"} != expected or ("pointer_intent" in payload and
+                (not isinstance(intent, str) or len(intent) != 32 or payload.get("operation") != "desktop.execute")):
             raise HTTPException(status_code=422, detail="设备动作请求字段无效。")
         connection = await dsh_device_target(payload, session)
         if not valid_device_request_id(payload.get("request_id")):
             raise HTTPException(status_code=422, detail="设备动作任务编号无效。")
         operation, arguments, timeout_ms = payload.get("operation"), payload.get("arguments"), payload.get("timeout_ms")
-        allowed = {"click", "type", "scroll", "key", "move", "windowControl", "invokePattern", "multi_action"}
-        if (operation not in allowed or not isinstance(arguments, dict) or type(timeout_ms) is not int
+        allowed = CUA_OPERATIONS
+        if (not isinstance(operation, str) or operation not in allowed or not isinstance(arguments, dict) or type(timeout_ms) is not int
+                or operation in CUA_OPERATIONS and not valid_cua_action(operation, arguments)
+                or operation=="desktop.execute" and arguments.keys() & {"delivery_ticket","delivery_tickets","transfer_id"}
                 or not 1 <= timeout_ms <= 600_000):
             raise HTTPException(status_code=422, detail="设备动作名称、参数或时限无效。")
-        if (payload.get("connection_generation") != connection.connection_generation
-                or payload.get("executor_generation") != connection.executor_generation):
-            raise HTTPException(status_code=409, detail="设备动作观察所属代次已失效。")
+        if (type(payload.get("connection_generation")) is not int or type(payload.get("executor_generation")) is not int
+                or payload["connection_generation"] != connection.connection_generation
+                or payload["executor_generation"] != connection.executor_generation):
+            return JSONResponse({"code": "DEVICE_NOT_DISPATCHED", "detail": "设备动作观察所属代次已失效。"}, status_code=409)
+        readiness_query = is_program_readiness_query(operation, arguments)
+        if operation == "desktop.execute":
+            previous = program_requests.get(payload["request_id"])
+            if previous is not None:
+                if (previous["connection"] != connection or previous["arguments"] != arguments
+                        or any(payload.get(key) != value for key, value in previous["identity"].items())):
+                    raise HTTPException(409, "电脑原请求已绑定其他参数或作用域。")
+                request.state.program_admitted = True
+                await previous["done"].wait()
+                if device_execution_id(session) != payload["activation_id"] or runtime.devices.connection(connection.device_id) != connection:
+                    raise HTTPException(409, "电脑原请求所属激活或连接已结束。")
+                if (arguments["method"] == "screenshot" or arguments["method"] == "batch" and any(
+                        step.get("method") == "screenshot" for step in arguments["params"].get("steps", []))) and not runtime.history.screen_capture.config.enabled:
+                    raise HTTPException(403, "截图能力未开启。")
+                old = await runtime.query_device_task(payload["request_id"], connection.device_id)
+                if old is None:
+                    raise HTTPException(503, "原电脑请求结算待核查。")
+                if device_execution_id(session) != payload["activation_id"] or runtime.devices.connection(connection.device_id) != connection:
+                    raise HTTPException(409, "电脑原请求查询期间作用域已结束。")
+                from ..devices.desktop_result import public_result
+                return JSONResponse({"protocol_version": BRIDGE_PROTOCOL_VERSION, "result": "accepted", "task": {
+                    "request_id":old.request_id,"device_id":old.device_id,"operation":old.operation,
+                    "status":old.status,"result":public_result(old.result)}}, headers={"Cache-Control":"no-store"})
+            public_arguments = json.loads(json.dumps(arguments))
+            from uuid import UUID
+            prefix = str(session.dsh_session_id) + ":" + payload["activation_id"] + ":"
+            owner = arguments.get("owner", "")
+            try:
+                valid_owner = owner.startswith(prefix) and str(UUID(owner[len(prefix):])) == owner[len(prefix):]
+            except (ValueError, TypeError, AttributeError):
+                valid_owner = False
+            if not valid_owner or arguments["method"] in {"releaseProgram", "releaseProgramInputs"}:
+                raise HTTPException(422, "程序所有者或释放入口无效。")
+            if any(row["owner"] == owner and row["closing"] for row in program_releases.values()):
+                raise HTTPException(409, "原程序正在释放，禁止继续派发。")
+            # 已确认释放的票号保留最近记录供幂等重试；未确认记录禁止淘汰。
+            for history, limit in ((program_releases, 256), (program_requests, 512)):
+                if len(history) >= limit:
+                    for key in list(history):
+                        if history[key].get("released"):
+                            del history[key]
+                            if len(history) < limit:
+                                break
+            method = arguments["method"]
+            try:
+                validate_program_steps(method, arguments["params"])  # 仅校验批次结构
+            except ValueError as error:
+                raise HTTPException(status_code=422, detail=str(error)) from error
+            if (method == "screenshot" or method == "batch" and any(step["method"] == "screenshot" for step in arguments["params"]["steps"])) and not runtime.history.screen_capture.config.enabled:
+                raise HTTPException(status_code=403,detail="截图能力未开启。")
+
+        revoked = None
+        if operation in CUA_OPERATIONS:
+            if connection.device_id == runtime.devices.server_id:
+                # 原生执行入口自行连接组件并返回真实错误。后台健康探测只供能力展示。
+                if local_desktop_transport() is None:
+                    return JSONResponse({"code": "DEVICE_NOT_DISPATCHED", "detail": "原生电脑操控组件尚未就绪，操作未派发。"}, status_code=503)
+            elif CUA_CAPABILITY not in connection.capabilities:
+                return JSONResponse({"code": "DEVICE_NOT_DISPATCHED", "detail": "目标客户端未登记第八版原生电脑操控能力，请同步更新两端。操作未派发。"}, status_code=403)
+            if device_execution_id(session) != payload["activation_id"] or runtime.devices.connection(connection.device_id) != connection:
+                return JSONResponse({"code": "DEVICE_NOT_DISPATCHED", "detail": "就绪核对期间激活或设备代次变化，操作未派发。"}, status_code=409)
+        continuation = None
+        if operation == "desktop.execute":
+            from ..session.pointer_intents import pointer_steps, shared_lease
+            requests = arguments["params"]["steps"] if method == "batch" else [arguments]
+            pointer = any(pointer_steps(arguments))
+            lease = shared_lease(runtime.devices, connection.device_id) if pointer else None
+            if pointer:
+                proposals = runtime.root_proposals
+                if intent and lease is None:
+                    return JSONResponse({"code":"DEVICE_NOT_DISPATCHED","detail":"原共享环境已失效，分步手势未派发。"},status_code=409)
+                reason = proposals.pointer_intents.check(runtime.devices, connection, payload["activation_id"],
+                                                         arguments, proposals, payload["request_id"], intent)
+                if reason:
+                    return JSONResponse({"code": "DEVICE_NOT_DISPATCHED", "detail": reason}, status_code=409)
+                if intent:
+                    continuation = proposals.pointer_intents
+            # 官方松开可省略系统输入标记，原持有表决定释放路径。
+            if any(step["method"] == "toggleMouse" and step["params"].get("direction") == "up" for step in requests):
+                if intents := getattr(getattr(runtime, "root_proposals", None), "pointer_intents", None):
+                    intents.finish(owner, held_only=True)
+        async def stop_on_disconnect():
+            # 请求正文已经读完。宿主取消工具时等连接断开通知，无轮询。
+            if (await request.receive())["type"] == "http.disconnect":
+                revoked.set()
+
+        listener = None
+        if operation == "desktop.execute":
+            revoked = revoked or asyncio.Event()
+            listener = asyncio.create_task(stop_on_disconnect())
+        if listener and getattr(runtime,"window_preview",None):
+            runtime.window_preview.bind_turn(payload["request_id"],session,payload["activation_id"])
+        program_pending = None
+        if operation == "desktop.execute":
+            request.state.program_admitted = True
+            program_pending = program_requests[payload["request_id"]] = dict(
+                identity={key: payload[key] for key in ("voice_session_id", "dsh_session_id", "epoch", "activation_id")},
+                connection=connection, owner=arguments["owner"], arguments=public_arguments, done=asyncio.Event(),
+                pointer=pointer, lease=lease, stop=revoked)
+        settled = False
         try:
             record = await runtime.execute_device_task(request_id=payload["request_id"],
                 device_id=connection.device_id, operation=operation, arguments=arguments,
-                timeout_seconds=min(600.0, timeout_ms / 1000 + 8), expected_connection=connection)
+                timeout_seconds=min(600.0, timeout_ms / 1000 + 8), expected_connection=connection,
+                # 就绪查询的断开只丢弃反馈，取消原生任务可能关闭共享设备连接。
+                **({"batch_stop": revoked} if listener and not readiness_query else {}))
+            if continuation:
+                evidence = record.result if isinstance(record.result, dict) else {}
+                value = evidence.get("value")
+                settled = (record.status == "succeeded" and record.request_id == payload["request_id"]
+                           and record.device_id == connection.device_id
+                           and evidence.get("generation") == arguments.get("generation")
+                           and isinstance(value, dict) and value.get("dispatched") is not False
+                           and evidence.get("dispatched") is not False and not evidence.get("outcome_unknown")
+                           and device_execution_id(session) == payload["activation_id"]
+                           and shared_lease(runtime.devices, connection.device_id) == lease)
+        except ProgramRequestCancelled:
+            if program_pending is not None:
+                program_pending["released"] = True
+            return JSONResponse({"code": "DEVICE_NOT_DISPATCHED", "detail": "原程序请求已取消，未派发。"}, status_code=409)
         except TaskConflict as exc:
             raise HTTPException(status_code=409, detail="设备动作任务编号已用于其他内容。") from exc
-        except DeviceTargetChanged as exc:
-            raise HTTPException(status_code=409, detail="设备动作观察所属代次已失效，动作未派发。") from exc
+        except DeviceTargetChanged:
+            return JSONResponse({"code": "DEVICE_NOT_DISPATCHED", "detail": "设备动作观察所属代次已失效，动作未派发。"}, status_code=409)
         except DeviceOutcomeUnknown as exc:
             try:
                 record = await runtime.query_device_task(payload["request_id"], connection.device_id)
@@ -3061,11 +3697,60 @@ def create_app(runtime: SessionRuntime, *, lifespan: Any = None,
                     detail=f"设备动作结果未知，请查询原任务 {payload['request_id']}。") from exc
         except RuntimeError as exc:
             raise HTTPException(status_code=503, detail="设备动作尚未取得可靠回执。") from exc
-        if session.activation_id != payload["activation_id"]:
-            raise HTTPException(status_code=409, detail="动作返回期间 DSH 激活已结束；任务仍固定在原设备。")
-        return JSONResponse({"protocol_version":BRIDGE_PROTOCOL_VERSION,"result":"accepted","task":{
+        finally:
+            if continuation:
+                continuation.settle(payload["request_id"], settled and not revoked.is_set())
+            if listener:
+                listener.cancel()
+                await asyncio.gather(listener, return_exceptions=True)
+            if program_pending is not None:
+                # 就绪查询没有程序资源需要释放，结算后保留可轮换的原请求幂等记录。
+                if readiness_query:
+                    program_pending["released"] = True
+                program_pending["done"].set()
+        if (operation == "desktop.execute" and connection.device_id != runtime.devices.server_id
+                and isinstance(record.result, dict) and record.result.get("format") == "desktop-execute-json-v1"):
+            request.state.program_material_binding = dict(transfer_id=device_file_transfer_id(connection, payload["request_id"]),
+                device_id=connection.device_id, connection_generation=connection.connection_generation,
+                executor_generation=connection.executor_generation)
+        release_ticket = None
+        # 就绪查询只观察原程序。查询取消或迟到的回执不能生成释放票号或注销原程序。
+        if operation == "desktop.execute" and not readiness_query and isinstance(record.result, dict) and isinstance(record.result.get("generation"), str):
+            from uuid import uuid4
+            program_pending["generation"] = record.result["generation"]
+            identity = {key: payload[key] for key in ("voice_session_id", "dsh_session_id", "epoch", "activation_id")}
+            release_ticket = next((key for key, row in program_releases.items()
+                if row["owner"] == arguments["owner"] and row["connection"] == connection
+                and row["generation"] == record.result["generation"]), None)
+            if release_ticket is None:
+                release_ticket = uuid4().hex
+                program_releases[release_ticket] = dict(identity=identity, connection=connection, owner=arguments["owner"],
+                    generation=record.result["generation"], request_id=None, released=False, closing=False, lock=asyncio.Lock())
+        if (device_execution_id(session) != payload["activation_id"]
+                or operation == "desktop.execute" and revoked is not None and revoked.is_set()):
+            if release_ticket:
+                try:
+                    await release_program_record(program_releases[release_ticket])
+                except HTTPException:
+                    logging.getLogger(__name__).warning("执行范围失效后原设备程序释放未确认，保留释放票号。")
+            raise HTTPException(status_code=409, detail="动作返回期间 根执行范围已结束；任务仍固定在原设备。")
+        result = record.result
+        if operation == "desktop.execute" and isinstance(result, dict) and result.get("format") == "desktop-execute-json-v1":
+            from ..devices.desktop_result import restore_result
+            try:
+                result = await restore_result(runtime.device_file_transfer_store, connection, payload["request_id"], result)
+            except (ValueError, RuntimeError, OSError):
+                result = {**result, "feedback_unavailable": True}
+            if (device_execution_id(session) != payload["activation_id"] or revoked is not None and revoked.is_set()
+                    or runtime.devices.connection(connection.device_id) != connection):
+                raise HTTPException(409, "电脑结果材料返回期间执行范围或设备代次已结束；请查询原任务。")
+        if (device_execution_id(session) != payload["activation_id"] or runtime.devices.connection(connection.device_id) != connection
+                or revoked is not None and revoked.is_set()):
+            raise HTTPException(409, "电脑结果返回前原执行范围、设备或授权已结束；请查询原任务。")
+        return JSONResponse({"protocol_version":BRIDGE_PROTOCOL_VERSION,"result":"accepted",
+            **({"release_ticket": release_ticket} if release_ticket else {}), "task":{
             "request_id":record.request_id,"device_id":record.device_id,"operation":record.operation,
-            "status":record.status,"result":record.result},
+            "status":record.status,"result":result},
             "fields":{"task":"原设备动作任务台账结果；未知状态不得自动重做"}},
             headers={"Cache-Control":"no-store"})
 
@@ -3100,8 +3785,8 @@ def create_app(runtime: SessionRuntime, *, lifespan: Any = None,
             raise HTTPException(status_code=504, detail=f"设备辅助结果未知，请查询原任务 {request_id}，不要重放。") from exc
         except RuntimeError as exc:
             raise HTTPException(status_code=503, detail=f"设备辅助操作未取得可靠回执，请查询原任务 {request_id}。") from exc
-        if session.activation_id != payload["activation_id"]:
-            raise HTTPException(status_code=409, detail=f"设备辅助请求所属激活已结束；请查询原任务 {request_id}。")
+        if device_execution_id(session) != payload["activation_id"]:
+            raise HTTPException(status_code=409, detail=f"设备辅助请求所属执行范围已结束；请查询原任务 {request_id}。")
         return JSONResponse({"protocol_version": BRIDGE_PROTOCOL_VERSION, "result": "accepted", "task": {
             "request_id": record.request_id, "device_id": record.device_id, "operation": record.operation,
             "status": record.status, "result": record.result},
@@ -3125,32 +3810,56 @@ def create_app(runtime: SessionRuntime, *, lifespan: Any = None,
             record = None
         except Exception as exc:
             raise HTTPException(status_code=503, detail="设备任务台账不可用。") from exc
-        if session.activation_id != payload["activation_id"]:
-            raise HTTPException(status_code=409, detail="任务查询期间 DSH 激活已结束。")
+        if device_execution_id(session) != payload["activation_id"]:
+            raise HTTPException(status_code=409, detail="任务查询期间 根执行范围已结束。")
+        from ..devices.desktop_result import public_result
         task = None if record is None else {"request_id":record.request_id,"device_id":record.device_id,
-            "operation":record.operation,"status":record.status,"result":record.result}
+            "operation":record.operation,"status":record.status,"result":public_result(record.result) if record.operation == "desktop.execute" else record.result}
         return JSONResponse({"protocol_version":BRIDGE_PROTOCOL_VERSION,"result":"accepted","task":task,
             "fields":{"task":"原任务状态；查询不会重放操作"}},headers={"Cache-Control":"no-store"})
+
+    # 在途命令仅由原执行归属取消，撤销之后也不借用新设备或工作区。
+    execution_requests: dict[str, _InFlightCommand] = {}
 
     @app.post("/api/internal/dsh-bridge/device.execution")
     async def dsh_device_execution(request: Request) -> JSONResponse:
         """统一原生执行；作用域和授权由插件确定，任务固定代次且不重放。"""
-        payload, session = await dsh_callback_body(request)
+        try:
+            payload, session = await dsh_callback_body(request)
+        except HTTPException as error:
+            # 原在途命令可跨显式控制撤销或会话换代取消，仍须通过同一桥接认证。
+            if error.status_code not in {404, 409}:
+                raise
+            payload = await request.json()
+            if not isinstance(payload, dict) or payload.get("protocol_version") != BRIDGE_PROTOCOL_VERSION or payload.get("tool") != "cancel":
+                raise
+            args = payload.get("arguments")
+            original = execution_requests.get(args.get("job_id")) if isinstance(args, dict) and isinstance(args.get("job_id"), str) else None
+            if original is None or any(payload.get(key) != value for key, value in original.ownership.items()):
+                raise
+            session = original.session
         base = {"protocol_version", "request_id", "voice_session_id", "dsh_session_id", "epoch",
                 "context_revision", "activation_id", "device_id", "workspace_id", "connection_generation",
                 "executor_generation", "tool", "arguments", "allow_outside_write", "workspace_scope_id"}
         if set(payload) != base or not isinstance(payload.get("arguments"), dict) or type(payload.get("allow_outside_write")) is not bool:
             raise HTTPException(status_code=422, detail="执行请求字段无效。")
-        connection = await dsh_device_target(payload, session, required_capability="execution_v1")
-        if connection.device_id == "local":
+        tool, args = payload["tool"], payload["arguments"]
+        ownership = {key: payload[key] for key in ("voice_session_id", "dsh_session_id", "epoch", "activation_id", "device_id",
+                     "workspace_id", "workspace_scope_id", "connection_generation", "executor_generation")}
+        original = execution_requests.get(args.get("job_id")) if tool == "cancel" and isinstance(args.get("job_id"), str) else None
+        if original is not None and ownership != original.ownership:
+            raise HTTPException(status_code=409, detail="取消请求与原执行归属不匹配。")
+        connection = await dsh_device_target(payload, session, required_capability="execution_v1", original_cancel=original is not None)
+        if original is not None and connection != original.connection:
+            raise HTTPException(status_code=409, detail="原执行设备代次已失效。")
+        if connection.device_id == runtime.devices.server_id:
             raise HTTPException(status_code=422, detail="核心主机必须经过 DSH 官方执行管线。")
         if (connection.connection_generation != payload["connection_generation"]
                 or connection.executor_generation != payload["executor_generation"]):
             raise HTTPException(status_code=409, detail="原执行设备代次已失效。")
         registered = runtime.device_remote_sessions.execution_workspaces(connection.device_id)
-        if not any(row["workspace_id"] == payload["workspace_id"] for row in registered):
+        if original is None and not any(row["workspace_id"] == payload["workspace_id"] for row in registered):
             raise HTTPException(status_code=409, detail="原执行工作区已失效。")
-        tool, args = payload["tool"], payload["arguments"]
         if tool not in {"read", "write", "edit", "glob", "grep", "pwsh", "bash", "cancel"} or not valid_device_request_id(payload["request_id"]):
             raise HTTPException(status_code=422, detail="执行工具或编号无效。")
         timeout_ms = args.get("timeoutMs", 120_000)
@@ -3162,22 +3871,43 @@ def create_app(runtime: SessionRuntime, *, lifespan: Any = None,
                      "job_id": args.get("job_id") if tool == "cancel" else payload["request_id"]}
         if not valid_device_request_id(arguments["job_id"]):
             raise HTTPException(status_code=422, detail="原执行作业编号无效。")
+
+        def task_receipt(task):
+            if task is None:
+                return {"status": "unknown", "request_id": payload["request_id"], "device_id": connection.device_id}
+            return {"request_id": task.request_id, "device_id": task.device_id, "operation": task.operation, "status": task.status, "result": task.result}
+
         async def execute():
+            if tool != "cancel" and device_execution_id(session) != payload["activation_id"]:
+                raise DeviceTargetChanged("原执行身份已撤销，命令未派发。")
             try:
                 task = await runtime.execute_device_task(request_id=payload["request_id"], device_id=connection.device_id,
                     operation="execution.cancel" if tool == "cancel" else "execution.run", arguments=arguments,
                     timeout_seconds=None if tool in {"pwsh", "bash"} else 600.0, expected_connection=connection)
             except DeviceOutcomeUnknown:
                 task = await runtime.query_device_task(payload["request_id"], connection.device_id)
-            if task is None: return {"status": "unknown", "request_id": payload["request_id"], "device_id": connection.device_id}
-            if isinstance(task.result, dict) and task.result.get("code") == "EXECUTION_CONTEXT_CHANGED":
+            if task is not None and isinstance(task.result, dict) and task.result.get("code") == "EXECUTION_CONTEXT_CHANGED":
                 runtime.device_remote_sessions.update_execution_workspace(connection.device_id, task.result["workspace"])
-            return {"request_id": task.request_id, "device_id": task.device_id, "operation": task.operation, "status": task.status, "result": task.result}
+            return task_receipt(task)
         if tool == "cancel":
             return JSONResponse({"protocol_version": BRIDGE_PROTOCOL_VERSION, "result": "accepted", "task": await execute()})
+        argument_digest = hashlib.sha256(json.dumps(arguments, sort_keys=True, separators=(",", ":")).encode()).digest()
+        previous = execution_requests.get(payload["request_id"])
+        if previous is not None:
+            if (previous.ownership != ownership or previous.connection != connection
+                    or previous.argument_digest != argument_digest):
+                raise HTTPException(status_code=409, detail="原执行编号已绑定其他执行归属或参数。")
+            # 只读取原任务台账，保留原执行取消归属和正在消费输出的观察者。
+            task = await runtime.query_device_task(payload["request_id"], connection.device_id)
+            return Response(json.dumps({"protocol_version": BRIDGE_PROTOCOL_VERSION, "result": "accepted",
+                "task": task_receipt(task)}, ensure_ascii=False) + "\n", media_type="application/x-ndjson",
+                headers={"Cache-Control": "no-store"})
+        execution_requests[payload["request_id"]] = _InFlightCommand(ownership, connection, session, argument_digest)
         queue = runtime.device_remote_sessions.observe_execution(connection.device_id, payload["request_id"])
         async def stream():
             task = asyncio.create_task(execute())
+            # 流中断不等于设备命令已结算；原请求取消入口保留到真实任务终态。
+            task.add_done_callback(lambda _: execution_requests.pop(payload["request_id"], None))
             try:
                 while not task.done():
                     event = asyncio.create_task(queue.get())
@@ -3192,58 +3922,6 @@ def create_app(runtime: SessionRuntime, *, lifespan: Any = None,
             finally:
                 runtime.device_remote_sessions.unobserve_execution(connection.device_id, payload["request_id"], queue)
         return StreamingResponse(stream(), media_type="application/x-ndjson", headers={"Cache-Control": "no-store"})
-
-    @app.post("/api/internal/dsh-bridge/device.terminal")
-    async def dsh_device_terminal(request: Request) -> JSONResponse:
-        """device.terminal（受限设备终端）：只派发固定命令配置，不提供 shell 或脚本入口。"""
-        payload, session = await dsh_callback_body(request)
-        base = {"protocol_version", "request_id", "voice_session_id", "dsh_session_id", "epoch",
-                "context_revision", "activation_id", "device_id", "action", "terminal_id"}
-        action = payload.get("action")
-        if action in {"create", "input"}:
-            raise HTTPException(status_code=410, detail="device_terminal 的新任务入口已退役，请使用统一命令工具。")
-        if not isinstance(action, str) or action not in {"create", "input", "output", "status", "cancel", "close"}:
-            raise HTTPException(status_code=422, detail="设备终端请求字段或操作无效。")
-        extra = {"input": {"command_id"}, "output": {"offset"}}.get(action, set())
-        if set(payload) != base | extra:
-            raise HTTPException(status_code=422, detail="设备终端请求字段或操作无效。")
-        connection = await dsh_device_target(payload, session, required_capability="terminal_control")
-        request_id, terminal_id = payload.get("request_id"), payload.get("terminal_id")
-        if not valid_device_request_id(request_id) or not valid_device_request_id(terminal_id):
-            raise HTTPException(status_code=422, detail="设备终端请求编号无效。")
-        if action == "input" and (not isinstance(payload.get("command_id"), str)
-                                   or payload["command_id"] not in {"hostname", "identity", "processes", "network"}):
-            raise HTTPException(status_code=422, detail="设备终端命令不在固定只读命令清单中。")
-        if action == "output" and (type(payload.get("offset")) is not int or payload["offset"] < 0):
-            raise HTTPException(status_code=422, detail="设备终端输出偏移无效。")
-        arguments = {"terminal_id": terminal_id}
-        if action == "input":
-            arguments["command_id"] = payload["command_id"]
-        elif action == "output":
-            arguments["offset"] = payload["offset"]
-        try:
-            record = await runtime.execute_device_task(request_id=request_id,
-                device_id=connection.device_id, operation=f"terminal.{action}", arguments=arguments,
-                timeout_seconds=45.0 if action == "input" else 15.0)
-        except TaskConflict as exc:
-            raise HTTPException(status_code=409, detail="设备终端任务编号已用于其他内容。") from exc
-        except DeviceOutcomeUnknown as exc:
-            try:
-                record = await runtime.query_device_task(request_id, connection.device_id)
-            except Exception:
-                record = None
-            if record is None or record.status == "unknown":
-                raise HTTPException(status_code=504,
-                    detail=f"设备终端任务结果未知，请查询原任务 {request_id}，不要重放。") from exc
-        except RuntimeError as exc:
-            raise HTTPException(status_code=503, detail="固定目标设备终端通道不可用；不会改投本机。") from exc
-        if session.activation_id != payload["activation_id"]:
-            raise HTTPException(status_code=409, detail="终端任务返回期间 DSH 激活已结束；任务仍固定在原设备。")
-        return JSONResponse({"protocol_version":BRIDGE_PROTOCOL_VERSION,"result":"accepted",
-            "task":{"request_id":record.request_id,"device_id":record.device_id,"operation":record.operation,
-                "status":record.status,"result":record.result},
-            "fields":{"task":"固定设备上的终端会话或命令任务结果；未知状态不得重放"}},
-            headers={"Cache-Control":"no-store"})
 
     @app.post("/api/internal/dsh-bridge/device.file")
     async def dsh_device_file(request: Request) -> JSONResponse:
@@ -3312,8 +3990,8 @@ def create_app(runtime: SessionRuntime, *, lifespan: Any = None,
                     expected_sha256=digest_value, target_path=path, transfer_id=transfer_id)
             except Exception as exc:
                 raise HTTPException(status_code=503, detail="设备文件暂存未能建立。") from exc
-            if session.activation_id != payload["activation_id"]:
-                raise HTTPException(status_code=409, detail="文件暂存建立期间 DSH 激活已结束。")
+            if device_execution_id(session) != payload["activation_id"]:
+                raise HTTPException(status_code=409, detail="文件暂存建立期间 根执行范围已结束。")
             return JSONResponse({"protocol_version":BRIDGE_PROTOCOL_VERSION,"result":"accepted",
                 "task":{"request_id":request_id,"device_id":connection.device_id,"operation":"file.write",
                     "status":"receiving","result":{"transfer_id":transfer_id,"bytes":attachment["bytes"],
@@ -3328,6 +4006,8 @@ def create_app(runtime: SessionRuntime, *, lifespan: Any = None,
                                     timeout_seconds: float = 30.0):
             if "_execution_context" in payload:
                 task_arguments = {**task_arguments, "_execution_context": payload["_execution_context"]}
+            if device_execution_id(session) != payload["activation_id"]:
+                raise HTTPException(status_code=409, detail="文件执行身份已撤销；未派发后续任务。")
             try:
                 record = await runtime.execute_device_task(request_id=task_request_id,
                     device_id=connection.device_id, operation=operation, arguments=task_arguments,
@@ -3391,7 +4071,7 @@ def create_app(runtime: SessionRuntime, *, lifespan: Any = None,
                         raise HTTPException(status_code=503, detail="设备文件暂存目录尚未就绪。")
                     transfer_id = device_file_transfer_id(connection, request_id)
                     try:
-                        if connection.device_id == "local":
+                        if connection.device_id == runtime.devices.server_id:
                             await asyncio.to_thread(store.prepare_local_upload,
                                 device_id=connection.device_id, connection_generation=connection.connection_generation,
                                 executor_generation=connection.executor_generation, expected_bytes=size,
@@ -3449,8 +4129,8 @@ def create_app(runtime: SessionRuntime, *, lifespan: Any = None,
         if action == "read" and record is not None and record.status == "succeeded" and isinstance(stat.get("version"), str):
             data = result if isinstance(result, dict) else record.result
             if isinstance(data, dict): result = {**data, "version": stat["version"]}
-        if session.activation_id != payload["activation_id"]:
-            raise HTTPException(status_code=409, detail="文件任务返回期间 DSH 激活已结束；任务仍固定在原设备。")
+        if device_execution_id(session) != payload["activation_id"]:
+            raise HTTPException(status_code=409, detail="文件任务返回期间 根执行范围已结束；任务仍固定在原设备。")
         return JSONResponse({"protocol_version":BRIDGE_PROTOCOL_VERSION,"result":"accepted",
             "task":{"request_id":request_id,"device_id":connection.device_id,"operation":operation,
                 "status":record.status if record is not None else "unknown",
@@ -3497,8 +4177,8 @@ def create_app(runtime: SessionRuntime, *, lifespan: Any = None,
                 def is_current() -> bool:
                     return (runtime.dsh.bridge_hub.resolve(payload) is session
                             and session.epoch == payload["epoch"]
-                            and session.activation_id == payload["activation_id"]
-                            and runtime.device_registry.connection(connection.device_id) == connection)
+                            and device_execution_id(session) == payload["activation_id"]
+                            and runtime.devices.connection(connection.device_id) == connection)
 
                 handle, size = await run_in_threadpool(store.open_staged_read, **key)
 
@@ -3507,7 +4187,7 @@ def create_app(runtime: SessionRuntime, *, lifespan: Any = None,
 
                 if not is_current():
                     await run_in_threadpool(release)
-                    raise HTTPException(status_code=409, detail="附件打开期间设备或 DSH 激活已变化。")
+                    raise HTTPException(status_code=409, detail="附件打开期间设备或 根执行范围已变化。")
                 return StagedAttachmentResponse(handle, size, is_current=is_current, release=release)
             if action == "upload_chunk":
                 if type(payload["offset"]) is not int or not isinstance(payload["data_base64"], str):
@@ -3519,10 +4199,10 @@ def create_app(runtime: SessionRuntime, *, lifespan: Any = None,
                     raise ValueError("附件完成摘要字段无效。")
                 finished = await asyncio.to_thread(store.finish_core_upload, **key,
                     expected_bytes=payload["expected_bytes"], expected_sha256=payload["expected_sha256"])
-                if session.activation_id != payload["activation_id"]:
-                    raise HTTPException(status_code=409, detail="附件校验期间 DSH 激活已结束。")
+                if device_execution_id(session) != payload["activation_id"]:
+                    raise HTTPException(status_code=409, detail="附件校验期间 根执行范围已结束。")
                 source_task_id: str | None = None
-                if connection.device_id == "local":
+                if connection.device_id == runtime.devices.server_id:
                     # 使用对外原请求号入账。窗口断线或最后一条回执丢失时可只读查询。
                     source_task_id = payload["parent_request_id"]
                     try:
@@ -3549,7 +4229,7 @@ def create_app(runtime: SessionRuntime, *, lifespan: Any = None,
                             device_id=connection.device_id, operation="file.sftp.download",
                             arguments=task_arguments, timeout_seconds=600.0)
                     except Exception as exc:
-                        from ..devices.task_journal import TaskConflict
+                        from ..devices.task_journal import TaskConflict, ProgramRequestCancelled
                         if isinstance(exc, TaskConflict):
                             raise HTTPException(status_code=409, detail="设备文件写入编号已绑定其他任务内容。") from exc
                         if isinstance(exc, DeviceOutcomeUnknown):
@@ -3571,8 +4251,8 @@ def create_app(runtime: SessionRuntime, *, lifespan: Any = None,
                             raise HTTPException(status_code=502, detail="设备 FILE 写入回执与审批附件摘要不匹配。")
                         status, result = "succeeded", {"path":ticket["target_path"],"bytes":ticket["bytes"],
                             "sha256":ticket["sha256"],"transfer_id":payload["transfer_id"]}
-                if session.activation_id != payload["activation_id"]:
-                    raise HTTPException(status_code=409, detail="文件写入返回期间 DSH 激活已结束；请查询原任务。")
+                if device_execution_id(session) != payload["activation_id"]:
+                    raise HTTPException(status_code=409, detail="文件写入返回期间 根执行范围已结束；请查询原任务。")
                 return JSONResponse({"protocol_version":BRIDGE_PROTOCOL_VERSION,"result":"accepted",
                     "task":{"request_id":payload["parent_request_id"],"device_id":connection.device_id,
                         "operation":"file.write","status":status,"result":result,
@@ -3585,8 +4265,8 @@ def create_app(runtime: SessionRuntime, *, lifespan: Any = None,
             raise
         except Exception as exc:
             raise HTTPException(status_code=409, detail="文件传输票据状态、代次或内容校验失败。") from exc
-        if session.activation_id != payload["activation_id"]:
-            raise HTTPException(status_code=409, detail="文件分块返回期间 DSH 激活已结束。")
+        if device_execution_id(session) != payload["activation_id"]:
+            raise HTTPException(status_code=409, detail="文件分块返回期间 根执行范围已结束。")
         return JSONResponse({"protocol_version":BRIDGE_PROTOCOL_VERSION,"result":"accepted","transfer":result,
             "fields":{"transfer":"固定设备、代次和原请求绑定的分块收据"}},headers={"Cache-Control":"no-store"})
 
@@ -3597,17 +4277,24 @@ def create_app(runtime: SessionRuntime, *, lifespan: Any = None,
         activation_id = payload.get("activation_id")
         if not isinstance(activation_id, str) or not activation_id:
             raise HTTPException(status_code=422, detail="截图请求缺少有效的激活标识。")
-        if session.activation_id != activation_id:
-            raise HTTPException(status_code=409, detail="截图请求所属激活已失效，请等待当前任务状态刷新。")
+        if device_execution_id(session) != activation_id:
+            raise HTTPException(status_code=409, detail="截图请求所属执行范围已失效，请等待当前任务状态刷新。")
         service = runtime.history.screen_capture
         device_id = payload.get("device_id")
-        if device_id is not None and (not isinstance(device_id, str) or not device_id
+        if (not isinstance(device_id, str) or not device_id
                                       or len(device_id) > 128 or device_id != device_id.strip()):
             raise HTTPException(status_code=422, detail="截图目标设备编号无效。")
+        connection = await dsh_device_target(payload, session)
+        if (type(payload.get("connection_generation")) is not int or type(payload.get("executor_generation")) is not int):
+            raise HTTPException(status_code=422, detail="截图请求缺少固定设备代次。")
+        if (connection.connection_generation != payload["connection_generation"]
+                or connection.executor_generation != payload["executor_generation"]):
+            raise HTTPException(status_code=409, detail="截图请求所属设备代次已失效。")
+        target = runtime.devices.bind(connection.device_id, purpose="task")
+        device_id = target.device_id
         if not service.config.enabled:
             raise HTTPException(status_code=409, detail="屏幕图像设置已关闭，无法捕获屏幕。")
         if "window" in payload:
-            await dsh_device_target(payload, session)
             if not isinstance(payload["window"], dict):
                 raise HTTPException(status_code=422, detail="截图窗口身份无效")
         elif not service.available_for(device_id):
@@ -3615,10 +4302,16 @@ def create_app(runtime: SessionRuntime, *, lifespan: Any = None,
         generation = service.generation
         lease_generation = service.lease_generation("dsh", activation_id)
         try:
-            if "window" in payload:
-                packet = await service.grab_window(payload["window"], device_id=device_id, route=payload, binary=True)
+            if "region" in payload and not ({"window","monitor_id"} & payload.keys()):
+                raise ValueError("选区需要窗口或显示器标识")
+            if "window" in payload or "monitor_id" in payload:
+                if "monitor_id" in payload and not payload["monitor_id"]:
+                    raise ValueError("显示器标识不能为空")
+                if "region" in payload and not isinstance(payload["region"], dict):
+                    raise ValueError("截图选区无效")
+                packet = await service.grab_window(payload.get("window"), device_id=device_id, route=payload, binary=True, expected_target=target)
             else:
-                packet = await service.grab(source="dsh", scope=activation_id, device_id=device_id, binary=True)
+                packet = await service.grab(source="dsh", scope=activation_id, device_id=device_id, binary=True, expected_target=target)
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         except asyncio.TimeoutError as exc:
@@ -3631,8 +4324,12 @@ def create_app(runtime: SessionRuntime, *, lifespan: Any = None,
         if (generation != service.generation or not service.config.enabled
                 or lease_generation != service.lease_generation("dsh", activation_id)):
             raise HTTPException(status_code=409, detail="捕获期间屏幕图像设置已变化，本次图片已作废。")
-        if session.activation_id != activation_id:
-            raise HTTPException(status_code=409, detail="捕获期间 DSH 激活已结束，本次图片已作废。")
+        if device_execution_id(session) != activation_id:
+            raise HTTPException(status_code=409, detail="捕获期间 根执行范围已结束，本次图片已作废。")
+        try:
+            runtime.devices.check(target)
+        except RuntimeError as exc:
+            raise HTTPException(status_code=409, detail="截图期间固定设备代次已失效。") from exc
         response = capture_response(packet)
         service.consume("dsh", activation_id, packet["capture_id"])
         return response
@@ -3654,9 +4351,24 @@ def create_app(runtime: SessionRuntime, *, lifespan: Any = None,
             headers={"Cache-Control": "no-store"},
         )
 
+    @app.post("/api/internal/dsh-bridge/proposal.create")
+    async def dsh_create_proposal(request: Request) -> JSONResponse:
+        payload, session = await dsh_callback_body(request)
+        async with runtime._session_lock:
+            if runtime.shadow_session is not session or session.voice_session_id != runtime.conversation.conversation_id:
+                raise HTTPException(status_code=409, detail="根代理绑定已变化。")
+            try:
+                receipt = await session.accept_proposal(payload, runtime.root_proposals)
+            except DshBridgeError as exc:
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
+            if receipt["result"] in {"accepted", "duplicate"}:
+                await runtime.publish_shadow_product()
+        return JSONResponse({"protocol_version": BRIDGE_PROTOCOL_VERSION, **receipt},
+                            status_code=200 if receipt["result"] in {"accepted", "duplicate"} else 409)
+
     @app.post("/api/internal/dsh-bridge/display.publish")
     async def dsh_publish_display(request: Request) -> JSONResponse:
-        """display.publish（后台图文投递）：共用本机悬浮窗展示槽，独立于语音监听。"""
+        """display.publish（后台图文投递）：共用交互设备展示槽，独立于语音监听。"""
         from ..agent.display_decision import parse_display
 
         payload, session = await dsh_callback_body(request)
@@ -3672,10 +4384,10 @@ def create_app(runtime: SessionRuntime, *, lifespan: Any = None,
                 if runtime.shadow_session is not session or session.voice_session_id != runtime.conversation.conversation_id:
                     return {"result": "stale", "reason": "图文请求所属语音会话已变化。"}
                 if target is None:
-                    return {"result": "unavailable", "reason": "请先进入本机悬浮窗模式。"}
+                    return {"result": "unavailable", "reason": "当前交互设备没有展示连接。"}
                 delivery = await display.submit(target, conversation_id, None, decision)
                 if delivery is None:
-                    return {"result": "unavailable", "reason": "本机悬浮窗连接或模式已变化。"}
+                    return {"result": "unavailable", "reason": "展示连接已变化。"}
                 return {"result": "accepted", "status": "submitted",
                         "generation": target.generation, "delivery": delivery}
 
@@ -3683,10 +4395,20 @@ def create_app(runtime: SessionRuntime, *, lifespan: Any = None,
         return JSONResponse(
             {"protocol_version": BRIDGE_PROTOCOL_VERSION, **receipt,
              "fields": {"result": "请求受理结果", "status": "submitted 表示已投递，实际显示由窗口回执确认",
-                        "generation": "悬浮模式代次", "delivery": "图文投递编号", "reason": "不可用或拒绝原因"}},
+                        "generation": "展示连接代次", "delivery": "图文投递编号", "reason": "不可用或拒绝原因"}},
             status_code=200 if receipt.get("result") in {"accepted", "duplicate"} else 409,
             headers={"Cache-Control": "no-store"},
         )
+
+    @app.post("/api/internal/dsh-bridge/session.permissions")
+    async def dsh_session_permissions(request: Request) -> JSONResponse:
+        payload, session = await dsh_callback_body(request)
+        code = await session.accept_permissions(payload)
+        if code in {"accepted", "duplicate"}:
+            await runtime.publish_shadow_product()
+        return JSONResponse({"protocol_version": BRIDGE_PROTOCOL_VERSION, "result": code},
+                            status_code=200 if code in {"accepted", "duplicate", "stale"} else 409,
+                            headers={"Cache-Control": "no-store"})
 
     @app.post("/api/internal/dsh-bridge/shadow.activity")
     @app.post("/api/internal/dsh-bridge/shadow.lifecycle")
@@ -3701,6 +4423,23 @@ def create_app(runtime: SessionRuntime, *, lifespan: Any = None,
             headers={"Cache-Control": "no-store"},
         )
 
+    @app.post("/api/internal/dsh-bridge/shadow.exchange")
+    async def dsh_shadow_exchange(request: Request) -> JSONResponse:
+        """根代理正常步骤读取交流，written_revisions（实际写入的交流修订列表）只确认相应批次。"""
+        payload, session = await dsh_callback_body(request)
+        mailbox = runtime.root_mailbox
+        if ("through_revision" in payload or ("written_revisions" in payload and payload["written_revisions"] is None)
+                or ("diary_settlement_ids" in payload and payload["diary_settlement_ids"] is None)):
+            raise HTTPException(status_code=422, detail="交流确认须提供实际写入的修订列表")
+        value = mailbox.step_exchange(session, payload.get("epoch"), payload.get("activation_id"),
+                                      written=payload.get("written_revisions"), diary_through=payload.get("diary_through"),
+                                      diary_settlement_ids=payload.get("diary_settlement_ids")) if mailbox else None
+        if value is None:
+            raise HTTPException(status_code=409, detail="根交流批次或运行已失效")
+        return JSONResponse({"protocol_version": BRIDGE_PROTOCOL_VERSION, "result": "accepted", **value,
+                             "audio_available": getattr(getattr(runtime.history, "screen_observation", None), "audio_available", False) is True},
+                            headers={"Cache-Control": "no-store"})
+
     @app.post("/api/internal/dsh-bridge/shadow.context.read")
     async def dsh_shadow_context_read(request: Request) -> JSONResponse:
         payload, session = await dsh_callback_body(request)
@@ -3712,6 +4451,24 @@ def create_app(runtime: SessionRuntime, *, lifespan: Any = None,
             {"protocol_version": BRIDGE_PROTOCOL_VERSION, "result": "accepted", **value},
             headers={"Cache-Control": "no-store"},
         )
+
+    @app.post("/api/internal/dsh-bridge/checklist.publish")
+    async def dsh_checklist_publish(request: Request) -> JSONResponse:
+        payload, session = await dsh_callback_body(request)
+        if (not session.available or payload.get("voice_session_id") != session.voice_session_id
+                or session.epoch != session.context_source.shadow_context_epoch):
+            raise HTTPException(status_code=409, detail="清单绑定已失效")
+        try:
+            if type(payload.get("root_consumed", False)) is not bool:
+                raise ValueError("root_consumed（根已读取）必须是布尔值")
+            changed = session.accept_checklists(payload["checklist"])
+        except (KeyError, TypeError, ValueError) as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        # 清单用于主语音和界面；根代理只在既有模型步骤读取宿主目录的最新进度摘要。
+        if changed:
+            await runtime.publish_shadow_product()
+        return JSONResponse({"protocol_version": BRIDGE_PROTOCOL_VERSION,
+                             "result": "accepted" if changed else "duplicate"})
 
     @app.post("/api/internal/dsh-bridge/research.catalog.publish")
     async def dsh_research_catalog_publish(request: Request) -> JSONResponse:
@@ -3728,6 +4485,59 @@ def create_app(runtime: SessionRuntime, *, lifespan: Any = None,
         _payload, session = await dsh_callback_body(request)
         return JSONResponse({"protocol_version": BRIDGE_PROTOCOL_VERSION, "result": "accepted",
                              **session.research_context()}, headers={"Cache-Control": "no-store"})
+
+    @app.post("/api/internal/dsh-bridge/root.trigger")
+    async def dsh_root_trigger(request: Request) -> JSONResponse:
+        payload, _session = await dsh_callback_body(request)
+        source = payload.get("source")
+        if source not in {"research_stage", "research_completed", "research_failed", "research_restored", "screen_observer", "background_result"} or not isinstance(payload.get("request_id"), str):
+            raise HTTPException(status_code=422, detail="根代理事件来源无效")
+        mailbox = runtime.root_mailbox
+        wake_root = source != "screen_observer" or payload.get("wake_root", True)
+        if wake_root and source != "screen_observer" and (mailbox is None or mailbox.closed):
+            return JSONResponse({"protocol_version": BRIDGE_PROTOCOL_VERSION, "result": "unavailable"}, status_code=503)
+        trigger_id = payload.get("notification_id", payload["request_id"]) if source == "screen_observer" else payload["request_id"]
+        if not isinstance(trigger_id, str):
+            raise HTTPException(status_code=422, detail="根调度编号无效")
+        duplicate = bool(wake_root and mailbox is not None and (source, trigger_id) in mailbox.seen)
+        if source == "screen_observer":
+            receipt = payload.get("application_receipt")
+            if (not isinstance(receipt, dict) or not isinstance(receipt.get("id"), str)
+                    or any(receipt.get(key) != payload.get(key) for key in ("voice_session_id", "dsh_session_id", "epoch"))):
+                raise HTTPException(status_code=422, detail="观察回执归属无效")
+            previous = runtime.history.observation_receipt_record(receipt["id"])
+            if previous is not None and previous != receipt:
+                raise HTTPException(status_code=409, detail="同编号观察回执正文冲突")
+            if previous is None:
+                runtime.history.commit_runtime_context("observation_receipt_delivery", receipt)
+            notice_id = runtime.history.publish_observation_notice(receipt) if wake_root else None
+            runtime.history.persist_state()
+            wake_root = bool(notice_id)
+            if wake_root:
+                if mailbox is None or mailbox.closed:
+                    return JSONResponse({"protocol_version": BRIDGE_PROTOCOL_VERSION, "result": "unavailable"}, status_code=503)
+                trigger_id = notice_id
+                duplicate = (source, trigger_id) in mailbox.seen or mailbox.observation_notice_consumed(trigger_id)
+            else:
+                duplicate = previous is not None
+        if source == "background_result":
+            if not _session.execution_id or payload.get("execution_id") != _session.execution_id:
+                return JSONResponse({"protocol_version": BRIDGE_PROTOCOL_VERSION, "result": "stale",
+                                     "detail": "原作业所属执行范围已失效"}, status_code=409)
+            consumed = payload.get("consumed", False)
+            host_driven = payload.get("host_driven", False)
+            if not trigger_id or type(consumed) is not bool or type(host_driven) is not bool:
+                raise HTTPException(status_code=422, detail="后台结果消费确认无效")
+            duplicate = trigger_id in mailbox.claimed_background or (
+                not consumed and (trigger_id in mailbox.host_background or
+                                  not host_driven and trigger_id in mailbox.pending_background))
+            mailbox.background_result(trigger_id, consumed=consumed, host_driven=host_driven)
+        elif wake_root:
+            mailbox.trigger(source, trigger_id)
+        journal = runtime.history.journal
+        if journal is not None and not await asyncio.to_thread(journal.flush):
+            return JSONResponse({"protocol_version": BRIDGE_PROTOCOL_VERSION, "result": "pending"}, status_code=503)
+        return JSONResponse({"protocol_version": BRIDGE_PROTOCOL_VERSION, "result": "duplicate" if duplicate else "accepted"})
 
     @app.post("/api/v1/research/{operation}")
     async def research_module_operation(operation: str, payload: dict[str, Any]) -> dict[str, Any]:
@@ -3788,6 +4598,8 @@ def create_app(runtime: SessionRuntime, *, lifespan: Any = None,
             session = runtime.shadow_session
             if not isinstance(session, DshShadowAgentSession):
                 raise HTTPException(status_code=503, detail="DSH 主线尚不可用。")
+            if not getattr(runtime.state, "assistant_enabled", True):
+                raise HTTPException(status_code=503, detail="助手已暂停，保留本次定时任务。")
             previous_busy = runtime._dsh_busy
             activity_revision = runtime._dsh_activity_revision
             runtime.continuity.user_started()
@@ -3797,6 +4609,8 @@ def create_app(runtime: SessionRuntime, *, lifespan: Any = None,
                 async with session._wake_lock:
                     await session._ensure_open()
                     await session._sync_context()
+                if not getattr(runtime.state, "assistant_enabled", True):
+                    raise HTTPException(status_code=503, detail="助手已暂停，保留本次定时任务。")
                 response = await runtime.dsh.bridge.call("task.deliver", {
                     "request_id": str(payload["occurrence_id"]),
                     "voice_session_id": session.voice_session_id,
@@ -3871,18 +4685,27 @@ def create_app(runtime: SessionRuntime, *, lifespan: Any = None,
             "target": "shadow_agent", "reference": "", "creation_source": "manual",
         })
 
-    @app.post("/internal/application/approval/revoke")
-    async def application_approval_revoke(request: Request) -> dict[str, Any]:
+
+    @app.post("/internal/application/dsh-permissions")
+    async def set_product_dsh_permissions(request: Request) -> dict[str, Any]:
         authorize_application(request)
-        payload = await request.json()
-        if (not isinstance(payload, dict) or not set(payload) <= {"device_id", "category"}
-                or any(not isinstance(value, str) or not value for value in payload.values())
-                or payload.get("category") not in {None, "window_control", "process_control", "file_write", "elevated_run"}):
-            raise HTTPException(status_code=422, detail="分类授权撤销字段无效。")
+        from ..dsh.permissions import permission_request
+        try:
+            payload = permission_request(await request.json())
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
         session = runtime.shadow_session
         if not isinstance(session, DshShadowAgentSession):
-            raise HTTPException(status_code=409, detail="当前没有 DSH 执行会话。")
-        return await session.revoke_authorization(**payload)
+            raise HTTPException(status_code=409, detail="当前没有已建立的 DSH 根会话。")
+        try:
+            result = await session.set_permissions(payload)
+            if runtime.shadow_session is not session:
+                raise DshBridgeError("根会话已切换，请刷新权限状态。")
+            return result
+        except DshBridgeError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        finally:
+            await runtime.publish_shadow_product()
 
     @app.post("/internal/application/approval")
     @app.post("/internal/application/dsh-approval")
@@ -3890,20 +4713,18 @@ def create_app(runtime: SessionRuntime, *, lifespan: Any = None,
         """权限决定仅经本次桌面宿主认证转发，内部凭据不传到页面。"""
         authorize_application(request)
         try:
-            approval_id, decision, run_seq = _approval_decision_fields(await request.json())
+            payload = await request.json()
+            approval_id, decision, run_seq = _approval_decision_fields(payload)
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         async with runtime._session_lock:
-            session = runtime.shadow_session
-            if not isinstance(session, DshShadowAgentSession):
-                raise HTTPException(status_code=409, detail="当前没有 DSH（代理执行宿主）权限请求。")
-            try:
-                result = await session.decide_approval(approval_id, decision, run_seq)
-            except DshBridgeError as exc:
-                raise HTTPException(status_code=409, detail=str(exc)) from exc
-        if result.get("result") not in {"accepted", "duplicate"}:
-            raise HTTPException(status_code=409, detail="权限请求已失效或已处理，请等待状态刷新。")
-        return result
+            if payload.get("kind") == "root_proposal":
+                reply = await runtime.root_proposals.reply(approval_id, run_seq,
+                                                          "同意" if decision == "allowed-once" else "拒绝")
+                if reply["result"] not in {"accepted", "duplicate"}:
+                    raise HTTPException(status_code=409, detail="询问已处理或所属会话已变化，请刷新。")
+                return reply
+            raise HTTPException(410, "已退役分类审批，请使用手动权限开关。")
 
     @app.post("/api/internal/wake-tasks")
     async def create_wake_task_from_dsh(request: Request) -> dict[str, Any]:
@@ -4159,12 +4980,36 @@ def create_app(runtime: SessionRuntime, *, lifespan: Any = None,
                 or type(executor_generation) is not int or executor_generation < 1
                 or not valid_device_request_id(parent_request_id)):
             raise HTTPException(status_code=422, detail="TTS 文件导入请求身份或代次无效。")
-        connection = runtime.device_registry.connection(device_id)
+        connection = runtime.devices.connection(device_id)
         if (connection is None or not connection.connected or "file_transfer" not in connection.capabilities
                 or connection.connection_generation != connection_generation
                 or connection.executor_generation != executor_generation):
             raise HTTPException(status_code=409, detail="TTS 文件导入设备连接或执行器代次已变化。")
         return connection
+
+    @app.post("/internal/application/region-selection/prepare")
+    async def prepare_remote_region_selection(request: Request) -> JSONResponse:
+        """已认证设备为当前悬浮框选预留限长文件，不接受本机共享内存票据。"""
+        authorize_application(request)
+        payload = await request.json()
+        fields = {"id", "generation", "conversation_id", "expected_bytes",
+                  "_authenticated_device_id", "_connection_generation", "_executor_generation"}
+        if not isinstance(payload, dict) or set(payload) != fields:
+            raise HTTPException(status_code=422, detail="远端框选预留字段无效。")
+        device = runtime.devices.connection(payload["_authenticated_device_id"])
+        if (device is None or not device.connected or "file_transfer" not in device.capabilities
+                or device.connection_generation != payload["_connection_generation"]
+                or device.executor_generation != payload["_executor_generation"]):
+            raise HTTPException(status_code=409, detail="远端框选的设备连接或执行器已变化。")
+        target = runtime.floating_display.selection_target()
+        inbox = getattr(runtime, "_selection_inboxes", {}).get(target.connection_id) if target else None
+        if inbox is None or inbox.device != device:
+            raise HTTPException(status_code=409, detail="远端框选没有当前交互设备的窗口登记。")
+        try:
+            receipt = inbox.prepare_upload({key: payload[key] for key in ("id", "generation", "conversation_id", "expected_bytes")})
+        except (ValueError, RuntimeError) as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        return JSONResponse(receipt, headers={"Cache-Control": "no-store"})
 
     @app.post("/internal/application/tts-assets/import/prepare")
     async def prepare_remote_tts_asset_import(request: Request) -> JSONResponse:
@@ -4209,6 +5054,7 @@ def create_app(runtime: SessionRuntime, *, lifespan: Any = None,
         public_fields = {"model_id", "purpose", "filename", "expected_bytes", "expected_sha256",
                          "parent_request_id", "transfer_id"}
         connection = validate_remote_tts_import_binding(payload, public_fields)
+        target = runtime.devices.bind(connection.device_id, purpose="task")
         model_library = tts_voice_library_or_503(payload.get("model_id"))
         model_id = getattr(model_library, "model_id", None) or getattr(model_library, "model", None)
         transfer_id = device_file_transfer_id(connection, payload["parent_request_id"])
@@ -4252,7 +5098,10 @@ def create_app(runtime: SessionRuntime, *, lifespan: Any = None,
                 expected_bytes=payload["expected_bytes"], expected_sha256=payload["expected_sha256"])
             if verified != binding:
                 raise HTTPException(status_code=409, detail="TTS DFT 票据绑定与提交请求不一致。")
-            result = await asyncio.to_thread(model_library.commit_remote_import, data, **binding)
+            def commit_verified():
+                runtime.devices.check(target)
+                return model_library.commit_remote_import(data, **binding)
+            result = await asyncio.to_thread(commit_verified)
             try:
                 await asyncio.to_thread(store.mark_tts_asset_import_committed,
                     transfer_id=transfer_id, device_id=connection.device_id,
@@ -4815,17 +5664,43 @@ def create_app(runtime: SessionRuntime, *, lifespan: Any = None,
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         return {"settings": {"screen_capture": value}, **await apply_saved_product_settings(store, "屏幕图像设置")}
 
+    @app.put("/api/v1/product/settings/observation-policy")
+    async def save_observation_policy(payload: dict) -> dict:
+        store = product_store_or_404()
+        try:
+            value = await asyncio.to_thread(store.save_observation_policy, payload)
+        except (ValueError, TypeError) as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        return {"settings": {"screen_observation": value}, **await apply_saved_product_settings(store, "观察偏好")}
+
+    @app.get("/api/v1/product/screen-observation/diary")
+    async def screen_observation_diary(task_id: str | None = None, offset: int = 0, limit: int = 50) -> JSONResponse:
+        """screen_observation_diary（正式观察日记）：只读当前会话的已提交批次。"""
+        try:
+            diary = runtime.history.observation_diary(task_id=task_id, offset=offset, limit=limit)
+        except ValueError as error:
+            raise HTTPException(status_code=422, detail=str(error)) from error
+        return JSONResponse(diary, headers={"Cache-Control": "no-store"})
+
     @app.post("/api/v1/product/screen-observation/control")
     async def screen_observation_control(payload: dict) -> dict:
-        if set(payload) != {"operation"} or payload["operation"] not in ("pause", "resume", "status"):
-            raise HTTPException(status_code=422, detail="观察控制仅支持pause（暂停）、resume（恢复）或status（状态）")
+        if set(payload) - {"operation","task_id"} or payload.get("operation") not in ("pause", "resume", "status","stop"):
+            raise HTTPException(status_code=422, detail="观察控制仅支持pause（暂停）、resume（恢复）、status（状态）或stop（停止指定任务）")
         service = getattr(runtime.history, "screen_observation", None)
         if payload["operation"] == "status":
             return {"screen_observation": service.status() if service is not None else {"state":"stopped"}}
         if service is None:
             raise HTTPException(status_code=409, detail="当前没有正在运行的观察周期")
         try:
-            status = await service.control_capture(payload["operation"])
+            selected = service.task_service(payload["task_id"]) if "task_id" in payload else service
+            if payload["operation"] == "stop":
+                episode = runtime.controller.episode
+                if not episode:
+                    raise RuntimeError("当前没有活动语音会话")
+                await selected.delegate(episode, "stop")
+            else:
+                await selected.control_capture(payload["operation"])
+            status = service.status()
         except (BufferError, RuntimeError, ValueError) as error:
             raise HTTPException(status_code=409, detail=str(error)) from error
         return {"screen_observation": status}
@@ -4837,7 +5712,7 @@ def create_app(runtime: SessionRuntime, *, lifespan: Any = None,
             value = await store.save_wake(body)
             return {
                 "settings": value,
-                **await apply_saved_product_settings(store, "KWS（关键词唤醒）设置"),
+                **await apply_saved_product_settings(store, "唤醒词设置"),
             }
         except Exception as exc:
             product_error = exc
@@ -4850,8 +5725,6 @@ def create_app(runtime: SessionRuntime, *, lifespan: Any = None,
     async def update_product_quiet_hours(body: dict[str, Any]) -> dict[str, Any]:
         try:
             store = product_store_or_404()
-            if body.get("enabled") and not runtime.config.wake.enabled:
-                raise ProductSettingsError("请先开启并保存 KWS（关键词唤醒）设置；组件加载完成后即可启用被动静默。")
             value = store.save_quiet_hours(body)
             await runtime.apply_quiet_hours(value["quiet_hours"])
             if runtime._pending_product_settings is not None:
@@ -4888,16 +5761,13 @@ def create_app(runtime: SessionRuntime, *, lifespan: Any = None,
             try:
                 async with runtime._session_lock:
                     runtime.configure_dsh_approvals()
-                    session = runtime.shadow_session
-                    if isinstance(session, DshShadowAgentSession) and value["continuous_enabled"] != previous["continuous_enabled"]:
-                        await session.notify_voice_approval()
                     await runtime.bus.publish(runtime.snapshot())
             except Exception:
                 await asyncio.to_thread(store.save_approvals, previous)
                 runtime.configure_dsh_approvals()
                 raise
             return {"settings": {"approvals": value}, "effective_from": "immediate", "pending": False,
-                    "message": "授权确认设置已保存并即时生效。"}
+                    "message": "采集设置已保存并即时生效。"}
         except Exception as exc:
             registry_error(exc)
             raise AssertionError("unreachable")
@@ -5029,6 +5899,12 @@ def create_app(runtime: SessionRuntime, *, lifespan: Any = None,
         except Exception as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
 
+    def capture_origin():
+        from ..devices.origin import origin
+        target = origin.get() or runtime.devices.bind("server", purpose="capture")
+        runtime.devices.check(target)
+        return target
+
     @app.post("/api/v1/speaker/enrollment/{enrollment_id}/capture")
     async def capture_speaker_enrollment_segment(enrollment_id: str, body: dict[str, Any]) -> dict[str, Any]:
         """Record one enrollment segment from the runtime input device."""
@@ -5043,7 +5919,7 @@ def create_app(runtime: SessionRuntime, *, lifespan: Any = None,
                 index=body.get("index"),
                 label=str(body.get("label") or ""),
                 seconds=float(seconds),
-                capture_id=body.get("capture_id"),
+                capture_id=body.get("capture_id"), origin=capture_origin(),
             )
         except EnrollmentCaptureError as exc:
             raise HTTPException(status_code=422,
@@ -5055,7 +5931,7 @@ def create_app(runtime: SessionRuntime, *, lifespan: Any = None,
         try:
             if set(body) - {"capture_id", "cancel"} or not isinstance(body.get("capture_id"), str) or not isinstance(body.get("cancel", False), bool):
                 raise ValueError("需要 capture_id（采集请求标识）与可选 cancel（取消本段）")
-            return await runtime.stop_speaker_capture(owner, body["capture_id"], cancel=body.get("cancel", False))
+            return await runtime.stop_speaker_capture(owner, body["capture_id"], cancel=body.get("cancel", False), origin=capture_origin())
         except Exception as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
 
@@ -5182,7 +6058,7 @@ def create_app(runtime: SessionRuntime, *, lifespan: Any = None,
         try:
             if set(body) - {"seconds", "capture_id"} or "seconds" not in body:
                 raise ValueError("录制字段必须是 seconds（秒数），可选 capture_id（采集请求标识）")
-            return await runtime.capture_speaker_test(seconds=body.get("seconds"), capture_id=body.get("capture_id"))
+            return await runtime.capture_speaker_test(seconds=body.get("seconds"), capture_id=body.get("capture_id"), origin=capture_origin())
         except EnrollmentCaptureError as exc:
             raise HTTPException(status_code=422,
                                 detail={"code": exc.code, "message": str(exc)}) from exc
@@ -5218,7 +6094,11 @@ def create_app(runtime: SessionRuntime, *, lifespan: Any = None,
         try:
             registry = registry_or_404()
             result = await registry.save_fixed_credentials(body)
-            await runtime.refresh_provider_credentials(registry)
+            # 已经由保存入口校验字段。只刷新本次实际填写的服务，空白保留原值。
+            updated = [field.upper() for field, value in body.items() if value.strip()]
+            activated = await runtime.refresh_provider_credentials(registry, only_environment=updated[0] if len(updated) == 1 else None)
+            if not activated.issuperset(updated):
+                raise ModelRegistryError("接口密钥已保存，但部分服务未能读回。请检查本机凭据存储后重试组件。")
             pending = getattr(runtime, "_minimax_dsh_sync_pending", False)
             await runtime.bus.publish(runtime.snapshot())
             return {**result, "dsh_sync_pending": pending,
@@ -5311,7 +6191,7 @@ def create_app(runtime: SessionRuntime, *, lifespan: Any = None,
                 _authorize_device_gateway_request(runtime, websocket, {
                     "protocol_version": 1, "connection_generation": generation, "executor_generation": executor,
                 }, method="GET")
-                device = runtime.device_registry.connection(websocket.headers.get("x-voice-terminal-device-id", ""))
+                device = runtime.devices.connection(websocket.headers.get("x-voice-terminal-device-id", ""))
                 if (device is None or not device.connected or device.connection_generation != generation
                         or device.executor_generation != executor):
                     raise ValueError("设备任务会话已失效。")
@@ -5323,8 +6203,26 @@ def create_app(runtime: SessionRuntime, *, lifespan: Any = None,
         sequencer = ProtocolSequencer(lambda: runtime.conversation.conversation_id)
         subscription = runtime.bus.subscribe()
         connection_id = uuid4().hex
+        from .region_selection import SelectionInbox
+        from .text_selection import TextInbox
+        text_inbox = TextInbox(runtime, connection_id, device)
+        selection_inbox = SelectionInbox(runtime, connection_id, device)
+        selection_inbox.gestures = text_inbox.gestures
+        text_inbox.pictures = selection_inbox
+        if not hasattr(runtime, "_selection_inboxes"):
+            runtime._selection_inboxes = {}
+        runtime._selection_inboxes[connection_id] = selection_inbox
         debug_events: asyncio.Queue[VoiceEvent] = asyncio.Queue()
         writer = _VoiceSocketWriter(websocket)
+
+        async def notify_selection(key, result, message):
+            try:
+                if websocket.client_state.name == "CONNECTED":
+                    await writer.send_json(sequencer.envelope(event("display.text.receipt",
+                                           id=key, result=result, message=message[:240])))
+            except (WebSocketDisconnect, OSError, RuntimeError):
+                logger.info("主动输入回执未送达，沿用会话记录")
+        text_inbox.notify = notify_selection
         changed = asyncio.Event()
         runtime.device_state_waiters.add(changed)
         last_revision = 0
@@ -5335,13 +6233,15 @@ def create_app(runtime: SessionRuntime, *, lifespan: Any = None,
                 while True:
                     await changed.wait()
                     changed.clear()
-                    if device and runtime.device_registry.connection(device.device_id) != device:
+                    if device and runtime.devices.connection(device.device_id) != device:
                         await writer.close(code=1008)
                         return
                     value = device_snapshot()
+                    selection_inbox.invalidate_if_stale()
+                    text_inbox.invalidate_if_stale()
                     if value["revision"] != last_revision:
                         await writer.send_json(sequencer.envelope(event(
-                            "devices.snapshot", **value, self_device_id=device.device_id if device else "local",
+                            "devices.snapshot", **value, self_device_id=device.device_id if device else runtime.devices.server_id,
                         )))
                         last_revision = value["revision"]
             except Exception:
@@ -5352,13 +6252,13 @@ def create_app(runtime: SessionRuntime, *, lifespan: Any = None,
             detail = None
             try:
                 if command == VoiceSocketCommand.SESSION_START:
-                    await runtime.start_listening(remote_lease=lease, expected_stop_revision=stop_revision)
+                    await runtime.set_assistant_enabled(True, remote_lease=lease, expected_stop_revision=stop_revision)
                     if (not runtime.state.listening and not runtime.listening_intent_pending()
                             and stop_revision == runtime._listen_stop_revision):
                         result = "rejected"
                         detail = (runtime.state.can_start_reason or {}).get("message") or "服务端未能开始录制。"
                 else:
-                    await runtime.stop_listening()
+                    await runtime.set_assistant_enabled(False, remote_lease=lease)
             except Exception:
                 logger.exception("device.voice_command_failed command=%s", command)
                 result, detail = "rejected", "服务端未能完成录制操作。"
@@ -5370,9 +6270,29 @@ def create_app(runtime: SessionRuntime, *, lifespan: Any = None,
                 "device.intent", request_id=request_id, result=result, detail=detail,
             )))
 
-        event_task = asyncio.create_task(_forward_events(writer, subscription, sequencer, connection_id), name="websocket-events")
+        event_task = asyncio.create_task(_forward_events(writer, subscription, sequencer, connection_id, runtime.floating_display), name="websocket-events")
         debug_task = asyncio.create_task(_forward_debug_events(writer, debug_events, sequencer), name="websocket-shadow-debug")
         device_task = asyncio.create_task(follow_devices(), name="websocket-device-state")
+        async def compact_async(request_id, operation):
+            try:
+                await runtime.compact_session()
+                await writer.send_json(sequencer.envelope(event("session.operation",
+                    request_id=request_id, operation=operation, status="completed")))
+            except (Exception, asyncio.CancelledError):
+                if not getattr(runtime, "_closed", False):
+                    await _send_error(writer, sequencer, "SESSION_COMPACT_FAILED",
+                        "会话压缩未全部完成，原始记录已保留，可以重试。", None, True, request_id=request_id)
+
+        async def start_local(revision):
+            try:
+                await runtime.set_assistant_enabled(True, expected_stop_revision=revision)
+            except Exception:
+                logger.exception("本机助手启动失败")
+                await runtime.bus.publish(event("error", code="ASSISTANT_START_FAILED",
+                    message="助手暂未启动，已保留原会话。", recoverable=True))
+            finally:
+                runtime.device_state_changed()
+
         start_task = None
         # Let the forwarding task register its queue before a fast
         # session.start command can publish the first turn event.
@@ -5387,7 +6307,7 @@ def create_app(runtime: SessionRuntime, *, lifespan: Any = None,
                     continue
                 command, _payload = parsed
                 logger.info("websocket.command peer=%s command=%s", websocket.client, command)
-                if device and runtime.device_registry.connection(device.device_id) != device:
+                if device and runtime.devices.connection(device.device_id) != device:
                     await writer.close(code=1008)
                     return
                 if (getattr(runtime, "application_initializing", False) is True
@@ -5395,21 +6315,65 @@ def create_app(runtime: SessionRuntime, *, lifespan: Any = None,
                     await _send_error(writer, sequencer, "RUNTIME_STARTING", "组件仍在加载，请等待启动完成。", None, True,
                                       request_id=message["request_id"])
                     continue
-                _payload, _ = await agent_debug.point(
-                    f"WS /ws:{command}", "input", _payload, lambda value: isinstance(value, dict))
+                if command not in (VoiceSocketCommand.DISPLAY_SELECTION, VoiceSocketCommand.DISPLAY_TEXT):
+                    _payload, _ = await agent_debug.point(
+                        f"WS /ws:{command}", "input", _payload, lambda value: isinstance(value, dict))
                 if command == VoiceSocketCommand.SUBSCRIBE:
                     await writer.send_json(sequencer.envelope(runtime.snapshot()))
                     changed.set()
+                elif command in (VoiceSocketCommand.DISPLAY_SELECTION, VoiceSocketCommand.DISPLAY_TEXT):
+                    try:
+                        origin = websocket.headers.get("origin")
+                        if device is None and origin not in {*origins, f"http://{websocket.url.netloc}"}:
+                            raise ValueError("当前连接没有本机框选权限。")
+                        if command == VoiceSocketCommand.DISPLAY_TEXT:
+                            result = await text_inbox.receive(_payload)
+                            if result:
+                                await writer.send_json(sequencer.envelope(event("display.text.receipt",
+                                    id=_payload["id"], result=result)))
+                        else:
+                            result = await selection_inbox.receive(_payload)
+                            if result:
+                                await notify_selection(_payload["id"], result, "")
+                    except (ValueError, RuntimeError) as exc:
+                        if isinstance(_payload, dict) and isinstance(_payload.get("id"), str):
+                            failed = text_inbox.gestures.get(_payload["id"])
+                            if (failed and (failed.released or failed.release_time is not None)
+                                    and not failed.ready and _payload.get("stage") in {"text", "dib", "png", "position", "picture"}):
+                                text_inbox.releases.pop(failed.key, None)
+                                try:
+                                    result = await failed.material(error="选区读取失败")
+                                except ValueError as failure:
+                                    await notify_selection(failed.key, "failed", str(failure))
+                                else:
+                                    if result:
+                                        await notify_selection(failed.key, result, "")
+                                continue
+                        if command == VoiceSocketCommand.DISPLAY_TEXT:
+                            await writer.send_json(sequencer.envelope(event("display.text.receipt",
+                                id=_payload.get("id"), result="failed", message=str(exc)[:240])))
+                            continue
+                        await _send_error(writer, sequencer, "REGION_SELECTION_FAILED", str(exc)[:240], None, True,
+                                          request_id=message["request_id"])
                 elif command in {VoiceSocketCommand.DISPLAY_MODE, VoiceSocketCommand.DISPLAY_RECEIPT}:
+                    if (command == VoiceSocketCommand.DISPLAY_MODE and device is None
+                            and websocket.headers.get("origin") not in {*origins, f"http://{websocket.url.netloc}"}):
+                        await _send_error(writer, sequencer, "DISPLAY_MODE_INVALID", "当前连接没有本机窗口登记权限。", None, True,
+                                          request_id=message["request_id"])
+                        continue
                     display = getattr(runtime, "floating_display", None)
-                    if device is not None or display is None:
+                    if display is None:
                         await _send_error(writer, sequencer, "DISPLAY_UNAVAILABLE", "当前连接没有本机图文展示权限。", None, True,
                                           request_id=message["request_id"])
-                    elif command == VoiceSocketCommand.DISPLAY_MODE and not display.set_mode(connection_id, _payload):
+                    elif command == VoiceSocketCommand.DISPLAY_MODE and not display.set_mode(connection_id, _payload, device):
                         await _send_error(writer, sequencer, "DISPLAY_MODE_INVALID", "图文展示模式参数无效。", None, True,
                                           request_id=message["request_id"])
                     elif command == VoiceSocketCommand.DISPLAY_RECEIPT:
                         display.receive(connection_id, _payload)
+                    if command == VoiceSocketCommand.DISPLAY_MODE and display and display.target() and hasattr(runtime, "window_preview"):
+                        runtime.window_preview.ensure_local()
+                    if command == VoiceSocketCommand.DISPLAY_MODE:
+                        selection_inbox.invalidate_if_stale()
                 elif command == VoiceSocketCommand.CONVERSATION_IMAGE_READ:
                     cid = _payload.get("conversation_id")
                     aid = _payload.get("attachment_id")
@@ -5428,13 +6392,21 @@ def create_app(runtime: SessionRuntime, *, lifespan: Any = None,
                             await asyncio.sleep(0)
                 elif command in {VoiceSocketCommand.SESSION_START, VoiceSocketCommand.SESSION_STOP}:
                     if device is None:
-                        await (runtime.start_listening() if command == VoiceSocketCommand.SESSION_START else runtime.stop_listening())
+                        if hasattr(runtime, "set_assistant_enabled"):
+                            if command == VoiceSocketCommand.SESSION_START:
+                                # 设备就绪和恢复可异步完成，当前连接继续接收停止命令。
+                                if start_task is None or start_task.done():
+                                    start_task = asyncio.create_task(start_local(runtime._listen_stop_revision))
+                                continue
+                            await runtime.set_assistant_enabled(False)
+                        else:
+                            await (runtime.start_listening() if command == VoiceSocketCommand.SESSION_START else runtime.stop_listening())
                         runtime.device_state_changed()
                         continue
                     request_id = message["request_id"]
-                    lease = runtime.device_registry.active
+                    lease = runtime.devices.active
                     stop_revision = runtime._listen_stop_revision
-                    if (lease is None or runtime.device_registry.connection(device.device_id) != device
+                    if (lease is None or runtime.devices.connection(device.device_id) != device
                             or not runtime.remote_media_control_ready(device.device_id, device.connection_generation)):
                         await writer.send_json(sequencer.envelope(event(
                             "device.intent", request_id=request_id, result="rejected",
@@ -5452,6 +6424,14 @@ def create_app(runtime: SessionRuntime, *, lifespan: Any = None,
                         )))
                 elif command in {VoiceSocketCommand.SESSION_COMPACT, VoiceSocketCommand.SESSION_RESET, VoiceSocketCommand.SESSION_CLEAR}:
                     operation = command.split(".")[1]
+                    if operation != "clear" and getattr(runtime.state, "listening", False):
+                        active = getattr(runtime, "_manual_compaction", None)
+                        if active and not active.done():
+                            await _send_error(writer, sequencer, "SESSION_COMPACT_PENDING", "会话压缩中。", None, True,
+                                              request_id=message["request_id"])
+                        else:
+                            runtime._manual_compaction = asyncio.create_task(compact_async(message["request_id"], operation))
+                        continue
                     try:
                         if operation != "clear":
                             await runtime.compact_session()
@@ -5465,6 +6445,12 @@ def create_app(runtime: SessionRuntime, *, lifespan: Any = None,
                             "SESSION_CLEAR_FAILED" if operation == "clear" else "SESSION_COMPACT_FAILED",
                             "会话清除未完成，原有材料已保留。" if operation == "clear" else "会话压缩未全部完成，原始记录已保留，可以重试。", None, True,
                             request_id=message["request_id"])
+                elif command == VoiceSocketCommand.SESSION_DIALOGUE:
+                    if not await runtime.set_dialogue(_payload.get("mode"), _payload.get("silenced")):
+                        await _send_error(writer, sequencer, "INVALID_DIALOGUE", "对话模式或静默状态无效。", None, True)
+                elif command == VoiceSocketCommand.SESSION_ROOT_WAKE:
+                    if not await runtime.set_root_exchange_wake(_payload.get("enabled")):
+                        await _send_error(writer, sequencer, "INVALID_ROOT_WAKE", "根代理同步开关必须是布尔值。", None, True)
                 elif command == VoiceSocketCommand.SESSION_REASONING_MODE:
                     mode = _payload.get("mode")
                     if not isinstance(mode, str) or not await runtime.set_reasoning_mode(mode):
@@ -5498,6 +6484,13 @@ def create_app(runtime: SessionRuntime, *, lifespan: Any = None,
             logger.info("WebSocket closed: %s", exc)
         finally:
             logger.info("websocket.disconnected peer=%s", websocket.client)
+            try:
+                text_inbox.close()
+                selection_inbox.close()
+            except RuntimeError:
+                logger.exception("关闭框选暂存失败，继续释放实时连接")
+            finally:
+                runtime._selection_inboxes.pop(connection_id, None)
             runtime.device_state_waiters.discard(changed)
             if display := getattr(runtime, "floating_display", None):
                 display.disconnect(connection_id)
@@ -5520,8 +6513,10 @@ class _VoiceSocketWriter:
         self.websocket = websocket
         self.lock = asyncio.Lock()
 
-    async def send_json(self, payload: dict[str, Any]) -> None:
+    async def send_json(self, payload: dict[str, Any], *, allowed=None) -> None:
         async with self.lock, asyncio.timeout(3.0):
+            if allowed is not None and not allowed():
+                return
             await self.websocket.send_json(payload)
 
     async def close(self, *, code: int) -> None:
@@ -5532,13 +6527,16 @@ class _VoiceSocketWriter:
             pass
 
 
-async def _forward_events(websocket: Any, subscription: Any, sequencer: ProtocolSequencer, connection_id: str | None = None) -> None:
+async def _forward_events(websocket: Any, subscription: Any, sequencer: ProtocolSequencer, connection_id: str | None = None, display=None) -> None:
     try:
         async for value in subscription:
+            allowed = None
             if value.type == "display.command":
-                if not connection_id or value.payload.get("_display_connection") != connection_id:
+                if not connection_id or display is None or not display.accepts_command(connection_id, value.payload):
                     continue
-                value = replace(value, payload={key: val for key, val in value.payload.items() if key != "_display_connection"})
+                original = value.payload
+                allowed = lambda original=original: display.accepts_command(connection_id, original)
+                value = replace(value, payload={key: val for key, val in value.payload.items() if not key.startswith("_display_")})
             elif not sequencer.public(value):
                 continue
             if value.type == "speech.completed":
@@ -5548,7 +6546,10 @@ async def _forward_events(websocket: Any, subscription: Any, sequencer: Protocol
                             payload.get("input_id") or value.turn_id, payload.get("speech_id"), payload.get("status"), delivery.get("status"))
             else:
                 logger.debug("websocket.event type=%s input_id=%s", value.type, value.payload.get("input_id") or value.turn_id)
-            await websocket.send_json(sequencer.envelope(value))
+            if allowed is not None:
+                await websocket.send_json(sequencer.envelope(value), allowed=allowed)
+            else:
+                await websocket.send_json(sequencer.envelope(value))
     except asyncio.CancelledError:
         raise
     except Exception:

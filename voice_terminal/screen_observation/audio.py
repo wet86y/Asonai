@@ -32,14 +32,14 @@ class ObservationAudio:
         self.closed = False
 
     def schedule(self, status=None, *, paused=False):
-        """只按既有空闲准入调度识别；捕获暂停不冻结已接收的积压。"""
+        """只按双路离线准入调度识别；捕获暂停不冻结已接收的积压。"""
         if self.closed:
             return
         if (self._pending and time.monotonic() >= self._retry_at
                 and (self._recognition is None or self._recognition.done())):
-            route = self.admission()
-            if route is not None:
-                self._recognition = asyncio.create_task(self._recognize(*route))
+            url = self.admission()
+            if url is not None:
+                self._recognition = asyncio.create_task(self._recognize(url))
 
     async def receive(self, metadata, pcm):
         """长期音频流直接接管原件；确认接收不等待ASR空闲。"""
@@ -59,7 +59,7 @@ class ObservationAudio:
             self._gaps.append({"after_sequence": self.received_through, "before_sequence": seq,
                 "from": self._last_received_to, "to": start,
                 "reason": "backlog_capacity" if seq > self.received_through + 1 else "capture_discontinuity"})
-        row = {**metadata, "from": start, "to": end, "clock_uncertainty_seconds": uncertainty,
+        row = {**metadata, "cycle_id": self.cycle.cycle_id, "revision": getattr(self.cycle, "capture_revision", 1), "from": start, "to": end, "clock_uncertainty_seconds": uncertainty,
                "device_id": self.cycle.device_id}
         self._pending.append((row, key))
         self.received_through = seq
@@ -67,7 +67,7 @@ class ObservationAudio:
         self._transfer_error = None
         self.schedule()
 
-    async def _recognize(self, url: str, allow_streaming: bool):
+    async def _recognize(self, url: str):
         try:
             if self._asr is None or self._asr.url != url:
                 if self._asr is not None:
@@ -76,17 +76,15 @@ class ObservationAudio:
             await self._asr.connect()
             row, key = self._pending[0]
             pcm = await asyncio.to_thread(self.cycle.archive.storage.get_audio, key)
-            permit = self.admission()
-            if self.closed or permit is None or permit[0] != url:
+            if self.closed or self.admission() != url:
                 return
-            allow_streaming = allow_streaming and permit[1]
-            result = await self._asr.transcribe_observation(pcm, allow_streaming=allow_streaming)
+            result = await self._asr.transcribe_observation(pcm)
             if self.closed:
                 return
             if result.get("status") == "deferred":
                 return  # 等下一个可用空闲点，保留同一个原始片段及设备时间。
             text, route = result.get("text"), result.get("route")
-            if result.get("status") != "complete" or not isinstance(text, str) or route not in {"offline", "streaming"}:
+            if result.get("status") != "complete" or not isinstance(text, str) or route != "offline":
                 raise ValueError("程序音识别回执无效")
             if text.strip():
                 transcript = {**row, "text": text.strip(), "route": route}
@@ -101,6 +99,7 @@ class ObservationAudio:
             self._pending.popleft()
             self.processed_through = row["sequence"]
             self._processed_to = row["to"]
+            self.cycle.release_recognized_images()
             self._route = route
             self._recognition_error = None
             if not self.closed:
@@ -121,10 +120,10 @@ class ObservationAudio:
             await asyncio.to_thread(self.cycle.archive.add_transcript, transcript, replacing_audio=key)
             if not self.cycle.closed:
                 try:
-                    await self.cycle.prepare_subtitles(span=(transcript["from"], transcript["to"]))
                     callback = getattr(self.cycle, "on_transcript", None)
                     if callable(callback):
                         callback(transcript)
+                    await self.cycle.prepare_subtitles(span=(transcript["from"], transcript["to"]))
                 except (OSError, RuntimeError) as error:
                     self.cycle.state["subtitle_error"] = str(error)[:240]
         finally:
@@ -190,6 +189,8 @@ class ObservationAudio:
                                    "reason": "capture_ended_before_recognition"})
         keys = [key for row, key in self._pending if row["sequence"] != self._committing_sequence]
         self._pending.clear()
+        if not self.cycle.closed:
+            self.cycle.release_recognized_images()
         if keys:
             def release():
                 for key in keys:

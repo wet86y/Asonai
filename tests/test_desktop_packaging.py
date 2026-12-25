@@ -12,6 +12,18 @@ from voice_terminal.distribution import digest, manifest, verify, verify_install
 from voice_terminal.paths import atomic_json
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def test_bundled_model_assets_match_locked_bytes_and_digest():
+    """随包种子必须与资源目录的大小及 SHA-256（内容摘要）逐字节一致。"""
+    catalog = json.loads((ROOT / "config/resources/catalog.json").read_text(encoding="utf-8"))
+    for resource in catalog["resources"]:
+        for item in resource.get("files", []):
+            if not item.get("asset"):
+                continue
+            asset = ROOT / "config/resources" / item["asset"]
+            assert asset.stat().st_size == item["size_bytes"], f"随包资源大小不匹配：{item['asset']}"
+            assert digest(asset) == item["sha256"], f"随包资源摘要不匹配：{item['asset']}"
 DSH_VERSION = '0.2.1-rc.5'  # DSH（代理宿主）版本。
 DSH_COMMIT = 'b830ec950faba0a46dda564be3e2d854afed94f1'  # commit（源码提交号）。
 
@@ -257,15 +269,17 @@ def test_native_cache_records_lock_changes_without_deleting_channel_outputs(tmp_
 def test_dsh_cache_refresh_preserves_tracked_sources(tmp_path, monkeypatch):
     module = script('prepare-build-cache')
     monkeypatch.setattr(module, 'ROOT', tmp_path)
-    source = tmp_path / '.local/build/dsh/source'
-    for relative in ('config/dsh/runtime.lock.json', '.local/build/dsh/source/pnpm-lock.yaml',
-                     '.local/build/dsh/source/packages/a/lib/tracked.js',
-                     '.local/build/dsh/source/packages/b/lib/generated.js',
-                     '.local/build/dsh/source/node_modules/old.js'):
+    source = tmp_path / '.local/build/dsh/rc3/source'
+    for relative in ('config/dsh/runtime.lock.json', '.local/build/dsh/rc3/source/pnpm-lock.yaml',
+                     '.local/build/dsh/rc3/source/packages/a/lib/tracked.js',
+                     '.local/build/dsh/rc3/source/packages/b/lib/generated.js',
+                     '.local/build/dsh/rc3/source/node_modules/old.js'):
         path = tmp_path / relative
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text('content')
-    monkeypatch.setattr(module.subprocess, 'check_output', lambda _: b'packages/a/lib/tracked.js\0')
+    with zipfile.ZipFile(source.with_suffix('.zip'), 'w') as archive:
+        archive.writestr('locked/packages/a/lib/tracked.js', 'content')
+        archive.writestr('locked/pnpm-lock.yaml', 'content')
     module.prepare('dsh', 'node-1')
     module.prepare('dsh', 'node-2')
     assert (source / 'packages/a/lib/tracked.js').is_file()

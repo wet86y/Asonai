@@ -9,7 +9,8 @@ OBSERVATION_SEGMENT_MAX_BYTES = 16_000 * 2 * 3  # OBSERVATION_SEGMENT_MAX_BYTES�
 STREAM_AUDIO_MAX_BYTES = 16_000 * 2
 STREAM_CHECKPOINT_WINDOWS = 8
 STREAM_SOURCE_TYPES = frozenset({"stream.start", "stream.audio"})
-STREAM_CONTROL_TYPES = frozenset({"stream.prime", "stream.claim", "stream.finalize", "stream.release"})
+STREAM_CONTROL_TYPES = frozenset({"stream.prime", "stream.claim", "stream.finalize", "stream.release",
+                                  "stream.observe"})  # stream.observe（订阅主解码流增量，不创建对话轮次）
 STREAM_TYPES = STREAM_SOURCE_TYPES | STREAM_CONTROL_TYPES | {"stream.stop"}
 
 

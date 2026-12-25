@@ -141,11 +141,11 @@ describe('悬浮窗动效扩展接口', () => {
     expect(wrapper.find('.floating-caption').exists()).toBe(false)
   })
 
-  it('通知单独撑开卡片，短时提示消失后仍可按顺序逐项审批', async () => {
+  it('通知单独撑开卡片，短时提示消失后仍可按顺序答复动作询问', async () => {
     const notifications: FloatingNotifications = {
       approvals: [
-        { approvalId: 'first', runSeq: 7, text: '第一笔操作' },
-        { approvalId: 'second', runSeq: 7, text: '第二笔操作' },
+        { kind:'root_proposal', approvalId: 'first', runSeq: 7, text: '第一笔操作' },
+        { kind:'root_proposal', approvalId: 'second', runSeq: 7, text: '第二笔操作' },
       ], busy: false, continuous: false, error: null,
       message: { id: 1, text: '已创建定时任务。', fading: false },
     }
@@ -160,7 +160,7 @@ describe('悬浮窗动效扩展接口', () => {
     expect(wrapper.find('.floating-approval header button').exists()).toBe(false)
     await wrapper.setProps({ notifications: { ...notifications, approvals: [...notifications.approvals].reverse() } })
     expect(wrapper.get('.floating-approval-text').text()).toBe('第一笔操作')
-    expect(wrapper.get('.continuous-approval-button').attributes()).toHaveProperty('disabled')
+    expect(wrapper.find('.continuous-approval-button').exists()).toBe(false)
     await wrapper.setProps({ notifications: { ...notifications, message: null } })
     expect(card.element.style.getPropertyValue('--card-height')).toBe(`${APPROVAL_HEIGHT}px`)
     await wrapper.get('.trace-permission-actions .save-button').trigger('click')
@@ -176,6 +176,21 @@ describe('悬浮窗动效扩展接口', () => {
     expect(card.classes()).toContain('empty')
     await wrapper.setProps({ notifications: { ...notifications, message: null, approvals: notifications.approvals.slice(0, 1) } })
     expect(wrapper.get('.floating-approval-progress').text()).toBe('1/1')
+  })
+
+  it('动作询问在可连续授权的录音窗口也只显示同意与算了', async () => {
+    const notifications: FloatingNotifications = {
+      approvals: [{kind: 'root_proposal', approvalId: 'ask', runSeq: 3, text: '现在查看日志吗？'}],
+      continuous: true, busy: false, error: null, message: null,
+    }
+    const wrapper = mount(FloatingDisplayWindow, { props: {
+      generation: 1, request: null, notifications, dispatch: vi.fn(async () => null), resolveImage: String,
+    } })
+    mounted.push(wrapper)
+    const buttons = wrapper.findAll('.trace-permission-actions button')
+    expect(buttons.map(button => button.text())).toEqual(['同意', '算了'])
+    await buttons[1].trigger('click')
+    expect(wrapper.emitted('approval')).toEqual([['ask', 3, 'rejected']])
   })
 
   it('按宿主同一帧的球侧轴心缩放，临界位置沿用工作区修正', async () => {

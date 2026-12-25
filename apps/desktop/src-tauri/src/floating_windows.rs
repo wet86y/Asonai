@@ -60,11 +60,23 @@ pub enum ApprovalDecision {
 }
 
 #[derive(Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "snake_case")]
+enum PromptKind {
+    RootProposal, // 根代理提出的一次动作询问。
+}
+
+#[derive(Default, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct ApprovalPrompt {
     approval_id: String,
     run_seq: u64,
     text: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    kind: Option<PromptKind>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    category: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    device_id: Option<String>,
 }
 
 #[derive(Deserialize, Serialize, PartialEq)]
@@ -78,6 +90,8 @@ struct SystemMessage {
 #[derive(Default, Deserialize, Serialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Notifications {
+    preview: Option<Value>, // 动态预览，仅携带实例和设备信息
+    card: Option<Value>, // 主窗口已验收图文
     approvals: Vec<ApprovalPrompt>,
     busy: bool,
     continuous: bool,
@@ -87,7 +101,7 @@ pub struct Notifications {
 
 impl Notifications {
     fn height(&self) -> f64 {
-        (if self.approvals.is_empty() { 0. } else { APPROVAL_HEIGHT })
+        (if self.preview.is_some() {168.} else {0.}) + (if self.approvals.is_empty() { 0. } else { APPROVAL_HEIGHT })
             + if self.message.is_some() { NOTICE_HEIGHT } else { 0. }
     }
 
@@ -107,7 +121,8 @@ impl Notifications {
     fn can_decide(&self, approval_id: &str, run_seq: u64, decision: ApprovalDecision) -> bool {
         !self.busy
             && (decision != ApprovalDecision::AllowedUntilSilence || self.continuous)
-            && self.approvals.iter().any(|item| item.approval_id == approval_id && item.run_seq == run_seq)
+            && self.approvals.iter().any(|item| item.approval_id == approval_id && item.run_seq == run_seq
+                && (item.kind.is_none() || decision != ApprovalDecision::AllowedUntilSilence))
     }
 }
 
@@ -117,7 +132,15 @@ pub enum Action {
     Attach,
     Snapshot,
     ModeStatus,
+    EnterFloating, // 工作台主动切换至悬浮球
+    SelectionStatus, // SelectionStatus（原生框选注册与启动阶段计数）。
+    SelectionHotkey { hotkey: Option<String> }, // hotkey（为空读取，设置时校验系统占用）。
+    SelectionScope { generation: u64, conversation: Option<String>, max_edge: i32, pictures: Option<bool> },
     InvalidateDisplay,
+    PreviewVisibility {id:u64, visible:bool}, // 预览区域是否可见
+    PreviewDrawn { id:u64, sequence:u64 }, // 已完成画布绘制并经过显示帧的回执
+    PreviewFrame { id:u64, after:u64 }, // 接收端只可取当前预览的下一帧
+    Projection { generation:u64, id:u64, state:String }, // 正式图文呈现回执
     SetNotifications {
         generation: u64,
         notifications: Notifications,
@@ -201,11 +224,12 @@ struct Session {
 
 impl Session {
     fn has_card(&self) -> bool {
-        self.caption_shown || self.visible.is_some() || self.notifications.height() > 0.
+        self.caption_shown || self.visible.is_some() || self.notifications.card.is_some() || self.notifications.height() > 0.
     }
 
     fn display_surface(&self, place: Placement) -> DisplaySurface {
-        place.display_surface(self.caption_shown, self.visible.is_some(), self.focused, self.notifications.height())
+        place.projected_surface(self.notifications.preview.is_some(),self.caption_shown, self.visible.is_some() || self.notifications.card.is_some(),
+            self.focused || self.notifications.card.as_ref().is_some_and(|v| v["focused"] == true), self.notifications.height())
     }
 
     fn snapshot(&self) -> Value {
@@ -252,6 +276,8 @@ impl Session {
 
 #[derive(Default)]
 pub struct FloatingWindows {
+    #[cfg(feature = "ssh-device")]
+    selection: Mutex<Option<crate::region_selection::Binding>>,
     product: bool,                    // product（使用正式窗口和权限）。
     session: Mutex<Session>,          // session（独立窗口与展示状态）。
     creating: tokio::sync::Mutex<()>, // creating（子窗口创建顺序）。
@@ -352,8 +378,14 @@ impl FloatingWindows {
 
     fn emit_mode(&self, app: &AppHandle) {
         if self.product {
+            self.stop_selection();
             let _ = app.emit_to("main", MODE_EVENT, self.mode_snapshot());
         }
+    }
+
+    pub(super) fn stop_selection(&self) {
+        #[cfg(feature = "ssh-device")]
+        self.selection.lock().unwrap().take();
     }
 
     fn emit_result(
@@ -809,6 +841,7 @@ impl FloatingWindows {
                 return Err(error);
             }
         } else {
+            self.stop_selection(); // 退出悬浮模式即撤销全局框选热键与旧材料归属。
             self.orb_motion.cancel();
             self.clear(app);
             self.emit_mode(app);
@@ -838,6 +871,7 @@ impl FloatingWindows {
     }
 
     pub fn conceal(&self, app: &AppHandle) {
+        self.stop_selection();
         self.session.lock().unwrap().drag = None;
         self.orb_clip.cancel();
         self.orb_motion.cancel();
@@ -884,7 +918,15 @@ impl FloatingWindows {
             _ if label == self.orb() => {
                 let _ = self.mode(app, desktop, false, false);
             }
-            _ if label == self.display() => self.clear(app),
+            _ if label == self.display() => {
+                if label == PRODUCT_DISPLAY {
+                    let session=self.session.lock().unwrap();
+                    if let Some(card)=&session.notifications.card {
+                        let _=app.emit_to("main","voice-terminal:projection",json!({"generation":session.mode_generation,"id":card["id"],"state":"closed"}));
+                    }
+                }
+                self.clear(app)
+            },
             _ => {}
         }
     }
@@ -1093,8 +1135,27 @@ pub async fn floating_window_command(
     desktop: tauri::State<'_, Arc<Desktop>>,
     windows: tauri::State<'_, Arc<FloatingWindows>>,
     action: Action,
-) -> Result<Value, String> {
+) -> Result<tauri::ipc::Response, String> {
     product_trusted(&window, &desktop)?;
+    #[cfg(feature="ssh-device")]
+    if let Action::PreviewVisibility{id,visible}=action {
+        if window.label()!="main" {return Err("仅主窗口可调整预览".into())}
+        super::window_preview::visibility(id,visible);
+        return Ok(tauri::ipc::Response::new("null".to_owned()))
+    }
+    #[cfg(feature="ssh-device")]
+    if let Action::PreviewDrawn{id,sequence}=action {
+        let expected=if windows.session.lock().unwrap().presented {PRODUCT_DISPLAY} else {"main"};
+        if window.label()!=expected {return Err("预览显示位置已变更".into())}
+        super::window_preview::drawn(id,sequence)?;
+        return Ok(tauri::ipc::Response::new("null".to_owned()))
+    }
+    #[cfg(feature="ssh-device")]
+    if let Action::PreviewFrame{id,after}=action {
+        let expected=if windows.session.lock().unwrap().presented {PRODUCT_DISPLAY} else {"main"};
+        if window.label()!=expected {return Err("预览显示位置已变更".into())}
+        return super::window_preview::next(id,after).await.map(tauri::ipc::Response::new)
+    }
     let app = window.app_handle().clone();
     let desktop = desktop.inner().clone();
     let windows = windows.inner().clone();
@@ -1105,7 +1166,8 @@ pub async fn floating_window_command(
         let _ = reply.send(result);
     })
     .map_err(|error| error.to_string())?;
-    done.await.map_err(|_| "悬浮窗已关闭。".to_string())?
+    let value=done.await.map_err(|_| "悬浮窗已关闭。".to_string())??;
+    Ok(tauri::ipc::Response::new(value.to_string()))
 }
 
 fn apply_product_action(
@@ -1117,19 +1179,59 @@ fn apply_product_action(
     let label = window.label();
     let app = window.app_handle();
     match (label, action) {
+        ("main", Action::EnterFloating) => {
+            let owner = window.state::<Arc<Desktop>>();
+            super::set_floating_mode(app, owner.inner(), true)?;
+            Ok(windows.mode_snapshot())
+        }
         ("main", Action::ModeStatus) => Ok(windows.mode_snapshot()),
+        #[cfg(feature = "ssh-device")]
+        ("main", Action::SelectionStatus) => Ok(windows.selection.lock().unwrap().as_ref()
+            .map_or_else(|| json!({"registered":false,"fields":{"registered":"尚未绑定原生框选输入"}}), |selection| selection.status())),
+        #[cfg(feature = "ssh-device")]
+        ("main", Action::SelectionHotkey { hotkey }) => {
+            use crate::region_selection::{configured, Hotkey};
+            let path = desktop.context().ok_or("本机工作区尚未就绪")?.data.join("config/floating-selection.json");
+            if let Some(key) = hotkey {
+                let selection = windows.selection.lock().unwrap();
+                if selection.is_some() { return Err("框选仍在使用，请重新进入快捷键录制。".into()); }
+                Hotkey::double(&key)?.probe()?;
+                voice_desktop_common::workspace::atomic_json(&path, &json!({"hotkey":key,"double_press":true}))?;
+            }
+            Ok(json!(configured(&path)?))
+        }
+        #[cfg(feature = "ssh-device")]
+        ("main", Action::SelectionScope {generation,conversation,max_edge,pictures}) => {
+            use crate::region_selection::{configured, Binding, Hotkey};
+            let mode = windows.mode_snapshot();
+            if mode["generation"] != generation { return Err("框选模式已切换。".into()); }
+            let mut selection = windows.selection.lock().unwrap();
+            let Some(cid) = conversation else { selection.take(); return Ok(Value::Null); };
+            if cid.is_empty() || cid.len()>160 || !(1280..=4096).contains(&max_edge) {
+                return Err("框选会话或图像设置无效。".into());
+            }
+            let pictures = pictures.unwrap_or(true);
+            let target = crate::region_selection::remote_target(desktop).ok().flatten();
+            if selection.as_ref().is_some_and(|s| s.is_running() && s.generation==generation && s.conversation==cid && s.max_edge==max_edge && s.target==target && s.pictures==pictures) {
+                return Ok(Value::Null);
+            }
+            selection.take();
+            let data = desktop.context().ok_or("本机工作区尚未就绪")?.data;
+            let key = Hotkey::double(&configured(&data.join("config/floating-selection.json"))?)?;
+            let exclude = [PRODUCT_ORB,PRODUCT_DISPLAY].iter().filter_map(|label|
+                app.get_webview_window(label)?.hwnd().ok().map(|hwnd|hwnd.0 as usize)).collect();
+            *selection = Some(Binding::start(app.clone(),app.state::<Arc<Desktop>>().inner().clone(),
+                generation,cid,max_edge,pictures,key,exclude)?);
+            Ok(Value::Null)
+        }
         ("main", Action::InvalidateDisplay) => {
             let mut session = windows.session.lock().unwrap();
-            if session.presented {
-                session.mode_generation += 1;
-                session.last_delivery = 0;
-                session.notifications = Notifications::default();
-                drop(session);
-                windows.clear(app);
-                windows.emit_mode(app);
-            } else {
-                drop(session);
-            }
+            session.mode_generation += 1;
+            session.last_delivery = 0;
+            session.notifications = Notifications::default();
+            drop(session);
+            windows.clear(app);
+            windows.emit_mode(app);
             Ok(windows.mode_snapshot())
         }
         (
@@ -1186,6 +1288,7 @@ fn apply_product_action(
             action @ (Action::Snapshot
             | Action::CaptionPresence { .. }
             | Action::DecideApproval { .. }
+            | Action::Projection { .. }
             | Action::Hover { .. }
             | Action::DisplayStatus { .. }),
         ) => apply_action(window, desktop, windows, action)
@@ -1318,7 +1421,8 @@ fn apply_action(
             if !notifications.valid() {
                 return Err("悬浮窗通知内容无效。".into());
             }
-            let layout_changed = session.notifications.height() != notifications.height();
+            let layout_changed = session.notifications.height() != notifications.height()
+                || session.notifications.card != notifications.card;
             session.notifications = notifications;
             drop(session);
             if layout_changed {
@@ -1354,6 +1458,15 @@ fn apply_action(
             session.caption_shown = shown;
             drop(session);
             preview.sync_card(app)?;
+        }
+        Action::Projection { generation, id, state } if label == PRODUCT_DISPLAY => {
+            let session = preview.session.lock().unwrap();
+            if session.presented && generation == session.mode_generation
+                && session.notifications.card.as_ref().is_some_and(|v| v["id"] == id)
+                && matches!(state.as_str(), "visible"|"enter"|"leave"|"failed") {
+                let _ = app.emit_to("main","voice-terminal:projection",json!({"generation":generation,"id":id,"state":state}));
+            }
+            return Ok(session.snapshot());
         }
         Action::Hover { id, focused } if label == preview.display() => {
             let mut session = preview.session.lock().unwrap();
@@ -1447,7 +1560,7 @@ mod tests {
             mode_generation: 3,
             visible: Some(7),
             notifications: Notifications {
-                approvals: vec![ApprovalPrompt { approval_id: "pending".into(), run_seq: 8, text: "需要授权".into() }],
+                approvals: vec![ApprovalPrompt { approval_id: "pending".into(), run_seq: 8, text: "需要授权".into(), ..Default::default() }],
                 ..Notifications::default()
             },
             request: Some(DisplayRequest {
@@ -1470,5 +1583,17 @@ mod tests {
         assert!(session.notifications.can_decide("pending", 8, ApprovalDecision::AllowedOnce));
         assert!(!session.notifications.can_decide("pending", 7, ApprovalDecision::AllowedOnce));
         assert!(!session.notifications.can_decide("pending", 8, ApprovalDecision::AllowedUntilSilence));
+    }
+
+    #[test]
+    fn root_proposal_never_grants_continuous_permission() {
+        let notices: Notifications = serde_json::from_value(json!({
+            "approvals": [{"approvalId":"proposal","runSeq":3,"text":"查看这个窗口吗？","kind":"root_proposal"}],
+            "continuous":true, "busy":false, "error":null, "message":null
+        })).unwrap();
+        assert!(notices.valid());
+        assert!(notices.can_decide("proposal", 3, ApprovalDecision::AllowedOnce));
+        assert!(notices.can_decide("proposal", 3, ApprovalDecision::Rejected));
+        assert!(!notices.can_decide("proposal", 3, ApprovalDecision::AllowedUntilSilence));
     }
 }

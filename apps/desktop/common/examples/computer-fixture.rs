@@ -7,8 +7,7 @@ mod local {
     use std::path::{Path, PathBuf};
     use std::time::Duration;
     use voice_desktop_common::{
-        device_files::DeviceFileManager, device_helper::DeviceHelper,
-        device_terminal::DeviceTerminalManager, native_screen,
+        device_files::DeviceFileManager, device_helper::DeviceHelper, native_screen,
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId;
 
@@ -25,20 +24,12 @@ mod local {
         req: &Request,
         capture: &native_screen::WindowCaptureRuntime,
         helper: &mut DeviceHelper,
-        terminal: &DeviceTerminalManager,
         scratch: &Path,
         inputs: &Path,
         owner: u32,
     ) -> Result<Value, String> {
         let args = &req.args;
         let result = match req.op.as_str() {
-            "terminal.create" | "terminal.input" | "terminal.output" | "terminal.status"
-            | "terminal.cancel" | "terminal.close" => {
-                if req.op == "terminal.input" && args["command_id"] != "hostname" {
-                    return Err("仅测试主机名命令".into());
-                }
-                terminal.execute(&req.op, args, req.connection, req.executor)?
-            }
             "file.list" | "file.read" | "file.stat" => {
                 let path = Path::new(args["path"].as_str().ok_or("缺少文件路径")?)
                     .canonicalize()
@@ -47,6 +38,15 @@ mod local {
                     return Err("文件不属于本轮测试".into());
                 }
                 DeviceFileManager.execute(&req.op, args, req.connection, req.executor)?
+            }
+            "cua.watch" if args["close"] == true && args.as_object().is_some_and(|row| row.len() == 2) => {
+                return helper.call(&req.id, &req.op, args, Duration::from_secs(5));
+            }
+            "cua.health" if args == &json!({}) => {
+                return helper.call(&req.id, &req.op, args, Duration::from_secs(30));
+            }
+            "cua.apps" if args == &json!({"query":"VoxLock-fixture-missing","limit":1}) => {
+                return helper.call(&req.id, &req.op, args, Duration::from_secs(30));
             }
             "material.cursor" => {
                 use base64::Engine as _;
@@ -89,13 +89,46 @@ mod local {
                 }
                 return Ok(response);
             }
+            "audio" => {
+                // 正式执行器即便增量为零也会把音量取整后写回。夹具只核对真实端点并模拟写回回执。
+                if args["action"] != "adjust_volume" || args["delta_percent"].as_i64() != Some(0) {
+                    return Err("音频验收仅允许零增量操作".into());
+                }
+                let outputs = helper.call(
+                    &req.id, "material.metadata", &json!({"section": "audio_outputs"}), Duration::from_secs(30),
+                )?;
+                if outputs["ok"] != true {
+                    return Ok(outputs);
+                }
+                let endpoint = outputs["result"]["items"].as_array()
+                    .and_then(|items| items.iter().find(|item| item["endpoint_id"] == args["endpoint_id"]))
+                    .ok_or("未找到音频验收目标")?;
+                let volume = endpoint["volume_percent"].as_u64().ok_or("无法读取验收端点音量")?;
+                json!({"endpoint_id": endpoint["endpoint_id"], "volume_percent": volume,
+                       "muted": endpoint["muted"], "fixture_read_only": true})
+            }
             "notify" => {
                 if args["title"] != "Desktop merge fixture" || args["message"] != "Controlled notification acceptance" {
                     return Err("仅允许本轮固定测试通知".into());
                 }
                 return helper.call(&req.id, &req.op, args, Duration::from_secs(30));
             }
-            "window.capture" | "tree" | "readText" | "readTable" | "click" | "type" | "scroll"
+            "desktop.batch" => {
+                let steps = args["steps"].as_array().ok_or("测试批次缺少步骤")?;
+                if owner == 0 || !(1..=32).contains(&steps.len()) {
+                    return Err("拒绝无归属的测试批次".into());
+                }
+                for step in steps {
+                    let hwnd = step["window"]["windowId"].as_i64().ok_or("缺少测试批次窗口")?;
+                    let mut pid = 0;
+                    unsafe { GetWindowThreadProcessId(hwnd as _, &mut pid); }
+                    if pid != owner || step["window"]["processId"] != owner {
+                        return Err("批次窗口不属于本轮测试进程".into());
+                    }
+                }
+                return helper.call(&req.id, &req.op, args, Duration::from_secs(30));
+            }
+            "cua.visual" | "cua.watch" | "window.capture" | "tree" | "readText" | "readTable" | "click" | "type" | "scroll"
             | "key" | "move" | "windowControl" | "invokePattern" => {
                 let hwnd = [
                     &args["window_id"],
@@ -172,18 +205,16 @@ mod local {
             return Err("工作目录或窗口进程身份不属于本轮夹具".into());
         }
         let mut helper = DeviceHelper::start(Path::new(&args[0]))?;
-        let terminal = DeviceTerminalManager::default();
         let capture = Default::default();
         let mut output = io::stdout().lock();
         for line in io::stdin().lock().lines() {
             let req: Request = serde_json::from_str(&line?)?;
-            let response = execute(&req, &capture, &mut helper, &terminal, &scratch, &inputs, owner)
+            let response = execute(&req, &capture, &mut helper, &scratch, &inputs, owner)
                 .unwrap_or_else(|e| json!({"protocol_version":1,"request_id":req.id,"ok":false,"error":{"message":e}}));
             serde_json::to_writer(&mut output, &response)?;
             writeln!(output)?;
             output.flush()?;
         }
-        terminal.shutdown();
         Ok(())
     }
 }

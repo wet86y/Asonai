@@ -9,7 +9,7 @@ from copy import deepcopy
 PROTOCOL_VERSION = 1
 CHUNK_BYTES = 64 * 1024
 MAX_HEADER_BYTES = 16 * 1024
-MAX_IMAGE_BYTES = 2 * 1024 ** 2
+MAX_IMAGE_BYTES = 4 * 1024 ** 2  # 1260×720 高噪声无损图可能超过原来的 2 兆二进制字节。
 MAX_AUDIO_BYTES = 96_000
 LANE_WINDOW = 2
 
@@ -55,9 +55,13 @@ class MaterialDecoder:
                 raise ValueError("观察流材料不属于当前周期")
             if kind == "image":
                 frames = metadata.get("frames")
+                region = metadata.get("watch_region")
+                limit = 8 if isinstance(region, dict) and region.get("algorithm") == "adaptive" else 4
                 if (metadata.get("bytes") != total or not isinstance(frames, list)
-                        or not 1 <= len(frames) <= 4):
+                        or not 1 <= len(frames) <= limit):
                     raise ValueError("观察图像大小或代表帧无效")
+                from .queries import validate_watch_asset
+                validate_watch_asset(metadata)
                 previous = self.received[kind]
                 for frame in frames:
                     seq, at = frame.get("sequence"), frame.get("device_time_us")
@@ -156,7 +160,8 @@ class ObservationStream:
                     try:
                         if kind == "image":
                             await self._cycle.receive_image(sequence, metadata, payload)
-                        elif self._cycle.audio is not None:
+                        elif self._cycle.audio is not None and not self._cycle.audio.closed:
+                            # 双路卸载后旧段仍可能收到末包，沿用原确认协议，不再入库。
                             await self._cycle.audio.receive(metadata, payload)
                         break
                     except BufferError:
@@ -183,6 +188,13 @@ class ObservationStream:
             task.cancel()
         await asyncio.gather(*self._consumer_tasks, return_exceptions=True)
         self._consumer_tasks.clear()
+
+    async def stop_capture(self):
+        """本机由进程退出确认停止。首次清理失败时沿原进程补做一次。"""
+        try:
+            await self.close()
+        except (OSError, RuntimeError):
+            await self.close()
 
 
 class ObservationStreamHub:

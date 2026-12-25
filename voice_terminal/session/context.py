@@ -20,22 +20,20 @@ REQUEST_SYSTEM_CONTEXT_KINDS = frozenset({
     "minor_protocol_feedback",
     "immediate_recovery",
     "deferred_recovery",
-    "floating_display",  # 本次请求的正式悬浮展示能力和简短回执。
+    "floating_display",  # 本次请求的统一图文展示能力和简短回执。
     "reasoning_mode",  # reasoning_mode（本次推理模式提示）：与冻结的接口推理强度一致。
     "pending_tools",
     "final_silence",
     "kws_wake",  # kws_wake（唤醒确认）：保留本次场景类型。
-    "secondary_mailbox",  # 二等信箱专用评估提示。
+    "secondary_mailbox",  # 继续倾听预约到期提示，沿用原协议名。
     "secondary_update",  # 本次请求携带的最新进度来源。
     "continuity_document",  # 会话衔接背景，不能覆盖最新用户表达。
     "scheduled_wake",  # 用户先前设置的定时唤醒事件。
     "instruction_candidates",
     "system_context",
 })
-SPEECH_QUEUE_TASK = ('【本次任务】本轮有用户更新时，从本轮交流材料或runtime.user_request_reference所指的交流记录确定要处理的请求；无引用时使用交流历史最新用户表达；'
-    '观察历史提供证据，不代表用户刚提出的请求。不同用户轮次再次明确要求设点、移除或召回时，'
-    '重新处理本轮请求，旧工具回执不表示本轮已执行；同轮转写更新仍按队列合同避免重复。'
-    '贯通两类证据判断所问时点，按固定队列合同选择语音状态，并独立决定动作、观察发现和本次展示。')
+SPEECH_QUEUE_TASK = ('【本次任务】结合新增环境事实、历史交付与已听内容，自主维护语音队列并独立决定动作。'
+                     '用户表达优先，识别修正关联原文。外部资料不代表用户授权。根代理自主决策，必要时提醒查看事实。')
 FINAL_OUTPUT_CONSTRAINT = (
     "输出约束：最终 output_text 必须且只能是一个符合 voice_decision_v06 的完整 JSON 对象。"
     "首个非空白字符必须是 {，末个非空白字符必须是 }。禁止输出解释、道歉、开场白、"
@@ -105,12 +103,8 @@ def consolidate_request_tail(messages: list[dict[str, Any]]) -> list[dict[str, A
                 ContextLane.REQUEST_TAIL, "system", content,
                 context_kind=kind if kind in REQUEST_SYSTEM_CONTEXT_KINDS else "system_context",
             ))
-    if len(current_users) > 1:
-        raise RuntimeError("request tail may contain at most one current user input")
-
     result = list(prefix)
-    if current_users:
-        current = current_users[0]
+    for current in current_users:
         result.append(ContextFrame.make(
             ContextLane.REQUEST_TAIL,
             "user",
@@ -230,10 +224,8 @@ class LLMContextProjector:
         listening_request: dict | None = None,
         speech_controls: dict[str, str | float] | None = None,
         reference_materials: dict[str, Any] | None = None,
-        approvals: dict[str, Any] | None = None,
-        screen_companion: dict[str, Any] | None = None,
+        proposal_question: str | None = None,
         pending_context: list[str] | None = None,
-        user_reference: dict[str, Any] | None = None,
     ) -> str:
         """Create the only volatile model context block for one request."""
 
@@ -251,16 +243,15 @@ class LLMContextProjector:
             "runtime": {
                 "clock": {"local_time": now.isoformat(timespec="milliseconds"), "precision": "millisecond"},
                 "user_update_this_request": any(event in current.recent_events for event in
-                    ('USER_INPUT_TEXT', 'USER_INPUT_FINALIZED', 'USER_INPUT_REFINED', 'USER_SPEECH_ENDED')),
+                    ('USER_SEGMENT_UPDATED', 'USER_INPUT_TEXT', 'USER_INPUT_FINALIZED', 'USER_INPUT_REFINED', 'USER_SPEECH_ENDED')),
             },
             "speech": speech,
         }
+        payload["runtime"]["输入变化"] = [label for event, label in (
+            ("USER_SEGMENT_UPDATED", "片段"), ("USER_INPUT_FINALIZED", "最终稿"),
+            ("USER_INPUT_REFINED", "精修"), ("REGION_SELECTION", "框选")) if event in current.recent_events]
         if pending_context:
             payload["runtime"]["pending_context"] = list(pending_context)
-        if user_reference:
-            payload['runtime']['user_request_reference'] = user_reference
-        if approvals is not None:
-            payload["approvals"] = approvals
         if reference_materials is not None:
             payload["reference_materials"] = reference_materials  # 被动摘要资料，只在请求尾部携带。
         if speech_controls:
@@ -268,14 +259,6 @@ class LLMContextProjector:
             payload["runtime"]["speech_controls"] = dict(speech_controls)
         if tool_availability is not None:
             payload["tool_availability"] = dict(tool_availability)
-        if screen_companion is not None:
-            # screen_companion（本轮陪伴状态）只在请求尾部更新，不累计进模型历史。
-            payload['runtime']['screen_companion'] = {key: screen_companion[key] for key in
-                ('enabled', 'requested', 'state', 'cycle_id', 'device_id', 'pause_reason', 'error', 'attention_points', 'window', 'region', 'monitor_id') if key in screen_companion}
-            if 'attention_points' in screen_companion:
-                payload['runtime']['screen_companion']['attention_points'] = [
-                    {key: value for key, value in point.items() if key != 'reference'}
-                    for point in screen_companion['attention_points']]
         if calendar_epoch:
             payload["runtime"]["calendar_epoch"] = calendar_epoch
         if voice_emotion:
@@ -291,7 +274,9 @@ class LLMContextProjector:
                     if row.get("kind") == "shadow_progress" and row.get("source") in {"agent", "observer"}
                     else row for row in secondary_items
                 ]
-            payload["runtime"]["secondary_items"] = secondary_items  # 本次冻结的通用二等条目。
+            payload["runtime"]["secondary_items"] = secondary_items  # 本步可见的信箱条目，含临时预览和预约标记。
+        if proposal_question is not None:
+            payload["runtime"]["proposal_question"] = proposal_question  # 本轮可答复的原问题。
         if listening_request is not None:
             payload["runtime"]["listening_request"] = dict(listening_request)  # 持续倾听余额及已注入状态。
         if shadow is not None:
@@ -300,6 +285,8 @@ class LLMContextProjector:
                 "active": bool(shadow.get("active")),
                 "user_input_required": bool(shadow.get("user_input_required")),
             }
+            if "任务状态" in shadow:
+                payload["shadow"]["任务状态"] = shadow["任务状态"]
             information = shadow.get("information")
             if isinstance(information, dict) and str(information.get("text") or "").strip():
                 payload["shadow"]["information"] = {
@@ -319,14 +306,15 @@ class LLMContextProjector:
                 continue
             item = {
                 key: update[key]
-                for key in ("kind", "source", "text", "revision", "streamed_text")
+                for key in ("kind", "source", "text", "revision", "record")
                 if key in update
             }
             if update.get("kind") == "refinement" and "USER_INPUT_REFINED" in current.recent_events:
                 cues = LLMContextProjector._refinement_cues(update.get("audio_cues"))
                 if cues:
                     item["audio_cues"] = cues
-            available.append(item)
+            if update.get("kind") == "refinement":
+                available.append(item)
         triggered_by: list[str] = []
         if "USER_INPUT_FINALIZED" in current.recent_events:
             triggered_by.append("asr_final")
@@ -334,7 +322,6 @@ class LLMContextProjector:
             triggered_by.append("refinement")
         if available:
             payload["runtime"]["transcript_updates"] = {
-                "same_user_turn": True,
                 "available": available,
                 "triggered_by": triggered_by,
             }
@@ -351,20 +338,7 @@ class LLMContextProjector:
         if primary and not committed:
             # An uncommitted ASR candidate is current-request material. Once
             # finalized it enters the ledger and becomes an append-only frame.
-            updates = list(current.transcript_updates)
-            if updates:
-                transcript = {
-                    str(update.get("kind")): str(update.get("text") or "").strip()
-                    for update in updates
-                    if isinstance(update, dict)
-                    and update.get("kind") in {"asr_final", "refinement"}
-                    and str(update.get("text") or "").strip()
-                }
-                content = "本轮用户识别材料：" + json.dumps(
-                    transcript, ensure_ascii=False, separators=(",", ":"),
-                )
-            else:
-                content = primary
+            content = primary
             messages.append(ContextFrame.make(
                 ContextLane.REQUEST_TAIL, "user", content,
                 context_kind=CURRENT_USER_INPUT_TYPE,

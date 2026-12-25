@@ -3,6 +3,7 @@ import type { ChatSnapshot } from '@deepseek-ai/dsh-client-ui-chat/client'
 import type { ConversationSnapshot } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type { SessionBinding } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { VoiceSessionBoundary } from '../shared/voice-session-boundary.js'
+import { voiceBoundaryData } from '../shared/voice-session-boundary.js'
 
 type ViewBoundary = Pick<VoiceSessionBoundary, 'voice_session_id' | 'epoch' | 'record_start'>
 
@@ -28,9 +29,7 @@ export function voiceSessionBoundarySource(binding: SessionBinding) {
     if (window.revision !== revision) {
       const entries = revision >= 0 && window.change.kind === 'append' ? window.change.entries : window.entries
       for (const { event } of entries) {
-        if (event.type !== 'user/message') continue
-        const source = event.data.source as { voice_session_boundary?: unknown }
-        adopt(source.voice_session_boundary)
+        adopt(voiceBoundaryData(event))
       }
       revision = window.revision
     }

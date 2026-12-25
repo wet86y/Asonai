@@ -7,7 +7,7 @@ import { ObservationStore, type ObservationRecord } from './observe.js'
 import type { DeviceTarget, WindowSnapshot } from './types.js'
 
 /** WindowActionName（窗口动作名称）：受观察与授权约束的操作。 */
-export type WindowActionName = 'click' | 'type' | 'scroll' | 'key' | 'move' | 'window_control' | 'invoke' | 'multi_action'
+export type WindowActionName = 'click' | 'type' | 'scroll' | 'key' | 'move' | 'window_control' | 'invoke' | 'multi_action' | 'native_control'
 
 /** WindowAction（窗口动作）：由观察固定目标，不携带 SSH（安全外壳协议）凭据。 */
 export interface WindowAction {
@@ -22,7 +22,7 @@ export interface WindowAction {
 /** DeviceActionBackend（设备动作后端）：由统一设备路由提供。 */
 export interface DeviceActionBackend {
   currentTarget(deviceId: string): DeviceTarget | undefined
-  observe(record: ObservationRecord, signal: AbortSignal): Promise<WindowSnapshot>
+  observe(record: ObservationRecord, signal: AbortSignal, checkPixels?: boolean): Promise<WindowSnapshot>
   execute(action: WindowAction, observation: ObservationRecord, target: DeviceTarget, signal: AbortSignal): Promise<unknown>
 }
 
@@ -36,7 +36,7 @@ export class DeviceActionError extends Error {
   constructor(readonly code: string, message: string, readonly task?: { device_id: string; task_id: string }) { super(message); this.name = 'DeviceActionError' }
 }
 
-const WINDOW_ACTIONS = new Set<WindowActionName>(['click', 'type', 'scroll', 'key', 'move', 'window_control', 'invoke', 'multi_action'])
+const WINDOW_ACTIONS = new Set<WindowActionName>(['click', 'type', 'scroll', 'key', 'move', 'window_control', 'invoke', 'multi_action', 'native_control'])
 
 function sameTarget(a: DeviceTarget | undefined, b: DeviceTarget): boolean {
   return a !== undefined && a.deviceId === b.deviceId && a.connectionGeneration === b.connectionGeneration
@@ -96,18 +96,24 @@ export class DeviceActionExecutor {
     return this.executeApproved(prepared, signal)
   }
 
-  async executeApproved({ action, record }: ReturnType<DeviceActionExecutor['prepare']>, signal: AbortSignal): Promise<unknown> {
+  async executeApproved({ action, record }: ReturnType<DeviceActionExecutor['prepare']>, signal: AbortSignal,
+    beforeDispatch?: () => void): Promise<unknown> {
     if (signal.aborted) throw new DeviceActionError('CANCELLED', '设备动作已取消。')
     if (this.observations.get(action.basedOn) !== record) {
       throw new DeviceActionError('UNKNOWN_OBSERVATION', '观察不存在或已经过期。')
     }
     // 审批结束后只观察一次，确认执行时的窗口身份及所需内容。
-    const fresh = await this.backend.observe(record, signal)
+    const fresh = await this.backend.observe(record, signal, action.checkContent)
     const target = this.backend.currentTarget(record.target.deviceId)
     if (!target) throw new DeviceActionError('STALE_DEVICE', '设备连接或执行器已变化。')
     const verdict = this.observations.verify(record, fresh, target, Date.now(), action.checkContent, action.checkContent)
     if (!verdict.ok) throw new DeviceActionError(verdict.code, verdict.detail)
+    if (action.name === 'native_control' && !['show', 'activate'].includes(String(action.arguments.action))
+      && (!record.foreground || !fresh.foreground)) {
+      throw new DeviceActionError('STALE_IDENTITY', '指定窗口未处于前台，系统输入未执行。请激活或请用户点选目标控件，再重新观察。')
+    }
     if (signal.aborted) throw new DeviceActionError('CANCELLED', '设备动作已取消。')
+    beforeDispatch?.()
     try {
       return await this.backend.execute(action, record, record.target, signal)
     } catch (error) {

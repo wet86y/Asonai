@@ -330,7 +330,7 @@ fn valid_identifier(value: &str) -> bool {
 
 fn validate_receipt(receipt: &PendingDeviceReceipt) -> Result<(), String> {
     if !valid_identifier(&receipt.device_id)
-        || receipt.device_id == "local"
+        || receipt.device_id == "server"
         || !valid_identifier(&receipt.task_id)
         || !valid_identifier(&receipt.core_session_id)
         || receipt.connection_generation == 0
@@ -349,7 +349,7 @@ fn validate_media_result(receipt: &PendingMediaResult) -> Result<(), String> {
         || !matches!(receipt.protocol_version, 6 | MEDIA_PROTOCOL_VERSION)
         || !valid_identifier(&receipt.command_id)
         || !valid_identifier(&receipt.device_id)
-        || receipt.device_id == "local"
+        || receipt.device_id == "server"
         || !valid_identifier(&receipt.core_session_id)
         || !valid_identifier(&receipt.stream_id)
         || !valid_identifier(&receipt.playback_key)
@@ -380,6 +380,7 @@ mod tests {
 
     fn task(id: &str) -> RemoteDeviceTask {
         RemoteDeviceTask {
+            batch_guard: None,
             request_id: id.into(),
             device_id: "device-a".into(),
             core_session_id: "core-old".into(),

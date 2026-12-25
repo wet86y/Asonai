@@ -126,6 +126,8 @@ class PcmPlayer:
         self._stream_resume_bytes = 0  # 欠载后恢复播放所需的连续音频储备。
         self._stream_waiting = False
         self._stream_complete = False
+        self._bind_output: Callable[[str], Any] | None = None  # _bind_output（播放获准时冻结统一目标）。
+        self._finish_output_binding: Callable[[str], Any] | None = None  # _finish_output_binding（结束原事务输入，拒收迟到音频）。
         self._remote_enqueue_audio: Callable[[str, int, bytes], Any] | None = None  # _remote_enqueue_audio（异步固定设备 PCM 入队）。
         self._remote_is_bound: Callable[[str], bool] | None = None  # _remote_is_bound（播放键是否已固定到远端）。
         self._remote_progress_reader: Callable[[str], dict[str, Any] | None] | None = None  # _remote_progress_reader（远端只读输出快照）。
@@ -186,8 +188,12 @@ class PcmPlayer:
         buffered_ms: Callable[[str], int], wait_until_complete: Callable[[str, float], Any],
         finish_stream: Callable[[str], Any], transactions: Callable[[str], Any],
         abort_stream: Callable[[str], Any] | None = None,
+        bind: Callable[[str], Any] | None = None,
+        finish_binding: Callable[[str], Any] | None = None,
     ) -> None:
         """configure_remote_output（安装远端输出路由）：路由按播放键固定，不改变本机实现。"""
+        self._bind_output = bind
+        self._finish_output_binding = finish_binding
         self._remote_enqueue_audio = enqueue
         self._remote_is_bound = is_bound
         self._remote_progress_reader = progress
@@ -201,6 +207,11 @@ class PcmPlayer:
         """enqueue_async（语音管线入队）：远端播放必须等待有界发送窗口背压。"""
         if not pcm:
             return
+        with self._queue_lock:
+            if self._gated and turn_id != self._allowed_key:
+                return
+        if self._bind_output is not None:
+            self._bind_output(turn_id)
         while True:
             with self._queue_lock:
                 if self._gated and turn_id != self._allowed_key:
@@ -256,6 +267,8 @@ class PcmPlayer:
         self._allow(key, user_initiated=True)
 
     def _allow(self, key: str, *, user_initiated: bool) -> None:
+        if self._bind_output is not None:
+            self._bind_output(key)
         with self._queue_lock:
             if self._replacement is not None and self._replacement.successor_key != key:
                 self._abort_replacement_unlocked("different_playback")
@@ -375,6 +388,8 @@ class PcmPlayer:
 
     def finish_stream(self, key: str) -> None:
         """finish_stream（输入音频结束）：不足储备的短回答及末尾也必须完整播放。"""
+        if self._finish_output_binding is not None:
+            self._finish_output_binding(key)
         with self._queue_lock:
             if self._stream_buffer_key == key:
                 self._stream_complete = True
@@ -1082,18 +1097,30 @@ class PcmPlayer:
             logger.exception("audio.player_start_failed")
             raise AudioPlayerError(f"扬声器播放启动失败：{exc}") from exc
 
-    def play_wake_cue(self, key: str) -> None:
-        """播放本地提示音；调用方负责代次校验和正式播报的衔接。"""
-        self.start()
+    async def play_wake_cue(self, key: str) -> None:
+        """唤醒提示音复用正式播放的固定设备入口。"""
+        if self._bind_output is not None:
+            self._bind_output(key)
+        with self._queue_lock:
+            if (self._enqueued_bytes > self._output_estimated_bytes_unlocked(self._played_bytes)
+                    or self._replacement is not None and not self._replacement.done):
+                raise AudioPlayerError("唤醒提示音不能覆盖正在播放的音频或设备尾音。")
+            previous_remote = self._remote_active_key
+        if previous_remote is not None and self._remote_is_bound is not None and self._remote_is_bound(previous_remote):
+            progress = self._remote_progress_reader(previous_remote) if self._remote_progress_reader is not None else None
+            if (progress is None or progress.get("input_finished") is not True or progress.get("buffered_ms", 1) != 0
+                    or progress.get("output_estimated_ms", 0) < progress.get("enqueued_ms", 1)):
+                raise AudioPlayerError("唤醒提示音不能覆盖尚未确认完成的原设备音频。")
+        if self._remote_is_bound is None or not self._remote_is_bound(key):
+            self.start()
         with self._queue_lock:
             self._abort_replacement_unlocked("wake_cue")
-            if self._enqueued_bytes > self._output_estimated_bytes_unlocked(self._played_bytes):
-                raise AudioPlayerError("唤醒提示音不能覆盖正在播放的音频或设备尾音。")
             self._render_points.clear()
             self._clear_unlocked()
             self._gated = True
             self._allowed_key = key
-        self.enqueue(key, self._wake_cue_pcm)
+        await self.enqueue_async(key, self._wake_cue_pcm)
+        await self.finish_stream_async(key)
 
     def enqueue(self, turn_id: str, pcm: bytes) -> None:
         if not pcm:
@@ -1129,6 +1156,8 @@ class PcmPlayer:
         with self._queue_lock:
             if turn_id is not None and self._active_turn not in (None, turn_id):
                 return
+            if self._finish_output_binding is not None and (key := turn_id or self._active_turn or self._allowed_key):
+                self._finish_output_binding(key)
             self._abort_replacement_unlocked("cleared")
             self._clear_unlocked()
         logger.info("audio.player_cleared turn_id=%s", turn_id)

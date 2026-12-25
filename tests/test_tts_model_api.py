@@ -499,6 +499,10 @@ def test_minimax_preview_uses_selected_model_voice_and_default_sample(monkeypatc
 
         monkeypatch.setattr(tts_voice_runtime, "MiniMaxTtsClient", FakeClient)
         runtime = SimpleNamespace(config=AppConfig(), _api_key=lambda _: "test-secret", player=FakePlayer(), voice_library=None)
+        from voice_terminal.devices.manager import Devices
+        runtime.devices = Devices()
+        runtime.devices.connect("server")
+        runtime._bind_playback = lambda key, device: runtime.devices.bind(device)
         async def terminate(key):
             assert observed.get('confirmed_stop') == key
             observed['terminated'] = key

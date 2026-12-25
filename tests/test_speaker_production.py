@@ -380,10 +380,15 @@ def test_repeated_heartbeat_persists_identity_and_score_in_snapshot():
 def test_agent_veto_consumes_pending_user_input_before_dispatch():
     async def scenario():
         agent = object.__new__(AgentEpisodeRuntime)
+        agent.heartbeat_recovery_queue = deque()  # 心跳恢复队列，与正式构造函数的初始状态一致。
+        from voice_terminal.agent.listening import ListeningRequests
+        from voice_terminal.session.ledger import SessionLedger
+        agent.ledger = SessionLedger()
+        agent.listening = ListeningRequests(agent.ledger.secondary_mailbox)
         agent.scheduler = SimpleNamespace(
-            window_index=0, secondary_window_index=0, final_pending=False, interval=0.4,
+            window_index=0, listening_window_index=0, final_pending=False, interval=0.4,
             heartbeat=lambda _at: None,
-            secondary_due=lambda _previous_window: False,
+            listening_due=lambda _previous_window: False,
             normal_due=lambda _meaningful, *, at_heartbeat: at_heartbeat,
         )
         agent._immediate_system_check = None
@@ -391,6 +396,7 @@ def test_agent_veto_consumes_pending_user_input_before_dispatch():
         agent.pending = {"USER_SEGMENT_UPDATED"}
         agent.inputs = {"t": {"text": "non-owner partial"}}
         agent.last_turn_id = "t"
+        agent._input_changes = {}
         agent._pending_transcript_turn_id = None
         agent._pending_since = 1.0
         agent.admit_user_turn = lambda _turn: False
@@ -556,6 +562,94 @@ def _owner_boundary_harness(*, grace=False):
     return controller, calls, handle
 
 
+@pytest.mark.parametrize("identity", [RollingSpeakerIdentity.OWNER, RollingSpeakerIdentity.NON_OWNER])
+@pytest.mark.parametrize("mismatch", ["candidate_id", "playback_key", "start", "end", "freshness"])
+def test_barge_ignores_old_or_mismatched_speaker_proof(identity, mismatch):
+    async def scenario():
+        controller, calls, handle = _owner_boundary_harness()
+        controller._speech_start_sample = 0
+        candidate_id = controller._owner_barge_candidate_id
+        controller._speaker_snapshot = _snapshot(
+            identity, start=320 if mismatch == "start" else 0,
+            end=16_320 if mismatch == "end" else 6400,
+            completed_at=time.monotonic() - 10 if mismatch == "freshness" else None,
+        )
+        if mismatch == "candidate_id":
+            controller._speaker_snapshot_barge_id = "retired-candidate"
+        if mismatch == "playback_key":
+            handle.workspace.playback_key = "replacement-output"
+
+        await controller._observe_owner_barge(VadActivity(True, False, False),
+            AudioFrame(bytes(640), 15680, 1.0), handle, {}, BargeInDecision(True, True, 500, "confirmed", 0.0))
+
+        assert "speech" not in calls
+        assert not controller._owner_barge_expired
+        if mismatch == "playback_key":
+            assert controller._owner_barge_candidate_id != candidate_id
+            assert controller._owner_barge_output_key == "replacement-output"
+            assert controller._speaker_snapshot is None
+        else:
+            assert controller._owner_barge_candidate_id == candidate_id
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("identity", [RollingSpeakerIdentity.OWNER, RollingSpeakerIdentity.NON_OWNER])
+def test_owner_candidate_survives_brief_protected_audio_gap_without_restarting(identity):
+    async def scenario():
+        controller, calls, handle = _owner_boundary_harness()
+        controller._speech_start_sample = 0
+        controller._speaker_snapshot = _snapshot(identity, end=6400)
+        activity = VadActivity(True, False, False)
+        await controller._observe_owner_barge(activity, AudioFrame(bytes(640), 15680, 1.0), handle, {},
+            BargeInDecision(True, False, 280, "protected_audio_unavailable", 0.0))
+
+        assert controller._owner_barge_candidate_id == "old-candidate"
+        assert controller._owner_barge_started_at == 0.0
+        assert controller._speaker_snapshot_barge_id == "old-candidate"
+        assert not calls
+
+        await controller._observe_owner_barge(activity, AudioFrame(bytes(640), 17280, 1.1), handle, {},
+            BargeInDecision(True, True, 500, "confirmed", 0.0))
+
+        if identity == RollingSpeakerIdentity.OWNER:
+            assert calls.index("speech") < calls.index("cancel") < calls.index("new_turn")
+        else:
+            assert "speech" not in calls
+            assert controller._owner_barge_expired
+
+    asyncio.run(scenario())
+
+
+def test_inflight_barge_speaker_result_is_discarded_after_output_changes():
+    async def scenario():
+        controller, _calls, handle = _owner_boundary_harness()
+        controller.workspace = None
+        controller.output = SimpleNamespace(handle=handle)
+        controller.speaker_policy.activation_id = "activation"
+        controller.speaker_policy.settings_revision = 0
+        controller._speaker_snapshot = None
+        entered = asyncio.Event()
+        release = asyncio.Event()
+
+        async def analyze(**_kwargs):
+            entered.set()
+            await release.wait()
+            return _snapshot(RollingSpeakerIdentity.NON_OWNER)
+
+        controller.speaker_sensor = SimpleNamespace(latest_sample=6400, analyze=analyze)
+        task = asyncio.create_task(controller._analyze_speaker_snapshot(1))
+        await entered.wait()
+        controller.output.handle = SimpleNamespace(workspace=SimpleNamespace(playback_key="replacement"))
+        release.set()
+        await task
+
+        assert controller._speaker_snapshot is None
+        assert controller._speaker_late_result is None
+
+    asyncio.run(scenario())
+
+
 def test_owner_mixed_boundary_retires_old_proof_and_waits_for_new_candidate_owner():
     async def scenario():
         controller, calls, handle = _owner_boundary_harness()
@@ -699,7 +793,11 @@ def test_playback_finishing_before_owner_confirmation_returns_to_normal_input():
     asyncio.run(scenario())
 
 
-def test_owner_barge_deadline_expires_without_stop():
+@pytest.mark.parametrize("decision", [
+    BargeInDecision(True, True, 2500, "confirmed"),
+    BargeInDecision(True, False, 300, "protected_audio_unavailable"),
+])
+def test_owner_barge_deadline_expires_without_stop(decision):
     async def scenario():
         controller = object.__new__(EpisodeController)
         controller._owner_barge_candidate_id = "candidate"
@@ -713,7 +811,7 @@ def test_owner_barge_deadline_expires_without_stop():
             SimpleNamespace(start_sample=40_000, end_sample=40_320, captured_at=3.6),
             SimpleNamespace(workspace=SimpleNamespace(playback_key="output", timings={}), speech_id="speech"),
             {"output_estimated_ms": 1000},
-            SimpleNamespace(candidate=True, confirmed=True, duration_ms=2500),
+            decision,
         )
         assert result is None
         assert controller._owner_barge_expired

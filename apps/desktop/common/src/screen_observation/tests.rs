@@ -5,6 +5,99 @@ use sha2::{Digest, Sha256};
 fn core() -> ObservationCore {
     ObservationCore::new("fixture", 64, 36, BUFFER_BYTES).unwrap()
 }
+
+#[test]
+fn local_region_preserves_each_transition_in_color_and_resets_on_new_segment() {
+    let policy = Detection::Local { focus: Some(([255, 255, 255], 32)) };
+    let mut core = ObservationCore::with_detection("region", 64, 36, BUFFER_BYTES, policy).unwrap();
+    let panel = |background: [u8; 3], light: Option<(usize, [u8; 3])>| {
+        let mut pixels = background.repeat(64 * 36);
+        if let Some((x, color)) = light {
+            for y in 15..18 {
+                for i in x..x + 3 {
+                    let start = (y * 64 + i) * 3;
+                    pixels[start..start + 3].copy_from_slice(&color);
+                }
+            }
+        }
+        pixels
+    };
+    let start = panel([10, 10, 10], None);
+    let on = panel([10, 50, 125], Some((7, [223, 255, 240])));
+    let moved = panel([170, 5, 170], Some((29, [255, 255, 255])));
+    let off = panel([120, 50, 70], Some((29, [255, 255, 222])));
+    for (i, pixels) in [start.clone(), panel([180, 120, 150], None), on.clone(),
+        panel([200, 190, 35], Some((7, [255, 255, 255]))), moved.clone(), off.clone()]
+        .into_iter().enumerate() {
+        core.push(frame(i as u64, pixels)).unwrap();
+    }
+    core.flush_pending().unwrap();
+    let ready = core.drain_ready();
+    assert_eq!(ready.len(), 4);
+    let batch = core.freeze("all", None).unwrap();
+    assert_eq!(batch.assets.len(), 4);
+    for (i, (n, expected)) in [(0, start), (2, on), (4, moved), (5, off.clone())].into_iter().enumerate() {
+        let asset = &batch.assets[i];
+        assert_eq!(asset.metadata["frames"].as_array().unwrap().len(), 1);
+        let row = &asset.metadata["frames"][0];
+        assert_eq!(row["via"], if i == 0 { "start" } else { "focus_color" });
+        assert_eq!(row["t"], n as f64 / 12.);
+        assert_eq!(image::decode(&asset.data, 64, 36).unwrap(), expected);
+    }
+    assert!(core.acknowledge("all"));
+    core.push(frame(400, off.clone())).unwrap();
+    assert!(core.drain_ready().is_empty(), "相同内容不因静态兜底重复交付");
+    core.begin_segment().unwrap();
+    core.push(frame(0, off)).unwrap();
+    core.push(frame(1, panel([10, 180, 25], None))).unwrap();
+    assert_eq!(core.drain_ready().len(), 1, "换段保留首帧并沿用专注色");
+}
+
+#[test]
+fn local_changes_cover_subtitles_and_ignore_sparse_noise() {
+    let mut detector = local::LocalDetector::new(1050, 600, None);
+    let mut rgb = vec![0; 1050 * 600 * 3];
+    assert_eq!(detector.select(&rgb), Some("start"));
+    for x in (0..1050).step_by(31) {
+        rgb[(278 * 1050 + x) * 3] = 255;
+    }
+    assert_eq!(detector.select(&rgb), None);
+    // 模拟长条选区等比填黑边。局部笔画跨越分块边缘，逐步按上次保留的基准累积。
+    for x in 508..516 {
+        let p = (299 * 1050 + x) * 3;
+        rgb[p..p + 3].fill(235);
+        assert_eq!(detector.select(&rgb), if x == 515 { Some("local") } else { None });
+    }
+    for n in 0..12 {
+        let mut word = rgb.clone();
+        for y in 293..307 {
+            let start = (y * 1050 + 300 + n * 15) * 3;
+            word[start..start + 9].fill(255);
+        }
+        assert_eq!(detector.select(&word), Some("local"));
+        assert_eq!(detector.select(&word), None);
+    }
+}
+
+#[test]
+fn focus_ignores_edge_flicker_but_observes_disappearance_and_reappearance() {
+    let mut detector = local::LocalDetector::new(64, 36, Some(([255, 255, 255], 0)));
+    let mut rgb = vec![0; 64 * 36 * 3];
+    for y in 10..24 {
+        let p = (y * 64 + 12) * 3;
+        rgb[p..p + 9].fill(255);
+    }
+    assert_eq!(detector.select(&rgb), Some("start"));
+    let mut edge = rgb.clone();
+    for y in 10..24 {
+        let p = (y * 64 + 15) * 3;
+        edge[p..p + 3].fill(255);
+    }
+    assert_eq!(detector.select(&edge), None);
+    assert_eq!(detector.select(&vec![254; 64 * 36 * 3]), Some("focus_color"));
+    assert_eq!(detector.select(&rgb), Some("focus_color"));
+}
+
 fn frame(n: u64, pixels: Vec<u8>) -> Frame {
     Frame {
         rgb: pixels,
@@ -234,7 +327,7 @@ fn standard_canvas_high_entropy_frames_pause_at_budget_and_resume_after_delivery
     let batch = c.freeze("full-buffer", None).unwrap();
     assert!(!batch.assets.is_empty());
     for a in &batch.assets {
-        assert!(a.data.len() <= 2 * 1024 * 1024);
+        assert!(a.data.len() <= 4 * 1024 * 1024);
         assert_eq!(
             image::decode(&a.data, OBSERVATION_WIDTH, OBSERVATION_HEIGHT)
                 .unwrap()

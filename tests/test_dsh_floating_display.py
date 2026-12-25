@@ -60,7 +60,7 @@ def read(socket, kind):
 def test_background_show_clear_and_voice_decisions_share_one_delivery_sequence(display_runtime):
     runtime, session, payload = display_runtime
     with local_client(runtime) as client:
-        with client.websocket_connect("/ws") as desktop:
+        with client.websocket_connect("/ws", headers={"origin": "http://testserver"}) as desktop:
             desktop.send_json({"type": "command", "request_id": "mode", "command": "display.mode",
                                "payload": {"enabled": True, "generation": 7}})
             desktop.send_json({"type": "command", "request_id": "subscribe", "command": "subscribe", "payload": {}})
@@ -114,7 +114,7 @@ def test_background_display_does_not_adopt_a_mode_changed_during_binding_check(d
 
     session._callback_matches_or_reconcile = check_and_switch
     with local_client(runtime) as client:
-        with client.websocket_connect("/ws") as desktop:
+        with client.websocket_connect("/ws", headers={"origin": "http://testserver"}) as desktop:
             desktop.send_json({"type": "command", "request_id": "mode", "command": "display.mode",
                                "payload": {"enabled": True, "generation": 7}})
             desktop.send_json({"type": "command", "request_id": "subscribe", "command": "subscribe", "payload": {}})

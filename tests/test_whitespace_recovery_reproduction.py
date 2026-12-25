@@ -110,7 +110,7 @@ def test_whitespace_only_completed_stream_stops_after_one_immediate_recovery():
         recovery_prompt = "\n".join(message.get("content", "") for message in provider.requests[1])
         assert "LLM_EMPTY_OUTPUT" in recovery_prompt
         assert "上一次输出为空白" in recovery_prompt
-        assert "唯一一次即时自动纠正" in recovery_prompt
+        assert "原逻辑请求预算内的即时自动纠正" in recovery_prompt
         assert any(kind == "agent.turn_settled" and payload.get("outcome") == "protocol_recovery_exhausted"
                    for kind, payload in events)
 

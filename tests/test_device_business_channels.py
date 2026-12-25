@@ -16,7 +16,7 @@ from voice_terminal.devices.business_channels import PrioritySender, WINDOW_BYTE
 from voice_terminal.devices.file_transfer import (
     MAX_CHUNK_BYTES, DeviceFileTransferError, DeviceFileTransferStore, device_file_transfer_id,
 )
-from voice_terminal.devices.trust import device_request_proof_message
+from voice_terminal.devices.trust import DeviceTrustStore, device_request_proof_message
 
 
 @pytest.fixture
@@ -36,7 +36,7 @@ class Socket:
         self.task = None
 
     async def open(self, key, device, path, **query):
-        query = {"protocol_version": 2, **query}
+        query = {"protocol_version": 1 if path == "/v1/voice" else 2, **query}
         response = await self.context._gateway_request("POST", "/v1/challenge", json={
             "protocol_version": 1, "device_id": device, "method": "GET", "path": path})
         assert response.status_code == 200, response.text
@@ -56,8 +56,9 @@ class Socket:
         await self.incoming.put({"type": "websocket.connect"})
         self.task = asyncio.create_task(self.context.app(scope, self.incoming.get, self.outgoing.put))
         assert (await asyncio.wait_for(self.outgoing.get(), 3))["type"] == "websocket.accept"
-        ready = await self.receive()
-        assert ready["type"] == "ready" and ready["protocol_version"] == 2
+        if path not in {"/v1/voice", "/v1/window-preview"}:
+            ready = await self.receive()
+            assert ready["type"] == "ready" and ready["protocol_version"] == 2
 
     async def send(self, value):
         await self.incoming.put({"type": "websocket.receive", "text": json.dumps(value)})
@@ -86,6 +87,32 @@ async def paired(context):
     context.runtime.device_trust_store.approve(device, context._ssh_public_key(key))
     connection = await context.runtime.open_remote_device_session(device, ["file_transfer", "desktop_control"])
     return key, device, connection
+
+
+def test_first_native_pairing_after_core_start_opens_authenticated_task_session(context):
+    async def scenario():
+        # 正式核心先持有只读视图，桌面进程在首次配对成功后才创建登记文件。
+        reader = context.runtime.device_trust_store
+        reader._read_only = True
+        assert reader.state == "missing"
+        writer = DeviceTrustStore(context.root / ".local")
+        device, key = "first-paired-device", Ed25519PrivateKey.generate()
+        writer.approve(device, context._ssh_public_key(key))
+        socket = Socket(context)
+        await socket.open(key, device, "/v2/control")
+        try:
+            await socket.send({"id": "open", "path": "/v1/session/open",
+                               "body": {"protocol_version": 1, "capabilities": ["audio_stream", "file_transfer"]}})
+            reply = await socket.reply("open")
+            assert reply["status"] == 200, reply
+            assert reply["body"]["device_id"] == device
+            assert reply["body"]["connection_generation"] > 0
+            writer.revoke(device)
+            await socket.send({"id": "revoked", "path": "/v1/status", "body": {"protocol_version": 1}})
+            assert (await socket.reply("revoked"))["status"] == 401
+        finally:
+            await socket.close()
+    asyncio.run(scenario())
 
 
 @pytest.mark.parametrize("section", ["cursor", "processes", "audio_outputs"])
@@ -188,7 +215,7 @@ def test_material_and_task_result_share_one_confirmation_and_memory_has_no_chunk
                        executor_generation=connection.executor_generation)
         store = context.runtime.device_file_transfer_store
         if memory:
-            store.prepare_screen_upload(**binding)
+            store.prepare_material_upload(**binding)
         else:
             store.prepare_device_upload(**binding, expected_bytes=size)
         execution = asyncio.create_task(context.runtime.device_router.execute(request_id=parent, device_id=device,
@@ -231,7 +258,7 @@ def test_material_and_task_result_share_one_confirmation_and_memory_has_no_chunk
             assert record.status == "succeeded" and record.result == result
             assert calls.count("finish") == 1
             if memory:
-                assert await store.consume_screen_material(**binding, expected_bytes=size, expected_sha256=digest) == raw
+                assert await store.consume_material(**binding, expected_bytes=size, expected_sha256=digest) == raw
                 assert "write" not in calls
                 assert not list(store.root.glob("*.blob")) and not list(store.root.glob("*.partial"))
             else:
@@ -248,6 +275,56 @@ def test_material_and_task_result_share_one_confirmation_and_memory_has_no_chunk
         finally:
             execution.cancel()
             await asyncio.gather(execution, return_exceptions=True)
+            await socket.close()
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("status", ["succeeded", "failed", "unknown"])
+def test_desktop_large_result_uses_signed_material_and_reconciles_same_proof(context, status):
+    from voice_terminal.devices.desktop_result import restore_result
+    from voice_terminal.devices.router import DeviceOutcomeUnknown
+    from tests.test_desktop_result import descriptor
+    from tests.test_device_cua import _batch
+
+    async def scenario():
+        key, device, _ = await paired(context)
+        connection = await context.runtime.open_remote_device_session(device, ["file_transfer", "desktop_control", "desktop_cua_v8"])
+        socket = Socket(context)
+        await socket.open(key, device, "/v2/files", connection_generation=connection.connection_generation,
+                          executor_generation=connection.executor_generation)
+        parent = "desktop-material"
+        execution = asyncio.create_task(context.runtime.device_router.execute(request_id=parent, device_id=device,
+            operation="desktop.execute", arguments=_batch(2, feedback=True), expected_connection=connection, timeout_seconds=10))
+        task = await context.runtime.device_remote_sessions.poll(device, connection.connection_generation,
+            connection.executor_generation, wait_ms=1000)
+        assert task is not None
+        native={"generation":"native-g","code":"DESKTOP_OUTCOME_UNKNOWN" if status=="unknown" else "OK",
+            "value":{"mimeType":"image/png","data":"b"*600_000}}
+        raw, result = descriptor(connection,parent,native)
+        assert task.arguments["transfer_id"] == result["transfer_id"]
+        completion={"protocol_version":1,"task_id":task.task_id,"core_session_id":task.core_session_id,
+            "connection_generation":connection.connection_generation,"executor_generation":connection.executor_generation,
+            "sequence":task.sequence,"succeeded":status=="succeeded","result":result}
+        try:
+            await socket.send({"id":"desktop","action":"deliver","transfer_id":result["transfer_id"],
+                "parent_request_id":parent,"completion":completion})
+            for offset in range(0,len(raw),MAX_CHUNK_BYTES):
+                await socket.data(result["transfer_id"],offset,raw[offset:offset+MAX_CHUNK_BYTES])
+            receipt = await socket.reply("desktop")
+            assert receipt["status"]==200, receipt
+            if status=="unknown":
+                with pytest.raises(DeviceOutcomeUnknown): await execution
+            else:
+                assert (await execution).status==status
+            journal=context.runtime.device_task_journal
+            assert journal.get(parent).result==result and journal.get(parent).status==status
+            restored=await restore_result(context.runtime.device_file_transfer_store,connection,parent,result)
+            assert restored==native and journal.get(parent).result==result
+            assert await context.runtime.complete_remote_device_task(device_id=device,
+                **{name:item for name,item in completion.items() if name!="protocol_version"})=="already_completed"
+            assert not context.runtime.device_file_transfer_store._records
+        finally:
+            execution.cancel();await asyncio.gather(execution,return_exceptions=True)
             await socket.close()
     asyncio.run(scenario())
 
@@ -275,7 +352,7 @@ def test_material_delivery_rejects_wrong_or_cancelled_task_without_success(conte
                 assert release.wait(5)
                 return result
             monkeypatch.setattr(StreamingDeviceFile, "finish", delayed_finish)
-        store.prepare_screen_upload(**binding)
+        store.prepare_material_upload(**binding)
         execution = asyncio.create_task(context.runtime.device_router.execute(request_id=parent, device_id=device,
             operation="screen.capture_file", arguments={"transfer_id": transfer}, expected_connection=connection,
             timeout_seconds=10))
@@ -334,7 +411,7 @@ def test_stream_uploads_reuse_one_channel_and_screen_material_never_needs_a_file
                 transfer = device_file_transfer_id(connection, parent)
                 binding = dict(transfer_id=transfer, device_id=device, connection_generation=connection.connection_generation,
                                executor_generation=connection.executor_generation)
-                store.prepare_screen_upload(**binding)
+                store.prepare_material_upload(**binding)
                 data = bytes(range(251)) * 5000
                 digest = hashlib.sha256(data).hexdigest()
                 await socket.send({"id": f"begin-{index}", "action": "begin", "transfer_id": transfer,
@@ -353,7 +430,7 @@ def test_stream_uploads_reuse_one_channel_and_screen_material_never_needs_a_file
                                    "bytes": len(data), "sha256": digest})
                 reply = await socket.reply(f"finish-{index}")
                 assert reply["status"] == 200, reply
-                assert store.consume_screen_upload(**binding, expected_bytes=len(data), expected_sha256=digest) == data
+                assert store.consume_material_upload(**binding, expected_bytes=len(data), expected_sha256=digest) == data
                 assert not list(store.root.glob("*.blob")) and not list(store.root.glob("*.partial"))
         finally:
             await socket.close()

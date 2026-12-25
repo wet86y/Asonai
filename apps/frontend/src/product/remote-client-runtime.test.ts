@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { nativeDeviceApi, type DeviceConfigStatus } from './native-device-api'
-import { ensureRemoteClientRuntime, refreshRemoteConnection, remoteConnectionSnapshot, startRemoteClientRuntimeSupervisor } from './remote-client-runtime'
+import { ensureRemoteClientRuntime, refreshRemoteConnection, remoteConnectionSnapshot, startRemoteClientRuntimeSupervisor, invalidateRemoteConnection, RemoteConnectionCancelled } from './remote-client-runtime'
 import { deviceState, type DeviceState } from './device-state'
 
 const connectionGeneration = 4
@@ -29,7 +29,7 @@ function mockReadyManager(deviceId = 'device-a') {
 function runningTask(deviceId: string, currentConnectionGeneration = connectionGeneration,
   currentExecutorGeneration = executorGeneration) {
   return {
-    state: 'running' as const, device_id: deviceId,
+    state: 'running' as const, device_id: deviceId, core_session_id: 'core-a',
     connection_generation: currentConnectionGeneration, executor_generation: currentExecutorGeneration, fields: {},
   }
 }
@@ -104,6 +104,17 @@ describe('remote-client-runtime（远程客户端运行监督）', () => {
     expect(remoteConnectionSnapshot.value?.management).toBeNull()
   })
 
+  it('系统连接仍在而服务端本体预检失败时，撤回上次成功的管理和任务状态', async () => {
+    mockReadyManager()
+    vi.spyOn(nativeDeviceApi, 'remoteTaskChannel').mockResolvedValue(runningTask('device-a'))
+    vi.spyOn(nativeDeviceApi, 'remoteMediaChannel').mockResolvedValue(runningMedia('device-a', 1))
+    await ensureRemoteClientRuntime()
+    expect(remoteConnectionSnapshot.value?.management?.status).toBe(200)
+    vi.mocked(nativeDeviceApi.versionCheck).mockRejectedValue(new Error('服务端点离线'))
+    await expect(ensureRemoteClientRuntime()).rejects.toThrow('服务端点离线')
+    expect(remoteConnectionSnapshot.value).toMatchObject({ sshConnected: true, management: null, task: null, error: '服务端点离线' })
+  })
+
   it('任务通道运行时也读取已认证管理状态，服务端暂停通知不会被绕过', async () => {
     mockReadyManager()
     vi.spyOn(nativeDeviceApi, 'remoteTaskChannel').mockResolvedValue(runningTask('device-a'))
@@ -114,17 +125,17 @@ describe('remote-client-runtime（远程客户端运行监督）', () => {
     expect(nativeDeviceApi.remoteMediaChannel).not.toHaveBeenCalled()
   })
 
-  it('核心未就绪时保持原生管理连接，不尝试启动核心依赖的设备通道', async () => {
+  it.each(['unavailable', 'starting'] as const)('核心 %s 时旧任务运行标记不能覆盖权威管理状态', async core => {
     vi.spyOn(nativeDeviceApi, 'deviceConfigStatus').mockResolvedValue(remoteStatus(true, false))
     vi.spyOn(nativeDeviceApi, 'sshHostStatus').mockResolvedValue({ state: 'connected', connected: true, fields: {} })
     vi.spyOn(nativeDeviceApi, 'remoteManagementRequest').mockResolvedValue({
       request_id: 'a'.repeat(32), target_host_id: 'server-a', session_generation: 4,
-      operation: 'management.status', status: 200, body: { core_state: 'unavailable' }, fields: {},
+      operation: 'management.status', status: 200, body: { core_state: core }, fields: {},
     })
-    const tasks = vi.spyOn(nativeDeviceApi, 'remoteTaskChannel').mockResolvedValue({ state: 'stopped', fields: {} })
+    const tasks = vi.spyOn(nativeDeviceApi, 'remoteTaskChannel').mockResolvedValue(runningTask('device-a'))
     const media = vi.spyOn(nativeDeviceApi, 'remoteMediaChannel')
 
-    await expect(ensureRemoteClientRuntime()).resolves.toEqual({ state: 'management_only', core_state: 'unavailable' })
+    await expect(ensureRemoteClientRuntime()).resolves.toEqual({ state: 'management_only', core_state: core })
     expect(tasks).not.toHaveBeenCalledWith('start')
     expect(media).not.toHaveBeenCalled()
   })
@@ -156,7 +167,7 @@ describe('remote-client-runtime（远程客户端运行监督）', () => {
       state: action === 'start' ? 'standby' : 'stopped', fields: {},
     }))
     const disconnect = vi.spyOn(nativeDeviceApi, 'disconnectSshHost')
-    deviceState.value = { self_device_id: id, active_device_id: 'device-b', interaction_generation: 12 } as DeviceState
+    deviceState.value = { self_device_id: id, server_device_id: 'server', interaction_device_id: null, voice_device_id: 'device-b', interaction_generation: 12 } as DeviceState
 
     await expect(ensureRemoteClientRuntime()).resolves.toMatchObject({ state: 'ready', media: { state: 'standby' } })
     await expect(ensureRemoteClientRuntime()).resolves.toMatchObject({ state: 'ready', media: { state: 'standby' } })
@@ -223,3 +234,30 @@ describe('remote-client-runtime（远程客户端运行监督）', () => {
     expect(remoteConnectionSnapshot.value).toBeNull()
   })
 })
+
+
+it('已撤销的配置读取晚拒绝时保留取消分类，不传播旧目标异常', async () => {
+  invalidateRemoteConnection();
+  let reject!:(error:Error)=>void;
+  vi.spyOn(nativeDeviceApi,'deviceConfigStatus').mockImplementationOnce(()=>new Promise((_,fail)=>{reject=fail;}));
+  const pending=refreshRemoteConnection().catch(error=>error);
+  invalidateRemoteConnection();
+  reject(new Error('旧目标配置读取失败'));
+  expect(await pending).toBeInstanceOf(RemoteConnectionCancelled);
+  vi.restoreAllMocks();
+});
+
+it('版本不匹配处理在媒体停止后换端，不再停止新目标的任务通道', async () => {
+  invalidateRemoteConnection(); mockReadyManager();
+  vi.spyOn(nativeDeviceApi,'versionCheck').mockResolvedValue({host_id:'server-a',local_version:'1.0.0',remote_version:'1.2.0',comparison:'local_older',can_sync:true,reason:null,fields:{}});
+  let release!:(value:Awaited<ReturnType<typeof nativeDeviceApi.remoteMediaChannel>>)=>void;
+  const media=vi.spyOn(nativeDeviceApi,'remoteMediaChannel').mockImplementationOnce(()=>new Promise(resolve=>{release=resolve;}));
+  const task=vi.spyOn(nativeDeviceApi,'remoteTaskChannel');
+  const pending=ensureRemoteClientRuntime().catch(error=>error);
+  await vi.waitFor(()=>expect(media).toHaveBeenCalledWith('stop'));
+  invalidateRemoteConnection();
+  release({state:'stopped',fields:{}});
+  expect(await pending).toBeInstanceOf(Error);
+  expect(task).not.toHaveBeenCalledWith('stop');
+  vi.restoreAllMocks();
+});

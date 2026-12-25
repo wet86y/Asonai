@@ -633,9 +633,9 @@ def test_signed_media_websocket_maps_device_clock_and_output_eof(
         assert (await priority_stops[0]).key == "priority-only"
         assert runtime._remote_playback_outboxes == {}
         assert runtime._remote_client_tts_outboxes == {}
-        assert capture_route.active_device_id == "local"
-        assert runtime.device_registry.active is not None
-        assert runtime.device_registry.active.device_id == "local"
+        assert capture_route.active_device_id == runtime.devices.server_id
+        assert runtime.devices.active is not None
+        assert runtime.devices.active.device_id == runtime.devices.server_id
         assert runtime.state.listening is True
         finished = await _signed_gateway_post(app, private_key, "client-media", "/v1/interaction/abort", {
             "protocol_version": 1,
@@ -643,7 +643,7 @@ def test_signed_media_websocket_maps_device_clock_and_output_eof(
         })
         assert finished.status_code == 200
         assert finished.json()["result"] == "already_finished"
-        assert runtime.device_registry.active.device_id == "local"
+        assert runtime.devices.active.device_id == runtime.devices.server_id
         await runtime.device_remote_sessions.close_all()
 
     asyncio.run(scenario())
@@ -663,18 +663,18 @@ def test_unfinished_interaction_switch_expires_without_restoring_old_lease(tmp_p
         runtime._capture_router = SelectableCapturePort(_LocalCapture())
         await runtime._capture_router.start()
         await runtime.open_remote_device_session("client-expiry", ["audio_stream"])
-        old_lease = runtime.device_registry.active
+        old_lease = runtime.devices.active
 
         lease = await runtime.prepare_interaction_switch(
-            "client-expiry", runtime.device_registry.generation,
+            "client-expiry", runtime.devices.generation,
         )
-        assert runtime.device_registry.pending == lease
+        assert runtime.devices.pending == lease
         await asyncio.sleep(0.04)
-        assert runtime.device_registry.pending is None
-        assert not runtime.device_registry.accepts(old_lease)
-        assert not runtime.device_registry.accepts(lease)
-        assert runtime.device_registry.active.device_id == "local"
-        assert runtime._capture_router.active_device_id == "local"
+        assert runtime.devices.pending is None
+        assert not runtime.devices.accepts(old_lease)
+        assert not runtime.devices.accepts(lease)
+        assert runtime.devices.active.device_id == runtime.devices.server_id
+        assert runtime._capture_router.active_device_id == runtime.devices.server_id
         await runtime.device_remote_sessions.close_all()
 
     asyncio.run(scenario())
@@ -715,7 +715,7 @@ def test_runtime_switches_between_remote_devices_without_reusing_the_old_stream(
                 stream_id=stream_id,
                 core_session_id=runtime.core_session_id,
                 lease=lease,
-                registry=runtime.device_registry,
+                registry=runtime.devices,
                 map_device_time=lambda value: (30.0 + value / 1_000_000, 0.001),
             ))
 
@@ -730,35 +730,35 @@ def test_runtime_switches_between_remote_devices_without_reusing_the_old_stream(
             )
 
         lease_a = await runtime.prepare_interaction_switch(
-            "client-a", runtime.device_registry.generation,
+            "client-a", runtime.devices.generation,
         )
         capture_a = make_capture("client-a", lease_a, "stream-a")
         await runtime.select_remote_capture(capture_a, lease_a)
         await capture_a.start()
         await runtime.complete_remote_interaction_switch(capture_a, lease_a)
-        assert runtime.device_registry.active == lease_a
+        assert runtime.devices.active == lease_a
         capture_a.accept_frame(frame("client-a", lease_a, "stream-a"))
         assert capture_a.pending_frame_count() == 1
 
         lease_b = await runtime.prepare_interaction_switch(
-            "client-b", runtime.device_registry.generation,
+            "client-b", runtime.devices.generation,
         )
-        assert runtime.device_registry.active is None
-        assert runtime.device_registry.pending == lease_b
+        assert runtime.devices.active is None
+        assert runtime.devices.pending == lease_b
         assert capture_route.active_device_id is None
         assert capture_a.running is False
         with pytest.raises(RuntimeError, match="尚未完成"):
-            await runtime.prepare_interaction_switch("client-c", runtime.device_registry.generation)
-        assert runtime.device_registry.pending == lease_b
+            await runtime.prepare_interaction_switch("client-c", runtime.devices.generation)
+        assert runtime.devices.pending == lease_b
 
         capture_b = make_capture("client-b", lease_b, "stream-b")
         await runtime.select_remote_capture(capture_b, lease_b)
         await capture_b.start()
         await runtime.complete_remote_interaction_switch(capture_b, lease_b)
-        assert runtime.device_registry.active == lease_b
-        assert runtime.device_registry.pending is None
+        assert runtime.devices.active == lease_b
+        assert runtime.devices.pending is None
         assert capture_route.active_device_id == "client-b"
-        assert runtime.device_registry.accepts(lease_a) is False
+        assert runtime.devices.accepts(lease_a) is False
         with pytest.raises(RemoteAudioCaptureError, match="已停止"):
             capture_a.accept_frame(frame("client-a", lease_a, "stream-a"))
         accepted_b = capture_b.accept_frame(frame("client-b", lease_b, "stream-b"))
@@ -766,12 +766,12 @@ def test_runtime_switches_between_remote_devices_without_reusing_the_old_stream(
         assert capture_route.read_pending_frame().captured_at == accepted_b.captured_at
 
         assert await runtime.recover_local_after_remote_media_loss(lease_a) is False
-        assert runtime.device_registry.active == lease_b
+        assert runtime.devices.active == lease_b
         await capture_b.stop()
         assert await runtime.recover_local_after_remote_media_loss(lease_b) is True
-        assert runtime.device_registry.active is not None
-        assert runtime.device_registry.active.device_id == "local"
-        assert capture_route.active_device_id == "local"
+        assert runtime.devices.active is not None
+        assert runtime.devices.active.device_id == runtime.devices.server_id
+        assert capture_route.active_device_id == runtime.devices.server_id
         assert runtime.state.listening is True
 
         await capture_route.stop()
@@ -808,11 +808,11 @@ def test_remote_session_disconnect_recovers_local_and_rejects_old_lease_frames(t
         runtime.state.listening = True
         connection = await runtime.open_remote_device_session("client-disconnect", ["audio_stream"])
         lease = await runtime.prepare_interaction_switch(
-            "client-disconnect", runtime.device_registry.generation,
+            "client-disconnect", runtime.devices.generation,
         )
         stream = PcmInputStream(
             stream_id="stream-disconnect", core_session_id=runtime.core_session_id,
-            lease=lease, registry=runtime.device_registry,
+            lease=lease, registry=runtime.devices,
             map_device_time=lambda value: (40.0 + value / 1_000_000, 0.001),
         )
         capture = RemoteAudioCapture(stream)
@@ -831,10 +831,10 @@ def test_remote_session_disconnect_recovers_local_and_rejects_old_lease_frames(t
         assert await runtime.close_remote_device_session(
             "client-disconnect", connection.connection_generation,
         ) is True
-        active = runtime.device_registry.active
-        assert active is not None and active.device_id == "local"
-        assert runtime.device_registry.accepts(lease) is False
-        assert capture_route.active_device_id == "local"
+        active = runtime.devices.active
+        assert active is not None and active.device_id == runtime.devices.server_id
+        assert runtime.devices.accepts(lease) is False
+        assert capture_route.active_device_id == runtime.devices.server_id
         assert runtime.state.listening is True
         assert capture.running is False
         assert playback.closed is True
@@ -843,7 +843,7 @@ def test_remote_session_disconnect_recovers_local_and_rejects_old_lease_frames(t
 
         late_stream = PcmInputStream(
             stream_id="stream-late", core_session_id=runtime.core_session_id,
-            lease=lease, registry=runtime.device_registry,
+            lease=lease, registry=runtime.devices,
             map_device_time=lambda value: (50.0 + value / 1_000_000, 0.001),
         )
         late_frame = MediaFrame(
@@ -863,11 +863,11 @@ def test_remote_session_disconnect_recovers_local_and_rejects_old_lease_frames(t
             "client-disconnect", ["audio_stream"],
         )
         replaced_lease = await runtime.prepare_interaction_switch(
-            "client-disconnect", runtime.device_registry.generation,
+            "client-disconnect", runtime.devices.generation,
         )
         replaced_stream = PcmInputStream(
             stream_id="stream-replaced", core_session_id=runtime.core_session_id,
-            lease=replaced_lease, registry=runtime.device_registry,
+            lease=replaced_lease, registry=runtime.devices,
             map_device_time=lambda value: (60.0 + value / 1_000_000, 0.001),
         )
         replaced_capture = RemoteAudioCapture(replaced_stream)
@@ -878,10 +878,10 @@ def test_remote_session_disconnect_recovers_local_and_rejects_old_lease_frames(t
         replacement = await runtime.open_remote_device_session(
             "client-disconnect", ["audio_stream"],
         )
-        active = runtime.device_registry.active
+        active = runtime.devices.active
         assert replacement.connection_generation > reconnected.connection_generation
-        assert active is not None and active.device_id == "local"
-        assert runtime.device_registry.accepts(replaced_lease) is False
+        assert active is not None and active.device_id == runtime.devices.server_id
+        assert runtime.devices.accepts(replaced_lease) is False
         assert replaced_capture.running is False
         assert runtime.state.listening is True
 
@@ -921,18 +921,18 @@ def test_failed_remote_handoff_restores_only_existing_listening_intent(
         await runtime.open_remote_device_session("client-handoff-failure", ["audio_stream"])
 
         failed_lease = await runtime.prepare_interaction_switch(
-            "client-handoff-failure", runtime.device_registry.generation,
+            "client-handoff-failure", runtime.devices.generation,
         )
         assert runtime.state.listening is False
         await runtime.abort_interaction_switch(failed_lease)
-        assert runtime.device_registry.active is None
+        assert runtime.devices.active is None
         assert runtime.state.listening is False
         assert await runtime.recover_local_after_remote_media_loss(failed_lease) is True
 
-        active = runtime.device_registry.active
-        assert active is not None and active.device_id == "local"
+        active = runtime.devices.active
+        assert active is not None and active.device_id == runtime.devices.server_id
         assert runtime.state.listening is was_listening
-        assert capture_route.active_device_id == "local"
+        assert capture_route.active_device_id == runtime.devices.server_id
         assert capture_route.running is was_listening
         await capture_route.stop()
         await runtime.device_remote_sessions.close_all()

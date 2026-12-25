@@ -5,7 +5,7 @@ from dataclasses import replace
 
 import pytest
 
-from voice_terminal.devices.registry import DeviceRegistry
+from voice_terminal.devices.manager import Devices
 from voice_terminal.devices.router import DeviceOutcomeUnknown, DeviceResponse, DeviceRouter, DeviceTargetChanged, DeviceUnavailable
 from voice_terminal.devices.task_journal import DeviceTaskJournal, TaskConflict
 
@@ -20,14 +20,14 @@ def _response(request, **changes):
 def test_retired_terminal_rejects_new_dispatch_and_preserves_historical_receipt(tmp_path):
     async def scenario():
         journal=DeviceTaskJournal(tmp_path / "tasks.sqlite")
-        router=DeviceRouter(DeviceRegistry(),journal)
+        router=DeviceRouter(Devices(),journal)
         arguments={"terminal_id":"old-terminal"}
         journal.begin(request_id="historical",device_id="client",operation="terminal.create",arguments=arguments,run_id=router.run_id)
         journal.start("historical",router.run_id)
         journal.finish("historical",router.run_id,succeeded=True,result={"terminal_id":"old-terminal","status":"completed"})
         record=await router.execute(request_id="historical",device_id="client",operation="terminal.create",arguments=arguments)
         assert record.status == "succeeded" and record.result["terminal_id"] == "old-terminal"
-        for operation in ("terminal.create","terminal.input"):
+        for operation in ("terminal.create","terminal.input","terminal.status","terminal.output","terminal.cancel","terminal.close"):
             with pytest.raises(DeviceUnavailable,match="已退役"):
                 await router.execute(request_id="new-"+operation,device_id="client",operation=operation,arguments=arguments)
             assert journal.get("new-"+operation) is None
@@ -36,7 +36,7 @@ def test_retired_terminal_rejects_new_dispatch_and_preserves_historical_receipt(
 
 def test_repeated_requests_return_saved_result_without_second_action(tmp_path):
     async def scenario():
-        router = DeviceRouter(DeviceRegistry(), DeviceTaskJournal(tmp_path / "tasks.sqlite"))
+        router = DeviceRouter(Devices(), DeviceTaskJournal(tmp_path / "tasks.sqlite"))
 
         class Transport:
             calls = 0
@@ -64,7 +64,7 @@ def test_repeated_requests_return_saved_result_without_second_action(tmp_path):
 
 def test_read_only_task_query_never_reissues_and_rejects_other_device(tmp_path):
     async def scenario():
-        router = DeviceRouter(DeviceRegistry(), DeviceTaskJournal(tmp_path / "query.sqlite"))
+        router = DeviceRouter(Devices(), DeviceTaskJournal(tmp_path / "query.sqlite"))
 
         class Transport:
             calls = 0
@@ -88,7 +88,7 @@ def test_read_only_task_query_never_reissues_and_rejects_other_device(tmp_path):
 @pytest.mark.parametrize("replace_connection", [True, False])
 def test_pinned_target_cannot_move_to_replacement_before_dispatch(tmp_path, replace_connection):
     async def scenario():
-        router = DeviceRouter(DeviceRegistry(), DeviceTaskJournal(tmp_path / "tasks.sqlite"))
+        router = DeviceRouter(Devices(), DeviceTaskJournal(tmp_path / "tasks.sqlite"))
 
         class Transport:
             async def execute(self, request):
@@ -110,7 +110,7 @@ def test_pinned_target_cannot_move_to_replacement_before_dispatch(tmp_path, repl
 
 def test_connection_replacement_rejects_old_receipt_and_preserves_unknown(tmp_path):
     async def scenario():
-        router = DeviceRouter(DeviceRegistry(), DeviceTaskJournal(tmp_path / "tasks.sqlite"))
+        router = DeviceRouter(Devices(), DeviceTaskJournal(tmp_path / "tasks.sqlite"))
 
         class Transport:
             async def execute(self, request):
@@ -132,7 +132,7 @@ def test_connection_replacement_rejects_old_receipt_and_preserves_unknown(tmp_pa
 @pytest.mark.parametrize("field,value", [("core_session_id", "old-core"), ("task_id", "other-task")])
 def test_response_must_match_core_session_and_persistent_task(tmp_path, field, value):
     async def scenario():
-        router = DeviceRouter(DeviceRegistry(), DeviceTaskJournal(tmp_path / f"tasks-{field}.sqlite"),
+        router = DeviceRouter(Devices(), DeviceTaskJournal(tmp_path / f"tasks-{field}.sqlite"),
                               run_id="core-current")
 
         class Transport:
@@ -149,7 +149,7 @@ def test_response_must_match_core_session_and_persistent_task(tmp_path, field, v
 
 def test_timeout_and_cancellation_do_not_readmit_requests(tmp_path):
     async def scenario():
-        router = DeviceRouter(DeviceRegistry(), DeviceTaskJournal(tmp_path / "tasks.sqlite"))
+        router = DeviceRouter(Devices(), DeviceTaskJournal(tmp_path / "tasks.sqlite"))
         entered = asyncio.Event()
 
         class Transport:
@@ -179,7 +179,7 @@ def test_timeout_and_cancellation_do_not_readmit_requests(tmp_path):
 
 def test_mismatched_receipt_cannot_settle_task(tmp_path):
     async def scenario():
-        router = DeviceRouter(DeviceRegistry(), DeviceTaskJournal(tmp_path / "tasks.sqlite"))
+        router = DeviceRouter(Devices(), DeviceTaskJournal(tmp_path / "tasks.sqlite"))
 
         class Transport:
             async def execute(self, request):
@@ -195,7 +195,7 @@ def test_mismatched_receipt_cannot_settle_task(tmp_path):
 
 def test_executor_restart_invalidates_in_flight_receipt(tmp_path):
     async def scenario():
-        registry = DeviceRegistry()
+        registry = Devices()
         router = DeviceRouter(registry, DeviceTaskJournal(tmp_path / "tasks.sqlite"))
 
         class Transport:
@@ -216,7 +216,7 @@ def test_executor_restart_invalidates_in_flight_receipt(tmp_path):
 
 def test_router_restarts_executor_without_replaying_old_task(tmp_path):
     async def scenario():
-        registry = DeviceRegistry()
+        registry = Devices()
         router = DeviceRouter(registry, DeviceTaskJournal(tmp_path / "tasks.sqlite"))
 
         class Replacement:
@@ -260,7 +260,7 @@ def test_cancellation_during_journal_write_preserves_unknown(tmp_path, phase):
             async def execute(self, request):
                 raise AssertionError("取消后不能发送设备动作")
 
-        router = DeviceRouter(DeviceRegistry(), Journal(tmp_path / "tasks.sqlite"))
+        router = DeviceRouter(Devices(), Journal(tmp_path / "tasks.sqlite"))
         await router.connect("B", Transport())
         task = asyncio.create_task(router.execute(request_id="r", device_id="B", operation="write", arguments={}))
         assert await asyncio.to_thread(entered.wait, 5)
@@ -285,7 +285,7 @@ def test_start_journal_failure_does_not_dispatch_or_readmit(tmp_path):
             async def execute(self, request):
                 raise AssertionError("台账写入失败不能派发设备动作")
 
-        router = DeviceRouter(DeviceRegistry(), Journal(tmp_path / "tasks.sqlite"))
+        router = DeviceRouter(Devices(), Journal(tmp_path / "tasks.sqlite"))
         await router.connect("B", Transport())
         with pytest.raises(DeviceOutcomeUnknown):
             await router.execute(request_id="r", device_id="B", operation="write", arguments={})

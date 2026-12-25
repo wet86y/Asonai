@@ -134,8 +134,8 @@ export function useLocalComponentsDemo(scene: Ref<PreviewScene>, feedback: (mess
       id: 'deepseek', name: '主语音推理（在线接口）', category: 'inference',
       state: 'ready', status: '已配置', available: true, runtime: '在线 API（推理接口）',
       description: '选择主语音推理后端；MiniMax 与在线合成共用密钥。演示界面不会读取真实密钥。',
-      facts: [{ label: '实际模型', value: inferenceBackend.value === 'minimax' ? 'MiniMax M3.1 Flash' : 'DeepSeek Flash' }], provider: providerSettings(inferenceDraft.value),
-      inference: { value: inferenceDraft.value, current: inferenceBackend.value === 'minimax' ? 'MiniMax M3.1 Flash' : 'DeepSeek Flash', change: value => { inferenceDraft.value = value }, save: async () => { inferenceBackend.value = inferenceDraft.value; feedback('演示后端已切换') } },
+      facts: [{ label: '实际模型', value: inferenceBackend.value === 'minimax' ? 'DeepSeek Flash（MiniMax 提供）' : 'DeepSeek Flash（官方）' }], provider: providerSettings(inferenceDraft.value),
+      inference: { value: inferenceDraft.value, current: inferenceBackend.value === 'minimax' ? 'DeepSeek Flash（MiniMax 提供）' : 'DeepSeek Flash（官方）', change: value => { inferenceDraft.value = value }, save: async () => { inferenceBackend.value = inferenceDraft.value; feedback('演示后端已切换') } },
     }
     return [...componentRows, punctuation, tts, deepseek, hotwords]
   })

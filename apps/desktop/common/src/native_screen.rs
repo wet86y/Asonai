@@ -39,6 +39,12 @@ use windows_sys::{
 };
 
 mod cursor_material;
+mod selection;
+pub use selection::capture_selection;
+#[cfg(test)]
+pub(crate) fn selection_fixture(bounds:[i32;4], region:[i32;4], exclude:&[usize]) -> Result<serde_json::Value,String> {
+    selection::capture_frame(&ScreenCaptureRuntime::default(),exclude,"fixture",bounds,region,1920)
+}
 pub use cursor_material::capture_cursor_material;
 #[cfg(any(test, feature="ssh-device-test-support"))]
 pub use cursor_material::synthetic_cursor_material;
@@ -77,16 +83,16 @@ impl ScreenCaptureRuntime {
     }
 }
 
-/// WindowCaptureRuntime（窗口捕获运行时）：宿主持有的图形运行环境，可由多个采集线程共用。
-#[derive(Default)]
-pub struct WindowCaptureRuntime(std::sync::Mutex<Option<MtaUsage>>);
+/// WindowCaptureRuntime（窗口捕获运行时）：单次和持续观察共用进程级组件环境。
+pub struct WindowCaptureRuntime(&'static std::sync::Mutex<Option<usize>>);
 
-// COM（组件对象模型）规定此不透明使用令牌可以跨线程释放。只在宿主关闭时释放一次。
-struct MtaUsage(usize);
-impl Drop for MtaUsage {
-    fn drop(&mut self) {
-        use windows::Win32::System::Com::{CoDecrementMTAUsage, CO_MTA_USAGE_COOKIE};
-        unsafe { let _ = CoDecrementMTAUsage(CO_MTA_USAGE_COOKIE(self.0 as _)); }
+impl Default for WindowCaptureRuntime {
+    fn default() -> Self {
+        // 图形捕获会话关闭后，系统仍可能异步回收帧池。最后一个观察对象析构时
+        // 释放多线程单元会让这些回调访问失效环境。每进程仅持有一份使用令牌，
+        // 由系统随进程回收。具体窗口、帧、会话和设备仍按各自作用域关闭。
+        static MTA: std::sync::Mutex<Option<usize>> = std::sync::Mutex::new(None);
+        Self(&MTA)
     }
 }
 
@@ -98,7 +104,7 @@ impl WindowCaptureRuntime {
             // 单次取帧后系统仍可异步清理会话，短时工作线程退出时保留 MTA（多线程单元）。
             let cookie = unsafe { windows::Win32::System::Com::CoIncrementMTAUsage() }
                 .map_err(|err| CaptureError::Unavailable(err.to_string()))?;
-            *guard = Some(MtaUsage(cookie.0 as usize));
+            *guard = Some(cookie.0 as usize);
         }
         Ok(())
     }
@@ -118,33 +124,49 @@ pub(crate) fn require_interactive_desktop() -> Result<(), String> {
 /// capture_window（指定窗口观察）：优先窗口合成帧，兼容窗口绘制，不读取全局屏幕或控件树。
 pub fn capture_window(runtime: &WindowCaptureRuntime, root: &Path, arguments: &serde_json::Value) -> Result<serde_json::Value, String> {
     let input = arguments.as_object().ok_or("窗口捕获参数必须为对象")?;
-    if input.len() != 2 || !input.contains_key("window_id") || !input.contains_key("include_image") {
+    let region = input.get("region").map(|v| serde_json::from_value::<crate::observation_client::CaptureRegion>(v.clone()))
+        .transpose().map_err(|_|"选区字段无效")?;
+    if let Some(key) = arguments["monitor_id"].as_str() {
+        if input.len() != 2 + usize::from(region.is_some()) || arguments["include_image"] != true || key.is_empty() {
+            return Err("显示器捕获字段无效".into());
+        }
+        let _dpi = observation_dpi_scope()?;
+        let (outer, name) = bound_monitor(Some(key))?;
+        let rect = match region { Some(area) => area.bounds(outer)?, None => outer };
+        let [x,y,right,bottom] = rect;
+        let (width,height) = (right-x,bottom-y);
+        crate::capture_indicator::shot(crate::capture_indicator::Selection::Screen(rect));
+        let pixels = ScreenPixels::capture(x,y,width,height)?;
+        if bound_monitor(Some(key))?.0 != outer {return Err("捕获时显示器边界发生变化".into());}
+        // 屏幕缓冲由本次捕获按相同宽高分配，编码结束前保持所有权。
+        let bytes = unsafe { std::slice::from_raw_parts(pixels.address.cast::<u8>(),width as usize*height as usize*4) };
+        let mut image = encode_window_image(root,width,height,bytes)?;
+        image["capture_method"]=serde_json::json!("monitor");
+        let rect = serde_json::json!({"x":x,"y":y,"width":width,"height":height});
+        image["capture_rect"]=rect.clone();
+        return Ok(serde_json::json!({"snapshot":{"monitor_id":name,"rect":rect},"image":image}));
+    }
+    if input.len() != 2 + usize::from(region.is_some()) || !input.contains_key("window_id") || !input.contains_key("include_image") {
         return Err("窗口捕获字段无效".into());
     }
     let id = input["window_id"].as_u64().filter(|v| *v > 0 && *v <= isize::MAX as u64).ok_or("窗口编号无效")?;
     let include_image = input["include_image"].as_bool().ok_or("窗口图片开关无效")?;
     require_interactive_desktop()?;
-    let hwnd = id as usize as windows_sys::Win32::Foundation::HWND;
-    let previous = unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
-    if previous.is_null() { return Err("无法读取窗口物理像素坐标".into()); }
-    let _dpi = DpiScope(previous);
-    let before = window_identity(hwnd)?;
-    let width = before["rect"]["width"].as_i64().ok_or("窗口宽度无效")? as i32;
-    let height = before["rect"]["height"].as_i64().ok_or("窗口高度无效")? as i32;
-    if width <= 0 || height <= 0 || i64::from(width) * i64::from(height) > 16_000_000 {
-        return Err("窗口像素范围无效或超过捕获容量".into());
+    let (mut snapshot, mut frame) = read_window_frame(runtime, id as usize, false)?;
+    if let Some(area) = region {
+        let [x,y,right,bottom] = area.bounds([0,0,frame.width,frame.height])?;
+        let (width,height)=(right-x,bottom-y);
+        let mut cropped=Vec::with_capacity(width as usize*height as usize*4);
+        for row in y..bottom {
+            let offset = ((row*frame.width+x)*4) as usize;
+            cropped.extend_from_slice(&frame.pixels[offset..offset+width as usize*4]);
+        }
+        frame.rect=[frame.rect[0]+x,frame.rect[1]+y,frame.rect[0]+right,frame.rect[1]+bottom];
+        frame.width=width;
+        frame.height=height;
+        frame.pixels=cropped;
     }
-    let rect = [before["rect"]["x"].as_i64().ok_or("窗口坐标无效")? as i32,
-        before["rect"]["y"].as_i64().ok_or("窗口坐标无效")? as i32];
-    let outer = [rect[0], rect[1], rect[0].checked_add(width).ok_or("窗口边界溢出")?, rect[1].checked_add(height).ok_or("窗口边界溢出")?];
-    crate::capture_indicator::shot(crate::capture_indicator::Selection::Window { id: id as usize, region: None });
-    let frame = select_window_capture(
-        || { runtime.keep_mta()?; crate::window_graphics_capture::capture(id as usize, outer) },
-        || print_window_frame(hwnd, width, height, outer),
-    )?;
     let digest = window_frame_hash(&frame);
-    let mut snapshot = window_identity(hwnd)?;
-    if before != snapshot { return Err("捕获期间窗口身份、位置或前台状态发生变化".into()); }
     let row = snapshot.as_object_mut().ok_or("窗口身份无效")?;
     row.insert("treeHash".into(), serde_json::json!(""));
     row.insert("shotHash".into(), serde_json::json!(digest));
@@ -157,6 +179,38 @@ pub fn capture_window(runtime: &WindowCaptureRuntime, root: &Path, arguments: &s
         image
     } else { serde_json::Value::Null };
     Ok(serde_json::json!({"snapshot":snapshot,"image":image}))
+}
+
+fn read_window_frame(runtime: &WindowCaptureRuntime, id: usize, selection: bool)
+    -> Result<(serde_json::Value,crate::window_graphics_capture::WindowFrame),String> {
+    let hwnd = id as windows_sys::Win32::Foundation::HWND;
+    let previous = unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
+    if previous.is_null() { return Err("无法读取窗口物理像素坐标".into()); }
+    let _dpi = DpiScope(previous);
+    let before = window_identity(hwnd)?;
+    let width = before["rect"]["width"].as_i64().ok_or("窗口宽度无效")? as i32;
+    let height = before["rect"]["height"].as_i64().ok_or("窗口高度无效")? as i32;
+    if width <= 0 || height <= 0 || i64::from(width) * i64::from(height) > 16_000_000 {
+        return Err("窗口像素范围无效或超过捕获容量".into());
+    }
+    let rect = [before["rect"]["x"].as_i64().ok_or("窗口坐标无效")? as i32,
+        before["rect"]["y"].as_i64().ok_or("窗口坐标无效")? as i32];
+    let outer = [rect[0], rect[1], rect[0].checked_add(width).ok_or("窗口边界溢出")?, rect[1].checked_add(height).ok_or("窗口边界溢出")?];
+    let primary = || { runtime.keep_mta()?; crate::window_graphics_capture::capture(id, outer) };
+    let frame = if selection {
+        // 选区桌面帧已取得。窗口不可用时按部分成功交付，避免阻塞在第三方程序的同步绘制上。
+        primary().map_err(|e|match e { crate::window_graphics_capture::CaptureError::Denied(message) |
+            crate::window_graphics_capture::CaptureError::Unavailable(message) => message })?
+    } else {
+        crate::capture_indicator::shot(crate::capture_indicator::Selection::Window { id, region: None });
+        select_window_capture(primary, || print_window_frame(hwnd, width, height, outer))?
+    };
+    let snapshot = window_identity(hwnd)?;
+    let changed = if selection {
+        ["windowId","processId","className","executablePath","title","rect"].iter().any(|k| before[k] != snapshot[k])
+    } else { before != snapshot };
+    if changed { return Err("捕获期间窗口身份、位置或状态发生变化".into()); }
+    Ok((snapshot,frame))
 }
 
 fn window_frame_hash(frame: &crate::window_graphics_capture::WindowFrame) -> String {
@@ -242,6 +296,20 @@ impl Drop for WindowImageFile {
     fn drop(&mut self) { let _ = fs::remove_file(&self.path); let _ = fs::remove_dir(&self.directory); }
 }
 
+/// 控件树只读取窗口身份。画面摘要由同次窗口捕获产生，不在脚本里重复绘制。
+pub fn observation_identity(id: u64) -> Result<serde_json::Value, String> {
+    if id == 0 || id > isize::MAX as u64 {
+        return Err("窗口编号无效".into());
+    }
+    require_interactive_desktop()?;
+    let previous = unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
+    if previous.is_null() { return Err("无法设置窗口观察物理像素范围".into()); }
+    let _dpi = DpiScope(previous);
+    let mut snapshot = window_identity(id as windows_sys::Win32::Foundation::HWND)?;
+    snapshot["shotHash"] = serde_json::json!("");
+    Ok(snapshot)
+}
+
 pub(crate) fn window_identity(hwnd: windows_sys::Win32::Foundation::HWND) -> Result<serde_json::Value, String> {
     let mut rect = RECT::default();
     let mut pid = 0;
@@ -268,11 +336,53 @@ pub(crate) fn window_identity(hwnd: windows_sys::Win32::Foundation::HWND) -> Res
     }
 }
 
-pub const OBSERVATION_WIDTH: usize = 1050; // OBSERVATION_WIDTH（持续观察标准档画布宽度）。
-pub const OBSERVATION_HEIGHT: usize = 600; // OBSERVATION_HEIGHT（持续观察标准档画布高度）。
+pub const OBSERVATION_WIDTH: usize = 1260; // OBSERVATION_WIDTH（持续观察标准档画布宽度）。
+pub const OBSERVATION_HEIGHT: usize = 720; // OBSERVATION_HEIGHT（持续观察标准档画布高度）。
 
+#[derive(Clone)]
+pub struct OriginalFrame {
+    pub rgb: std::sync::Arc<Vec<u8>>, // rgb（源画面实际像素，共享原分配，不含缩放黑边）。
+    pub width: usize,
+    pub height: usize,
+}
+
+impl OriginalFrame {
+    pub(crate) fn from_bgra(pixels: &[u8], width: usize, height: usize) -> Self {
+        let rgb = pixels.chunks_exact(4).flat_map(|pixel| [pixel[2], pixel[1], pixel[0]]).collect::<Vec<_>>();
+        Self { rgb: rgb.into(), width, height }
+    }
+
+    pub(crate) fn canvas(&self) -> Vec<u8> {
+        let (cw, ch) = (OBSERVATION_WIDTH, OBSERVATION_HEIGHT);
+        let [left, top, right, bottom] = observation_content(self.width, self.height);
+        let (tw, th) = (right-left, bottom-top);
+        let mut rgb = vec![0; cw * ch * 3];
+        for y in 0..th {
+            let sy = (2*y+1)*self.height/(2*th);
+            for x in 0..tw {
+                let sx = (2*x+1)*self.width/(2*tw);
+                let src = (sy*self.width+sx)*3;
+                let dst = ((y+top)*cw+x+left)*3;
+                rgb[dst..dst+3].copy_from_slice(&self.rgb[src..src+3]);
+            }
+        }
+        rgb
+    }
+}
+
+/// 主画布有效内容边界（排除等比例补黑区域）。
+pub(crate) fn observation_content(width: usize, height: usize) -> [usize;4] {
+    let (cw, ch) = (OBSERVATION_WIDTH, OBSERVATION_HEIGHT);
+    let scale = (cw as f64 / width as f64).min(ch as f64 / height as f64);
+    let (w,h) = ((width as f64*scale).round().max(1.) as usize, (height as f64*scale).round().max(1.) as usize);
+    let (left,top) = ((cw-w)/2,(ch-h)/2);
+    [left,top,left+w,top+h]
+}
+
+#[derive(Clone)]
 pub struct ObservationFrame {
     pub rgb: Vec<u8>, // rgb（标准清晰度红绿蓝原始像素），仅在客户端本机传递。
+    pub original: Option<OriginalFrame>, // original（同次采集的有效原始画面）。
     pub captured_at: f64, // captured_at（完成采集时的纪元秒）。
     pub device_time_us: u64, // device_time_us（设备QPC单调时刻，微秒）。
     pub monitor_key: String, // monitor_key（目标显示器与几何的稳定段标识）。
@@ -380,30 +490,21 @@ pub fn capture_observation() -> Result<ObservationFrame, String> {
 }
 
 pub(crate) fn capture_observation_rect(bounds: [i32;4], key: String) -> Result<ObservationFrame,String> {
+    capture_observation_rect_with_canvas(bounds,key,true)
+}
+
+pub(crate) fn capture_observation_rect_with_canvas(bounds: [i32;4], key: String,canvas_required:bool) -> Result<ObservationFrame,String> {
     require_interactive_desktop()?;
     let _dpi = observation_dpi_scope()?;
     let width = bounds[2].checked_sub(bounds[0]).filter(|v| *v > 0).ok_or("显示器宽度无效")?;
     let height = bounds[3].checked_sub(bounds[1]).filter(|v| *v > 0).ok_or("显示器高度无效")?;
-    let scale = (OBSERVATION_WIDTH as f64 / width as f64).min(OBSERVATION_HEIGHT as f64 / height as f64);
-    let w = ((width as f64 * scale).floor() as i32).max(1);
-    let h = ((height as f64 * scale).floor() as i32).max(1);
-    let pixels = ScreenPixels::allocate(OBSERVATION_WIDTH as i32, OBSERVATION_HEIGHT as i32)?;
-    // SAFETY: 分配的DIB（设备无关位图）为固定32位画布；整屏等比缩放到画布，余量补黑。
-    unsafe {
-        std::ptr::write_bytes(pixels.address.cast::<u8>(), 0, OBSERVATION_WIDTH * OBSERVATION_HEIGHT * 4);
-        SetStretchBltMode(pixels.memory, HALFTONE);
-        SetBrushOrgEx(pixels.memory, 0, 0, null_mut());
-        if StretchBlt(pixels.memory, (OBSERVATION_WIDTH as i32 - w) / 2, (OBSERVATION_HEIGHT as i32 - h) / 2,
-            w, h, pixels.display, bounds[0], bounds[1], width, height, SRCCOPY | CAPTUREBLT) == 0 || GdiFlush() == 0 {
-            return Err("焦点显示器采集失败。".into());
-        }
-    }
+    let pixels = ScreenPixels::capture(bounds[0], bounds[1], width, height)?;
     let device_time_us = crate::wasapi_capture::monotonic_device_time_us()?;
     let captured_at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(|_| "系统时间无效")?.as_secs_f64();
-    let source = unsafe { std::slice::from_raw_parts(pixels.address.cast::<u8>(), OBSERVATION_WIDTH * OBSERVATION_HEIGHT * 4) };
-    let mut rgb = Vec::with_capacity(OBSERVATION_WIDTH * OBSERVATION_HEIGHT * 3);
-    for pixel in source.chunks_exact(4) { rgb.extend_from_slice(&[pixel[2], pixel[1], pixel[0]]); }
-    Ok(ObservationFrame { rgb, captured_at, device_time_us, monitor_key: key, monitor_bounds: bounds })
+    let source = unsafe { std::slice::from_raw_parts(pixels.address.cast::<u8>(), width as usize * height as usize * 4) };
+    let original = OriginalFrame::from_bgra(source, width as usize, height as usize);
+    let rgb = if canvas_required { original.canvas() } else { Vec::new() };
+    Ok(ObservationFrame { rgb, original: Some(original), captured_at, device_time_us, monitor_key: key, monitor_bounds: bounds })
 }
 
 /// interactive_session（交互会话能力）：远端客户端必须运行在用户会话。
@@ -954,4 +1055,37 @@ mod tests {
         }, || panic!("图形捕获成功后不应调用回退")).unwrap();
         assert_eq!(captured.method, "windows_graphics_capture");
     }
+}
+
+// 仅在内存编码，缩略图不进入截图材料目录。
+pub(crate) fn preview_jpeg(runtime:&ScreenCaptureRuntime, pixels:&[u8], width:i32,height:i32)->Result<Vec<u8>,String>{
+    let _graphics=runtime.graphics()?;
+    let frame=Bitmap::from_pixels(width,height,pixels.as_ptr())?;
+    let max_side=1080;
+    let longest = width.max(height);
+    let scaled = if longest > max_side {
+        let scale = f64::from(max_side) / f64::from(longest);
+        Some(frame.resize(
+            ((f64::from(width) * scale).round() as i32).max(1),
+            ((f64::from(height) * scale).round() as i32).max(1),
+        )?)
+    } else {
+        None
+    };
+    let mut quality = 85u32; // quality（全局 JPEG 编码质量）：与主机路径一致。
+    let parameters = EncoderParameters {
+        Count: 1,
+        Parameter: [EncoderParameter {
+            Guid: EncoderQuality,
+            NumberOfValues: 1,
+            Type: EncoderParameterValueTypeLong as u32,
+            Value: (&mut quality as *mut u32).cast(),
+        }],
+    };
+    let bytes = scaled
+        .as_ref()
+        .unwrap_or(&frame)
+        .encode(&JPEG, Some(&parameters))?;
+    let global_bytes = bytes.len();
+    Ok(bytes)
 }

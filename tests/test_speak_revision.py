@@ -641,7 +641,7 @@ def test_ignored_busy_speak_does_not_block_validated_actions():
         class Provider:
             def stream_events(self, _messages, *, json_mode=False):
                 async def stream():
-                    yield {"type": "content", "text": '{"speak":{"state":"speak","emotion":"calm","text":"不能追加"},"actions":[{"name":"request_shadow","arguments":{"request":true}}]}'}
+                    yield {"type": "content", "text": '{"speak":{"state":"speak","emotion":"calm","text":"不能追加"},"actions":[{"name":"request_shadow"}]}'}
                     yield {"type": "finish", "reason": "stop"}
                 return stream()
         dispatched = []

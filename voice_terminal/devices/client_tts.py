@@ -14,7 +14,7 @@ from .media_protocol import (
     create_tts_control,
     validate_tts_control,
 )
-from .registry import InteractionLease
+from .manager import InteractionLease
 from ..tts.controls import EMOTIONS
 
 
@@ -100,7 +100,7 @@ class RemoteClientTtsOutbox:
         stream_id: str,
         max_requests: int = _MAX_REQUESTS,
     ) -> None:
-        if not isinstance(lease, InteractionLease) or lease.device_id == "local":
+        if not isinstance(lease, InteractionLease) or lease.device_id == "server":
             raise TypeError("远端客户端直放必须绑定非本机语音租约。")
         _validate_id(core_session_id, "core_session_id")
         _validate_id(stream_id, "stream_id")
@@ -249,6 +249,7 @@ class RemoteClientTtsOutbox:
         if request_id in self._requests:
             raise RemoteClientTtsError("分段 request_id（请求编号）重复，未创建第二次生产。")
         playback = self._playbacks.get(playback_key)
+        created_playback = playback is None
         if playback is None:
             if segment_index != 0 or playback_start_sample != 0:
                 raise RemoteClientTtsError("播放事务的首分段必须从零采样位置开始。")
@@ -282,11 +283,16 @@ class RemoteClientTtsOutbox:
         self._requests[request_id] = state
         self._order.append(request_id)
         try:
-            await self._controls.put(control)
-        except BaseException:
+            # 入队前不再让出执行权；容量不足明确失败，不在播放许可撤销后补发旧文字。
+            self._controls.put_nowait(control)
+        except BaseException as exc:
             self._requests.pop(request_id, None)
             self._order.pop()
             playback.active = False
+            if created_playback:
+                self._playbacks.pop(playback_key, None)
+            if isinstance(exc, asyncio.QueueFull):
+                raise RemoteClientTtsError("客户端直放控制队列已满，未发送本段文字。") from exc
             raise
         return state
 
@@ -755,12 +761,8 @@ class RemoteClientTtsSession:
         await self.outbox.wait_authorization(self.authorization_id)
         self._started = True
 
-    async def send_text(self, text: str) -> None:
-        """send_text（提交一个文本分段）：设备确认接纳和合成启动后才返回。"""
-        if not self._started or self._closed or self._audio_eof or self.authorization_id is None:
-            raise RemoteClientTtsError("客户端直放会话尚未授权或已经结束。")
-        if not isinstance(text, str) or not text.strip():
-            raise RemoteClientTtsError("客户端拒绝空文本分段。")
+    async def prepare_text(self) -> None:
+        """prepare_text（等待提交窗口）：在外部播放许可检查与提交锁之前完成异步容量等待。"""
         if self._requests and not self._requests[-1].segment_finished.is_set():
             await self._await_segment(self._requests[-1], generation_only=True)
         if self._requests:
@@ -775,6 +777,14 @@ class RemoteClientTtsSession:
             # receipt before its completed event. Keep the real two-block
             # capacity until that owner has retired; generation stays parallel.
             await self._await_segment(unfinished[0])
+
+    async def send_text(self, text: str) -> None:
+        """send_text（提交一个文本分段）：设备确认接纳和合成启动后才返回。"""
+        if not self._started or self._closed or self._audio_eof or self.authorization_id is None:
+            raise RemoteClientTtsError("客户端直放会话尚未授权或已经结束。")
+        if not isinstance(text, str) or not text.strip():
+            raise RemoteClientTtsError("客户端拒绝空文本分段。")
+        await self.prepare_text()
         if len(self._requests) >= _MAX_REQUESTS:
             raise RemoteClientTtsError("客户端直放单事务分段数达到上限。")
         playback_start_sample = self._requests[-1].end_sample if self._requests else 0

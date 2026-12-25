@@ -106,7 +106,7 @@ class ShadowContextProjector:
         self, since_revision: int, *, epoch: int,
     ) -> ShadowContextUpdate | ShadowContextSnapshot:
         visible = self.shadow_input_revision
-        if epoch == self.shadow_context_epoch and since_revision >= visible:
+        if epoch == self.shadow_context_epoch and since_revision == visible:
             return ShadowContextUpdate(
                 epoch=epoch,
                 from_revision=since_revision,

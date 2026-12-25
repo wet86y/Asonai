@@ -27,15 +27,15 @@ from voice_terminal.server.websocket import SessionRuntime
 def test_request_shadow_contract_is_content_free_and_strict():
     definition = request_shadow_action_definition()
     assert definition["name"] == "request_shadow"
-    assert definition["parameters"]["properties"]["request"]["type"] == "boolean"
-    assert definition["parameters"]["properties"]["request"]["const"] is True
-    assert "true" in definition["parameters"]["properties"]["request"]["description"]
+    assert definition["parameters"] == {
+        "type": "object", "additionalProperties": False, "required": [], "properties": {}}
     assert "不表示当前必须向用户说话" in definition["description"]
-    assert parse_shadow_wake({"request": True}) is True
-    for invalid in ({}, {"request": False}, {"request": True, "text": "x"}, True):
+    assert parse_shadow_wake({}) is True
+    for invalid in ({"request": True}, {"request": False}, {"request": True, "text": "x"}, True):
         with pytest.raises(ValueError):
             parse_shadow_wake(invalid)
-    assert [row["name"] for row in VoiceShadowRegistry(available=False).action_definitions()] == ["continue_listening"]
+    assert [row["name"] for row in VoiceShadowRegistry(available=False).action_definitions()] == [
+        "continue_listening", "read_material", "resolve_requests", "display"]
     assert [row for row in VoiceShadowRegistry(available=True).action_definitions() if row["name"] == "request_shadow"] == [definition]
 
 
@@ -84,18 +84,23 @@ def test_shadow_projection_tracks_authoritative_facts_but_not_shadow_output():
     assert "影子 Agent 事件" in str(ledger.context_messages(""))
 
 
-def test_projector_merges_unsettled_current_turn_and_freezes_environment():
+def test_projector_only_exposes_settled_input_and_freezes_environment():
     ledger = SessionLedger()
-    assert ledger.project_shadow_current_turn("u1", "先查北京")
-    assert not ledger.project_shadow_current_turn("u1", "先查北京")
-    assert ledger.project_shadow_current_turn("u1", "改查上海")
     projector = ShadowContextProjector(ledger, user_profile="称呼用户为老大")
     first = projector.shadow_context_snapshot()
+    ledger.update_input_refinement("u1", "先查北京")
+    assert projector.shadow_context_snapshot() == first
+    ledger.commit_input("u1", "改查上海")
+    ledger.commit_input("u1", "改查上海")
     second = projector.shadow_context_snapshot()
     assert first.frames[0] == second.frames[0]
     assert first.frames[0].kind == "session_environment"
     assert first.frames[0].content["user_profile"] == "称呼用户为老大"
-    assert [frame.content["transcript"] for frame in first.frames[1:]] == ["先查北京", "改查上海"]
+    assert [frame.kind for frame in first.frames] == ["session_environment"]
+    assert [(frame.kind, frame.content["transcript"]) for frame in second.frames[1:]] == [
+        ("user_input", "改查上海"),
+    ]
+    assert ledger.shadow_input_revision == 1
 
 
 def test_main_tail_exposes_only_request_scoped_shadow_information():
@@ -120,7 +125,7 @@ def test_main_tail_exposes_only_request_scoped_shadow_information():
     assert ledger.shadow_runtime_tail()["active"] is False
 
 
-def test_main_action_passes_only_wake_and_projects_current_dispatch_input():
+def test_main_action_wakes_before_input_is_formally_committed():
     async def scenario():
         class Registry:
             def action_definitions(self): return [request_shadow_action_definition()]
@@ -142,14 +147,18 @@ def test_main_action_passes_only_wake_and_projects_current_dispatch_input():
         runtime.inputs["u1"] = {"text": "当前仍在说的查询原文", "final": False}
         envelope = DecisionEnvelope(
             SpeechDecision("speak", "calm", "我来处理。"),
-            (Action("request_shadow", {"request": True}),),
+            (Action("request_shadow", {}),),
         )
         await runtime._dispatch_actions_v06(("c", "r"), "u1", envelope)
         await asyncio.gather(*tuple(runtime._background_tools))
-        assert revisions == [1]
-        frame = ledger.shadow_context_snapshot().frames[-1]
-        assert frame.kind == "current_dispatch_input"
-        assert frame.content["transcript"] == "当前仍在说的查询原文"
+        assert revisions == [0]
+        assert not ledger.shadow_context_snapshot().frames
+        assert not ledger.has_input("u1")
+        ledger.commit_input("u1", "当前仍在说的查询原文，补充要求")
+        [frame] = ledger.shadow_context_snapshot().frames
+        assert frame.kind == "user_input"
+        assert frame.content["transcript"] == "当前仍在说的查询原文，补充要求"
+        assert revisions == [0]
 
     asyncio.run(scenario())
 
@@ -196,7 +205,7 @@ def test_system_output_supersede_waits_for_confirmed_device_stop():
     asyncio.run(scenario())
 
 
-def test_recovery_supersede_starts_next_dispatch_while_original_stop_is_pending():
+def test_explicit_output_stop_does_not_block_next_dispatch():
     async def scenario():
         stop_started = asyncio.Event()
         release_stop = asyncio.Event()
@@ -217,6 +226,7 @@ def test_recovery_supersede_starts_next_dispatch_while_original_stop_is_pending(
         runtime._pending_output_cancellations = set()
         runtime.recovery_queue = []
         runtime.active_recovery = object()
+        runtime._dispatch_starting = False
         runtime._system_check_output_turn_ids = set()
         runtime._system_check_turn_ids = set()
         runtime._identity_turns = {}
@@ -231,7 +241,7 @@ def test_recovery_supersede_starts_next_dispatch_while_original_stop_is_pending(
             return True
 
         runtime._start_dispatch_inner = dispatch_inner
-        runtime._supersede_recovery_without_request_cancel("USER_INPUT_FINALIZED")
+        runtime._schedule_output_cancel_confirmed("superseded_recovery")
         await stop_started.wait()
         dispatch = asyncio.create_task(runtime._start_dispatch(set()))
         await asyncio.sleep(0)
@@ -288,18 +298,18 @@ def test_new_inputs_are_immediately_visible_in_authoritative_context():
     assert [frame.content["transcript"] for frame in projector.shadow_context_snapshot().frames[1:]] == ["一", "二"]
 
 
-def test_stopped_input_buffers_information_and_keeps_progress_in_product_only(tmp_path):
+def test_stopped_input_persists_information_and_keeps_progress_in_product_only(tmp_path):
     async def scenario():
         runtime = SessionRuntime(AppConfig(), runtime_data_dir=tmp_path / ".local")
         status = ShadowEvent("s", "information", "正在整理", 1)
         progress = ShadowEvent("p", "progress", "已读取文件", 1)
         await runtime._on_shadow_events([status, progress])
         assert runtime.shadow_product.summary == "已读取文件"
-        assert [item.event_id for item in runtime._shadow_pending.drain()] == ["s"]
+        assert [item.payload["shadow_event"]["event_id"] for item in await runtime._voice_mailbox.pending()] == ["s"]
 
         result = ShadowEvent("r", "result", "整理完成", 1)
         await runtime._on_shadow_events([result])
-        assert [item.event_id for item in runtime._shadow_pending.drain()] == ["r"]
+        assert [item.payload["shadow_event"]["event_id"] for item in await runtime._voice_mailbox.pending()] == ["s", "r"]
 
     asyncio.run(scenario())
 

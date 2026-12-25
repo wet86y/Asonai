@@ -12,7 +12,7 @@ from ..audio.ring_buffer import PcmRingBuffer
 from ..controller.turn_workspace import AudioFrame
 from .media_protocol import MediaFrame, MediaProtocolError
 from .pcm_stream import PcmInputStream
-from .registry import InteractionLease
+from .manager import InteractionLease
 
 logger = logging.getLogger(__name__)
 
@@ -86,6 +86,8 @@ class RemoteAudioCapture:
         self._bytes_received = 0
         self._dropped_chunks = 0
         self._last_drop_at: float | None = None
+        self._last_dropped_range: tuple[int, int] | None = None  # 主机采集队列最近丢弃的采样范围。
+        self._last_received_range: tuple[int, int] | None = None  # 主机采集队列最近收到的采样范围。
         self._last_error: str | None = None
 
     @property
@@ -132,6 +134,8 @@ class RemoteAudioCapture:
             "queue_depth": self.queue.qsize(),
             "dropped_chunks": self._dropped_chunks,
             "last_drop_at": self._last_drop_at,
+            "last_dropped_range": self._last_dropped_range,
+            "last_received_range": self._last_received_range,
             "last_error": self._last_error,
             "clock_uncertainty_seconds": (self._source_clock_uncertainty if self.continuous_asr
                                           else self._stream.clock_uncertainty_seconds),
@@ -155,6 +159,8 @@ class RemoteAudioCapture:
         self._bytes_received = 0
         self._dropped_chunks = 0
         self._last_drop_at = None
+        self._last_dropped_range = None
+        self._last_received_range = None
         self._last_error = None
         self._stopped.clear()
         self._running = True
@@ -239,13 +245,15 @@ class RemoteAudioCapture:
         self._last_audio_at = now
         self._frames_received += 1
         self._bytes_received += len(audio.pcm)
+        self._last_received_range = (audio.start_sample, audio.end_sample)
         if self._on_audio_frame is not None:
             try:
                 self._on_audio_frame(audio.pcm)
             except Exception as error:
                 logger.warning("device.remote_audio_observer_failed error=%s", error)
         if self.queue.full():
-            self.queue.get_nowait()
+            dropped = self.queue.get_nowait()
+            self._last_dropped_range = (dropped.start_sample, dropped.end_sample)
             self._dropped_chunks += 1
             self._last_drop_at = now
         self.queue.put_nowait(audio)

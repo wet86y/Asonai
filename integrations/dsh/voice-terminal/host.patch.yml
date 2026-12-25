@@ -1,4 +1,18 @@
+- id: tools
+  disabled: true
+- id: subagent
+  disabled: true
+- id: typert-loader
+  config:
+    packages: ['@deepseek-ai/dsh-subagent']
 - insert:
+    - id: voice-terminal-tools
+      name: '@voice-terminal/dsh-plugin/tools'
+    - id: voice-terminal-exec-host
+      name: '@deepseek-ai/dsh-exec-host'
+    - id: voice-terminal-subagents
+      name: '@voice-terminal/dsh-plugin/subagents'
+      config: {}
     - id: voice-terminal-device-control
       name: '@voice-terminal/dsh-plugin/device-control'
       config: {}

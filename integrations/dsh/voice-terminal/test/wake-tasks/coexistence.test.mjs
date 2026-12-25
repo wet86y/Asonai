@@ -9,7 +9,7 @@ import test from 'node:test'
 import { testBundle } from '../bundle-paths.mjs'
 
 const repo = resolve(fileURLToPath(new URL('../../../../../', import.meta.url)))
-const dshSource = fileURLToPath(new URL('../../../../../.local/build/dsh/source/', import.meta.url))
+const dshSource = fileURLToPath(new URL('../../../../../.local/build/dsh/rc3/source/', import.meta.url))
 const scheduleDir = join(dshSource, 'packages/schedule/schedule')
 const scheduleToolsDir = join(dshSource, 'packages/schedule/tool-schedule')
 const scheduleRequire = createRequire(join(scheduleDir, 'package.json'))
@@ -124,9 +124,12 @@ test('官方 schedule_*（会话任务工具）与项目 wake_task_*（语音链
       ctx.provide('sessionPersistence', {})
       ctx.provide('storageDomain', { async open() { return domain } })
       ctx.provide('webServer', webServer)
+      const kit = createRequire(join(dshSource, 'apps/cli/package.json'))
+      await ctx.plugin(kit('@deepseek-ai/dsh-agent-loop-testkit').MemorySessionDataService)
+      await ctx.plugin(kit('@deepseek-ai/dsh-session-projection').default)
       await ctx.plugin(SystemPrompt, {})
       await ctx.plugin(ToolRuntime)
-      await ctx.plugin(await import(pathToFileURL(join(dshSource, 'packages/core/tool-executor-native/lib/index.js')).href))
+      await ctx.plugin(await import(pathToFileURL(join(dshSource, 'packages/core/tool-registry-native/lib/index.js')).href))
 
       const agent = {
         id: 'root-agent',
@@ -172,7 +175,7 @@ test('官方 schedule_*（会话任务工具）与项目 wake_task_*（语音链
     }
 
     const first = await mountHarness()
-    const tools = () => first.ctx.tools.schemas(first.agent).map(item => item.name).sort()
+    const tools = () => first.ctx.tools.getAll(first.agent).map(tool => toolRuntimeModule.projectToolSchema(tool, false)).map(item => item.name).sort()
     assert.deepEqual(tools(), [
       'schedule_create', 'schedule_edit', 'schedule_list', 'schedule_view',
     ], '先注册官方工具，供对照项目插件挂载前的 root Agent（根智能体）作用域')
@@ -198,7 +201,7 @@ test('官方 schedule_*（会话任务工具）与项目 wake_task_*（语音链
     assert.deepEqual(await callTool(first.ctx, first.agent, 'wake_task_list'), [],
       '项目启动不能把 native schedule（官方会话任务）导入链路任务存储')
 
-    const createToolSchema = first.ctx.tools.schemas(first.agent)
+    const createToolSchema = first.ctx.tools.getAll(first.agent).map(tool => toolRuntimeModule.projectToolSchema(tool, false))
       .find(schema => schema.name === 'wake_task_create')
     assert.ok(createToolSchema, 'wake_task_create（创建任务）应暴露给 root Agent（根智能体）')
     const parameters = createToolSchema.parameters.properties

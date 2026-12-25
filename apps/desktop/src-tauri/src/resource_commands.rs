@@ -1362,14 +1362,14 @@ impl ResourceManager {
             if identity["official"]!=true{return Err(JobError::Failed{message:"显卡解释器需要可移动的 CPython（官方实现）3.12.10、Windows x64（64 位）。".into(),installed:vec![]});}
             let cpu=voice_desktop_common::resources::inventory(context).map_err(|message|JobError::Failed{message,installed:vec![]})?;
             let lock=voice_desktop_common::runtime::lock(context).map_err(|message|JobError::Failed{message,installed:vec![]})?;
-            for (index,(model,groups)) in [("paraformer",vec!["voice-core","torch-cpu"]),("voice_vad",vec!["voice-core","torch-cpu","onnx-cpu","sherpa-cpu"]),
+            for (index,(model,groups)) in [("paraformer",vec!["voice-core","torch-cpu"]),("voice_vad",vec!["voice-core","torch-cpu","onnx-cpu"]),
                 ("emotion",vec!["voice-core","torch-cpu","onnx-cpu"]),("smart_turn",vec!["voice-core","torch-cpu","onnx-cpu"]),
-                ("campplus",vec!["voice-core","torch-cpu"]),("kws",vec!["voice-core","torch-cpu","onnx-cpu","sherpa-cpu"])].into_iter().enumerate(){
+                ("campplus",vec!["voice-core","torch-cpu"])].into_iter().enumerate(){
                 if cancel.load(Ordering::Acquire){return Err(JobError::Cancelled);}
-                manager.set_phase(&id,&format!("实际推理检测：{model}（模型）"),true,index as u64,Some(6));
+                manager.set_phase(&id,&format!("实际推理检测：{model}（模型）"),true,index as u64,Some(5));
                 let names:std::collections::BTreeSet<String>=groups.iter().flat_map(|group|lock["groups"][group].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_owned)).collect();
                 let args=vec!["--names".into(),serde_json::to_string(&names).unwrap(),"--model".into(),model.into(),"--program".into(),context.program.to_string_lossy().into_owned(),"--install-root".into(),context.install.to_string_lossy().into_owned()];
-                let resource=match model {"paraformer"=>"paraformer-streaming","voice_vad"=>"fsmn-vad","emotion"=>"emotion2vec-plus-base","smart_turn"=>"smart-turn", "campplus"=>"campplus-zh-cn-common",_=>"kws-sherpa-onnx"};
+                let resource=match model {"paraformer"=>"paraformer-streaming","voice_vad"=>"fsmn-vad","emotion"=>"emotion2vec-plus-base","smart_turn"=>"smart-turn", _=>"campplus-zh-cn-common"};
                 let result=(||{
                     let spec=voice_desktop_common::resources::spec(context,resource)?;
                     let model_root=voice_desktop_common::workspace::safe_path(&context.install,&format!("models/{}",spec["destination"].as_str().ok_or("模型目录缺失")?))?;

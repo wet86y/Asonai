@@ -21,8 +21,11 @@ from voice_terminal.distribution import digest, files, manifest, require_stopped
 from voice_terminal.dsh.profile import build_profile
 from voice_terminal.dsh.official import OFFICIAL_SOURCE_KIND, load_official_artifact, validate_official_runtime
 from voice_terminal.paths import atomic_json
+from scripts.dsh_cua import ARTIFACT as CUA_ARTIFACT, verify_cua
+from scripts.dsh_app_cast import ARTIFACT as CAST_ARTIFACT, verify as verify_cast
+from scripts.dsh_animator import ARTIFACT as ANIMATOR_ARTIFACT, verify as verify_animator
 
-CORE_MODELS = ("kws/sherpa-onnx-kws-zipformer-zh-en-3M", "funasr/paraformer-zh-streaming", "funasr/fsmn-vad", "funasr/punc_ct-transformer_zh-cn-common-vad_realtime-vocab272727", "analysis/smart-turn", "speaker/campplus-zh-cn-common")
+CORE_MODELS = ("funasr/paraformer-zh-streaming", "funasr/fsmn-vad", "funasr/punc_ct-transformer_zh-cn-common-vad_realtime-vocab272727", "analysis/smart-turn", "speaker/campplus-zh-cn-common")
 
 
 def copy_tree(source: Path, target: Path, *, excludes=(), exclude_trees=()) -> None:
@@ -179,6 +182,18 @@ def collect_program(program: Path, desktop: Path, *, include_desktop: bool = Tru
         raise ValueError("原生音频静态依赖的许可证、作者或专利声明不完整。")
     copy_tree(native_audio_notices, program / "licenses/native-audio")
     copy_tree(ROOT / "licenses/screen-observation", program / "licenses/screen-observation")
+    verify_cua(CUA_ARTIFACT)
+    cua_target = program / "tools/dsh-cua/win-x64"
+    copy_tree(CUA_ARTIFACT, cua_target)
+    verify_cua(cua_target)
+    verify_animator(ANIMATOR_ARTIFACT)
+    animator_target = program / "tools/dsh-cua-animator/win-x64"
+    copy_tree(ANIMATOR_ARTIFACT, animator_target)
+    verify_animator(animator_target)
+    verify_cast(CAST_ARTIFACT)
+    cast_target = program / "tools/dsh-app-cast/win-x64"
+    copy_tree(CAST_ARTIFACT, cast_target)
+    verify_cast(cast_target)
     opus_runtime = ROOT / ".local/build/audio/opus-shared-install/bin/opus.dll"
     if not opus_runtime.is_file():
         raise FileNotFoundError("缺少官方 libopus 1.6.1 共享库，请运行 scripts/prepare-libopus.ps1（固定 Opus 准备）。")

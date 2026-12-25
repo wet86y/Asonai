@@ -102,7 +102,7 @@ class AudioConfig:
 class WakeConfig:
     enabled: bool = False
     always_on: bool = False
-    provider: str = "sherpa_kws"
+    provider: str = "transcript"  # 主识别转写后匹配
     # ``keyword``/``keyword_label`` stay the *primary* (first) phrase so every
     # older consumer — health payloads, doctor, probe banners, fixtures — keeps
     # working.  ``keywords`` is the authoritative list the detector matches.
@@ -226,6 +226,8 @@ class LlmConfig:
     def __post_init__(self) -> None:
         if self.provider not in {"deepseek", "minimax", "opencode_go", "openai_compatible"}:
             raise ValueError("llm.provider must be deepseek, opencode_go, or openai_compatible")
+        if self.provider == "minimax" and self.model == "MiniMax-M3.1-Flash":
+            raise ValueError("MiniMax M3 已退役，请使用 DeepSeek-Flash 并新建会话")
         if self.transport not in {"chat_completions", "responses"}:
             raise ValueError("llm.transport must be chat_completions or responses")
         if self.thinking not in {"disabled", "enabled"}:
@@ -495,7 +497,7 @@ def _dsh_default(key: str) -> str:
 class DshConfig:
     enabled: bool = True
     auto_start: bool = True
-    source_dir: Path = Path(".local/build/dsh/source")
+    source_dir: Path = Path(".local/build/dsh/rc3/source")
     home_dir: Path = Path(".local/data/dsh")
     profile_patch: Path = Path("config/dsh/web-profile.patch.yml")
     profile: str = "web"
@@ -584,10 +586,6 @@ class AppConfig:
     asr_worker: AsrWorkerConfig = field(default_factory=AsrWorkerConfig)
     speaker: SpeakerConfig = field(default_factory=SpeakerConfig)
     speaker_worker: SpeakerWorkerConfig = field(default_factory=SpeakerWorkerConfig)
-
-    def __post_init__(self) -> None:
-        if self.quiet_hours.enabled and not self.wake.enabled:
-            raise ValueError("quiet_hours（被动静默）要求开启 wake（关键词唤醒）。")
 
     @property
     def kws_dir(self) -> Path:
@@ -678,6 +676,12 @@ class AppConfig:
                 "base_url": "https://api.deepseek.com",
                 "model": "deepseek-flash",
                 "api_key_env": "DEEPSEEK_API_KEY",
+            },
+            "minimax": {
+                "base_url": "https://api.minimax.cn/v1",
+                "model": "DeepSeek-Flash",
+                "api_key_env": "MINIMAX_API_KEY",
+                "transport": "responses",
             },
             "opencode_go": {
                 "base_url": "https://opencode.ai/zen/go/v1",
@@ -810,7 +814,7 @@ class AppConfig:
             dsh=DshConfig(
                 enabled=_bool(dsh.get("enabled"), True),
                 auto_start=_bool(dsh.get("auto_start"), True),
-                source_dir=dsh_runtime_path(dsh.get("source_dir"), ".local/build/dsh/source", "source_dir"),
+                source_dir=dsh_runtime_path(dsh.get("source_dir"), ".local/build/dsh/rc3/source", "source_dir"),
                 home_dir=dsh_runtime_path(dsh.get("home_dir"), ".local/data/dsh", "home_dir"),
                 profile_patch=(root / "config" / "dsh" / "web-profile.patch.yml").resolve(),
                 profile=_string(dsh.get("profile"), "web"),
@@ -865,7 +869,7 @@ class AppConfig:
                 # state/controller contract.  Product semantics are now
                 # single-switch: enabling KWS always means standby.
                 always_on=wake_enabled,
-                provider=_string(wake.get("provider"), "sherpa_kws"),
+                provider="transcript",
                 keyword=keyword,
                 keyword_label=label,
                 keywords=keywords,
@@ -922,7 +926,7 @@ class AppConfig:
                     llm.get("allowed_reasoning"), ("off", "low"),
                 ),
                 timeout_ms=int(_number(llm.get("timeout_ms"), 30000)),  # timeout_ms（模型响应读取超时，毫秒）。
-                transport=_string(llm.get("transport"), "chat_completions"),
+                transport=_string(llm.get("transport"), str(profile_defaults.get("transport", "chat_completions"))),
                 max_output_tokens=int(_number(llm.get("max_output_tokens"), 393216)),
                 protocol_recovery_limit=max(0, int(_number(llm.get("protocol_recovery_limit"), 1))),
                 transport_retry_limit=max(0, int(_number(llm.get("transport_retry_limit"), 2))),

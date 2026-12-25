@@ -216,6 +216,8 @@ export interface ImageAttachment {
   preview_url?: string // preview_url（仅内部演示图片地址）。
 }
 export interface ConversationEntry {
+  text_inputs?: Array<{id:string; text:string; status:string}> // text_inputs（本轮文字），id（操作编号）、text（原文）、status（状态）。
+  capture_scope?: 'selection' // capture_scope（用户主动框选的图片）。
   attachments?: ImageAttachment[] // attachments（图片描述）。
   seq: number
   kind: ConversationEntryKind
@@ -264,8 +266,12 @@ export interface RuntimeSnapshotPayload {
   state: TerminalState
   listening: boolean
   can_start: boolean
+  assistant_enabled?: boolean // 用户总开关
+  dialogue_mode?: 'continuous' | 'wake' // 连续对话或按次唤醒
+  silenced?: boolean // 当前静默状态
   wake_always_on?: boolean
   input_owner?: 'none' | 'kws' | 'asr'
+  root_exchange_wake?: boolean // 普通交流唤醒空闲根代理
   reasoning_mode?: ReasoningMode
   services: ServiceStatuses
   current: CurrentTurnSnapshot
@@ -309,6 +315,8 @@ export type ShadowActivityPhase = 'started' | 'delta' | 'completed' | 'failed'
 export type ShadowActivityEventKind = 'progress' | 'information' | 'input_required' | 'result' | 'no_action' | 'failed'
 
 export interface ShadowActivity {
+  decision?: string // 宿主实际审批结果
+  awaiting_receipt?: boolean // 已撤下审批按钮，等待实际结算
   /** 运行序号：同一影子激活内单调递增。 */
   run_seq: number
   /** 活动条目标识：用于产品界面更新已存在的活动项。 */
@@ -335,7 +343,35 @@ export interface ShadowActivity {
   timestamp: string
 }
 
+/** AgentChecklist（单个代理当前任务，不含内部信箱和推理计数）。 */
+export interface AgentChecklist {
+  id: string // 来源会话编号
+  run: string // 委派编号
+  revision: number // 本来源修订号
+  role: 'root' | 'research' | 'screen' // 根代理、调研、观察
+  title: string // 任务标题
+  state: string // 整体状态
+  summary?: string // 进展摘要
+  todos: Array<{content: string; status: 'pending' | 'in_progress' | 'completed' | 'blocked' | 'waiting'}> // 工作内容及分项状态
+}
+
+export interface RootPermissions {
+  voice_session_id: string // 当前语音会话编号。
+  dsh_session_id: string // DSH 根会话编号。
+  epoch: number // 绑定代次。
+  revision: number // 权限事件修订，不使用运行活动序号。
+  preset: 'workspace-write' | 'danger-full-access' // 工作区修改、完全权限。
+}
+
 export interface ShadowProductSnapshot {
+  permissions?: RootPermissions | null // 根权限未知或未建立会话时为空。
+  snapshot_origin?: string // 快照来源
+  snapshot_seq?: number // 产品快照序号
+  agent_checklists?: AgentChecklist[] // 各来源独立清单
+  root_running?: boolean // 根代理自身运行状态
+  root_reply?: {text: string; event_kind: ShadowActivityEventKind} | null // 根代理正式回传
+  /** pending_proposals（当前会话的待答动作询问），可跨越一次根代理运行。 */
+  pending_proposals?: Array<{proposal_id: string; question: string; run_seq: number}>
   authorization_leases?: Array<{device_id: string; category: string; window_id: string}>
   continuous_approval?: boolean // continuous_approval（当前录音窗口的连续授权状态）。
   /** latest_event（最新进展）：保留后台向语音模型投递的完整事件正文，排除观察器摘要。 */
@@ -434,7 +470,7 @@ export type ServerMessageType =
 export type ReasoningMode = 'fast' | 'deep'
 /** SessionOperation（会话操作）：压缩当前上下文，清除归档并开启全新会话。 */
 export type SessionOperation = 'compact' | 'clear'
-export type CommandName = 'subscribe' | 'session.start' | 'session.stop' | 'session.compact' | 'session.clear' | 'session.reasoning_mode' | 'conversation.image.read' | 'display.mode' | 'display.receipt'
+export type CommandName = 'subscribe' | 'session.start' | 'session.stop' | 'session.dialogue' | 'session.compact' | 'session.clear' | 'session.root_exchange_wake' | 'session.reasoning_mode' | 'conversation.image.read' | 'display.mode' | 'display.receipt' | 'display.selection' | 'display.text'
 
 export interface MessageEnvelope<TType extends string = string, TPayload = unknown> {
   type: TType

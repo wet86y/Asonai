@@ -8,7 +8,7 @@ from collections.abc import Callable
 from ..controller.turn_workspace import AudioFrame
 from .media_protocol import AudioProcessingStatus, MediaFrame, MediaProtocolError
 from .opus_codec import OpusDecoder
-from .registry import DeviceRegistry, InteractionLease
+from .manager import Devices, InteractionLease
 
 _ZERO_PCM_FRAME = bytes(640)  # 只恢复源端已确证的全零采样，不按幅度或 VAD 阈值过滤。
 
@@ -16,7 +16,7 @@ _ZERO_PCM_FRAME = bytes(640)  # 只恢复源端已确证的全零采样，不按
 class PcmInputStream:
     """PcmInputStream（原始音频输入流）：标记采样缺口，由识别链路重新建立连续性。"""
 
-    def __init__(self, *, stream_id: str, core_session_id: str, lease: InteractionLease, registry: DeviceRegistry,
+    def __init__(self, *, stream_id: str, core_session_id: str, lease: InteractionLease, registry: Devices,
                  map_device_time: Callable[[int], float | tuple[float, float]],
                  audio_codec: str = "pcm", encoder_pre_skip_samples: int = 0) -> None:
         if not isinstance(stream_id, str) or not stream_id or len(stream_id) > 128:
@@ -97,7 +97,7 @@ class PcmInputStream:
             processing = frame.audio_processing
             if (self._last_reverse_generation is not None
                     and processing.reverse_generation < self._last_reverse_generation):
-                return None
+                processing = processing.without_reverse_reference(self._last_reverse_generation)
             if (type(frame.start_sample) is not int or frame.start_sample < 0
                     or type(frame.sample_count) is not int or not 0 < frame.sample_count <= 320
                     or type(frame.device_time_us) is not int or frame.device_time_us < 0
@@ -149,7 +149,7 @@ class PcmInputStream:
             if self._opus_decoder is None:
                 return AudioFrame(
                     frame.payload, frame.start_sample, float(host_time), self.clock_uncertainty_seconds,
-                    processing, processing_identity, gap,
+                    processing, processing_identity, gap, device_time_us=frame.device_time_us,
                 )
             if gap and frame.sequence:
                 self._opus_decoder.close()
@@ -190,6 +190,7 @@ class PcmInputStream:
             return AudioFrame(
                 pcm, start_sample, captured_at, self._opus_uncertainty,
                 output_processing, processing_identity, output_gap,
+                device_time_us=frame.device_time_us + round((captured_at-host_time)*1_000_000),
             )
         except Exception:
             self.close()

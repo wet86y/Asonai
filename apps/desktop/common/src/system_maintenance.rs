@@ -87,6 +87,7 @@ mod native {
         },
     };
 
+    const WINDOW_ARGUMENT: &str = "--window-confirmation-host"; // 仅确认窗口前置，与维护协议分离。
     const ARGUMENT: &str = "--system-maintenance-host"; // ARGUMENT（产品内部维护入口）。
     const MAX_FRAME: usize = 64 * 1024; // MAX_FRAME（维护消息最大字节数）。
     static SESSION: Mutex<Option<Session>> = Mutex::new(None);
@@ -177,7 +178,7 @@ mod native {
     }
 
     impl Session {
-        fn start() -> Result<Self, String> {
+        fn start(mode: &str) -> Result<Self, String> {
             let executable = std::env::current_exe().map_err(|error| error.to_string())?;
             if executable.file_name().and_then(|value| value.to_str())
                 != Some("VoiceTerminalDesktop.exe")
@@ -199,7 +200,7 @@ mod native {
             let verb = wide(std::ffi::OsStr::new("runas"));
             let file = wide(executable.as_os_str());
             let parameters = wide(std::ffi::OsStr::new(&format!(
-                "{ARGUMENT} {} {name}",
+                "{mode} {} {name}",
                 std::process::id()
             )));
             let mut info = SHELLEXECUTEINFOW {
@@ -286,12 +287,17 @@ mod native {
         }
     }
 
+    #[cfg(all(test,feature="ssh-device"))]
+    mod window_session;
+    #[cfg(all(test,feature="ssh-device"))]
+    pub(crate) use window_session::WindowSession;
+
     pub fn execute(action: Operation, on_wait: &mut dyn FnMut(Duration)) -> Result<u32, String> {
         let powershell =
             crate::powershell::select(crate::powershell::Purpose::Maintenance)?.executable;
         let mut session = SESSION.lock().map_err(|_| "系统维护会话状态不可用。")?;
         if session.is_none() {
-            *session = Some(Session::start()?);
+            *session = Some(Session::start(ARGUMENT)?);
         }
         session.as_mut().unwrap().call(action, powershell, on_wait)
     }
@@ -331,7 +337,7 @@ mod native {
 
     pub fn dispatch() -> Option<Result<(), String>> {
         let arguments = std::env::args().skip(1).collect::<Vec<_>>();
-        if arguments.first().map(String::as_str) != Some(ARGUMENT) {
+        if !matches!(arguments.first().map(String::as_str), Some(ARGUMENT | WINDOW_ARGUMENT)) {
             return None;
         }
         Some(run(&arguments))
@@ -396,6 +402,9 @@ mod native {
                 || server != parent
             {
                 return Err("系统维护管道不属于原发起进程。".into());
+            }
+            if arguments[0] == WINDOW_ARGUMENT {
+                return Err("此版本不支持临时窗口辅助。".into());
             }
             let mut previous = 0;
             let mut selected_host = None;
@@ -489,9 +498,11 @@ mod native {
 }
 
 #[cfg(windows)]
-pub use native::dispatch;
+pub use native::{dispatch, elevated};
+#[cfg(all(test,windows,feature="ssh-device"))]
+pub(crate) use native::WindowSession;
 #[cfg(windows)]
-pub(crate) use native::{elevated, execute};
+pub(crate) use native::execute;
 
 #[cfg(test)]
 mod tests {

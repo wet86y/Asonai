@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
+import { chooseFont, decodeImage } from './measure'
+import WindowPreview from '../../product/WindowPreview.vue'
 import CaptionLine from './FloatingCaption.vue'
 import type { FloatingCaption } from './floating-window'
 import FloatingDisplayDocument from './FloatingDisplayDocument.vue'
@@ -24,7 +26,8 @@ const props = defineProps<{
 const emit = defineEmits<{ approval: [approvalId: string, runSeq: number, decision: ApprovalDecision] }>()
 const measure = ref<HTMLElement | null>(null) // measure（按紧凑尺寸排版的测量区域）。
 const candidate = shallowRef<DisplayDocument | null>(null)
-const current = shallowRef<{ id: number; document: DisplayDocument; font: number } | null>(null)
+const localCard = shallowRef<{ id: number; document: DisplayDocument; font: number } | null>(null)
+const current = computed(() => props.notifications?.card ?? localCard.value)
 const caption = shallowRef<FloatingCaption | null>(null)
 const focused = ref(false)
 const timeBorder = ref<HTMLElement | null>(null)
@@ -38,7 +41,8 @@ const approvalError = computed(() => {
   return error && error.approvalId === approval.value?.approvalId && error.runSeq === approval.value.runSeq ? error.text : ''
 })
 const message = computed(() => props.notifications?.message)
-const empty = computed(() => !current.value && !caption.value && !approval.value && !message.value)
+const preview = computed(() => props.notifications?.preview)
+const empty = computed(() => !preview.value && !current.value && !caption.value && !approval.value && !message.value)
 let clock: DisplayClock | null = null
 let tickTimer: ReturnType<typeof setTimeout> | undefined
 let captionTimer: ReturnType<typeof setTimeout> | undefined
@@ -94,7 +98,7 @@ const captionHeight = 32
 const captionWidth = 126
 const cardStyle = computed(() => {
   const frame = props.frame
-  const bodyTop = caption.value ? captionHeight : 0
+  const bodyTop = (caption.value ? captionHeight : 0) + (preview.value ? 168 : 0)
   const approvalTop = bodyTop + (current.value ? DISPLAY_BOUNDS.height : 0)
   const noticeTop = approvalTop + (approval.value ? APPROVAL_HEIGHT : 0)
   const width = frame?.width ?? (current.value || approval.value || message.value ? DISPLAY_BOUNDS.width : caption.value ? captionWidth : 1)
@@ -126,40 +130,6 @@ function enableEnteringSection(element: Element) {
   if (element instanceof HTMLElement) element.inert = false
 }
 
-function chooseFont(element: HTMLElement, document: DisplayDocument) {
-  for (const pixels of [18, 16, 14]) {
-    element.style.setProperty('--display-selected-font', pixels + 'px')
-    if (element.getBoundingClientRect().height > DISPLAY_BOUNDS.height || element.scrollWidth > DISPLAY_BOUNDS.width) continue
-    let lines = 0
-    for (const line of element.querySelectorAll('.floating-display-line')) {
-      const height = Number.parseFloat(getComputedStyle(line).lineHeight)
-      lines += Math.max(1, Math.round(line.getBoundingClientRect().height / height))
-    }
-    if (lines <= document.lineLimit) return pixels
-  }
-  throw new Error('在紧凑展示框内排不下，请缩短正文或图注。')
-}
-
-async function decodeImage(image: HTMLImageElement, signal: AbortSignal) {
-  let timeout: ReturnType<typeof setTimeout> | undefined
-  let interrupt: (() => void) | undefined
-  try {
-    await Promise.race([
-      image.decode(),
-      new Promise<never>((_, reject) => {
-        interrupt = () => reject(new Error('本次图片加载已取消。'))
-        signal.addEventListener('abort', interrupt, { once: true })
-        timeout = setTimeout(() => reject(new Error('图片加载超时。')), 3000)
-      }),
-    ])
-  } catch {
-    throw new Error('图片加载失败，请检查图片地址。')
-  } finally {
-    clearTimeout(timeout)
-    if (interrupt) signal.removeEventListener('abort', interrupt)
-  }
-}
-
 function clearCardSelection() {
   const selection = window.getSelection()
   if (selection && !selection.isCollapsed && card.value?.contains(selection.anchorNode)) {
@@ -177,7 +147,7 @@ function leaveCard(event: PointerEvent) {
 function clear() {
   clearCardSelection()
   clearTimeout(tickTimer)
-  current.value = null
+  localCard.value = null
   clock = null
   focused.value = false
   borderAnimation?.cancel()
@@ -207,6 +177,10 @@ function updateClock() {
 }
 
 function setFocus(next: boolean) {
+  if (props.notifications?.card) {
+    void props.dispatch({ kind: 'projection', id: props.notifications.card.id, state: next ? 'enter' : 'leave', generation: props.generation! })
+    return
+  }
   if (!clock || !current.value || clock.focused === next) return
   clock = setDisplayFocus(clock, next, performance.now())
   const id = current.value.id
@@ -232,7 +206,7 @@ async function prepare(request: DisplayRequest, signal: AbortSignal) {
     if (signal.aborted || result?.visible !== request.id) return
     const keepFocus = focused.value || result.focused || Boolean(card.value?.matches(':hover'))
     clearCardSelection()
-    current.value = { id: request.id, document, font }
+    localCard.value = { id: request.id, document, font }
     focused.value = keepFocus
     clock = startDisplayClock(performance.now(), request.duration_seconds, keepFocus)
     updateClock()
@@ -247,6 +221,26 @@ async function prepare(request: DisplayRequest, signal: AbortSignal) {
   }
 }
 
+watch(() => props.notifications?.card?.id, async id => {
+  if (!id) return
+  await nextTick()
+  const image = card.value?.querySelector<HTMLImageElement>('.floating-display-body img')
+  try {
+    if (image) await image.decode()
+    if (props.notifications?.card?.id !== id || !card.value?.querySelector('.floating-display-body')) return
+    await props.dispatch({kind:'projection', generation:props.generation!, id, state:'visible'})
+    if (card.value.matches(':hover')) setFocus(true)
+  } catch {
+    if (props.notifications?.card?.id === id) await props.dispatch({kind:'projection', generation:props.generation!, id, state:'failed'})
+  }
+}, {immediate:true})
+watch(() => props.notifications?.card, async item => {
+  if (!item) return
+  await nextTick()
+  if (item !== props.notifications?.card) return
+  borderAnimation?.cancel()
+  if (!item.focused) borderAnimation = timeBorder.value?.animate?.([{opacity:1},{opacity:0}], {duration:Math.max(0,item.until-Date.now()),fill:'forwards'})
+}, {immediate:true})
 watch(() => props.request?.id, (_id, _old, onCleanup) => {
   const request = props.request
   if (!request) {
@@ -269,6 +263,7 @@ onBeforeUnmount(() => { clearTimeout(captionTimer); clear() })
       <Transition name="floating-content">
         <CaptionLine v-if="caption" :caption="caption" />
       </Transition>
+      <WindowPreview v-if="preview" :preview="preview" :style="{top: caption ? '32px':'0'}" />
       <Transition name="floating-content">
         <div v-if="current" class="floating-display-body" :class="{ 'with-divider': caption }"
           :style="{ '--display-selected-font': current.font + 'px' }">
@@ -276,9 +271,9 @@ onBeforeUnmount(() => { clearTimeout(captionTimer); clear() })
         </div>
       </Transition>
       <Transition name="floating-content" @before-leave="disableLeavingSection" @before-enter="enableEnteringSection">
-        <section v-if="approval" class="floating-approval" :class="{ 'with-divider': current || caption }" aria-label="待决权限审批">
+        <section v-if="approval" class="floating-approval" :class="{ 'with-divider': current || caption }" :aria-label="approval.kind === 'root_proposal' ? '待答动作询问' : '待决权限审批'">
           <header>
-            <strong>需要授权</strong>
+            <strong>{{ approval.kind === 'root_proposal' ? '动作询问' : '需要授权' }}</strong>
             <span class="floating-approval-progress" role="status"
               :aria-label="`当前第 ${approvalPosition} 项审批，共 ${approvalTotal} 项`">{{ approvalPosition }}/{{ approvalTotal }}</span>
           </header>
@@ -286,7 +281,7 @@ onBeforeUnmount(() => { clearTimeout(captionTimer); clear() })
             <p>{{ approval.text }}</p>
             <p v-if="approvalError" class="floating-approval-error" role="alert">{{ approvalError }}</p>
           </div>
-          <ApprovalActions :busy="!!notifications?.busy" :continuous="!!notifications?.continuous" :category="approval.category" :device-id="approval.deviceId" @decide="decide" />
+          <ApprovalActions :busy="!!notifications?.busy" :continuous="!!notifications?.continuous" :proposal="approval.kind === 'root_proposal'" :category="approval.category" :device-id="approval.deviceId" @decide="decide" />
         </section>
       </Transition>
       <Transition name="floating-content">
@@ -357,6 +352,7 @@ onBeforeUnmount(() => { clearTimeout(captionTimer); clear() })
 .floating-caption-track { position: relative; display: inline-block; white-space: pre; }
 .floating-caption-focus { display: inline-block; color: var(--text); }
 .floating-caption-user .floating-caption-focus { color: var(--accent); }
+.floating-card-content > .window-preview {position:absolute;left:0;width:256px;height:168px;padding:0 6px;box-sizing:border-box}
 .floating-display-body, .floating-display-measure {
   box-sizing: border-box;
   width: 256px;
@@ -385,6 +381,7 @@ onBeforeUnmount(() => { clearTimeout(captionTimer); clear() })
   height: var(--approval-height);
   translate: 0 var(--approval-top);
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto minmax(0, 1fr) auto;
   gap: 6px;
   padding: 10px var(--card-inline) 9px;

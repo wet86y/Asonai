@@ -5,11 +5,22 @@ import os
 import json
 from dataclasses import replace
 
-# MODEL_CAPABILITIES（模型能力登记）：图像传输与思考策略共用一个来源。
+# MODEL_CAPABILITIES（模型能力登记）：精确供应方和模型，端点在消费时复核。
 MODEL_CAPABILITIES = {
-    "deepseek-flash": {"images": "files", "forced_effort": None},
-    "MiniMax-M3.1-Flash": {"images": "inline", "forced_effort": "low"},
+    ("deepseek", "deepseek-flash"): {"images": "files", "capacity": "deepseek"},
+    ("minimax", "DeepSeek-Flash"): {"images": "inline", "capacity": "minimax"},
 }
+
+
+def model_capabilities(provider, model, base_url):
+    """自定义旁路不得仅凭近似模型名取得官方文件能力。"""
+    from urllib.parse import urlsplit
+    capability = MODEL_CAPABILITIES.get((provider, model), {})
+    endpoint = urlsplit(base_url)
+    supported = (endpoint.scheme == "https" and (
+        endpoint.hostname == "api.deepseek.com" and endpoint.path.rstrip("/") in {"", "/v1"} if provider == "deepseek" else
+        endpoint.hostname == "api.minimax.cn" and endpoint.path.rstrip("/") == "/v1" if provider == "minimax" else False))
+    return dict(capability) if supported else {}
 
 
 def inference_config(config, backend: str):
@@ -18,22 +29,46 @@ def inference_config(config, backend: str):
         raise ValueError("推理后端无效")
     mini = backend == "minimax"
     return replace(config, provider=backend,
-                   base_url="https://api.minimaxi.com/v1" if mini else "https://api.deepseek.com",
-                   model="MiniMax-M3.1-Flash" if mini else "deepseek-flash",
+                   base_url="https://api.minimax.cn/v1" if mini else "https://api.deepseek.com",
+                   model="DeepSeek-Flash" if mini else "deepseek-flash",
                    api_key_env="MINIMAX_API_KEY" if mini else "DEEPSEEK_API_KEY",
                    transport="responses", thinking="enabled",
-                   reasoning_effort="low", allowed_reasoning=("low",) if mini else ("off", "low"))
+                   reasoning_effort="low", allowed_reasoning=("off", "low"))
 
 
 class InferenceRuntimeMixin:
+    async def _reload_fixed_credentials(self, only_environment: str | None = None) -> None:
+        """重试只读当前能力对应的凭据，不切换后端或重启其他组件。"""
+        if self._model_registry is None:
+            return
+        credentials = await self._model_registry.runtime_fixed_credentials(only_environment=only_environment)
+        os.environ.update(credentials)
+        self._credential_overrides.update(credentials)
+
+    def _bind_inference_client(self, candidate, *, observation_prepared=False):
+        """在会话锁内把新客户端交给所有接收后续推理请求的对象。"""
+        observation = getattr(getattr(self, "history", None), "screen_observation", None)
+        if observation is not None:
+            if observation_prepared:
+                observation.bind_provider(candidate, prepared=True)
+            else:
+                observation.bind_provider(candidate)
+        self.llm = candidate
+        if self.controller:
+            self.controller.llm = candidate
+            self.controller.registry.supports_images = candidate.supports_images
+            episode = getattr(self.controller, "episode", None)
+            if episode:
+                episode.provider = candidate
+
     def inference_snapshot(self):
         model = getattr(getattr(getattr(self, "config", None), "llm", None), "model", "deepseek-flash")
-        mini = model == "MiniMax-M3.1-Flash"
+        mini = getattr(getattr(self.config, "llm", None), "provider", None) == "minimax"
         return {"backend": "minimax" if mini else "deepseek", "model": model,
                 "dsh_sync_pending": getattr(self, "_minimax_dsh_sync_pending", False),
                 "pending_backend": getattr(self, "_pending_inference", None),
-                "reasoning_mode_selectable": not mini,
-                "reasoning_effort": "low" if mini or getattr(self, "reasoning_mode", "fast") == "deep" else "none"}
+                "reasoning_mode_selectable": True,
+                "reasoning_effort": "low" if getattr(self, "reasoning_mode", "fast") == "deep" else "none"}
 
     async def switch_inference(self, backend: str, *, persist=True):
         from .providers.deepseek import DeepSeekClient
@@ -44,6 +79,12 @@ class InferenceRuntimeMixin:
             key = self._api_key(next_config.api_key_env)
             if not key:
                 raise ValueError("请先保存所选供应方的接口密钥。")
+            current = self.llm
+            if (current is not None and current.provider == backend and current.model == next_config.model
+                    and current.base_url == next_config.base_url and current.api_key == key):
+                if persist:
+                    self.product_settings.save_inference({"backend": backend})
+                return self.inference_snapshot()
             episode = getattr(self.controller, "episode", None)
             self._pending_inference = backend
             if episode:
@@ -54,12 +95,15 @@ class InferenceRuntimeMixin:
                 # 已派发请求及恢复继续使用原客户端；新的普通请求暂缓。
                 while episode and (getattr(episode, "_dispatch_starting", False) or getattr(episode, "_recovery_starting", False)
                                    or getattr(episode, "_dispatch_task", None) is not None or episode.active_request is not None or episode.recovery_queue
+                                   or getattr(episode, "heartbeat_recovery_queue", ())
                                    or "LLM_RETRY" in episode.pending):
                     if getattr(episode, "closed", False):
                         raise ValueError("会话已结束，请重新选择推理后端。")
                     await asyncio.sleep(.025)
                 async with self._session_lock:
                     key = self._api_key(next_config.api_key_env)  # 等待期间可能保存了新凭据，安装前重新读取。
+                    if not key:
+                        raise ValueError("请先保存所选供应方的接口密钥。")
                     candidate = DeepSeekClient(base_url=next_config.base_url, model=next_config.model,
                         api_key=key, provider=backend, api_key_env=next_config.api_key_env,
                         thinking="enabled", reasoning_effort="low", allowed_reasoning=next_config.allowed_reasoning,
@@ -73,26 +117,18 @@ class InferenceRuntimeMixin:
                         data_root = getattr(self, "_runtime_data_dir", None) or getattr(getattr(self, "paths", None), "data", None)
                         file_root = data_root / "observations" if data_root is not None else None
                     if callable(configure_files) and file_root is not None:
-                        configure_files(file_root,
-                            existing=getattr(self.llm, "_observation_files", None))
+                        configure_files(file_root)
+                    observation = getattr(getattr(self, "history", None), "screen_observation", None)
+                    prepare = getattr(observation, "prepare_provider", None)
+                    if callable(prepare):
+                        prepare(candidate)  # 失败只释放候选，不改变当前观察、设置或客户端。
                     if persist:
                         self.product_settings.save_inference({"backend": backend})
                     old = self.llm
-                    observation = getattr(getattr(self, "history", None), "screen_observation", None)
-                    if observation is not None:
-                        observation.bind_provider(candidate)
-                    if self.config.llm.model != "MiniMax-M3.1-Flash":
-                        self._deepseek_reasoning_mode = self.reasoning_mode
-                    self.reasoning_mode = "deep" if backend == "minimax" else getattr(self, "_deepseek_reasoning_mode", self.reasoning_mode)
+                    self._bind_inference_client(candidate, observation_prepared=callable(prepare))
                     self.config = replace(self.config, llm=next_config)
-                    self.llm = candidate
                     if self.controller:
-                        self.controller.llm = candidate
                         self.controller.set_reasoning_mode(self.reasoning_mode)
-                        self.controller.registry.supports_images = candidate.supports_images
-                    if episode:
-                        episode.provider = candidate
-                        # 图片源保持中立；供应方文件引用缓存不可跨后端恢复。
                     candidate = None
                     self.state.set_service("llm", "READY")
                     self._clear_service_error("llm")
@@ -118,13 +154,15 @@ class InferenceRuntimeMixin:
                 await self.bus.publish(self.snapshot())
             return self.inference_snapshot()
 
-    async def refresh_provider_credentials(self, registry):
+    async def refresh_provider_credentials(self, registry, *, only_environment: str | None = None):
         """只更新后续网络请求；已开始的请求已持有自己的认证头。"""
-        credentials = await registry.runtime_fixed_credentials()
+        restored = await registry.runtime_fixed_credentials(only_environment=only_environment)
+        # 启动时失效引用必须屏蔽继承的账号。热更新期间只替换已读回的新值。
+        credentials = {name: key for name, key in restored.items() if key}
         os.environ.update(credentials)
         self._credential_overrides.update(credentials)
-        if self.llm:
-            key = self._api_key(self.config.llm.api_key_env) or self.llm.api_key
+        if self.llm and self.config.llm.api_key_env in credentials:
+            key = self._api_key(self.config.llm.api_key_env)
             if self.llm.api_key != key:
                 observation = getattr(getattr(self, "history", None), "screen_observation", None)
                 if observation is not None:
@@ -133,7 +171,7 @@ class InferenceRuntimeMixin:
                 self.llm._observation_files = None
                 self.llm.api_key = key
         elif credentials.get(self.config.llm.api_key_env):
-            await self.switch_inference("minimax" if self.config.llm.model == "MiniMax-M3.1-Flash" else "deepseek", persist=False)
+            await self.switch_inference(self.config.llm.provider, persist=False)
         tts = getattr(self, "tts", None)
         for client in (tts, getattr(tts, "remote", None)):
             if client is not None and hasattr(client, "api_key") and credentials.get("MINIMAX_API_KEY"):
@@ -142,7 +180,9 @@ class InferenceRuntimeMixin:
                     update(credentials["MINIMAX_API_KEY"])
                 else:
                     client.api_key = credentials["MINIMAX_API_KEY"]
-        await self.sync_minimax_dsh()
+        if credentials.get("MINIMAX_API_KEY"):
+            await self.sync_minimax_dsh()
+        return frozenset(credentials)
 
     async def sync_minimax_dsh(self):
         """DSH 不可用时保留待同步状态，启动完成后重试。"""
@@ -156,12 +196,14 @@ class InferenceRuntimeMixin:
                 from .paths import atomic_json
                 marker = self.dsh.paths.config / "dsh-minimax-bootstrap.json"
                 try:
-                    initialized = json.loads(marker.read_text(encoding="utf-8")).get("bootstrap_version", 0) >= 1
+                    version = json.loads(marker.read_text(encoding="utf-8")).get("bootstrap_version")
+                    if type(version) is not int or version not in (0, 1, 2):
+                        raise ValueError("MiniMax 初始化标记无效，保留原文件")
                 except FileNotFoundError:
-                    initialized = False
-                await self.dsh.bridge.sync_minimax(key, initialize=not initialized)
-                if not initialized:
-                    atomic_json(marker, {"bootstrap_version": 1})
+                    version = 0
+                await self.dsh.bridge.sync_minimax(key, initialize=version != 2)
+                if version != 2:
+                    atomic_json(marker, {"bootstrap_version": 2})
                 self._minimax_dsh_sync_pending = False
             except Exception:
                 self._minimax_dsh_sync_pending = True

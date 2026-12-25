@@ -4,8 +4,37 @@ import { mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { digest } from '../shared/protocol.js'
-import { legacySummary, requireSummary } from './result.js'
-import type { ResearchErrorCode } from './result.js'
+import { legacySummary, requireSummary, ResearchApplyConflict } from './result.js'
+import type { ResearchErrorCode, ResearchSubmission } from './result.js'
+
+export interface ResearchEffect {
+  request: string // request（已完成的独立操作编号）。
+  action: string // action（修订或归档）。
+  card: string // card（受影响卡片）。
+  before: number // before（原修订）。
+  after: number // after（已提交修订）。
+}
+export interface ResearchFailureReport {
+  summary: string // summary（失败说明）。
+  body: string // body（详细说明）。
+  sources: unknown[] // sources（已获得证据，不能替代合格合并成果）。
+  unfinished?: string[] // unfinished（未完成工作，来自原调研清单）
+  retained_revision?: number // retained_revision（失败时保留的卡片版本）
+  retained_card: string | null // retained_card（保留的正式卡，首次研究为空）。
+  unapplied_merges: string[] // unapplied_merges（未提交的合并来源）。
+  applied_operations: ResearchEffect[] // applied_operations（已正式生效的跨卡操作）。
+}
+export interface ResearchNotice {
+  id: string // id（原通知编号）。
+  task: string // task（研究任务编号）。
+  card: string // card（正式卡片编号；首次失败可为空）。
+  revision: number // revision（通知冻结时的卡片修订）。
+  root: string // root（所属根会话）。
+  epoch: number // epoch（原语音代次）。
+  source?: 'research_stage' | 'research_completed' | 'research_failed' // source（旧记录默认为完成通知）。
+  report?: ResearchFailureReport // report（随失败通知冻结的真实结果）。
+  acknowledged?: boolean // acknowledged（目标已持久受理）。
+}
 
 export type CardKind = 'temporary' | 'detailed' | 'wiki'
 export interface Card {
@@ -25,11 +54,14 @@ export interface ResearchJob {
   root: string // root（任务所属持久根会话）。
   epoch: number // epoch（提交代次，防止迟到写入）。
   title: string // title（研究标题）。
+  first?: string // first（根代理指定的优先问题）
+  published_revision?: number // published_revision（本次运行最近发布的修订）
   query: string // query（研究要求）。
   files: string[] // files（插件预读的指定本地文件）。
   materials?: import('../shared/research-materials.js').ResearchMaterial[] // 客户端来源已收纳为服务端附件，重试沿用原材料。
   kind: CardKind // kind（结果卡片类型）。
-  deep: boolean // deep（兼容历史的思考开关记录；当前运行统一开启）。
+  web_only?: boolean // web_only（纯联网快速预调研）。
+  deep: boolean // deep（当前任务是否开启思考）。
   effort?: 'low' | 'high' | 'max' // effort（兼容历史强度记录；当前运行统一为低强度）。
   status: string // status（排队、准备、运行或终态）。
   session: string // session（内部持久工作会话，仅模块使用）。
@@ -39,6 +71,7 @@ export interface ResearchJob {
   error: string // error（失败或中断说明）。
   error_code?: ResearchErrorCode // error_code（可选失败分类；旧任务保留原 error，不推断原因）。
   search_timed_out?: boolean // search_timed_out（已到联网总时限，结果只按已接收资料收尾）。
+  report?: ResearchFailureReport // report（失败说明的发布结果，正式卡片保持原结论）。
 }
 export interface CardBinding {
   version: 1 // version（私有绑定格式版本，不改变公开卡片格式）。
@@ -77,9 +110,18 @@ export class ResearchStore {
         }
       }
       for (const job of this.jobs()) {
-        if (['running', 'preparing'].includes(job.status)) this.saveJob({ ...job, status: 'interrupted', error: '进程重启；由监控代理决定是否重试。' })
+        if (['running', 'preparing'].includes(job.status)) this.saveJob({ ...job, status: 'interrupted', error: '进程重启，原任务中断。由根代理决定是否重试。' })
       }
     })
+  }
+  pendingNotifications(root: string, epoch: number): ResearchNotice[] {
+    return this.db.prepare("SELECT data FROM state WHERE key LIKE 'research-notice:%'").all()
+      .map(row => decode<ResearchNotice>(row)!)
+      .filter(notice => notice.root === root && notice.epoch === epoch && !notice.acknowledged)
+  }
+  acknowledgeNotification(id: string): void {
+    const notice = this.state<Record<string, unknown>>('research-notice:' + id)
+    if (notice) this.put('research-notice:' + id, { ...notice, acknowledged: true })
   }
   transaction<T>(fn: () => T): T {
     this.db.exec('BEGIN IMMEDIATE')
@@ -129,15 +171,28 @@ export class ResearchStore {
     this.put(`card-draft:${job.id}`, next)
     return next
   }
+  /** 在原请求事务中发布，草稿和最终提交共用新的卡片基准，不提前结算任务或归档来源。 */
+  publishStage(job: ResearchJob, content: Card, expected: number): Card {
+    if (this.draft(job).revision !== expected) throw new Error('草稿修订已变化，请读取最新版本。')
+    const card = this.saveCard(content, job.base_revision ?? this.findCard(job.card, job.workspace)?.revision ?? 0, expected)
+    this.put('card-draft:' + job.id, card)
+    this.saveJob({ ...job, base_revision: card.revision, published_revision: card.revision })
+    if (job.first && !job.published_revision) {
+      const id = 'priority:' + job.id
+      this.put('research-notice:' + id, { id, task: job.id, card: card.id, revision: card.revision,
+        root: job.root, epoch: job.epoch, source: 'research_stage' } satisfies ResearchNotice)
+    }
+    return card
+  }
   stageMerge(job: ResearchJob, request: string, sources: Card[]): void {
     const plans = this.state<StagedMerge[]>(`card-merges:${job.id}`) ?? []
     if (sources.some(card => plans.some(plan => plan.sources.some(source => source.id === card.id)))) throw new Error('来源已并入本次研究。')
     this.put(`card-merges:${job.id}`, [...plans, { request, sources }])
   }
-  saveCard(card: Card, expected?: number): Card {
+  saveCard(card: Card, expected?: number, draftRevision = 0): Card {
     const old = decode<Card>(this.db.prepare('SELECT data FROM cards WHERE id=?').get(card.id))
-    if (expected !== undefined && (old?.revision ?? 0) !== expected) throw new Error('卡片修订冲突，请重新读取。')
-    const next = { ...card, summary: requireSummary(card.summary), revision: (old?.revision ?? 0) + 1 }
+    if (expected !== undefined && (old?.revision ?? 0) !== expected) throw new ResearchApplyConflict('卡片修订冲突，请重新读取。')
+    const next = { ...card, summary: requireSummary(card.summary), revision: Math.max(old?.revision ?? 0, draftRevision) + 1 }
     this.db.prepare('INSERT OR REPLACE INTO cards VALUES (?,?,?)').run(next.id, next.workspace, JSON.stringify(next))
     return next
   }
@@ -163,33 +218,81 @@ export class ResearchStore {
       .run(job.id, job.workspace, job.root, JSON.stringify(job))
     return job
   }
-  complete(job: ResearchJob, summary: string, body: string, sources: unknown[]): Card {
+  recordEffect(job: ResearchJob, effect: ResearchEffect): void {
+    this.put(`research-effects:${job.id}`, [...this.state<ResearchEffect[]>(`research-effects:${job.id}`) ?? [], effect])
+  }
+  /** 直接合并与暂存合并在各自事务里共用未结算来源集合，一次读取当前工作区。 */
+  unsettledCards(workspace: string): Set<string> {
+    const rows = this.db.prepare(`SELECT DISTINCT json_extract(data, '$.card') AS card FROM jobs
+      WHERE workspace=? AND json_extract(data, '$.status') IN ('queued','paused','preparing','running','accepted_pending','unknown')`).all(workspace)
+    return new Set(rows.map(row => String(row.card)))
+  }
+  /** 只写入本次应用意图与待应用状态，不会重开终态或重置通知确认。 */
+  deferSubmission(job: ResearchJob, submission: ResearchSubmission, reason: string): void {
+    this.transaction(() => {
+      const current = this.job(job.id)
+      if (this.settled(current)) return
+      this.put(`research-submission:${job.id}`, submission)
+      this.saveJob({ ...current, status: 'accepted_pending', error: reason })
+    })
+  }
+  private settled(job: ResearchJob): boolean {
+    return job.status === 'completed' || job.status === 'cancelled' || job.status === 'failed' && !!job.report
+  }
+  /** 只按事务内原任务的最新状态结算；重放不再覆盖结果和通知。 */
+  apply(job: ResearchJob, submission: ResearchSubmission): Card | undefined {
     return this.transaction(() => {
       job = this.job(job.id)
-      if (job.status !== 'running') throw new Error('任务已取消或失效。')
-      const current = job.card ? this.findCard(job.card, job.workspace) : undefined
-      const draft = job.card ? this.draft(job) : undefined
-      const merges = this.state<StagedMerge[]>(`card-merges:${job.id}`) ?? []
-      for (const plan of merges) for (const source of plan.sources) {
-        const latest = this.card(source.id, job.workspace)
-        if (latest.archived || latest.revision !== source.revision) throw new Error('合并来源修订已变化，请重新核查后重试。')
-      }
-      const card = job.card ? this.saveCard({ id: job.card, workspace: job.workspace, title: job.title, summary, body, kind: job.kind,
-        sources: [...(draft?.sources ?? current?.sources ?? []), ...sources], archived: current?.archived ?? false, revision: current?.revision ?? 0 },
-        job.base_revision ?? current?.revision ?? 0) : this.createCard(job.workspace, job.title, summary, body, job.kind, sources)
-      for (const plan of merges) {
-        for (const source of plan.sources) {
-          this.saveCard({ ...this.card(source.id, job.workspace), archived: true }, source.revision)
-          this.requestArchive(source.id)
-        }
-        this.put(`merge:${plan.request}`, { target: card.id, revision: card.revision,
-          sources: plan.sources.map(source => ({ id: source.id, revision: source.revision })), task: job.id,
-          actor: 'worker', at: new Date().toISOString() })
-      }
-      this.saveJob({ ...job, status: 'completed', card: card.id })
-      this.put(`pending:${job.root}`, true)
-      return card
+      if (this.settled(job)) return undefined
+      this.put(`research-submission:${job.id}`, submission)
+      if (submission.kind !== 'failure_note') return this.publishResult(job, submission)
+      const card = this.findCard(job.card, job.workspace)
+      const report: ResearchFailureReport = { summary: submission.summary, body: submission.body, sources: submission.sources,
+        retained_card: card?.id ?? null,
+        ...(card ? { retained_revision: card.revision } : {}),
+        ...(submission.unfinished?.length ? { unfinished: submission.unfinished } : {}),
+        unapplied_merges: (this.state<StagedMerge[]>(`card-merges:${job.id}`) ?? []).flatMap(plan => plan.sources.map(source => source.id)),
+        applied_operations: this.state<ResearchEffect[]>(`research-effects:${job.id}`) ?? [] }
+      this.saveJob({ ...job, status: 'failed', error: submission.summary, error_code: submission.error_code ?? 'request_failed', report })
+      this.put(`research-notice:${job.id}`, { id: job.id, task: job.id, card: card?.id ?? '', revision: card?.revision ?? 0,
+        root: job.root, epoch: job.epoch, source: 'research_failed', report } satisfies ResearchNotice)
+      return undefined
     })
+  }
+  complete(job: ResearchJob, summary: string, body: string, sources: unknown[]): Card {
+    const card = this.apply(job, { kind: 'result', summary, body, sources })
+    if (!card) throw new Error('任务已取消或失效。')
+    return card
+  }
+  private publishResult(job: ResearchJob, { summary, body, sources }: ResearchSubmission): Card {
+    if (!['running', 'accepted_pending', 'interrupted', 'unknown', 'failed'].includes(job.status)) throw new Error('任务已取消或失效。')
+    const current = job.card ? this.findCard(job.card, job.workspace) : undefined
+    const draft = job.card ? this.draft(job) : undefined
+    const merges = this.state<StagedMerge[]>(`card-merges:${job.id}`) ?? []
+    const busy = merges.length ? this.unsettledCards(job.workspace) : undefined
+    for (const plan of merges) for (const source of plan.sources) {
+      const latest = this.card(source.id, job.workspace)
+      if (latest.archived || latest.revision !== source.revision) throw new ResearchApplyConflict('合并来源修订已变化，请重新核查后重试。')
+      if (busy?.has(source.id)) {
+        throw new Error('合并来源已有未结算研究，保留来源和本次暂存结果。')
+      }
+    }
+    const card = job.card ? this.saveCard({ id: job.card, workspace: job.workspace, title: job.title, summary, body, kind: job.kind,
+      sources: [...(draft?.sources ?? current?.sources ?? []), ...sources], archived: current?.archived ?? false, revision: current?.revision ?? 0 },
+      job.base_revision ?? current?.revision ?? 0) : this.createCard(job.workspace, job.title, summary, body, job.kind, sources)
+    for (const plan of merges) {
+      for (const source of plan.sources) {
+        this.saveCard({ ...this.card(source.id, job.workspace), archived: true }, source.revision)
+        this.requestArchive(source.id)
+      }
+      this.put(`merge:${plan.request}`, { target: card.id, revision: card.revision,
+        sources: plan.sources.map(source => ({ id: source.id, revision: source.revision })), task: job.id,
+        actor: 'worker', at: new Date().toISOString() })
+    }
+    const { error_code: _failureCode, report: _failureReport, ...settled } = job
+    this.saveJob({ ...settled, status: 'completed', card: card.id, error: '' })
+    this.put(`research-notice:${job.id}`, { id: job.id, task: job.id, card: card.id, revision: card.revision, root: job.root, epoch: job.epoch })
+    return card
   }
   pendingArchives(): Array<{ card: string; sessions: string[] }> {
     return this.db.prepare("SELECT data FROM state WHERE key LIKE 'card-archive:%'").all()

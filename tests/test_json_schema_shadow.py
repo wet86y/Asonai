@@ -53,7 +53,8 @@ def test_decision_schema_keeps_wire_shape_without_extra_control_actions():
             "additionalProperties": False,
         },
     }])
-    assert schema["required"] == ["speak", "actions", "observation_note"]
+    assert schema["required"] == ["speak", "actions"]
+    assert "observation_note" not in schema["properties"]
     assert schema["additionalProperties"] is False
     item = schema["properties"]["actions"]["items"]["anyOf"][0]
     assert item["required"] == ["name", "arguments"]
@@ -65,7 +66,7 @@ def test_prompt_matches_required_responses_wire_contract_and_has_short_examples(
     assert "controls（参数补丁列表）" in PROMPT
     assert 'state=wait时text必须为""' in PROMPT
     assert "state=cancel时text为空表示只停止，非空表示停止并替换" in PROMPT
-    examples = re.findall(r'\{"speak":\{[^{}\n]+\},"actions":\[\],"observation_note":null\}', PROMPT)
+    examples = re.findall(r'\{"speak":\{[^{}\n]+\},"actions":\[\]\}', PROMPT)
     states = set()
     for example in examples:
         parser = SpeechDecisionEnvelopeStream(allow_empty_control_text=True)
@@ -121,8 +122,8 @@ def test_shadow_information_and_terminal_wake_main_scheduler_but_progress_does_n
 
 def test_provider_schema_diagnostics_are_separate_from_local_contract():
     schema = decision_schema([])
-    missing_emotion = '{"speak":{"state":"wait","text":""},"actions":[],"observation_note":null}'
-    result = provider_schema_diagnostics(missing_emotion, schema)
+    missing_controls = '{"speak":{"state":"wait","text":""},"actions":[]}'
+    result = provider_schema_diagnostics(missing_controls, schema)
     assert result == {
         "transport_valid": True,
         "json_syntax_valid": True,
@@ -377,9 +378,8 @@ def test_new_input_queues_behind_active_recovery_without_cancelling_llm():
         runtime._wake("USER_INPUT_REFINED")
 
         await asyncio.sleep(0)
-        # Preserve the existing speculative-output invalidation while the
-        # provider task itself continues to completion.
-        assert cancelled == ["superseded_recovery"]
+        # 精修可以排队，不取消无关的恢复请求和原播报。
+        assert cancelled == []
         assert runtime.active_recovery is active_recovery
         assert request.cancelled() is False
         assert runtime.pending == {"USER_INPUT_REFINED"}
@@ -1011,7 +1011,7 @@ def test_secondary_mailbox_shadow_actions_follow_normal_dispatch_rules():
         runtime.shadow_waker = lambda: shadow_wakes.append("wake") or "started"
         envelope = DecisionEnvelope(
             SpeechDecision("speak", "calm", "有必要的新进展。"),
-            (Action("request_shadow", {"request": True}),),
+            (Action("request_shadow", {}),),
         )
         await runtime._dispatch_actions_v06(
             (runtime.episode_id, "request-a"), "turn-a", envelope,
@@ -1034,15 +1034,17 @@ def test_final_silence_shadow_actions_are_rejected_before_execution():
         envelope = DecisionEnvelope(
             SpeechDecision("speak", "calm", "系统检查播报。"),
             (
-                Action("request_shadow", {"request": True}),
+                Action("request_shadow", {}),
             ),
         )
-        await runtime._dispatch_actions_v06(
-            (runtime.episode_id, "request-a"), "system-check-a", envelope,
-            system_check=True,
-            system_check_id="system-check-a",
-            system_check_prompt_kind="final_silence",
-        )
+        with pytest.raises(EnvelopeError) as failure:
+            await runtime._dispatch_actions_v06(
+                (runtime.episode_id, "request-a"), "system-check-a", envelope,
+                system_check=True,
+                system_check_id="system-check-a",
+                system_check_prompt_kind="final_silence",
+            )
+        assert failure.value.code == "SYSTEM_CHECK_ACTION_FORBIDDEN"
 
         assert shadow_wakes == []
         assert runtime._background_tools == set()

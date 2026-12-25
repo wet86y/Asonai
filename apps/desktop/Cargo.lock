@@ -5837,6 +5837,7 @@ dependencies = [
  "tokio",
  "tokio-tungstenite",
  "uuid",
+ "voxlock-overlay-filter",
  "windows",
  "windows-core",
  "windows-sys 0.61.2",
@@ -5905,6 +5906,10 @@ dependencies = [
  "subtle",
  "zeroize",
 ]
+
+[[package]]
+name = "voxlock-overlay-filter"
+version = "0.1.0"
 
 [[package]]
 name = "vswhom"

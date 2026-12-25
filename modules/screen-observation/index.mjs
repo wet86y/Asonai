@@ -3,8 +3,8 @@ import { deflateSync, inflateSync } from 'node:zlib';
 import { randomUUID, createHash } from 'node:crypto';
 import { createDetector } from './vendor/detector.js';
 
-export const OBSERVATION_WIDTH = 1050; // OBSERVATION_WIDTH（标准档画布宽度）。
-export const OBSERVATION_HEIGHT = 600; // OBSERVATION_HEIGHT（标准档画布高度）。
+export const OBSERVATION_WIDTH = 1260; // OBSERVATION_WIDTH（标准档画布宽度）。
+export const OBSERVATION_HEIGHT = 720; // OBSERVATION_HEIGHT（标准档画布高度）。
 
 const table = Uint32Array.from({ length: 256 }, (_, n) => {
   for (let k = 0; k < 8; k++) n = n & 1 ? 0xedb88320 ^ (n >>> 1) : n >>> 1;
@@ -68,9 +68,13 @@ export class ObservationCore {
   }
   beginSegment() {
     this.segmentId = randomUUID(); this.lastT = -Infinity;
-    this.detector = createDetector({ width: this.width, height: this.height, fps: 12, floorGapK: 2, floorMin: 2, floorMax: 20 }, frame => {
+    this.coverageThrough = null; // coverageThrough（本段上一代表帧的设备微秒时间）。
+    this.detector = createDetector({ width: this.width, height: this.height, fps: 12, cutAbs: 7, cutFutureBuildMinScore: 7, floorGapK: 1.2, floorMin: 2, floorMax: 20 }, frame => {
       const png = encodePng(frame.buf, this.width, this.height);
       const row = { sequence: ++this.sequence, segment_id: this.segmentId, t: frame.t, captured_at: frame.capture.captured_at, device_time_us: frame.capture.device_time_us, monitor_bounds: frame.capture.monitor_bounds ?? null, via: frame.via, png };
+      // coverage_from_us（覆盖起点微秒）在留帧时确定，与后续批次拆分、恢复或重试无关。
+      row.coverage_from_us = this.coverageThrough ?? row.device_time_us;
+      this.coverageThrough = row.device_time_us;
       this.pending.push(row); this.bytes += png.length;
       if (this.bytes >= this.imageBudget) { this.paused = true; this.pauseReason = 'capacity'; }
       this.onReady({ cycle_id: this.cycleId, segment_id: this.segmentId, sequence: row.sequence, major: frame.via === 'cut', captured_at: row.captured_at });

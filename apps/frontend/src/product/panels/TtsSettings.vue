@@ -4,7 +4,9 @@ import SettingsPageHeader from '../../interface/SettingsPageHeader.vue'
 import TtsVoiceLibrary from '../../interface/TtsVoiceLibrary.vue'
 import TtsSynthesisPreferences from '../../interface/TtsSynthesisPreferences.vue'
 import OnlineTtsVoiceSettings from '../../interface/OnlineTtsVoiceSettings.vue'
-import { productApi } from '../api'
+import { createProductApi, productApi } from '../api'
+import { applicationServiceScope } from '../service-identity'
+import { devices, bindTtsAssetImport } from '../devices'
 import { nativeDeviceApi } from '../native-device-api'
 import { useApplicationHost } from '../application-host'
 import { desktopPort } from '../desktop-port'
@@ -26,6 +28,14 @@ const remoteAudioScope = computed(() => {
       snapshot.management_connected === true, snapshot.remote_business_ready === true])
     : 'local'
 })
+const voiceTarget = computed(() => {
+  applicationServiceScope(applicationHost?.snapshot.value)
+  if (applicationHost?.recovery.value?.suspended || applicationHost?.businessReady.value === false) return undefined
+  try { return devices.bind() } catch { return undefined }
+}) // voiceTarget（响应宿主业务范围和就绪状态的固定绑定）。
+const voicePort = computed(() => props.demo ? productApi : voiceTarget.value ? createProductApi(voiceTarget.value) : undefined)
+const assetImport = computed(() => props.demo || !voiceTarget.value ? undefined : bindTtsAssetImport(voiceTarget.value))
+const voicePortKey = computed(() => props.demo ? 'demo' : JSON.stringify(voiceTarget.value))
 const desktop = desktopPort()
 const settings = context?.settings ?? reactive({ tts: { backend: 'minimax', local_model: 'minimax-female-shaonv-zh' } as ProductTtsSettings })
 type Choice = 'minimax' | ProductLocalTtsModelId // Choice（播放目标）。
@@ -189,7 +199,7 @@ async function previewOnlineVoice() {
   onlinePreviewPhase.value = '正在准备试听…'
   try {
     const operation = await onlinePreviewScope.run(
-      () => productApi.startMinimaxTtsPreview(onlineModelDraft.value, voiceId), 300,
+      (_active, port) => port.startMinimaxTtsPreview(onlineModelDraft.value, voiceId), 300,
       operation => { onlinePreviewPhase.value = operation.phase || '正在试听…' },
     )
     if (operation.state !== 'succeeded') throw new Error(operation.error || 'MiniMax 在线音色试听失败。')
@@ -230,7 +240,7 @@ async function openOfficialVoiceLibrary() {
       <label v-if="status?.models.length" class="form-field"><span>本地模型</span><select v-model="selected" :disabled="unavailable" @change="localDraft = selected"><option v-for="model in status.models" :key="model.id" :value="model.id" :disabled="!model.available">{{ model.name }}{{ model.available ? '' : '（未就绪）' }}</option></select></label>
       <div v-else class="tts-model-link"><p class="instruction-hint">{{ remoteMode ? '暂无已登记的本地模型，请在服务端导入。' : '暂无已登记的本地模型，请先导入。' }}</p><button v-if="!remoteMode" class="outline-button" type="button" :disabled="demo" @click="emit('open-aniflive-components')">模型导入</button></div>
     </div>
-    <TtsVoiceLibrary v-if="selected !== 'minimax' && selectedReady" :port="productApi" :remote-mode="remoteMode" :remote-audio-scope="remoteAudioScope" :remote-tts-asset-import="nativeDeviceApi.remoteTtsAssetImport" :model="selected" :unavailable="unavailable" :ensure-support="ensureTargetSupport" :demo="demo" @changed="refreshStatus" @model-import="emit('open-aniflive-components')" />
+    <TtsVoiceLibrary v-if="selected !== 'minimax' && selectedReady && (demo || voicePort)" :key="voicePortKey" :port="voicePort" :remote-mode="remoteMode" :remote-audio-scope="voicePortKey" :remote-tts-asset-import="assetImport" :model="selected" :unavailable="unavailable" :ensure-support="ensureTargetSupport" :demo="demo" @changed="refreshStatus" @model-import="emit('open-aniflive-components')" />
     <section v-if="selected !== 'minimax'" class="aniflive-options" aria-label="AnifLive 音色选项">
       <label class="switch-row"><div><strong>高性能</strong><span title="开启后暂停并取消事件预热，下一回答生效。">暂停事件预热</span></div><input type="checkbox" role="switch" aria-label="显卡高性能" :checked="options.gpu_max_performance" :disabled="savingQuality" @change="saveOption('gpu_max_performance', ($event.target as HTMLInputElement).checked)"><i aria-hidden="true"></i></label>
       <label class="switch-row"><div><strong>分块优化</strong><span title="开启使用 48 个语义标记，关闭使用 96 个，下一回答生效。">优化后续音频分块</span></div><input type="checkbox" role="switch" aria-label="分块优化" :checked="options.aniflive_chunk_optimization" :disabled="savingQuality" @change="saveOption('aniflive_chunk_optimization', ($event.target as HTMLInputElement).checked)"><i aria-hidden="true"></i></label>

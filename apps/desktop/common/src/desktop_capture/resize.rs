@@ -10,6 +10,7 @@ pub(super) struct DesktopCanvas {
     input: ID3D11Texture2D,
     output: ID3D11Texture2D,
     staging: ID3D11Texture2D,
+    original_staging: ID3D11Texture2D,
     size: (u32, u32),
     crop: [u32;4],
 }
@@ -49,6 +50,11 @@ impl DesktopCanvas {
             ..Default::default()
         };
         let input = texture(device, &desc)?;
+        let mut original_desc = desc;
+        original_desc.Usage = D3D11_USAGE_STAGING;
+        original_desc.BindFlags = 0;
+        original_desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ.0 as u32;
+        let original_staging = texture(device, &original_desc)?;
         desc.Width = WIDTH as u32;
         desc.Height = HEIGHT as u32;
         desc.Format = DXGI_FORMAT_R32_UINT;
@@ -96,6 +102,7 @@ impl DesktopCanvas {
             input,
             output,
             staging,
+            original_staging,
             size: (width, height), crop,
         })
     }
@@ -117,6 +124,25 @@ impl DesktopCanvas {
             self.context.CopySubresourceRegion(&self.input,0,0,0,0,source,0,Some(&region));
         }
         Ok(())
+    }
+
+    pub(super) fn read_original(&self) -> Result<crate::native_screen::OriginalFrame> {
+        let width = (self.crop[2]-self.crop[0]) as usize;
+        let height = (self.crop[3]-self.crop[1]) as usize;
+        let mut rgb = Vec::with_capacity(width*height*3);
+        let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
+        unsafe {
+            self.context.CopyResource(&self.original_staging, &self.input);
+            self.context.Map(&self.original_staging, 0, D3D11_MAP_READ, 0, Some(&mut mapped))?;
+            for y in 0..height {
+                let start = mapped.pData.cast::<u8>().add(y*mapped.RowPitch as usize);
+                for pixel in std::slice::from_raw_parts(start,width*4).chunks_exact(4) {
+                    rgb.extend_from_slice(&[pixel[2],pixel[1],pixel[0]]);
+                }
+            }
+            self.context.Unmap(&self.original_staging,0);
+        }
+        Ok(crate::native_screen::OriginalFrame { rgb: rgb.into(), width, height })
     }
 
     pub(super) fn read(&self) -> Result<Vec<u8>> {
@@ -164,7 +190,7 @@ mod tests {
             .unwrap();
         }
         let device = device.unwrap();
-        let (w, h) = (2100, 600);
+        let (w, h) = (2520, 720);
         let canvas = DesktopCanvas::new(&device, context.unwrap(), w, h).unwrap();
         let input = [0u8, 0, 255, 255, 255, 0, 0, 255].repeat((w * h / 2) as usize);
         let desc = D3D11_TEXTURE2D_DESC {
@@ -194,7 +220,7 @@ mod tests {
         let rgb = canvas.read().unwrap();
         assert_eq!(rgb.len(), WIDTH * HEIGHT * 3);
         for (row, bytes) in rgb.chunks_exact(WIDTH * 3).enumerate() {
-            let expected = if (150..450).contains(&row) {
+            let expected = if (180..540).contains(&row) {
                 [128, 0, 128]
             } else {
                 [0, 0, 0]

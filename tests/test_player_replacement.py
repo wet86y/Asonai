@@ -289,9 +289,11 @@ def test_model_dispatch_runs_while_captured_stop_receipt_is_pending():
             assert runtime._dispatch_starting
             assert not receipt.done()
             return True
-        runtime = SimpleNamespace(_pending_output_cancellations={receipt}, _start_dispatch_inner=dispatch)
+        runtime = SimpleNamespace(_pending_output_cancellations={receipt}, _dispatch_starting=False,
+                                  _start_dispatch_inner=dispatch)
         assert await asyncio.wait_for(AgentEpisodeRuntime._start_dispatch(runtime, {"USER_INPUT_FINALIZED"}), .1)
         assert not runtime._dispatch_starting
+        assert not receipt.done()
         receipt.set_result(None)
     asyncio.run(scenario())
 

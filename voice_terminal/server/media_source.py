@@ -18,7 +18,7 @@ from ..controller.turn_workspace import AudioFrame
 from ..devices.clock_sync import DeviceClockMapper, MediaClockSync
 from ..devices.media_protocol import MediaFrame, MediaProtocolError, PROTOCOL_VERSION, decode_uplink
 from ..devices.pcm_stream import PcmInputStream
-from ..devices.registry import InteractionLease
+from ..devices.manager import InteractionLease
 from ..devices.remote_playback import MAX_PLAYBACK_QUEUE_FRAMES
 
 logger = logging.getLogger(__name__)
@@ -40,7 +40,7 @@ _PCM_HEADER = struct.Struct("!IH")
 def pack_source_pcm(audio: AudioFrame) -> bytes:
     header = json.dumps([
         audio.start_sample, audio.captured_at, audio.clock_uncertainty_seconds,
-        audio.audio_processing.to_wire(), audio.processing_identity[-1], audio.discontinuity_before,
+        audio.audio_processing.to_wire(), audio.processing_identity[-1], audio.discontinuity_before, audio.device_time_us,
     ], separators=(",", ":")).encode()
     return _PCM_HEADER.pack(int.from_bytes(SOURCE_PCM, "big"), len(header)) + header + audio.pcm
 
@@ -48,13 +48,14 @@ def pack_source_pcm(audio: AudioFrame) -> bytes:
 def unpack_source_pcm(message: bytes, lease: InteractionLease) -> AudioFrame:
     header_size = _PCM_HEADER.unpack_from(message)[1]
     offset = _PCM_HEADER.size + header_size
-    start, captured, uncertainty, processing, stream_id, discontinuity = json.loads(
+    start, captured, uncertainty, processing, stream_id, discontinuity, *device_time = json.loads(
         message[_PCM_HEADER.size:offset],
     )
     return AudioFrame(
         message[offset:], start, captured, uncertainty, AudioProcessingStatus(**processing),
         (lease.device_id, lease.connection_generation, lease.executor_generation,
          lease.interaction_generation, stream_id), discontinuity,
+        device_time_us=device_time[0] if device_time else None,
     )
 
 
@@ -116,21 +117,30 @@ class _CoreMediaMessages:
         self.changed = asyncio.Event()
         self.audio_count = 0
         self.control_count = 0
+        self.dropped_audio_frames = 0  # 发往控制器的队列丢帧数。
+        self.last_dropped_range: tuple[int, int] | None = None  # 最近丢帧的左闭右开采样范围。
 
-    def put(self, value: str | bytes, *, audio: bool = False) -> None:
-        if audio:
+    def put(self, value: str | bytes, *, sample_range: tuple[int, int] | None = None) -> None:
+        if sample_range is not None:
             self.audio_count += 1
             if self.audio_count > 64:
-                for index, (is_audio, _) in enumerate(self.pending):
-                    if is_audio:
+                for index, (pending_range, _) in enumerate(self.pending):
+                    if pending_range is not None:
                         del self.pending[index]
                         self.audio_count -= 1
+                        self.dropped_audio_frames += 1
+                        self.last_dropped_range = pending_range
+                        if (self.dropped_audio_frames & (self.dropped_audio_frames - 1)) == 0:
+                            logger.warning(
+                                "media.controller_queue_overflow dropped_audio_frames=%d last_dropped_range=%s",
+                                self.dropped_audio_frames, self.last_dropped_range,
+                            )
                         break
         else:
             if self.control_count == 64:
                 raise MediaProtocolError("媒体控制回执积压超过上限。")
             self.control_count += 1
-        self.pending.append((audio, value))
+        self.pending.append((sample_range, value))
         self.changed.set()
 
     async def write(self, core) -> None:
@@ -138,8 +148,8 @@ class _CoreMediaMessages:
             await self.changed.wait()
             self.changed.clear()
             while self.pending:
-                audio, value = self.pending.popleft()
-                if audio:
+                sample_range, value = self.pending.popleft()
+                if sample_range is not None:
                     self.audio_count -= 1
                 else:
                     self.control_count -= 1
@@ -339,7 +349,7 @@ class MediaSourceBridge:
                     if isinstance(frame, MediaFrame):
                         audio = media_input.receive(frame)
                         if audio is not None:
-                            to_core.put(pack_source_pcm(audio), audio=True)
+                            to_core.put(pack_source_pcm(audio), sample_range=(audio.start_sample, audio.end_sample))
                     else:
                         to_core.put(data)
                     continue

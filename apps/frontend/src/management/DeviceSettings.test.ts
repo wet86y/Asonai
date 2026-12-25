@@ -110,6 +110,7 @@ describe('DeviceSettings（设备设置）', () => {
   }
 
   beforeEach(() => {
+    vi.spyOn(productApi, 'executionHosts').mockResolvedValue({hosts: []})
     vi.spyOn(nativeDeviceApi, 'versionCheck').mockResolvedValue({host_id:'server-a',local_version:'1.0.0',remote_version:'1.0.0',comparison:'same',can_sync:false,reason:null,fields:{}})
     recordDeviceSettingsError('')
     currentStatus = makeConfig('local', false)
@@ -170,7 +171,7 @@ describe('DeviceSettings（设备设置）', () => {
       if (action === 'start') taskRunning = true
       if (action === 'stop') taskRunning = false
       return taskRunning
-        ? { state: 'running', device_id: 'device-a', connection_generation: 1, executor_generation: 1, stopped: action === 'stop', fields: {} }
+        ? { state: 'running', device_id: 'device-a', core_session_id: 'core-a', connection_generation: 1, executor_generation: 1, stopped: action === 'stop', fields: {} }
         : { state: 'stopped', stopped: action === 'stop', fields: {} }
     })
     vi.spyOn(nativeDeviceApi, 'remoteMediaChannel').mockImplementation(async action => {
@@ -184,7 +185,7 @@ describe('DeviceSettings（设备设置）', () => {
     })
     vi.spyOn(nativeDeviceApi, 'remoteDeviceSnapshot').mockImplementation(async () => ({
       protocol_version: 1, ready: true,
-      active_device_id: mediaRunning ? 'device-a' : 'local',
+      server_device_id: 'server', interaction_device_id: null, voice_device_id: mediaRunning ? 'device-a' : 'server',
       interaction_generation: interactionGeneration,
       devices: [{
         device_id: 'device-a', name: '客户端 A', connected: sshConnected,
@@ -192,7 +193,7 @@ describe('DeviceSettings（设备设置）', () => {
         capabilities: ['audio_stream'], error: null, interaction_active: mediaRunning,
       }],
       capability_labels: { audio_stream: '语音流' },
-      fields: { active_device_id: '当前语音占用设备编号', interaction_generation: '当前语音占用代次',
+      fields: { server_device_id: '服务端稳定编号', interaction_device_id: '实际监听设备', voice_device_id: '当前语音占用设备编号', interaction_generation: '当前语音占用代次',
         devices: '服务端已登记设备' },
     }))
     vi.spyOn(nativeDeviceApi, 'remoteManagementRequest').mockResolvedValue({
@@ -208,6 +209,34 @@ describe('DeviceSettings（设备设置）', () => {
     mountTarget = undefined
     vi.useRealTimers()
     vi.restoreAllMocks()
+  })
+
+  it('本机展示独立执行主机，查看登记不会触发准备或改动配对', async () => {
+    wrapper = mount(DeviceSettings)
+    await flushPromises()
+    expect(wrapper.text()).toContain('独立执行主机')
+    expect(productApi.executionHosts).toHaveBeenCalledTimes(1)
+    expect(productApi.executionHosts).toHaveBeenCalledWith('list', {}, expect.any(AbortSignal))
+    await wrapper.findAll('button').find(button => button.text() === '登记主机')!.trigger('click')
+    expect(wrapper.text()).toContain('请从目标主机的可信管理界面单独核对指纹')
+    expect(productApi.executionHosts).toHaveBeenCalledTimes(1)
+    expect(nativeDeviceApi.saveDeviceConfig).not.toHaveBeenCalled()
+  })
+
+  it('普通账户命令在已准备主机旁标明无进程隔离，查看时不触发部署', async () => {
+    vi.mocked(productApi.executionHosts).mockResolvedValue({hosts:[{
+      host_id:'fixture',display_name:'独立回环夹具',address:'127.0.0.1',port:22,username:'guest',
+      host_key_sha256:'SHA256:'+'A'.repeat(43),public_key:'fixture',connection_generation:1,
+      preparation_state:'ready',confirmation:null,capabilities:['host_read','host_checked_command'],
+      workspaces:[{workspace_id:'test',path:'/fixture',default:true}],detail:'测试就绪',inspection:null,
+    }]})
+    wrapper = mount(DeviceSettings)
+    await flushPromises()
+    expect(wrapper.text()).toContain('普通账户命令（无进程隔离）')
+    expect(wrapper.text()).toContain('服务端核对权限和初始目录')
+    expect(wrapper.text()).not.toContain('受限进程沙箱')
+    expect(productApi.executionHosts).toHaveBeenCalledTimes(1)
+    expect(nativeDeviceApi.saveDeviceConfig).not.toHaveBeenCalled()
   })
 
   it('服务端中文名称独立保存，保留设备编号和广播状态且不检查系统', async () => {
@@ -287,7 +316,7 @@ describe('DeviceSettings（设备设置）', () => {
     currentStatus = makeConfig('local', true)
     const devices = ['client-b', 'client-a'].map(device_id => ({ device_id, name: '客厅设备', connected: true,
       connection_generation: 1, executor_generation: 1, capabilities: [], error: null, interaction_active: false }))
-    vi.spyOn(productApi, 'deviceSnapshot').mockResolvedValue({ devices, active_device_id: null,
+    vi.spyOn(productApi, 'deviceSnapshot').mockResolvedValue({ devices, server_device_id: 'server', interaction_device_id: null, voice_device_id: null,
       interaction_generation: 0, capability_labels: {}, fields: {} })
     wrapper = mount(DeviceSettings)
     await flushPromises()
@@ -440,7 +469,7 @@ describe('DeviceSettings（设备设置）', () => {
     const device = (id: string, connected: boolean) => ({ device_id: id, name: id, connected,
       connection_generation: 1, executor_generation: 1, capabilities: [], error: null, interaction_active: true })
     vi.spyOn(productApi, 'deviceSnapshot').mockResolvedValue({ devices: [device('linked', true), device('online', false), device('unregistered', false)],
-      active_device_id: 'linked', interaction_generation: 1, capability_labels: {}, fields: {} })
+      server_device_id: 'server', interaction_device_id: null, voice_device_id: 'linked', interaction_generation: 1, capability_labels: {}, fields: {} })
     vi.mocked(nativeDeviceApi.inboundStatus).mockResolvedValue({ host_id: 'device-a', discovery_available: true, fields: {}, devices: [
       { device_id: 'linked', display_name: '甲设备', online: false, connected: false, record_token: 'a'.repeat(64) },
       { device_id: 'online', display_name: '乙设备', online: true, connected: false, record_token: 'b'.repeat(64) },
@@ -491,6 +520,38 @@ describe('DeviceSettings（设备设置）', () => {
     expect(nativeDeviceApi.connectSshHost).not.toHaveBeenCalled()
   })
 
+  it('多个已登记服务端分别显示，当前连接期间也能选中另一个登记', async () => {
+    prepareRemoteHost()
+    const config = currentStatus.device_config!
+    const active = config.paired_host!
+    const other = { ...active, host_id: 'second-server', display_name: '测试工作区' }
+    config.other_paired_hosts = [{ host: other }]
+    sshConnected = true
+    vi.mocked(nativeDeviceApi.remoteManagementRequest).mockImplementation(async () => ({
+      request_id: 'a'.repeat(32), operation: 'management.status', target_host_id: currentStatus.device_config!.paired_host!.host_id,
+      session_generation: 1, status: 200, body: { core_state: 'starting' }, fields: {},
+    }))
+    vi.mocked(nativeDeviceApi.saveDeviceConfig).mockImplementation(async (saved, _, selected) => {
+      expect(selected).toBe(other.host_id)
+      currentStatus = { ...currentStatus, device_config: { ...saved, paired_host: other, other_paired_hosts: [{ host: active }] } }
+      sshConnected = false
+      return currentStatus
+    })
+    wrapper = mount(DeviceSettings)
+    await flushPromises()
+    const rows = () => wrapper!.findAll('.server-connection-row')
+    expect(rows()).toHaveLength(2)
+    expect(rows()[1].text()).toContain('已登记')
+    expect(rows()[1].text()).not.toContain('已连接')
+    await rows()[1].findAll('button').find(button => button.text() === '切换并连接')!.trigger('click')
+    await flushPromises()
+    expect(nativeDeviceApi.saveDeviceConfig).toHaveBeenCalledOnce()
+    expect(rows()[0].text()).toContain('测试工作区')
+    expect(rows()[0].get('.connection-state').text()).toBe('已连接')
+    expect(rows()[1].text()).toContain(active.display_name)
+    expect(nativeDeviceApi.pairWithDiscoveredDevice).not.toHaveBeenCalled()
+  })
+
   it('移除仅在断开时出现，取消保留资料，确认后必须重新配对', async () => {
     prepareRemoteHost()
     wrapper = mount(DeviceSettings)
@@ -517,6 +578,25 @@ describe('DeviceSettings（设备设置）', () => {
     await flushPromises()
     expect(wrapper.find('input[placeholder="输入服务端显示的配对码"]').exists()).toBe(true)
     expect(nativeDeviceApi.pairWithDiscoveredDevice).not.toHaveBeenCalled()
+  })
+
+  it('移除非当前登记不关闭当前服务端或任务通道', async () => {
+    prepareRemoteHost()
+    const config = currentStatus.device_config!
+    const inactive = { ...config.paired_host!, host_id: 'inactive-host', display_name: '备用工作区' }
+    config.other_paired_hosts = [{ host: inactive }]
+    const remove = vi.spyOn(nativeDeviceApi, 'removePairedHost').mockImplementation(async () => {
+      currentStatus = { ...currentStatus, device_config: { ...config, other_paired_hosts: [] } }
+    })
+    wrapper = mount(DeviceSettings)
+    await flushPromises()
+    await wrapper.findAll('.server-connection-row')[1].get('.remove-host-button').trigger('click')
+    await respondToConfirmation(true)
+    expect(remove).toHaveBeenCalledWith(inactive.host_id, true)
+    expect(wrapper.findAll('.server-connection-row')).toHaveLength(1)
+    expect(wrapper.get('.server-connection-row .connection-state').text()).toBe('已连接')
+    expect(nativeDeviceApi.disconnectSshHost).not.toHaveBeenCalled()
+    expect(nativeDeviceApi.remoteTaskChannel).not.toHaveBeenCalledWith('stop')
   })
 
   it('零组件远程客户端可直接预览和搜索，搜索不保存运行模式', async () => {
@@ -841,10 +921,23 @@ describe('DeviceSettings（设备设置）', () => {
     expect(wrapper.findAll('button').find(button => button.text().trim() === '断开')).toBeUndefined()
   })
 
+  it('管理已连接但会话注册失败时显示任务异常、具体原因和语音等待状态', async () => {
+    prepareRemoteHost()
+    const reason = '主机拒绝远端设备会话注册，HTTP 状态码 503。主机设备信任服务不可用。'
+    vi.mocked(nativeDeviceApi.remoteTaskChannel).mockResolvedValue({ state: 'error', error: reason, fields: {} })
+    wrapper = mount(DeviceSettings)
+    await flushPromises()
+    const row = wrapper.get('.server-connection-row')
+    expect(row.get('.connection-state').text()).toBe('已连接')
+    expect(row.get('.channel-status-list').text()).toContain('任务异常')
+    expect(row.get('.channel-status-list').text()).toContain('等待任务通道')
+    expect(row.get('.connection-error-details').text()).toContain(reason)
+  })
+
   it('任务通道已就绪时仍单独显示桌面能力不可用及原因', async () => {
     prepareRemoteHost()
     vi.mocked(nativeDeviceApi.remoteTaskChannel).mockResolvedValue({
-      state: 'running', device_id: 'device-a', connection_generation: 1, executor_generation: 1,
+      state: 'running', device_id: 'device-a', core_session_id: 'core-a', connection_generation: 1, executor_generation: 1,
       desktop_control: false, desktop_control_error: '当前没有交互用户会话。', fields: {},
     })
     wrapper = mount(DeviceSettings)

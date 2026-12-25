@@ -1,0 +1,121 @@
+{
+  "schema_version": 1,
+  "repository": "https://github.com/deepseek-ai/deepseek-harness",
+  "commit": "181d6850adc0aee018af2e4d66def7f42f23e3be",
+  "version": "0.3.0-rc.3",
+  "license": "MIT",
+  "adaptation_revision": 4,
+  "imported_files": [
+    {
+      "source": "packages/subagent/subagent/src/index.ts",
+      "source_sha256": "41ecc39e1a32bbced00b5f5a5c1d7db58caf609e7d5d8c366685a0a01e2d2ed9",
+      "destination": "integrations/dsh/voice-terminal/src/subagents/upstream/index.ts",
+      "changes": "一换一提供官方同名服务、官方远程协议与会话投影；接入统一角色任务所有者；语音树拒绝无法安装固定模板的外部执行后端。"
+    },
+    {
+      "source": "packages/subagent/subagent/src/manager.ts",
+      "source_sha256": "0b1e770953cbc1f048caaf6758e52c0ae1e636deb8f73d1a2e2f300928ffb1e7",
+      "destination": "integrations/dsh/voice-terminal/src/subagents/upstream/manager.ts",
+      "changes": "共同创建/恢复入口应用固定角色及实际深度；程序任务延迟首输入、保留驻留；后台创建/恢复和协作独立于根结算，关闭仍追踪排空；冷恢复通知与结果所有者持久交付；显式父消息在目标落盘后确认，保存未确认保留原结论；普通失败回传脱敏诊断；普通委派消息和结果校验创建时的根会话与控制代次稳定执行身份，普通结果由就绪事件合并调度；控制台沿用官方结算。"
+    },
+    {
+      "source": "packages/subagent/subagent/src/activation.ts",
+      "source_sha256": "01885557bd6dcbcbfa03192d5298e5fd96154747e7213e710b958b7ced9db91c",
+      "destination": "integrations/dsh/voice-terminal/src/subagents/upstream/activation.ts",
+      "changes": "保留官方结算与公共类型、错误身份；项目内相对导入使用 .js（脚本文件）；保存普通委派的父执行身份，保存普通执行失败的脱敏错误码与说明，沿现有父通知回传，不以笼统失败替代诊断。"
+    },
+    {
+      "source": "packages/subagent/subagent/src/archive-admission.ts",
+      "source_sha256": "ce840144c26c3686c33d166e444bb668da85a1f0c4bf343945858229edce9d5c",
+      "destination": "integrations/dsh/voice-terminal/src/subagents/upstream/archive-admission.ts",
+      "changes": "保留官方实现，仅将项目内相对导入后缀改为发布后的 .js（脚本文件）；公共类型和错误身份重新导出官方包。"
+    },
+    {
+      "source": "packages/subagent/subagent/src/catalog.ts",
+      "source_sha256": "66cc05b048fa275b8a2c17508520ce37d55663b089f7fc97774996faf2300560",
+      "destination": "integrations/dsh/voice-terminal/src/subagents/upstream/catalog.ts",
+      "changes": "保留官方实现，仅将项目内相对导入后缀改为发布后的 .js（脚本文件）；公共类型和错误身份重新导出官方包。"
+    },
+    {
+      "source": "packages/subagent/subagent/src/continuation-messages.ts",
+      "source_sha256": "13acfac9cd56e3a47bcd74080bdd8dc145fb3c387510a0fbfaa7a7f08caf5393",
+      "destination": "integrations/dsh/voice-terminal/src/subagents/upstream/continuation-messages.ts",
+      "changes": "保留官方实现，仅将项目内相对导入后缀改为发布后的 .js（脚本文件）；公共类型和错误身份重新导出官方包。"
+    },
+    {
+      "source": "packages/subagent/subagent/src/control.ts",
+      "source_sha256": "df78d1db97030625f7c3829e39b6efbb30eff8f1047f64bc53894acdf84fae69",
+      "destination": "integrations/dsh/voice-terminal/src/subagents/upstream/control.ts",
+      "changes": "保留官方实现，仅将项目内相对导入后缀改为发布后的 .js（脚本文件）；公共类型和错误身份重新导出官方包。"
+    },
+    {
+      "source": "packages/subagent/subagent/src/lifecycle.ts",
+      "source_sha256": "ac010576ee4e6147a4c11d7a4fad5ad852c9fdeaa7803bb38b32416debd832ac",
+      "destination": "integrations/dsh/voice-terminal/src/subagents/upstream/lifecycle.ts",
+      "changes": "保留官方实现，仅将项目内相对导入后缀改为发布后的 .js（脚本文件）；公共类型和错误身份重新导出官方包。"
+    },
+    {
+      "source": "packages/subagent/subagent/src/list-children.ts",
+      "source_sha256": "21e0c05695abe8bfe9ad1cbf21c75402041f03a8503103ab4f4b253a097ca9f9",
+      "destination": "integrations/dsh/voice-terminal/src/subagents/upstream/list-children.ts",
+      "changes": "保留官方实现，仅将项目内相对导入后缀改为发布后的 .js（脚本文件）；公共类型和错误身份重新导出官方包。"
+    },
+    {
+      "source": "packages/subagent/subagent/src/names.ts",
+      "source_sha256": "5573918f19e7b210303f75daa733bc4d47581b9034f86eaa02960aa390b61ca4",
+      "destination": "integrations/dsh/voice-terminal/src/subagents/upstream/names.ts",
+      "changes": "保留官方实现，仅将项目内相对导入后缀改为发布后的 .js（脚本文件）；公共类型和错误身份重新导出官方包。"
+    },
+    {
+      "source": "packages/subagent/subagent/src/projection.ts",
+      "source_sha256": "9436b575f3fbbe900887ef0fb7cb134957861e8e1698f9a91aecf3c8cae92452",
+      "destination": "integrations/dsh/voice-terminal/src/subagents/upstream/projection.ts",
+      "changes": "保留官方实现，仅将项目内相对导入后缀改为发布后的 .js（脚本文件）；公共类型和错误身份重新导出官方包。"
+    },
+    {
+      "source": "packages/subagent/subagent/src/structured.ts",
+      "source_sha256": "527a3626904425cd949854390464305bd0df9b9a01db855e747abae6d611b7d9",
+      "destination": "integrations/dsh/voice-terminal/src/subagents/upstream/structured.ts",
+      "changes": "保留官方权威工具提交；仅语音普通结构化委派增加首次加两次的有限纠正，字段与权威提交后置拒绝共用额度，按真实结果计数一次。"
+    },
+    {
+      "source": "packages/subagent/subagent/src/model-selection.ts",
+      "source_sha256": "8e9c3ef26a06915b2ea6efdf74767d56231972aca2b9cc7fcd509c485803274b",
+      "destination": "integrations/dsh/voice-terminal/src/subagents/upstream/model-selection.ts",
+      "changes": "保留官方子代理启动、恢复与模型选择验证。调整项目内模块引用。"
+    }
+  ],
+  "fields": {
+    "schema_version": "来源记录格式",
+    "repository": "官方源码来源",
+    "commit": "固定源码提交",
+    "version": "目标宿主版本",
+    "license": "原始许可",
+    "adaptation_revision": "项目派生修订",
+    "imported_files": "导入文件与原文摘要",
+    "source": "原始源码路径",
+    "source_sha256": "原文内容摘要",
+    "destination": "项目维护路径",
+    "changes": "项目修改说明",
+    "type_assertion_exceptions": "官方原样保留的三个品牌类型断言，按路径、精确片段和次数核验",
+    "license_sha256": "原始许可证内容摘要"
+  },
+  "type_assertion_exceptions": [
+    {
+      "path": "integrations/dsh/voice-terminal/src/subagents/upstream/catalog.ts",
+      "source": "const sessionIdSchema = z.string() as unknown as z.ZodType<SessionId>",
+      "count": 1
+    },
+    {
+      "path": "integrations/dsh/voice-terminal/src/subagents/upstream/catalog.ts",
+      "source": "  inheritedEventCount: z.number().int().nonnegative() as unknown as z.ZodType<SessionLogOffset>,",
+      "count": 1
+    },
+    {
+      "path": "integrations/dsh/voice-terminal/src/subagents/upstream/projection.ts",
+      "source": "]) as unknown as z.ZodType<SubagentIdentityProjection>",
+      "count": 1
+    }
+  ],
+  "license_sha256": "ebb4f09972aee8608be255debaf78451a68e95c290f55c240dec2ecfa16ea6be"
+}

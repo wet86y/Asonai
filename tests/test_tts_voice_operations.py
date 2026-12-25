@@ -69,6 +69,10 @@ def test_preview_modes_can_save_and_reload_with_optional_source_and_transcript(t
         runtime = SimpleNamespace(voice_library=owner, tts=SimpleNamespace(local=client),
             player=SimpleNamespace(sample_rate=16000, channels=1, wait_until_output_complete=AsyncMock(), has_started=lambda _: True),
             config=SimpleNamespace(tts=SimpleNamespace(backend="aniflive", local_model="tangyuge-v2pp-d78cf598")))
+        from voice_terminal.devices.manager import Devices
+        runtime.devices = Devices()
+        runtime.devices.connect("server")
+        runtime._bind_playback = lambda key, device: runtime.devices.bind(device)
         manager = TtsVoiceOperationManager(runtime)
 
         async def synthesize(operation, local_client, snapshot, text, *, playback):
@@ -141,6 +145,10 @@ def test_local_preview_plays_before_synthesis_finishes_and_keeps_candidate(tmp_p
         client.prepare_reference.side_effect = restore_reference
         runtime = SimpleNamespace(voice_library=owner, player=player, tts=SimpleNamespace(local=client),
             config=SimpleNamespace(tts=SimpleNamespace(backend='aniflive', local_model='local-model')))
+        from voice_terminal.devices.manager import Devices
+        runtime.devices = Devices()
+        runtime.devices.connect("server")
+        runtime._bind_playback = lambda key, device: runtime.devices.bind(device)
         manager = TtsVoiceOperationManager(runtime)
         operation = manager.start_preview('local-model', {'reference_asset_id': source['asset_id'], 'reference_text': '参考正文。'}, '试听正文。')
         item = manager._items[operation['operation_id']]

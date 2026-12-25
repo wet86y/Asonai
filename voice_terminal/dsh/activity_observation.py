@@ -14,7 +14,7 @@ class DshActivityObservation:
     MAX_PLAN = 500
     MAX_TEXT = 2000
     _REPORT_TOOLS = {
-        "publish_progress", "publish_voice_information", "request_user_input",
+        "publish_progress", "publish_voice_information", "user_clarification", "request_user_input",
         "return_shadow_result", "finish_shadow_no_action", "request_early_silence",
     }
     _HEADER = ("DSH 当前运行进度（临时快照，最多五项，片段可能截短；不进入主语音对话历史，"
@@ -50,7 +50,7 @@ class DshActivityObservation:
         name = str(activity.get("tool_name") or "")
         if stream == "tool" and name.removeprefix("子代理 · ") in self._REPORT_TOOLS:
             return ""  # Explicit Voice reports already have their own mailbox/event path.
-        is_plan = stream == "tool" and name.removeprefix("子代理 · ") == "todo_write"
+        is_plan = stream == "tool" and name.removeprefix("子代理 · ") in ("todo_write", "task_status")
         key = (stream, activity["item_id"])
         previous = (self._plan or {}) if is_plan else self._items.get(key, {})
         limit = self.MAX_PLAN if is_plan else self.MAX_DETAIL

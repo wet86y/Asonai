@@ -1,6 +1,6 @@
 //! 整屏陪伴：保留可见桌面的遮挡关系，桌面复制失败时回退到同一焦点显示器的传统采集。
 use crate::{
-    native_screen::{self, ObservationFrame},
+    native_screen::{self, ObservationFrame, OriginalFrame},
     observation_client::CaptureSource,
     wasapi_capture::monotonic_device_time_us,
 };
@@ -27,7 +27,7 @@ use resize::DesktopCanvas;
 struct Duplication {
     output: IDXGIOutputDuplication,
     canvas: DesktopCanvas,
-    latest: Option<Vec<u8>>,
+    sampled: bool,
 }
 
 impl Duplication {
@@ -78,34 +78,29 @@ impl Duplication {
             return Ok(Self {
                 output,
                 canvas,
-                latest: None,
+                sampled: false,
             });
         }
         Err("焦点显示器不在默认显卡的活动输出中".into())
     }
 
-    fn sample(&mut self) -> Result<(Vec<u8>, u64), String> {
+    fn sample(&mut self,canvas_required:bool) -> Result<Option<(Vec<u8>, OriginalFrame, u64)>, String> {
         let mut info = DXGI_OUTDUPL_FRAME_INFO::default();
         let mut resource = None;
         // 首帧允许驱动建立复制会话，之后由观察线程以每秒 12 次的节奏采样。
-        let timeout = if self.latest.is_some() { 0 } else { 500 };
+        let timeout = if self.sampled { 0 } else { 500 };
         match unsafe {
             self.output
                 .AcquireNextFrame(timeout, &mut info, &mut resource)
         } {
             Err(e) if e.code() == DXGI_ERROR_WAIT_TIMEOUT => {
-                let time = monotonic_device_time_us()?;
-                return self
-                    .latest
-                    .clone()
-                    .map(|rgb| (rgb, time))
-                    .ok_or_else(|| "桌面复制等待首帧超时".into());
+                return if self.sampled { Ok(None) } else { Err("桌面复制等待首帧超时".into()) };
             }
             Err(e) => return Err(format!("桌面复制失效：{e}")),
             Ok(()) => (),
         }
         let sampled_at = monotonic_device_time_us();
-        let changed = self.latest.is_none() || info.LastPresentTime != 0;
+        let changed = !self.sampled || info.LastPresentTime != 0;
         // 没有绘入桌面的硬件光标更新无需重新缩放；每次成功获取都要释放系统帧。
         let result: WinResult<()> = (|| {
             if changed {
@@ -121,17 +116,11 @@ impl Duplication {
         result
             .and(released)
             .map_err(|e| format!("读取桌面复制帧失败：{e}"))?;
-        if changed {
-            self.latest = Some(
-                self.canvas
-                    .read()
-                    .map_err(|e| format!("读取桌面画布失败：{e}"))?,
-            );
-        }
-        Ok((
-            self.latest.clone().ok_or("桌面复制没有有效画面")?,
-            sampled_at?,
-        ))
+        if !changed { return Ok(None); }
+        let rgb = if canvas_required { self.canvas.read().map_err(|e| format!("读取桌面画布失败：{e}"))? } else { Vec::new() };
+        let original = self.canvas.read_original().map_err(|e| format!("读取桌面源像素失败：{e}"))?;
+        self.sampled=true;
+        Ok(Some((rgb,original,sampled_at?)))
     }
 }
 
@@ -143,6 +132,7 @@ pub(crate) struct DesktopCapture {
     duplication: Option<Duplication>,
     fallback: Option<String>,
     indicator: crate::capture_indicator::Watch,
+    skip_canvas: bool,
 }
 
 impl DesktopCapture {
@@ -166,8 +156,8 @@ impl CaptureSource for DesktopCapture {
             self.target = Some(target.clone());
         }
         if let Some(duplication) = &mut self.duplication {
-            match duplication.sample() {
-                Ok((rgb, device_time_us)) => {
+            match duplication.sample(!self.skip_canvas) {
+                Ok(Some((rgb, original, device_time_us))) => {
                     let age = monotonic_device_time_us()?
                         .checked_sub(device_time_us)
                         .filter(|us| *us <= 2_000_000)
@@ -183,19 +173,21 @@ impl CaptureSource for DesktopCapture {
                     self.indicator.update(crate::capture_indicator::Selection::Screen(crop));
                     return Ok(Some(ObservationFrame {
                         rgb,
+                        original: Some(original),
                         captured_at,
                         device_time_us,
                         monitor_key: format!("{}:{}x{}:desktop_duplication", target.1, crop[2] - crop[0], crop[3] - crop[1]),
                         monitor_bounds: crop,
                     }));
                 }
+                Ok(None) => return Ok(None),
                 Err(reason) => {
                     self.duplication = None;
                     self.fallback = Some(reason);
                 }
             }
         }
-        let mut frame = native_screen::capture_observation_rect(crop,target.1.clone()).map_err(|e| {
+        let mut frame = native_screen::capture_observation_rect_with_canvas(crop,target.1.clone(),!self.skip_canvas).map_err(|e| {
             format!(
                 "桌面复制：{}；传统采集：{e}",
                 self.fallback.as_deref().unwrap_or("")
@@ -208,6 +200,8 @@ impl CaptureSource for DesktopCapture {
         self.indicator.update(crate::capture_indicator::Selection::Screen(crop));
         Ok(Some(frame))
     }
+
+    fn require_canvas(&mut self,required:bool) { self.skip_canvas=!required; }
 
     fn suspend(&mut self) {
         self.indicator.suspend();

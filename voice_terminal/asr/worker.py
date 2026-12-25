@@ -37,7 +37,6 @@ class ObservationInference:
 
     connection: Any
     request_id: str
-    route: str
     task: asyncio.Task
 
 
@@ -569,32 +568,22 @@ class AsrWorkerEngine:
         return {**result, "complete": True, "route": route, "fallback_reason": fallback}
 
 
-    def observation_route(self, *, allow_streaming: bool) -> str | None:
+    def observation_audio_ready(self) -> bool:
         """用户工作无积压时派发一个程序音段；切换中保留原始音频。"""
         if (self.observation_inference is not None or self.pending_user_refinements
                 or self._configuration_lock.locked() or self._inference_lock.locked()
                 or not self.model_loaded):
-            return None
-        if self.dual_pass_enabled:
-            return "offline" if self.offline is not None and self.offline.status()["status"] == "READY" else None
-        return "streaming" if allow_streaming and not self._pending_audio_by_turn and not self.continuous.claim_pending else None
+            return False
+        return self.dual_pass_enabled and self.offline is not None and self.offline.status()["status"] == "READY"
 
-    async def transcribe_observation(self, turn_id: str, pcm: bytes, route: str) -> dict:
-        """同一模型完成程序音闭段，保持程序音身份并跳过用户热词。"""
-        if route == "offline":
-            result = await self.offline.infer(pcm, purpose="observation")
-            if result is None:
-                return {"status": "deferred"}
-            return {"status": "complete", "text": result["text"], "route": route}
-        try:
-            for start in range(0, len(pcm), self.chunk_stride_bytes):
-                await self.infer(turn_id, pcm[start:start + self.chunk_stride_bytes], False)
-                await asyncio.sleep(0)
-            result = await self.infer(turn_id, b"", True)
-            return {"status": "complete", "text": result.text, "route": route}
-        finally:
-            if turn_id in self._pending_audio_by_turn:
-                await self.clear_turn(turn_id)
+    async def transcribe_observation(self, pcm: bytes) -> dict:
+        """双路离线精修专供程序音闭段，跳过用户热词。"""
+        if not self.dual_pass_enabled or self.offline is None or self.offline.status()["status"] != "READY":
+            return {"status": "deferred"}
+        result = await self.offline.infer(pcm, purpose="observation")
+        if result is None:
+            return {"status": "deferred"}
+        return {"status": "complete", "text": result["text"], "route": "offline"}
 
 
 async def handle_asr_connection(websocket: Any, engine: AsrWorkerEngine) -> None:
@@ -656,9 +645,9 @@ async def handle_asr_connection(websocket: Any, engine: AsrWorkerEngine) -> None
             if engine.observation_inference is job:
                 engine.observation_inference = None
 
-    def cancel_observation(*, streaming_only=False, owned_request=None):
+    def cancel_observation(*, owned_request=None):
         job = getattr(engine, "observation_inference", None)
-        if (job is not None and (not streaming_only or job.route == "streaming")
+        if (job is not None
                 and (owned_request is None or (job.connection is websocket and job.request_id == owned_request))
                 and not job.task.done() and not job.task.cancelling()):
             job.task.cancel()
@@ -707,8 +696,6 @@ async def handle_asr_connection(websocket: Any, engine: AsrWorkerEngine) -> None
                     try:
                         control = decode_stream_message(message)
                         continuous.handle(control, websocket, send)
-                        if message_type in {"stream.prime", "stream.claim"}:
-                            cancel_observation(streaming_only=True)
                     except ValueError as exc:
                         error = exc if isinstance(exc, StreamError) else StreamError("ASR_PROTOCOL_ERROR", str(exc))
                         if message_type in STREAM_SOURCE_TYPES and error.code != "ASR_STREAM_OWNER":
@@ -736,20 +723,20 @@ async def handle_asr_connection(websocket: Any, engine: AsrWorkerEngine) -> None
                     continue
                 if message_type == "observation.transcribe":
                     request_id = message.get("request_id")
-                    allowed = message.get("allow_streaming")
+                    # allow_streaming（旧主路许可字段）仅供兼容旧客户端，不授予主路使用权限。
                     if (not isinstance(request_id, str) or len(request_id) != 32
                             or any(char not in "0123456789abcdef" for char in request_id)
-                            or type(allowed) is not bool or message.get("turn_id") != f"observation/{request_id}"):
-                        raise ValueError("程序音识别请求身份或空闲许可无效")
+                            or type(message.get("allow_streaming", False)) is not bool
+                            or message.get("turn_id") != f"observation/{request_id}"):
+                        raise ValueError("程序音识别请求身份或协议字段无效")
                     chunk = decode_audio_chunk(message)
                     if not 0 < len(chunk.pcm) <= OBSERVATION_SEGMENT_MAX_BYTES or len(chunk.pcm) % 2:
                         raise ValueError("程序音片段必须为不超过三秒的单声道采样")
-                    route = engine.observation_route(allow_streaming=allowed)
-                    if route is None:
+                    if not engine.observation_audio_ready():
                         await send({"type": "health", "request_id": request_id, "result": {"status": "deferred"}})
                     else:
-                        task = asyncio.create_task(engine.transcribe_observation(chunk.turn_id, chunk.pcm, route))
-                        job = ObservationInference(websocket, request_id, route, task)
+                        task = asyncio.create_task(engine.transcribe_observation(chunk.pcm))
+                        job = ObservationInference(websocket, request_id, task)
                         engine.observation_inference = job
                         background(respond_observation(job))
                     continue
@@ -860,7 +847,6 @@ async def handle_asr_connection(websocket: Any, engine: AsrWorkerEngine) -> None
                 chunk = decode_audio_chunk(message)
                 if chunk.turn_id.startswith(("observation/", "@stream/")):
                     raise ValueError("用户语音不能复用程序音识别身份")
-                cancel_observation(streaming_only=True)
                 received_at = time.monotonic_ns()
                 queue_wait_ms = None  # queue_wait_ms（本机传输及此前音频积压耗时，毫秒）。
                 if chunk.sent_at_monotonic_ns is not None:

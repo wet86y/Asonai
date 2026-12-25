@@ -16,6 +16,7 @@ export type TaskInput = Record<string, unknown>
 const STORE_PATH = process.env.VOICE_DSH_TASKS_PATH ?? ''
 const LEGACY_PATH = process.env.VOICE_DSH_LEGACY_WAKE_PATH ?? ''
 const RETRY_MS = 30_000
+const DELIVERY_VERSION = 3 // DELIVERY_VERSION（语音会话版本）：旧版未确定发生不重新投递。
 const MIN_EVERY_SECONDS = 60
 const MAX_EVERY_SECONDS = 24 * 60 * 60
 function taskTarget(value: unknown): Row['target'] {
@@ -36,6 +37,10 @@ type Row = {
   occurrence: number; retry_at?: number; history: Record<string, unknown>[];
   /** delivery_pending（投递结果待确认）：发送前持久化，重试与重启期间固定当前触发内容。 */
   delivery_pending?: boolean
+  /** delivery_version（本次待确认投递的语音会话版本）。 */
+  delivery_version?: number
+  /** retired_occurrence（旧版已归档、投递结果未知的发生证据）：保留原编号、时间和正文。 */
+  retired_occurrence?: { occurrence_id: string; scheduledAt: string; retiredAt: string; prompt: string; status: 'unknown' }
 }
 
 type RecurrenceSettings = Pick<Row, 'loop' | 'trigger_count'>
@@ -99,9 +104,17 @@ function decodeRow(value: unknown): Row {
       || (raw.last_triggered_at !== null && typeof raw.last_triggered_at !== 'string')
       || typeof raw.occurrence !== 'number' || !Number.isSafeInteger(raw.occurrence) || raw.occurrence < 1
       || (raw.delivery_pending !== undefined && typeof raw.delivery_pending !== 'boolean')
+      || (raw.delivery_version !== undefined && (!Number.isSafeInteger(raw.delivery_version) || Number(raw.delivery_version) < 1))
       || !Array.isArray(raw.history)
       || (raw.status !== 'pending' && raw.status !== 'archived' && raw.status !== 'cancelled')) {
     throw new Error('DSH 任务存储行格式无效。')
+  }
+  if (raw.retired_occurrence !== undefined) {
+    const retired = jsonRecord(raw.retired_occurrence)
+    if (typeof retired.occurrence_id !== 'string' || typeof retired.scheduledAt !== 'string'
+        || typeof retired.retiredAt !== 'string' || typeof retired.prompt !== 'string' || retired.status !== 'unknown') {
+      throw new Error('旧版待确认发生归档格式无效。')
+    }
   }
   const record = decodeScheduleRecord(raw.record)
   const storedCount = raw.trigger_count === null ? undefined : raw.trigger_count
@@ -197,7 +210,32 @@ export class TaskService {
     }
     const migrated = this.importLegacy()
     if (migrated) this.commitState(this.rows)
+    for (const row of this.rows.values()) {
+      if (row.status === 'pending' && row.delivery_pending && (row.delivery_version ?? 0) < DELIVERY_VERSION) {
+        this.settlements.set(row.task_id, this.retireOldOccurrence(row))
+      }
+    }
+    // 归档写入失败沿用原待结算重试；旧发生不会经过新的网络投递。
+    try { this.flushSettlements() }
+    catch (error) { console.warn('[voice-terminal-wake-tasks] 旧版发生归档待续接', String(error)) }
     this.arm()
+  }
+
+  private retireOldOccurrence(row: Row): Row {
+    const stamp = new Date().toISOString()
+    const updated: Row = { ...row, updated_at: stamp,
+      retired_occurrence: { occurrence_id: `${row.task_id}-${row.occurrence}`, scheduledAt: row.record.scheduledAt,
+        retiredAt: stamp, prompt: row.text, status: 'unknown' } }
+    delete updated.delivery_pending
+    delete updated.delivery_version
+    delete updated.retry_at
+    if (isRecurringScheduleRecord(updated.record)) {
+      const next = resolveRecurringOccurrence(updated.record, Date.now()).nextScheduledAt
+      updated.status = next ? 'pending' : 'archived'
+      if (next) updated.record = decodeScheduleRecord({ ...updated.record, scheduledAt: next })
+    } else updated.status = 'archived'
+    // occurrence（成功触发后的序号）不因未知结果递增，后继编号使用独立版本后缀。
+    return updated
   }
 
   private importLegacy(): boolean {
@@ -290,7 +328,13 @@ export class TaskService {
     }
   }
 
-  list() { return [...this.rows.values()].map(row => this.view(row)) }
+  list(id?: string) {
+    if (id === undefined) return [...this.rows.values()].map(row => this.view(row))
+    const row = this.rows.get(id)
+    if (!row) throw new Error('任务不存在。')
+    return [this.view(row)]
+  }
+
   reference(id: string) {
     const row = this.rows.get(id)
     if (!row) throw new Error('任务不存在。')
@@ -325,7 +369,12 @@ export class TaskService {
     })
   }
 
-  update(id: string, args: TaskInput) {
+  async update(id: string, args: TaskInput) {
+    return (await this.updateWithRule(id, args)).task
+  }
+
+  /** 在同一次串行变更中核对旧规则，避免并发修改时读到过期状态。 */
+  updateWithRule(id: string, args: TaskInput) {
     return this.change(() => {
       const current = this.rows.get(id)
       if (!current || current.status !== 'pending') throw new Error('待执行任务不存在。')
@@ -361,7 +410,7 @@ export class TaskService {
       row.updated_at = new Date(now).toISOString()
       delete row.retry_at
       this.commitState(new Map(this.rows).set(id, row))
-      return this.view(row)
+      return { task: this.view(row), wasRecurring: isRecurringScheduleRecord(current.record) }
     })
   }
 
@@ -370,10 +419,12 @@ export class TaskService {
       const row = this.rows.get(id)
       if (!row) throw new Error('任务不存在。')
       if (row.status === 'archived') {
-        return { ...this.view(row), cancellation: 'already_completed', message: '任务已完成并归档，未执行取消。' }
+        return { ...this.view(row), cancellation: 'already_completed', message: row.retired_occurrence && !row.last_triggered_at
+          ? '旧版待确认投递已归档，未执行取消。' : '任务已完成并归档，未执行取消。' }
       }
       const updated: Row = { ...row, status: 'cancelled', updated_at: new Date().toISOString() }
       delete updated.delivery_pending
+      delete updated.delivery_version
       this.commitState(new Map(this.rows).set(id, updated))
       return this.view(updated)
     })
@@ -414,10 +465,10 @@ export class TaskService {
       for (let row of [...this.rows.values()]) {
         if (this.closed) break
         if (this.rows.get(row.task_id) !== row || row.status !== 'pending' || this.deadline(row) > now) continue
-        const occurrenceId = `${row.task_id}-${row.occurrence}`
+        const occurrenceId = `${row.task_id}-${row.occurrence}${row.retired_occurrence ? `-v${DELIVERY_VERSION}` : ''}`
         try {
           if (!row.delivery_pending) {
-            row = { ...row, delivery_pending: true }
+            row = { ...row, delivery_pending: true, delivery_version: DELIVERY_VERSION }
             this.commitState(new Map(this.rows).set(row.task_id, row))
           }
           if (!this.settlements.has(row.task_id)) {
@@ -434,6 +485,7 @@ export class TaskService {
               occurrence: row.occurrence + 1 }
             delete updated.retry_at
             delete updated.delivery_pending
+            delete updated.delivery_version
             if (updated.record.kind === 'every' && updated.loop === false
                 && updated.trigger_count !== undefined && updated.occurrence > updated.trigger_count) {
               updated.status = 'archived'

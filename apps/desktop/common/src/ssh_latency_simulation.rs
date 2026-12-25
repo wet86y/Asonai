@@ -220,7 +220,13 @@ mod latency_simulation {
             encoded.unwrap().unwrap(); assert_eq!(response.status, 200);
             let files = session.files.lock().await.as_ref().unwrap().2.clone();
             let control = session.control.lock().await.as_ref().unwrap().clone();
-            for pool in [files, control] { for lane in &pool.lanes { assert!(!lane.lock().await.as_ref().unwrap().is_closed()); } }
+            // 两个池均预热前四路。第五槽仅供执行输出按需开通，截图预热不应占用。
+            for pool in [files, control] {
+                for lane in &pool.lanes[..4] {
+                    assert!(!lane.lock().await.as_ref().expect("预热信道应已建立").is_closed());
+                }
+                assert!(pool.lanes[4].lock().await.is_none(), "执行输出槽应保持空闲");
+            }
             started.elapsed().as_secs_f64() * 1000.0
         }
         async fn close(self) -> serde_json::Value {

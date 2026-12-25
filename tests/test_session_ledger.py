@@ -34,6 +34,48 @@ def test_reset_removes_all_session_memory():
     assert ledger.context_messages("") == []
 
 
+def test_root_exchange_uses_only_final_inputs_and_distinct_refinements():
+    ledger = SessionLedger()
+    ledger.commit_input("cancelled", "临时片段", details={"input_stage": "cancelled"})
+    ledger.update_input_refinement("cancelled", "取消片段的精修")
+    assert ledger.shadow_context_snapshot().frames == ()
+
+    ledger.commit_input("final", "原文", details={"refined_text": "原文", "transcript_updates": [
+        {"kind": "partial", "text": "临时识别"},
+        {"kind": "asr_final", "text": "原文", "raw_text": "原文"},
+        {"kind": "refinement", "text": "原文"},
+    ]})
+    ledger.update_input_refinement("final", "原文")
+    [frame] = ledger.shadow_context_snapshot().frames
+    assert frame.content["transcript"] == "原文"
+    assert frame.content["transcript_updates"] == []
+    ledger.update_input_refinement("final", "修订原文")
+    ledger.update_input_refinement("final", "修订原文")
+    ledger.update_input_refinement("final", "原文")
+    frames = ledger.shadow_context_snapshot().frames
+    assert [frame.content["refined_text"] for frame in frames[1:]] == ["修订原文", "原文"]
+    assert [frame.revision for frame in frames] == [1, 2, 3]
+    ledger.commit_input("new-final", "再次发言")
+    snapshot = ledger.shadow_context_snapshot()
+    ledger.update_input_refinement("new-final", "再次发言")
+    assert ledger.shadow_context_snapshot() == snapshot
+
+
+def test_interruption_projection_excludes_unheard_text_but_preserves_primary_history():
+    ledger = SessionLedger()
+    for termination in ("interrupted", "replaced", "cancelled", "failed", "stopped"):
+        ledger.commit_delivery(termination, "肯定听到不能确定完全未听", DeliveryReport(
+            status="partial", termination=termination, heard_text="肯定听到",
+            uncertain_text="不能确定", unheard_text="完全未听"))
+    frames = ledger.shadow_context_snapshot().frames
+    assert len(frames) == 5
+    for termination, frame in zip(("interrupted", "replaced", "cancelled", "failed", "stopped"), frames):
+        assert frame.kind == "delivery_interruption"
+        assert frame.content == {"speech_id": termination, "heard": "肯定听到",
+                                 "uncertain": "不能确定", "termination": termination}
+    assert all("<unheard>完全未听</unheard>" in message["content"] for message in ledger.context_messages(""))
+
+
 def test_context_projects_current_input_as_tail_and_runtime_time_excludes_scheduler_events():
     current = CurrentInput(
         text="现在几点", user_speaking=True,
@@ -72,7 +114,7 @@ def test_late_refinement_keeps_user_history_frozen_and_exposes_runtime_update_ob
         ),
     )
     runtime = LLMContextProjector.runtime_tail(current=current, speak_state={"state": "empty"})
-    assert '"same_user_turn":true' in runtime
+    assert "same_user_turn" not in runtime
     assert '"triggered_by":["refinement"]' in runtime
     assert '"kind":"refinement"' in runtime
     assert '"text":"明天下午开会"' in runtime

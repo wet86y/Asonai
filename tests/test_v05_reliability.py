@@ -6,6 +6,7 @@ from types import SimpleNamespace
 import unittest
 
 from voice_terminal.agent.episode import AgentEpisodeRuntime
+from voice_terminal.asr.protocol import AudioChunk
 from voice_terminal.audio.player import PcmPlayer
 from voice_terminal.controller.realtime_controller import RealtimeController
 from voice_terminal.controller.episode_controller import EpisodeController
@@ -57,6 +58,10 @@ class InputContinuityRecoveryTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_capture_gap_discards_only_current_input_and_keeps_listening(self) -> None:
         controller = self._controller()
+        controller.state.listening = True
+        controller.state.input_owner = "asr"
+        granted_starts = []
+        controller._grant_asr_stream = granted_starts.append
         controller._asr_queue.put_nowait("old-audio")
         frame = AudioFrame(b"\x00\x00" * 10, 40, 2.0)
 
@@ -70,17 +75,30 @@ class InputContinuityRecoveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(controller._asr_queue.empty())
         self.assertFalse(controller._asr_queue_overflow)
         self.assertEqual(controller._last_frame, frame)
-        self.assertEqual(controller._vad_origin, 40)
+        self.assertEqual(controller._vad_origin, 50)
+        self.assertEqual(granted_starts, [50])
+        controller._consume_vad_boundaries(SimpleNamespace(
+            boundaries=(SimpleNamespace(kind="start", sample=0),), is_speech=True,
+        ))
+        self.assertEqual(controller._speech_start_sample, 50)
         self.assertEqual(controller.errors, [("AUDIO_CAPTURE_GAP", True)])
         self.assertEqual(controller.states, [(TerminalState.LISTENING, True)])
         self.assertEqual(controller.state.current["capture_diagnostics"]["dropped_chunks"], 2)
+        self.assertEqual(controller.state.current["capture_diagnostics"]["controller_missing_range"], (10, 40))
 
     async def test_asr_backpressure_is_distinct_from_missing_capture_samples(self) -> None:
         controller = self._controller()
+        controller._asr_queue.put_nowait("waiting-command-1")
+        controller._asr_queue.put_nowait("waiting-command-2")
+        frame = controller._last_frame
+        controller._queue_asr(AudioChunk("turn-gap", frame.pcm))
         await controller._recover_input_continuity(AudioFrame(b"\0\0" * 10, 10, 2.0),
             reason="asr_queue_overflow", expected_start_sample=10)
         self.assertEqual(controller.cancelled, [("asr_queue_overflow", True)])
         self.assertEqual(controller.errors, [("AUDIO_ASR_BACKPRESSURE", True)])
+        detail = controller.state.current["capture_diagnostics"]
+        self.assertEqual(detail["last_asr_queue_dropped_range"], (0, 10))
+        self.assertNotIn("controller_missing_range", detail)
 
     async def test_frame_processing_error_is_recoverable_not_a_session_stop(self) -> None:
         controller = self._controller()
@@ -180,6 +198,8 @@ class PlaybackDiagnosticsTests(unittest.TestCase):
 class BargeInCompletionGuardTests(unittest.IsolatedAsyncioTestCase):
     def _controller(self, *, progress):
         controller = object.__new__(EpisodeController)
+        controller.workspace = None
+        controller._active_input = False
         controller.state = SimpleNamespace(listening=True)
         controller._barge_trace_state = (True, False, "speech")
         controller.player = SimpleNamespace(progress=lambda _key: dict(progress))

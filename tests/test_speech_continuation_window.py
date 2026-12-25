@@ -163,7 +163,7 @@ def test_background_return_revises_previous_turn_without_reviving_stale_progress
             release.set()
             outcome = await asyncio.wait_for(step, HANDOFF_TIMEOUT_SECONDS)
             if stale_progress:
-                assert outcome == "system_check_stale"
+                assert outcome == "completed" and runtime._unplayed_text == answer
                 assert not first.continuation_tail
                 assert len(harness.tts.sessions) == 1
             else:
@@ -748,7 +748,7 @@ def test_screen_result_request_keeps_revision_authority_through_real_playback_en
                     assert len(images) == 2
                     state = runtime._last_model_speak_state
                     assert state["continuation_mode"] == "rewrite_tail"
-                    assert state["owner_scope"] == ("previous_turn" if new_user_turn else "current_turn")
+                    assert state["owner_scope"] == "previous_turn"  # 不借用最近语音作为截图返回的输入。
                     assert state["text_parts"]["revisable_tail"] == ""
                     if new_user_turn:
                         assert "比较左右两块区域" in json.dumps(messages, ensure_ascii=False)

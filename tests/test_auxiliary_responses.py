@@ -84,6 +84,18 @@ def test_responses_adapter_commits_only_completed_output_and_normalizes_cache_us
     asyncio.run(scenario())
 
 
+@pytest.mark.parametrize('raw,expected', [
+    (None, (None, None, None, None)),
+    ({'input_tokens': 100}, (100, None, None, None)),
+    ({'input_tokens': 0, 'input_tokens_details': {'cached_tokens': 0}}, (0, 0, 0, None)),
+    ({'prompt_tokens': 100, 'prompt_tokens_details': {'cached_tokens': 0}}, (100, 0, 100, 0.0)),
+    ({'input_tokens': 30, 'input_tokens_details': {'cached_tokens': 31}}, (30, None, None, None)),
+])
+def test_auxiliary_usage_preserves_unknown_zero_and_invalid_cache(raw, expected):
+    usage = AuxiliaryResponsesProvider.normalize_usage(raw)
+    assert tuple(usage[key] for key in ('input_tokens', 'cached_tokens', 'cache_miss_tokens', 'cache_hit_ratio')) == expected
+
+
 def test_responses_adapter_rejects_stream_without_completed(monkeypatch):
     async def scenario():
         monkeypatch.setattr("httpx.AsyncClient", lambda *args, **kwargs: FakeClient(FakeResponse([
