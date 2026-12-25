@@ -504,18 +504,6 @@ export function createProductApi(target?: Readonly<ServiceTarget>) {
       method: 'POST', credentials: 'same-origin', body: JSON.stringify(value),
     })
   },
-  /** 专属本机管理通道，拒绝重定向到配对设备。 */
-  executionHosts: async (operation: string, fields: Record<string, unknown>, signal: AbortSignal) => {
-    const response = await fetch('/api/v1/application/execution-hosts', {
-      method:'POST', credentials:'same-origin', redirect:'error', signal,
-      headers:{'Content-Type':'application/json',Accept:'application/json'}, body:JSON.stringify({operation,...fields}),
-    })
-    if (!response.headers.get('content-type')?.includes('application/json')) throw new Error('请在完整程序的本机管理页查看独立执行主机。')
-    const result = await response.json() as {hosts?:ExecutionHost[];message?:string;detail?:string}
-    if (!response.ok || !Array.isArray(result.hosts))
-      throw new Error(result.message || result.detail || '独立主机目录暂不可用，请稍后刷新。')
-    return { hosts: result.hosts }
-  },
   /** devicePairingStatus（读取本地主机配对状态）：通过已验证桌面会话转发，不缓存秘密。 */
   devicePairingStatus: async () => {
     const response = await fetch('/api/v1/application/device-pairing', {
@@ -683,20 +671,3 @@ async function devicePairingMutation(value: Record<string, unknown>): Promise<De
 }
 
 export { apiBaseUrl }
-
-export interface ExecutionHost {
-  host_id: string // 主机编号
-  display_name: string // 显示名
-  address: string // 连接地址
-  username: string // 登录用户
-  port: number // 远端端口
-  host_key_sha256: string // 已核对的主机公钥指纹
-  public_key: string // 项目登录公钥
-  connection_generation: number // 连接代次
-  preparation_state: 'registered' | 'inspecting' | 'inspected' | 'preparing' | 'ready' | 'reprepare' // 准备状态
-  confirmation: string | null // 本次检查的一次性确认标识
-  capabilities: string[] // 已验证的执行能力
-  workspaces: Array<{ workspace_id: string; path: string; default: boolean }> // 已登记工作区
-  detail: string // 最近一次处理说明
-  inspection: null | { platform: string; arch: string; resources: string[]; components: string[] } // 远端核验结果
-}

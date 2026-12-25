@@ -27,7 +27,7 @@ test('独立主机命令在同一作用域只登记一次，审批前零派发�
   const receipt={job_id:'作业',approval_id:'审批',request_id:'请求',status:'waiting_approval'}
   const binding={state:'active',activationId:'激活',epoch:1,dshSessionId:'root',
     approvalJobs:{submit(_exec,spec){jobs.push(spec);return receipt}},
-    routedExecution:{install(){},contexts:{validate(value){assert.equal(value,target)}},
+    routedExecution:{install(){},contexts:{hostsEnabled:true,validate(value){assert.equal(value,target)}},
       async prepare(){return target},
       async invoke(_exec,args,_background,approved){
         sent.push({args,approved})

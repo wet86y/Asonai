@@ -80,10 +80,10 @@ export function installReadonlyRouting(agent: Agent, parent: Agent | undefined, 
     if (!implementation || capabilityOf(implementation) !== 'materials') continue
     const replacement: ToolDefinition = { ...implementation,
       description: implementation.description + ' 只读取本任务继承的设备工作区；不允许切换设备或扩大授权。',
-      output:{...implementation.output,
+      output: routed.contexts.hostsEnabled ? {...implementation.output,
         schema:{oneOf:[implementation.output.schema,{type:'object',properties:{host_id:{type:'string'}},required:['host_id'],additionalProperties:true}]},
         render:(args,value) => typeof record(value).host_id === 'string'
-          ? [{type:'text',text:JSON.stringify(value)}] : implementation.output.render(args,value)},
+          ? [{type:'text',text:JSON.stringify(value)}] : implementation.output.render(args,value)} : implementation.output,
       execute: async (args, exec) => {
         if (exec.agent !== agent) throw new Error('只读工具归属不符。')
         const frozen = target()

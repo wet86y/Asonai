@@ -3,7 +3,6 @@ import { directDeviceDispatch } from './direct-device-dispatch.js'
 import { isComputerBinding } from '../shared/program-authority.js'
 import { computerUnavailable } from '../shared/computer-unavailable.js'
 import { installRootGuidance } from '../shared/tool-guidance.js'
-import { manageExecutionHosts } from './execution-hosts.js'
 import { ObservationModelUnavailable, ScreenWorker } from './screen-worker.js'
 import { VoiceChecklists } from './checklists.js'
 import { installRootMaterials, RootMaterials } from './root-materials.js'
@@ -70,11 +69,6 @@ export function createBridgeRoute(ctx: Context, config: Config, bindings: Map<st
         if(path==='host.preview.exchange'){
           if(!previews)throw new Error('官方投屏状态机未装配。')
           json(res,200,result('accepted',await previews.exchange(body)));return
-        }
-        if (path === 'host.execution.manage') {
-          const directory = await manageExecutionHosts(ctx, body)
-          json(res,200,result('accepted',{directory}))
-          return
         }
         if (path === 'host.minimax.sync') {
           if (Object.keys(body).some(key => !['api_key', 'initialize'].includes(key))

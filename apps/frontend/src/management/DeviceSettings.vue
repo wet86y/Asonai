@@ -7,7 +7,6 @@ import { deviceSettingsOperation, recordDeviceSettingsError, runDeviceSettingsOp
 import { productApi, type ProductDeviceSnapshot } from '../product/api'
 import { deviceState } from '../product/device-state'
 import { connectionDisplayNames, deviceDisplayName } from '../product/device-display-name'
-import ExecutionHosts from './ExecutionHosts.vue'
 import ManagedResourceProgress from '../interface/ManagedResourceProgress.vue'
 import SettingsPageHeader from '../interface/SettingsPageHeader.vue'
 import UiDialog from '../interface/UiDialog.vue'
@@ -1391,7 +1390,6 @@ onUnmounted(() => {
       </article>
     </section>
 
-    <ExecutionHosts v-if="mode === 'local' && !previewRemote" class="device-card" :disabled="controlsLocked" :confirm="requestConfirmation" />
     <section v-if="previewRemote" class="device-card remote-channel-status">
       <header class="device-card-heading"><h3>服务端连接状态</h3>
         <button type="button" class="quiet-button" :disabled="loading || busy" @click="refresh">刷新</button>

@@ -10,6 +10,7 @@
       name: '@asonai/dsh-plugin/tools'
     - id: asonai-exec-host
       name: '@deepseek-ai/dsh-exec-host'
+      disabled: true
     - id: asonai-subagents
       name: '@asonai/dsh-plugin/subagents'
       config: {}

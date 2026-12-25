@@ -306,10 +306,10 @@ npm --prefix integrations/dsh/asonai test -- test/bridge/powershell-context.test
 
 | 范围 | 验收方法与判据 |
 | --- | --- |
-| 独立执行主机 | 从插件目录运行 `npm test -- test/bridge/execution-hosts.test.mjs test/bridge/execution-host-approval.test.mjs`（主机执行及审批测试）。用隔离工作区检查同名资料、版本冲突、命令冻结、撤销与换代。无沙箱时缺少普通身份、显式扩权或理由须在派发前拒绝。受限命令失败不得降级。 |
+| 设备配对与执行目标 | 用 `DeviceSettings.test.ts`（设备设置测试）核对本地和远程配对入口，用 `native-approval-tools.test.mjs`（受管工具测试）和 `tool-guidance.test.mjs`（工具说明测试）核对代理仍可选择设备及工作区，且不提供独立主机参数、目录或命令。 |
 | 桌面原生组件 | 运行 `tests/test_device_cua.py`（原生组件与就绪测试）和 `test/bridge/computer-tools.test.mjs`（插件桌面工具测试）。按[随包交付要求](../development/desktop-pipeline.md#电脑操控组件随包交付)比较完整程序与轻客户端的落盘文件，完成自检并核对旧代次引用失效。 |
 | 输入与观察 | 按[本机桌面夹具入口](../guides/device-window-control.md#验证)检查完整及增量观察、独立读回、待批继续观察、拒绝时零派发和原任务查询。系统粘贴缺少任一必要授权时，剪贴板和目标窗口均不得改变。首次冷启动、预热和连续采样分别记录。 |
-| 现场复核 | 真实输入法提交、抢占焦点、持键中断释放、跨机媒体、独立主机的实际部署和受限进程沙箱分别验收。模拟回执或本机管道不能代替现场结果。 |
+| 现场复核 | 真实输入法提交、抢占焦点、持键中断释放、跨机媒体分别验收。模拟回执或本机管道不能代替现场结果。 |
 
 真实双机使用 `device-execution-check` 无界面辅助程序及 `device-execution-probe.mjs`，复用正式认证、任务、文件通道、原生分发器和 DSH Loader。现场主机、临时凭据及路径留在 Git 外；可通过 `ASONAI_EXECUTION_ACCEPTANCE` 指定隔离现场配置，`ASONAI_EXECUTION_DOCUMENTS` 指定由 `execution-documents.py` 生成的测试材料。远程正在使用时，不启动桌面交互、通知、真实输入或音频，不替换正式程序。辅助程序采用普通交互账户令牌与有界专用线程栈，结束后回收自建任务、隧道、临时凭据和材料。
 

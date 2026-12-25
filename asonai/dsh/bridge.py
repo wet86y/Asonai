@@ -304,15 +304,6 @@ class DshBridgeClient:
     async def health(self) -> dict[str, Any]:
         return await self._request("GET", "health", None)
 
-    async def manage_execution_hosts(self, payload: dict[str, Any]) -> dict[str, Any]:
-        """manage_execution_hosts（独立主机管理）不创建语音会话，不记录受管连接配置。"""
-        result = await self._request("POST", "host.execution.manage", payload)
-        if (result.get("protocol_version") != BRIDGE_PROTOCOL_VERSION
-                or result.get("result") != "accepted"
-                or not isinstance(result.get("directory"), dict)):
-            raise DshBridgeError("独立执行主机管理回执无效", operation="host.execution.manage")
-        return result["directory"]
-
     async def sync_minimax(self, api_key: str, *, initialize: bool) -> dict[str, Any]:
         """sync_minimax（共享凭据同步）：仅通过已认证的本机桥接传递，不返回密钥。"""
         result = await self._request("POST", "host.minimax.sync", {"api_key": api_key, "initialize": initialize})

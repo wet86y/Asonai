@@ -2432,23 +2432,6 @@ def create_app(runtime: SessionRuntime, *, lifespan: Any = None,
                 "fields": {"device_id": "本次控制的客户端编号", "connected": "当前实际会话连接状态",
                            "core_session_id": "当前核心运行编号", "connection_generation": "客户端连接代次", "executor_generation": "客户端执行器代次"}}
 
-    @app.post("/internal/application/execution-hosts")
-    async def application_execution_hosts(request: Request) -> dict:
-        """独立执行主机登记只通过已验证的本机宿主，配对网关无此入口。"""
-        authorize_application(request)
-        payload = await request.json()
-        if not isinstance(payload, dict) or payload.get("operation") not in (
-            "list", "register", "inspect", "prepare", "remove",
-        ):
-            raise HTTPException(status_code=422, detail="独立执行主机操作格式无效。")
-        bridge = getattr(getattr(runtime, "dsh", None), "bridge", None)
-        if bridge is None:
-            raise HTTPException(status_code=503, detail="代理执行宿主尚未就绪。")
-        try:
-            return await bridge.manage_execution_hosts(payload)
-        except DshBridgeError:
-            raise HTTPException(status_code=503, detail="独立主机管理回执未确认，请先刷新。") from None
-
     @app.post("/internal/application/device-pairing")
     async def application_device_pairing(request: Request) -> JSONResponse:
         """application_device_pairing（桌面宿主配对控制）：仅受管桌面进程可管理主机信任。"""

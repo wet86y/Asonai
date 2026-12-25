@@ -57,7 +57,7 @@ declare module '@deepseek-ai/dsh-jobs' {interface JobKindMap {'device-command':'
 
 /** 每笔调用固定路由；代次、路径和授权归属不会随下一次默认目标变化而改变。 */
 export class DeviceExecution {
-  readonly contexts = new ExecutionContexts(() => executionHosts(this.ctx)?.devices() ?? [])
+  readonly contexts: ExecutionContexts
   private readonly targets = new WeakMap<ToolExecution, ExecutionTarget>()
   private readonly activations = new WeakMap<ExecutionTarget, string>() // activations（原执行目标提交时的执行范围）。
   private readonly installed = new WeakSet<Agent>()
@@ -67,6 +67,8 @@ export class DeviceExecution {
   private documentGeneration = 0
   private readonly researchSources = new Map<string, ResearchMaterial>()
   constructor(private readonly binding: Binding, private readonly ctx: Context) {
+    const hosts = executionHosts(ctx)
+    this.contexts = new ExecutionContexts(hosts && (() => hosts.devices()))
     binding.execution = this.contexts
     binding.validateFileTarget = frozen => {
       if (executionId(binding) !== frozen.activationId) throw new Error('原文件操作所属任务已结束。')

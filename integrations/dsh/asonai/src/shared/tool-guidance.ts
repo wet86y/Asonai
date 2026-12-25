@@ -44,7 +44,7 @@ function toolGuidance(role: Role, names: ReadonlySet<string>, computer = false, 
     if (offers('observer') || has('agent_guide') || has('screen_companion')) lines.push(
       regionChoice + '只看字幕就只传字幕框。坐标以原图有效内容区为准，勿用拼图坐标。')
     if (has('execution_context')) lines.push(
-      '用 execution_context（执行环境）选择工作区时，将 workspace_id（工作区编号）与 host_id（独立主机编号）或 device_id（设备编号）配对。')
+      '用 execution_context（执行环境）选择工作区时，将 workspace_id（工作区编号）与 device_id（设备编号）配对。')
     if (has('host_command')) lines.push(
       '独立主机用 host_command（主机命令）。工作目录按目标工作区解析，不能跨主机复用。')
     if (has('device_materials') && computer) lines.push(

@@ -24,8 +24,7 @@ import { ManagedPreviews } from './app-cast.js'
 import { rejectRetiredMiniMaxSessions } from './minimax.js'
 export type { Config } from './contracts.js'
 export const name = BRIDGE_NAME
-import { installExecutionHosts } from './execution-hosts.js'
-export const inject = ['permissionPresets', 'execHosts', 'subprocess', 'webServer', 'agents', 'sessions', 'sessionPersistence', 'sessionProjections', 'agentPresets', 'agentDefaultModel', 'llm', 'attachments', 'sessionTitle', 'settings', 'credentials', 'deepseekAuth', 'workspaceRegistry', 'loader', 'approval', 'jobs', 'tools', 'deviceControl', 'subagents', 'voiceAgentTasks']
+export const inject = ['permissionPresets', 'subprocess', 'webServer', 'agents', 'sessions', 'sessionPersistence', 'sessionProjections', 'agentPresets', 'agentDefaultModel', 'llm', 'attachments', 'sessionTitle', 'settings', 'credentials', 'deepseekAuth', 'workspaceRegistry', 'loader', 'approval', 'jobs', 'tools', 'deviceControl', 'subagents', 'voiceAgentTasks']
 
 export async function apply(ctx: Context, config: Config): Promise<void> {
   ctx.provide('voiceSessionContexts', new VoiceSessionContexts())
@@ -33,7 +32,6 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   if (!CALLBACK_ORIGIN.startsWith('http://127.0.0.1:')) throw new Error('ASONAI_DSH_CALLBACK_ORIGIN must be loopback HTTP')
   if (!config.routePrefix.startsWith('/') || config.routePrefix.endsWith('/')) throw new Error('invalid routePrefix')
   const bindings = new Map<string, Binding>()
-  installExecutionHosts(ctx, () => {})
   rejectRetiredMiniMaxSessions(ctx)
   await installContextReuse(ctx)
   ctx.on('agent/created', ({agent}) => {

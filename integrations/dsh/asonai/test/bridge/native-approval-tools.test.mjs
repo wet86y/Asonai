@@ -71,6 +71,17 @@ function fixture(mode) {
   }
 }
 
+test('独立主机插件停用后仅提供设备和工作区选择', () => {
+  const { agent, binding } = fixture('workspace-write')
+  const tools = agent.ctx.tools
+  assert.equal(tools.get('host_command'), undefined)
+  const fields = tools.get('execution_context').parameters.properties
+  assert.deepEqual(Object.keys(fields).sort(), ['device_id', 'workspace_id'])
+  const view = binding.execution.view(agent, binding.activationId)
+  assert.ok(Array.isArray(view.devices))
+  assert.equal('hosts' in view, false)
+})
+
 test('受限插件管理明确提示手动切换，不创建申请也不运行插件代码', async () => {
   const f = fixture('workspace-write')
   await assert.rejects(f.call({action:'list_plugins'}),/开启「完全权限」/)

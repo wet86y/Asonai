@@ -131,7 +131,7 @@ export class EnvironmentProjection {
           const view = record(JSON.parse(part.text))
           // 只有受管工具返回的完整执行视图才可建立分组基准。
           if (typeof view.core_session_id !== 'string' || !Array.isArray(view.devices)
-              || !Array.isArray(view.hosts) || typeof view.confirmed !== 'boolean') continue
+              || (view.hosts !== undefined && !Array.isArray(view.hosts)) || typeof view.confirmed !== 'boolean') continue
           for (const [key, group] of environmentGroups(view as Record<string, Json>)) this.accept(key, group)
         } catch { /* 工具失败、裁剪与非结构正文均不能替代完整状态。 */ }
       }

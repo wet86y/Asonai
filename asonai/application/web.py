@@ -125,7 +125,6 @@ _APPLICATION_ROUTES = {
     },
     "POST": {
         "/api/v1/application/exit": "exit",
-        "/api/v1/application/execution-hosts": "execution_hosts",
         "/api/v1/application/approval": "approval",
         "/api/v1/application/dsh-approval": "approval",
         "/api/v1/application/dsh-permissions": "dsh_permissions",
@@ -402,9 +401,6 @@ class HostWeb:
                     self.data({"error": "请求内容无效"}, 400)
                     return
                 self.debug_operation, operation = _match_application_operation("POST", path)
-                if operation == "execution_hosts":
-                    # 独立主机的地址、用户名、信任记录和一次确认码不进入调试采集。
-                    self.debug_operation = ""
                 if self.debug_operation:
                     payload, self.debug_call_id = agent_debug.point_sync(
                         self.debug_operation, "input", payload, lambda value: isinstance(value, dict))
@@ -432,14 +428,6 @@ class HostWeb:
                             self.data({"error": str(exc)[:240]}, 422)
                         except Exception:
                             self.data({"error": "桌面设备操作未能取得可信回执；执行结果未知。"}, 503)
-                elif operation == "execution_hosts":
-                    try:
-                        result = owner.application.execution_hosts(payload)
-                        self.data(result, 422 if "message" in result else 200)
-                    except ValueError:
-                        self.data({"detail": "独立执行主机操作无效。"}, 422)
-                    except Exception:
-                        self.data({"detail": "独立执行主机目录暂不可用，请等待语音执行宿主就绪并刷新。"}, 503)
                 elif operation == "exit":
                     owner.application.request_exit()
                     self.data({"ok": True}, 202)

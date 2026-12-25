@@ -66,7 +66,7 @@ export class NativeApprovalTools {
     })
     for (const name of new Set([...STOCK_APPROVAL_TOOLS, ...ROUTED_TOOLS])) {
       const visible = name === 'host_command'
-        ? agent.id === binding.dshSessionId ? hostCommand : undefined
+        ? routed.contexts.hostsEnabled && agent.id === binding.dshSessionId ? hostCommand : undefined
         : tools.get(name, agent)
       if (!visible) continue
       const implementation = this.originals.get(visible) ?? visible
@@ -85,7 +85,7 @@ export class NativeApprovalTools {
         ...implementation,
         parameters: ROUTED_TOOLS.includes(name) ? { ...implementation.parameters,
           properties: { ...Object.fromEntries(Object.entries(record(implementation.parameters.properties)).filter(([k])=>!['sandbox_permissions','justification'].includes(k))),
-            host_id: { type: 'string' as const, description: '已就绪独立执行主机编号，与设备编号互斥。' },
+            ...(routed.contexts.hostsEnabled && { host_id: { type: 'string' as const, description: '已就绪独立执行主机编号，与设备编号互斥。' } }),
             workspace_id: { type: 'string' as const, description: '目标已登记工作区编号。' },
             device_id: { type: 'string' as const, description: '仅本次调用的执行设备；省略使用已确认的任务环境，不改变默认绑定。' },
             ...(['read', 'read_image'].includes(name) ? {

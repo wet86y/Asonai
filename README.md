@@ -20,7 +20,7 @@
 
 助手开启时，可在工作台或悬浮模式下[双击 Ctrl（控制键）发送选区](docs/guides/screen-input.md#快捷文字输入)。第二次按住时可以说出要求，或用鼠标拖选截图。松开快捷键后，本次语音和材料一起提交。
 
-完整程序与轻客户端随包携带[原生电脑操控组件](docs/guides/device-window-control.md#应用发现与启动)。文件操作、搜索和命令执行还可选择[已登记的独立执行主机](docs/guides/device-connection.md#独立执行主机)。
+完整程序与轻客户端随包携带[原生电脑操控组件](docs/guides/device-window-control.md#应用发现与启动)。
 
 工作台的「完全权限」控制当前根会话的命令和文件访问范围。「以管理员身份启动」由每台设备单独设置，重启后生效。详见[手动执行权限](docs/architecture/approvals.md#两个独立的手动开关)。
 

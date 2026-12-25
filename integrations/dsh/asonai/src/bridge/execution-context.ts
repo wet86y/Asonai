@@ -20,12 +20,14 @@ export class ExecutionScopeError extends Error {
 }
 
 export class ExecutionContexts {
-  constructor(private readonly executionHosts: () => readonly ExecutionDevice[] = () => [],
+  constructor(private readonly executionHosts?: () => readonly ExecutionDevice[],
     private readonly retireDevice?: (device: string) => void) {}
+
+  get hostsEnabled(): boolean { return !!this.executionHosts }
 
   /** 只有 host_id（独立主机编号）能够选中独立执行主机。内部授权身份带连接代次。 */
   private principal(hostId: string): string {
-    const host = this.executionHosts().find(row => row.host_id === hostId && row.connected)
+    const host = this.executionHosts?.().find(row => row.host_id === hostId && row.connected)
     if (!host || !hostId) throw new ExecutionScopeError({ code: 'EXECUTION_TARGET_UNAVAILABLE', executed: false,
       message: '独立执行主机尚未准备、已下线或登记已移除。请到设备页核对，不会改投其他目标。' })
     return host.device_id
@@ -157,7 +159,7 @@ export class ExecutionContexts {
     if (!deviceId) return
     deviceId = this.identity(deviceId) ?? ''
     const device = deviceId.startsWith(HOST_PRINCIPAL_PREFIX)
-      ? this.executionHosts().find(row => row.device_id === deviceId && row.host_id)
+      ? this.executionHosts?.().find(row => row.device_id === deviceId && row.host_id)
       : this.devices.get(deviceId)
     const candidates = device?.workspaces.filter(item => workspaceId ? item.workspace_id === workspaceId : item.default)
     if (!device || candidates?.length !== 1) return
@@ -233,10 +235,10 @@ export class ExecutionContexts {
     const {device_id, ...plain} = scope
     return { ...plain, ...(current?.host_id ? {host_id:current.host_id} : {device_id}),
       directory_core_session_id: this.authority ?? '',
-      hosts: this.executionHosts().map(host => ({ host_id:host.host_id!, display_name:host.display_name ?? host.host_id!,
+      ...(this.executionHosts && { hosts: this.executionHosts().map(host => ({ host_id:host.host_id!, display_name:host.display_name ?? host.host_id!,
         connected:host.connected, connection_generation:host.connection_generation, executor_generation:host.executor_generation,
         capabilities:host.capabilities,
-        workspaces:host.workspaces.map(item => ({ ...item })) })),
+        workspaces:host.workspaces.map(item => ({ ...item })) })) }),
       devices: [...this.devices.values()].map(device => ({ ...device, workspaces: device.workspaces.map(item => ({ ...item })) })),
       available: this.target(scope.device_id, scope.workspace_id)?.connected === true,
       confirmation_required: !scope.confirmed || (device_id.startsWith(HOST_PRINCIPAL_PREFIX) && !current?.connected) }
@@ -340,8 +342,8 @@ export function installExecutionContext(ctx: Context, agent: Agent, contexts: Ex
     return id
   }
   ctx.tools.register(defineTool({ name: 'execution_context',
-    description: '查看或明确选择本任务的执行设备、已准备的独立主机或其工作区。只在已登记工作区内读写。空参数只查询，不解除待确认；临时设备覆盖不会改变这里的默认。',
-    parameters: { host_id: { type: 'string', description: 'host_id（独立执行主机编号），与 device_id（执行设备编号）互斥。仅可选择 hosts（已准备的主机目录）中的主机。' },
+    description: '查看或明确选择本任务的执行设备或其工作区。只在已登记工作区内读写。空参数只查询，不解除待确认；临时设备覆盖不会改变这里的默认。',
+    parameters: { ...(contexts.hostsEnabled && { host_id: { type: 'string', description: 'host_id（独立执行主机编号），与 device_id（执行设备编号）互斥。仅可选择 hosts（已准备的主机目录）中的主机。' } }),
       device_id: { type: 'string', description: '明确选择的已登记设备编号；server（服务端引用）明确选择当前服务端。' },
       workspace_id: { type: 'string', description: '可选的已登记执行工作区编号。' } },
     output: { schema: { type: 'object', additionalProperties: true }, render: (_args, value: Record<string, Json>) =>
@@ -350,7 +352,7 @@ export function installExecutionContext(ctx: Context, agent: Agent, contexts: Ex
       if (exec.agent !== agent) throw new Error('执行上下文只能由所属 Agent 使用。')
       if (args.device_id?.startsWith(HOST_PRINCIPAL_PREFIX) || args.device_id !== undefined && args.host_id !== undefined) throw new Error('设备与独立主机不能同时选择，主机只能通过独立主机编号选择。')
       if (args.host_id !== undefined) return contexts.selectHost(agent, scope(), args.host_id, args.workspace_id)
-      if (args.workspace_id !== undefined && args.device_id === undefined) throw new Error('选择工作区时必须明确设备或独立主机。')
+      if (args.workspace_id !== undefined && args.device_id === undefined) throw new Error('选择工作区时必须明确执行目标。')
       if(contexts.isServer(args.device_id)) {
         const directory=await ctx.get('workingDirectory')!.ensure(agent,exec.signal)
         const info=await stat(directory,{bigint:true})

@@ -15,7 +15,8 @@ test('根代理按本步工具快照组装，撤下工具、重装及同名降�
   const [{text,complete}]=sections
   assert.equal(complete,true)
   const first=text(ready)
-  assert.match(first,/工作区编号.*独立主机编号.*设备编号/u)
+  assert.match(first,/工作区编号.*设备编号/u)
+  assert.doesNotMatch(first,/独立主机|host_id|host_command/u)
   assert.match(first,/跨设备传原件/u)
   assert.match(first,/修改已有文件先读当前内容/u)
   assert.match(first,/# 电脑控制操作指南/u)

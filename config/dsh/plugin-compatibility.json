@@ -44,7 +44,6 @@
   "required": {
     "asonai-tools": "@asonai/dsh-plugin/tools",
     "asonai-subagents": "@asonai/dsh-plugin/subagents",
-    "asonai-exec-host": "@deepseek-ai/dsh-exec-host",
     "agent-preset-registry": "@deepseek-ai/dsh-agent-preset-registry",
     "preset-shadow-agent": "@deepseek-ai/dsh-agent-preset"
   },

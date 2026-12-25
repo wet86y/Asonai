@@ -10,14 +10,13 @@
 
 根代理承担会话决策、研究编排和屏幕观察委派。观察代理和卡片搜索代理都是根的直属子会话。观察会话使用 `read-only`（只读）宿主权限，默认跟随根代理模型，也可按配置选择观察模型。自动推理强度优先使用 `low`（低档）。普通发现写入[观察日记](../../../docs/architecture/observation-diary.md)，根信箱按步领取，主语音从资料目录按需读取。[根代理运行合同](../../../docs/architecture/root-agent-runtime.md) · [观察委派与材料消费](../../../docs/architecture/screen-observation-principles.md#根代理委派与消费)
 
-一个项目内 Bundle（功能包）`@asonai/dsh-plugin`，包含设备控制、桥接、项目唤醒任务、独立预搜索、浏览器界面和影子代理预设。桌面工具通过统一设备路由选择服务端或已配对设备。已准备的独立执行主机可承担工作区内的文件、搜索和命令任务。工具范围、权限和执行主体见[统一设备执行](../../../docs/architecture/device-execution.md)。组件职责及依赖见 [`components.json`](components.json)（组件声明），完整维护流程见[DSH 插件维护手册](../../../docs/guides/dsh-plugin-maintenance.md)。
+一个项目内 Bundle（功能包）`@asonai/dsh-plugin`，包含设备控制、桥接、项目唤醒任务、独立预搜索、浏览器界面和影子代理预设。桌面工具通过统一设备路由选择服务端或已配对设备。`asonai-exec-host`（独立执行主机插件）已停用，桥接不装配其管理服务，语音代理不提供主机选择或命令入口。工具范围、权限和执行主体见[统一设备执行](../../../docs/architecture/device-execution.md)。组件职责及依赖见 [`components.json`](components.json)（组件声明），完整维护流程见[DSH 插件维护手册](../../../docs/guides/dsh-plugin-maintenance.md)。
 
 开发构建和隔离测试产物位于项目 `.local/build/dsh`（代理宿主构建缓存）；正式应用中的插件由本体构建与安装流程打包维护，用户数据留在既有资料目录。本次观察协议切换会归档旧活动会话并开启新会话，详见[版本切换](../../../docs/architecture/observation-diary.md#版本切换)。
 
 - 根入口：桥接 `asonai-shadow-bridge`（语音会话桥接）。
 - 子入口 `./hybrid`（根预设混合工具装配）提供 `voice-hybrid-tools`（混合装配服务）。受管根统一通过 `computer_run`（电脑程序入口）使用常驻 `cua`（电脑对象），可在同一程序内调用 `task.update`（更新根任务进度）。普通 `task_status`（任务状态维护）仍可独立使用，两个入口共用清单。其他业务工具原生运行。电脑进程首次调用时才创建。普通脚本异常由官方运行时决定是否保留环境，同一根执行会话跨正常评估可继续使用有效的变量和窗口对象，评估结束只释放持续键鼠输入。取消、会话换代和设备切换按原生命周期清理。详见[统一操作指南](computer-use.md)和[混合运行合同](../../../docs/architecture/root-agent-hybrid-runtime.md)。
 - 子入口 `./tools`（工具服务）接入受管语音批次，未绑定语音的调用沿用宿主流水线。`./subagents`（子代理服务）保留角色、委派和交付边界。
-- `@deepseek-ai/dsh-exec-host`（官方执行主机注册表）连接已登记的独立主机。准备与命令授权见[执行主机合同](../../../docs/architecture/device-execution.md#独立执行主机)。
 - 子入口 `./device-control`：`asonai-device-control`（已绑定根代理的设备观察、动作、终端、文件及原任务查询）。
 - 子入口 `./wake-tasks`：`asonai-wake-tasks`（项目唤醒任务）。
 - 子入口 `./presearch`：`asonai-presearch`（随根绑定提供工具的卡片研究服务）。

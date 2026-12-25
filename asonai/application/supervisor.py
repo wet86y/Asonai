@@ -589,14 +589,6 @@ class ApplicationHost:
             future.cancel()
             raise RuntimeError("权限决定尚未确认，请等待请求状态刷新。")
 
-    def execution_hosts(self, payload: dict) -> dict:
-        """execution_hosts（独立执行主机管理）只接受当前桌面的认证请求。"""
-        if not isinstance(payload, dict) or payload.get("operation") not in (
-            "list", "register", "inspect", "prepare", "remove",
-        ):
-            raise ValueError("独立执行主机操作无效。")
-        return self._local_device_admin("execution-hosts", payload, 20)
-
     def device_pairing(self, payload: dict) -> dict:
         """device_pairing（转发本机配对管理）：仅供已校验桌面管理路由或受门禁的本机控制台调用。"""
         if not isinstance(payload, dict) or payload.get("operation") not in {
@@ -609,7 +601,7 @@ class ApplicationHost:
 
     def _local_device_admin(self, operation: str, payload: dict, timeout: int) -> dict:
         """_local_device_admin（本机设备管理转发）仅允许固定路径及已核验的回环核心。"""
-        if operation not in {"device-pairing", "execution-hosts"}:
+        if operation != "device-pairing":
             raise ValueError("设备管理路由无效。")
         snapshot = self.state.snapshot()
         voice_url = snapshot.get("voice_api_url")

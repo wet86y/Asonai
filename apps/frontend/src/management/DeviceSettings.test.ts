@@ -110,7 +110,6 @@ describe('DeviceSettings（设备设置）', () => {
   }
 
   beforeEach(() => {
-    vi.spyOn(productApi, 'executionHosts').mockResolvedValue({hosts: []})
     vi.spyOn(nativeDeviceApi, 'versionCheck').mockResolvedValue({host_id:'server-a',local_version:'1.0.0',remote_version:'1.0.0',comparison:'same',can_sync:false,reason:null,fields:{}})
     recordDeviceSettingsError('')
     currentStatus = makeConfig('local', false)
@@ -211,31 +210,11 @@ describe('DeviceSettings（设备设置）', () => {
     vi.restoreAllMocks()
   })
 
-  it('本机展示独立执行主机，查看登记不会触发准备或改动配对', async () => {
+  it('本机设备页仅展示普通设备管理，打开页面不会改动配对', async () => {
     wrapper = mount(DeviceSettings)
     await flushPromises()
-    expect(wrapper.text()).toContain('独立执行主机')
-    expect(productApi.executionHosts).toHaveBeenCalledTimes(1)
-    expect(productApi.executionHosts).toHaveBeenCalledWith('list', {}, expect.any(AbortSignal))
-    await wrapper.findAll('button').find(button => button.text() === '登记主机')!.trigger('click')
-    expect(wrapper.text()).toContain('请从目标主机的可信管理界面单独核对指纹')
-    expect(productApi.executionHosts).toHaveBeenCalledTimes(1)
-    expect(nativeDeviceApi.saveDeviceConfig).not.toHaveBeenCalled()
-  })
-
-  it('普通账户命令在已准备主机旁标明无进程隔离，查看时不触发部署', async () => {
-    vi.mocked(productApi.executionHosts).mockResolvedValue({hosts:[{
-      host_id:'fixture',display_name:'独立回环夹具',address:'127.0.0.1',port:22,username:'guest',
-      host_key_sha256:'SHA256:'+'A'.repeat(43),public_key:'fixture',connection_generation:1,
-      preparation_state:'ready',confirmation:null,capabilities:['host_read','host_checked_command'],
-      workspaces:[{workspace_id:'test',path:'/fixture',default:true}],detail:'测试就绪',inspection:null,
-    }]})
-    wrapper = mount(DeviceSettings)
-    await flushPromises()
-    expect(wrapper.text()).toContain('普通账户命令（无进程隔离）')
-    expect(wrapper.text()).toContain('服务端核对权限和初始目录')
-    expect(wrapper.text()).not.toContain('受限进程沙箱')
-    expect(productApi.executionHosts).toHaveBeenCalledTimes(1)
+    expect(wrapper.text()).not.toContain('独立执行主机')
+    expect(wrapper.find('#execution-hosts-title').exists()).toBe(false)
     expect(nativeDeviceApi.saveDeviceConfig).not.toHaveBeenCalled()
   })
 

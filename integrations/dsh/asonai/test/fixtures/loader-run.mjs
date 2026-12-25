@@ -630,13 +630,6 @@ try {
     await executionProbe({ctx, api, prefix, llm, temporary, received})
   } else composition: {
   assert.equal((await api(prefix + 'health')).bundle_version, '0.4.0-alpha.1')
-  if (runtime) {
-    const directory = await api(prefix + 'host.execution.manage', { operation:'list' })
-    assert.equal(directory.result,'accepted')
-    assert.deepEqual(directory.directory.hosts, [], '主机目录不导入个人配置或隐式部署')
-    const refused = await fetch(origin + prefix + 'host.execution.manage',{method:'POST', body:'{}'})
-    assert.equal(refused.status,401)
-  }
   const envelope = () => ({ protocol_version: '2.0', control_generation: 0, request_id: randomUUID(), voice_session_id: 'voice-test', dsh_session_id: 'dsh-loader-test', epoch: 1 })
   if (process.env.TEST_MANAGED_ROOT === '1') {
     const { defineTool } = await import(pathToFileURL(sdkRequire.resolve('@deepseek-ai/dsh-tools')).href)
@@ -668,7 +661,8 @@ try {
   }
   const rolePolicy = await import(pathToFileURL(join(installed, 'lib/subagents/roles.js')).href)
   rolePolicy.assertToolClassifications(ctx.tools.getAll(agent))
-  for (const name of ['computer_run','device_materials','agent_checklists','execution_context','host_command']) {
+  assert.equal(ctx.tools.get('host_command',agent),undefined,'独立主机插件已停用')
+  for (const name of ['computer_run','device_materials','agent_checklists','execution_context']) {
     assert.equal(ctx.tools.get(name, agent)?.name, name, '语音根默认装载 ' + name)
   }
   for(const name of ['device_application','device_control','device_observe','device_observation_read','device_permission','cua']) {
