@@ -10,7 +10,119 @@ import { catalog } from './compatibility.mjs'
 const policyURL = new URL('./compatibility.mjs', import.meta.url).href
 const guard = (signature, code) => [signature, signature + '\n' + code]
 const reject = 'throw new Error("项目受管装配不可修改")'
+// 仅给本次 Windows（微软系统）受限命令补入官方派生的目录 SID（安全标识符）。
+// 使用原生执行器的内存释放清单，主目录、私有临时区及只读令牌仍由上游管理。
+export function installDirectorySids(sids) {
+  const anchor = 'this.writeSidPtr, this.tempWriteSidPtr].filter((sid) => sid !== void 0)'
+  const hooks = registerHooks({
+    load(url, context, nextLoad) {
+      const result = nextLoad(url, context)
+      if (!/\/sandbox-windows-acl\/lib\/types-[\w-]+\.js$|\/dsh-sandbox-windows-acl\/lib\/types-[\w-]+\.js$/.test(url)) return result
+      const source = Buffer.from(result.source).toString('utf8')
+      if (source.split(anchor).length !== 2) throw Error('受限令牌的官方目录接口已变化')
+      hooks.deregister()
+      const extra = JSON.stringify(sids) + '.map(id => { const ptr = parseSid(id); this.sidAllocations.push(ptr); return ptr; })'
+      return {...result, source: source.replace(anchor, anchor + '.concat(' + extra + ')')}
+    },
+  })
+}
+
 const adapters = {
+  'sandbox-policy': [
+    ['On Windows, these additional grants apply to file tools only, not sandboxed processes.',
+      'On Windows, file tools can use these directories. Confined commands can also write to registered session directories when the system grants access.'],
+  ],
+  'workspace': [
+    ['return environmentOf(id, await table.update(id, (record) => ({',
+      'const updated = environmentOf(id, await table.update(id, (record) => ({'],
+    ['resources: tuple,\n\t\t\t\tupdatedAt: (/* @__PURE__ */ new Date()).toISOString()\n\t\t\t})));',
+      `resources: tuple, updatedAt: new Date().toISOString() })));
+       for (const notify of vtPolicy.environmentListeners) notify(this, id);
+       return updated;`],
+    guard('await this.host.table().delete(id);', 'for (const notify of vtPolicy.environmentListeners) notify(this, id);'),
+  ],
+  'sandbox-local': [
+    ['materializeAclGrant(sessionId, workspaceRoot) {', 'materializeAclGrant(sessionId, workspaceRoot, directoryOnly = false) {'],
+    ['const key = JSON.stringify([String(sessionId), workspaceRoot]);',
+      'if (directoryOnly) return; const key = JSON.stringify([String(sessionId), workspaceRoot]);'],
+    ['const temp = this.materializeAclGrant(sessionId, policy.workspaceRoot);\n\t\treturn [\n\t\t\t...this.windowsAclRunnerInvocation(),',
+      `const temp = this.materializeAclGrant(sessionId, policy.workspaceRoot);
+       const runner = this.windowsAclRunnerInvocation();
+       const agent = this.ctx.get("agents")?.get(sessionId);
+       const registered = vtPolicy.environmentRoots.get(agent?.session);
+       const sids = [];
+       if (registered && policy.mode === "workspace-write") {
+         for (const root of policy.additionalWritableRoots ?? []) {
+           if (!registered.includes(root) || root === policy.workspaceRoot) continue;
+           try {
+             this.materializeAclGrant(sessionId, root, true);
+             sids.push(workspaceWriteSid(root));
+           } catch(error) {
+             this.ctx.logger.warn("附加目录无法取得系统写入权限，其他目录继续使用：" + String(error));
+           }
+         }
+       }
+       if (sids.length) {
+         const code = 'import { installDirectorySids } from ' + ${JSON.stringify(JSON.stringify(import.meta.url))} + ';installDirectorySids(' + JSON.stringify(sids) + ');';
+         runner.splice(1, 0, "--import", "data:text/javascript," + encodeURIComponent(code));
+       }
+       return [
+         ...runner,`],
+  ],
+  'session-environment': [
+    guard('const lifetime = new AbortController();', `
+      const managed = new Set();
+      const notify = (store, id) => {
+        if (store !== ctx.get("workspaceRegistry")?.environments) return;
+        for (const state of managed) {
+          const session = state.agent.session;
+          if (followed.stateOf(session)?.id !== id) continue;
+          const roots = otherDirectories(ctx.get("workspaceRegistry"), id, session.header.cwd);
+          state.listed = roots;
+          register(state, state.directories.filter(path => roots.includes(path)));
+          if (roots.length) void refresh(state.agent, undefined, true);
+        }
+      };
+      vtPolicy.environmentListeners.add(notify);
+      ctx.effect(() => () => vtPolicy.environmentListeners.delete(notify));`),
+    guard('known?.dispose();', 'managed.delete(known);'),
+    guard('registered.delete(agent.session);', 'managed.delete(state);'),
+    guard('state.directories = directories;', 'vtPolicy.environmentRoots.set(session, directories);'),
+    guard('state.directories = [];', 'vtPolicy.environmentRoots.delete(session);'),
+    // 主语音只使用已发布的目录。保留上游的物理路径检查与注册、释放实现。
+    ['await refresh(agent, signal);',
+      'if (vtPolicy.shadow(agent)) { void refresh(agent, signal); return; } await refresh(agent, signal);'],
+    ['await refresh(agent, signal, step === 1);', `if (vtPolicy.shadow(agent)) {
+      const state = stateOf(agent);
+      if (state) {
+        managed.add(state);
+        const session = agent.session;
+        const id = followedAtTurnStart(session);
+        const listed = id === undefined ? [] : otherDirectories(ctx.get("workspaceRegistry"), id, session.header.cwd);
+        if (!sameOrder(state.listed ?? [], listed)) {
+          state.listed = listed;
+          register(state, state.directories.filter(path => listed.includes(path)));
+        }
+        if (!state.refreshing && listed.length) {
+          state.refreshing = refresh(agent, undefined, true).finally(() => {state.refreshing = undefined;});
+        }
+      }
+    } else await refresh(agent, signal, step === 1);`],
+    ['if (cancelled() || registered.get(session) !== state) return;',
+      'if (cancelled() || registered.get(session) !== state || state.listed !== listed) return;'],
+  ],
+  'compaction-basic': [
+    ['const cut = reason.kind === "max-tokens" && reason.maxTokens !== void 0;',
+      'const cut = !this.voiceRange?.(agent) && reason.kind === "max-tokens" && reason.maxTokens !== void 0;'],
+    guard('async compactRange(start, end, agent, options, signal) {', `
+      if (this.voiceRange?.(agent)) {
+        const range = this.voiceRange(agent, start, end);
+        if (!range) throw new Error("当前任务没有可提交的已闭合历史。");
+        ({start, end} = range);
+        options = {...options, quoteTokens:0, maxSummaryOmissions:0,
+          toolResultLimits:{thresholdChars:Number.MAX_SAFE_INTEGER,headChars:0,tailChars:0}};
+      }`),
+  ],
   'permission-presets': [
     guard('apply(session, name, setApproval) {',
       'this.resolve(name); name = vtPolicy.permissionName(this.ctx, session, name, this);'),
@@ -70,7 +182,7 @@ const adapters = {
     guard('this.fetchIndex(url).then((index) => {', 'index = {...index, plugins: index.plugins.filter(item => !vtPolicy.hidden(item.name))};'),
   ],
   'plugin-recommendations': [
-    guard('function targetOf(bundles, name) {', 'if (vtPolicy.hidden(name)) return undefined;'),
+    guard('function targetOf(bundles, name, desktop) {', 'if (vtPolicy.hidden(name)) return undefined;'),
   ],
   'command-goal': [
     ['handler: (invocation) => executeGoalCommand(ctx, invocation)',

@@ -132,6 +132,7 @@ export function createPolicy(data, version) {
       overrides: bundle.overrides.filter(id => !reserved.has(id)),
     }))
   }
-  return { metadataParent, enforce, hidden, check, restricted, protectedRow, bundles, shadow, registerResolver, permissionRoot, permissionName, initialPermission }
+  // environmentRoots（会话登记的本机附加目录），不包含配对设备或独立主机的路径。
+  return { environmentRoots: new WeakMap(), environmentListeners: new Set(), metadataParent, enforce, hidden, check, restricted, protectedRow, bundles, shadow, registerResolver, permissionRoot, permissionName, initialPermission }
 }
 export const policy = createPolicy(catalog, json('./runtime.lock.json').version)

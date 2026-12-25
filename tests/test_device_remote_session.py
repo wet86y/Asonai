@@ -132,6 +132,29 @@ def test_execution_cancel_and_output_use_original_identity_and_wait_for_actual_t
     asyncio.run(scenario())
 
 
+def test_extra_directories_are_isolated_per_device_snapshot(tmp_path):
+    async def scenario():
+        _, _, _, hub = _runtime(tmp_path)
+        workspace = _execution_workspace()
+        workspace["directories"] = [{"path": "relative", "scope_id": "extra"}]
+        with pytest.raises(ValueError, match="附加目录"):
+            await hub.open("client", ["execution_v1"], [workspace])
+        workspace["directories"][0]["path"] = "D:/extra"
+        lease = await hub.open("client", ["execution_v1"], [workspace])
+        workspace["directories"].clear()
+        snapshot = hub.execution_workspaces("client")
+        assert snapshot[0]["directories"] == [{"path": "D:/extra", "scope_id": "extra"}]
+        snapshot[0]["directories"].clear()
+        assert hub.execution_workspaces("client")[0]["directories"]
+        with pytest.raises(DeviceUnavailable):
+            hub.replace_workspaces("client", lease.connection_generation + 1, lease.executor_generation, [workspace])
+        assert hub.execution_workspaces("client")[0]["directories"]
+        hub.replace_workspaces("client", lease.connection_generation, lease.executor_generation, [workspace])
+        assert not hub.execution_workspaces("client")[0]["directories"]
+        await hub.close_all()
+    asyncio.run(scenario())
+
+
 def test_scope_change_can_only_update_workspace_from_the_owned_original_receipt(tmp_path):
     async def scenario():
         _, _, router, hub = _runtime(tmp_path)

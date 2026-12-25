@@ -4,7 +4,7 @@ import { createRequire } from 'node:module'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 const here = dirname(fileURLToPath(import.meta.url))
-const source = resolve(here, '../../../.local/build/dsh/rc3/source')
+const source = resolve(here, '../../../.local/build/dsh/alpha1/source')
 const compiler = await import(pathToFileURL(resolve(source, 'node_modules/typescript/lib/typescript.js')).href)
 const target = resolve(here, 'node_modules/zod')
 const hostRequire = createRequire(resolve(source, 'packages/session/session-projection/package.json'))
@@ -23,7 +23,7 @@ if (localVersion !== hostVersion) {
 for (const file of ['tsconfig.host.json', 'tsconfig.client.json']) {
   // 在原输入目录解析并直接诊断源码，避免临时配置位置改变隐式排除范围而形成空检查。
   const config = JSON.parse(await readFile(resolve(here, file), 'utf8'))
-  const rewrite = value => resolve(here, value).replace(resolve(here, '../../../.local/build/dsh/rc3/source'), source)
+  const rewrite = value => resolve(here, value).replace(resolve(here, '../../../.local/build/dsh/alpha1/source'), source)
   config.extends = rewrite(config.extends)
   for (const key of ['include', 'exclude']) if (config[key]) config[key] = config[key].map(rewrite)
   config.references = config.references.map(ref => ({ ...ref, path: rewrite(ref.path) }))

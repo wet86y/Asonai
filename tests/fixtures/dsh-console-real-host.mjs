@@ -8,7 +8,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { randomUUID } from 'node:crypto'
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
-const runtime = join(repo, '.local/build/dsh/rc3/host')
+const runtime = join(repo, '.local/build/dsh/alpha1/host')
 const cli = join(runtime, 'node_modules/@deepseek-ai/dsh')
 const lock = JSON.parse(await readFile(join(repo, 'config/dsh/runtime.lock.json'), 'utf8'))
 assert.equal(JSON.parse(await readFile(join(cli, 'package.json'), 'utf8')).version, lock.version,

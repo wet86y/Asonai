@@ -27,7 +27,7 @@ try {
       $DshChecks += [pscustomobject]@{
         name = "dsh:isolation"
         status = "PASS"
-        message = ".local/build/dsh/rc3/source; .local/data/dsh"
+        message = ".local/build/dsh/alpha1/source; .local/data/dsh"
       }
       $DshChecks += [pscustomobject]@{
         name = "dsh:port-policy"

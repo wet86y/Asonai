@@ -1,7 +1,7 @@
 {
-  "version": "0.3.0-rc.3",
-  "commit": "181d6850adc0aee018af2e4d66def7f42f23e3be",
-  "source": "https://github.com/deepseek-ai/deepseek-harness/tree/181d6850adc0aee018af2e4d66def7f42f23e3be/packages/ptc-runtime/ptc-runtime-node",
+  "version": "0.4.0-alpha.1",
+  "commit": "e018ed8b99eca2bef24dcd5299146e4e9ab002c4",
+  "source": "https://github.com/deepseek-ai/deepseek-harness/tree/e018ed8b99eca2bef24dcd5299146e4e9ab002c4/packages/ptc-runtime/ptc-runtime-node",
   "files": {
     "index.js": "bd5d9bbcf75372ac12fec2ed0b9fe8004a5dcbb9a52bbcba710ac774ec135a84",
     "process.js": "0756d51f047013623cddd65ab1f3a08d9b5057196d4d9b9a7285ab66653cbe40",

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { formatBytes } from '../../interface/format-bytes'
-import { computed, onMounted, onBeforeUnmount, ref } from 'vue'
+import { computed, onMounted, onBeforeUnmount, ref, watch } from 'vue'
 import ManagedResourceProgress from '../../interface/ManagedResourceProgress.vue'
 import type { ManagedResourceJob } from '../../interface/local-components'
 import UiDialog from '../../interface/UiDialog.vue'
@@ -68,6 +68,25 @@ const startupBusy = ref(false)
 const startupError = ref('')
 const debugSaving = ref(false)
 const debugError = ref('')
+const directories = ref<string[]>([])
+const directoryBusy = ref(false)
+const directoryError = ref('')
+async function editDirectories(add = false, remove?: string) {
+  if (!debugPort.executionDirectories || directoryBusy.value) return
+  directoryBusy.value = true
+  directoryError.value = ''
+  try {
+    directories.value = await debugPort.executionDirectories(add, remove)
+  } catch (error) {
+    directoryError.value = String(error)
+  } finally {
+    directoryBusy.value = false
+  }
+}
+
+watch(() => props.controller.remoteMode?.value, active => {
+  if (active && debugPort.available) void editDirectories()
+}, { immediate: true })
 
 onMounted(async () => {
   if (!debugPort.available) return
@@ -272,6 +291,21 @@ function cancelJob() {
     </section>
 
     <p v-if="controller.eventError.value" class="workspace-error" role="status">{{ controller.eventError.value }}</p>
+
+    <section v-if="controller.remoteMode?.value && debugPort.executionDirectories" class="workspace-job-card settings-stack"
+      aria-label="客户端附加目录" :aria-busy="directoryBusy">
+      <div class="workspace-job-heading">
+        <strong>客户端附加目录</strong>
+        <button type="button" class="outline-button" :disabled="controlsBusy || directoryBusy" @click="editDirectories(true)">添加目录</button>
+      </div>
+      <p>代理可以直接在这些本机目录中工作。移除目录只取消登记，文件会保留。</p>
+      <div v-for="path in directories" :key="path" class="workspace-job-heading">
+        <span>{{ path }}</span>
+        <button type="button" class="text-action" :aria-label="'移除附加目录 ' + path"
+          :disabled="controlsBusy || directoryBusy" @click="editDirectories(false, path)">移除</button>
+      </div>
+      <p v-if="directoryError" class="workspace-error" role="alert">{{ directoryError }}</p>
+    </section>
 
     <section v-if="localIdentity || debugAccess !== null || debugError" class="workspace-job-card debug-access-card">
       <div v-if="localIdentity" class="workspace-job-heading">

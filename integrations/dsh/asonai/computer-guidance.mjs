@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises'
 
 export async function buildComputerGuidance() {
   const {COMMON_GUIDANCE, withSystemInputGuidance} = await import(
-    '../../../.local/build/dsh/rc3/source/packages/computer-use/cua/lib/guidance.js')
+    '../../../.local/build/dsh/alpha1/source/packages/computer-use/cua/lib/guidance.js')
   const entries = new Map()
   for (const line of withSystemInputGuidance(COMMON_GUIDANCE).split('\n')) {
     const method = /^- ([\w.]+)\(/u.exec(line)?.[1]

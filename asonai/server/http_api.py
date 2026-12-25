@@ -1240,6 +1240,7 @@ def create_app(runtime: SessionRuntime, *, lifespan: Any = None,
                 "ready": True,
                 "desktop_cua_version": CUA_VERSION, "window_preview_v2": True,  # 单窗口实时预览
                 "desktop_identity_version": 1,
+                "execution_directories": True,
                 "core_session_id": runtime.core_session_id,
                 "fields": {
                     "protocol_version": "设备网关协议版本",
@@ -1247,6 +1248,7 @@ def create_app(runtime: SessionRuntime, *, lifespan: Any = None,
                     "window_preview_v2": "支持第二版窗口实时预览协议；执行设备独立核验采集组件",
                     "desktop_cua_version": "电脑操控协议版本，版本不符请同步升级",
                     "desktop_identity_version": "只读桌面执行身份查询版本",
+                    "execution_directories": "支持设备附加目录和在线快照更新",
                     "core_session_id": "本次权威核心运行编号",
                 },
             },
@@ -1445,7 +1447,7 @@ def create_app(runtime: SessionRuntime, *, lifespan: Any = None,
         """device_gateway_session_poll（客户端拉取任务）：仅返回该设备的原目标任务。"""
         _require_device_gateway_port(request)
         payload = await _device_gateway_json(request, label="设备任务轮询")
-        if (set(payload) != {"protocol_version", "connection_generation", "executor_generation", "wait_ms"}
+        if (set(payload) - {"workspaces"} != {"protocol_version", "connection_generation", "executor_generation", "wait_ms"}
                 or type(payload.get("protocol_version")) is not int or payload["protocol_version"] != 1
                 or type(payload.get("connection_generation")) is not int or payload["connection_generation"] < 1
                 or type(payload.get("executor_generation")) is not int or payload["executor_generation"] < 1
@@ -1456,6 +1458,9 @@ def create_app(runtime: SessionRuntime, *, lifespan: Any = None,
             raise HTTPException(status_code=503, detail="语音核心仍在启动。")
         device_id = request.headers.get("x-asonai-device-id", "")
         try:
+            if "workspaces" in payload:
+                runtime.device_remote_sessions.replace_workspaces(
+                    device_id, payload["connection_generation"], payload["executor_generation"], payload["workspaces"])
             task = await runtime.poll_remote_device_task(
                 device_id, payload["connection_generation"], payload["executor_generation"], payload["wait_ms"],
             )

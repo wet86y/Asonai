@@ -6,7 +6,7 @@ import { pathToFileURL } from 'node:url'
 import test from 'node:test'
 import { PowerShellRuntime, installPowerShellRuntimeContext, POWERSHELL_CONTEXT, POWERSHELL_PROBE } from '../../../../../.local/build/dsh/bundles/asonai-test/lib/bridge/powershell-context.js'
 
-const require = createRequire(new URL('../../../../../.local/build/dsh/rc3/source/apps/cli/package.json', import.meta.url))
+const require = createRequire(new URL('../../../../../.local/build/dsh/alpha1/source/apps/cli/package.json', import.meta.url))
 const load = name => import(pathToFileURL(require.resolve('@deepseek-ai/' + name)).href)
 const [{ Context }, { default: SystemPrompt }] = await Promise.all([load('cordis'), load('dsh-system-prompt')])
 

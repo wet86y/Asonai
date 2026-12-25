@@ -9,7 +9,7 @@ import test from 'node:test'
 import { testBundle } from '../bundle-paths.mjs'
 
 const repo = resolve(fileURLToPath(new URL('../../../../../', import.meta.url)))
-const dshSource = fileURLToPath(new URL('../../../../../.local/build/dsh/rc3/source/', import.meta.url))
+const dshSource = fileURLToPath(new URL('../../../../../.local/build/dsh/alpha1/source/', import.meta.url))
 const scheduleDir = join(dshSource, 'packages/schedule/schedule')
 const scheduleToolsDir = join(dshSource, 'packages/schedule/tool-schedule')
 const scheduleRequire = createRequire(join(scheduleDir, 'package.json'))

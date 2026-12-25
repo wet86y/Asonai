@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url'
 import { openVoiceSettings } from './dsh-browser-settings.mjs'
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
-const require = createRequire(join(repo, '.local/build/dsh/rc3/source/apps/web/package.json'))
+const require = createRequire(join(repo, '.local/build/dsh/alpha1/source/apps/web/package.json'))
 const { chromium } = require('playwright')
 const url = process.env.ASONAI_TEST_BROWSER_URL
 assert.ok(url && new URL(url).hostname.startsWith('127.'))

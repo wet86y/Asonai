@@ -1,13 +1,13 @@
 {
   "repository": "https://github.com/deepseek-ai/deepseek-harness",
-  "commit": "181d6850adc0aee018af2e4d66def7f42f23e3be",
-  "version": "0.3.0-rc.3",
+  "commit": "e018ed8b99eca2bef24dcd5299146e4e9ab002c4",
+  "version": "0.4.0-alpha.1",
   "license": "MIT",
   "license_sha256": "ebb4f09972aee8608be255debaf78451a68e95c290f55c240dec2ecfa16ea6be",
   "imported_files": [
     {
       "source": "packages/jobs/tool-jobs/src/index.ts",
-      "source_sha256": "d8ea300447d2bdcc1f46359e7e93f393d627b09fc922321a5d1a09c3aacd1510"
+      "source_sha256": "ac8f3ec9aae84ebb55e5a4a4e8c9ce81dd5726d94cc5090742a491c6dbeb8e3e"
     },
     {
       "source": "packages/jobs/tool-jobs/src/render.ts",

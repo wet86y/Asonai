@@ -5,7 +5,7 @@ $ErrorActionPreference = 'Stop'
 $RepoRoot = Get-ProjectRoot
 $Context = Get-LocalContext
 Set-LocalEnvironment $Context $RepoRoot
-$Source = Join-Path $RepoRoot '.local/build/dsh/rc3/source'
+$Source = Join-Path $RepoRoot '.local/build/dsh/alpha1/source'
 $Lock = Get-Content -LiteralPath (Join-Path $RepoRoot 'config/dsh/runtime.lock.json') -Raw -Encoding UTF8 | ConvertFrom-Json
 $PrepareArgs = @()
 if ($Offline) { $PrepareArgs += '--offline' }

@@ -1,3 +1,4 @@
+import { HarnessError } from '@deepseek-ai/dsh-llm'
 /* 项目派生组件：来源、原文摘要和 MIT（宽松开源许可证）见 config/dsh/subagents-upstream.lock.json。 */
 /**
  * Owns subagent startup, message admission, cold resume, and execution lifetimes.
@@ -859,7 +860,7 @@ export class SubagentManager {
     }
     const local = requireLocalActivation(activation)
     if (local.structured?.acceptsInput() === false) {
-      throw new SubagentError('subagent is submitting or has submitted its structured result; the message was not accepted', 'INPUT_CLOSED')
+      throw new HarnessError('subagent is submitting or has submitted its structured result; the message was not accepted', 'INPUT_CLOSED')
     }
     const tasks = this.ctx.get('voiceAgentTasks')
     if (tasks?.keepsResident(local.handle.agent) && !tasks.hasTask(local.handle.agent)) local.handle.agent.inject(message)
@@ -1069,12 +1070,12 @@ export class SubagentManager {
           if (voiceScope(root) && inputs.outputSchema !== undefined) {
             appendPluginRecord(child.session, 'plugin:asonai/delegation-report-schema', { child: String(child.id), schema: inputs.outputSchema })
           }
-          appendDelegatedPolicyOverrides(child.session, create.delegatedPolicies)
+          appendDelegatedPolicyOverrides(childCtx, child.session, create.delegatedPolicies)
           const workingDirectory = childCtx.get('workingDirectory')
           if (workingDirectory === undefined) {
             throw new SubagentError('local subagents require the working-directory service', 'WORKING_DIRECTORY_UNAVAILABLE')
           }
-          await workingDirectory.set(child, create.cwd, inputs.signal)
+          await workingDirectory.set(child, create.cwd, inputs.signal, create.delegatedPolicies.execHosts?.host)
         }
         if (inputs.composition.agentPreset === undefined) await applyChildComposition(childCtx, create?.parent, inputs.composition)
         if (inputs.outputSchema !== undefined) {
@@ -1096,15 +1097,10 @@ export class SubagentManager {
       } else if (forkAt === undefined || forkEvents === undefined) {
         handle = await agents.create({ ...options, sessionId: childId, meta: create.meta })
       } else {
-        const inheritedEventCount = SessionLogOffset(forkAt + 1)
-        handle = await agents.create({
-          ...options,
-          sessionId: childId,
-          meta: { ...create.meta, isSeeded: true },
-          seed: forkEvents.slice(0, inheritedEventCount),
-          inheritedEventCount,
-          parentSource: { sessionId: create.parent.id, endSeq: inheritedEventCount },
+        const data = await create.parent.session.readonlyView().fork(childId, {
+          at: forkAt, meta: create.meta, signal: inputs.signal,
         })
+        handle = await agents.createFromData(data, options)
       }
 
       resource = {

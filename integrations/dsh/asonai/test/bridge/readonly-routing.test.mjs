@@ -2,7 +2,7 @@ import { fixtureSession } from '../session-fixture.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
-const require = createRequire(new URL('../../../../../.local/build/dsh/rc3/source/apps/cli/package.json', import.meta.url))
+const require = createRequire(new URL('../../../../../.local/build/dsh/alpha1/source/apps/cli/package.json', import.meta.url))
 const { SessionId } = require('@deepseek-ai/dsh-session')
 const base = new URL('../../../../../.local/build/dsh/bundles/asonai-test/lib/', import.meta.url)
 const { installReadonlyRouting } = await import(new URL('bridge/readonly-routing.js', base))

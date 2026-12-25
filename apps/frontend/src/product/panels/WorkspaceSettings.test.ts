@@ -32,6 +32,25 @@ function controller(workspace: NonNullable<ReturnType<typeof useWorkspaceResourc
 }
 
 describe('WorkspaceSettings（关于页面）', () => {
+  it('轻量客户端增删本机附加目录，不触发工作区搬迁', async () => {
+    const executionDirectories = vi.fn(async (add: boolean, remove?: string) =>
+      add ? ['D:/资料'] : remove ? [] : ['D:/旧目录'])
+    const storagePort = { available: true, executionDirectories, workspaceInfo: async () => ({ root: 'local' }) }
+    const ctrl = controller({ root: 'local', data_dir: 'data', version: '1', can_manage: true }, true)
+    ctrl.remoteMode = computed(() => true)
+    const wrapper = mount(WorkspaceSettings, { props: { storagePort: storagePort as never, controller: ctrl } })
+    try {
+      await flushPromises()
+      const section = wrapper.get('[aria-label="客户端附加目录"]')
+      await section.get('[aria-label="移除附加目录 D:/旧目录"]').trigger('click')
+      await flushPromises()
+      expect(executionDirectories).toHaveBeenCalledWith(false, 'D:/旧目录')
+      await section.get('button').trigger('click')
+      await flushPromises()
+      expect(section.text()).toContain('D:/资料')
+      expect(ctrl.migrateWorkspace).not.toHaveBeenCalled()
+    } finally { wrapper.unmount() }
+  })
   it('切换中和提升后分别显示实际控制状态，不改变启动身份', async () => {
     vi.useFakeTimers()
     const permission = { state: 'requesting', source: '', stage: '等待系统授权及宿主启动' }

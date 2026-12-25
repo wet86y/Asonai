@@ -4,7 +4,7 @@ import { createRequire } from 'node:module'
 import { pathToFileURL } from 'node:url'
 import { NativeApprovalTools } from '../../../../../.local/build/dsh/bundles/asonai-test/lib/bridge/native-approval-tools.js'
 
-const hostRequire = createRequire(new URL('../../../../../.local/build/dsh/rc3/source/packages/boot/plugin-manager/package.json', import.meta.url))
+const hostRequire = createRequire(new URL('../../../../../.local/build/dsh/alpha1/source/packages/boot/plugin-manager/package.json', import.meta.url))
 const { approveEscalation } = await import(pathToFileURL(hostRequire.resolve('@deepseek-ai/dsh-sandbox')).href)
 
 function fixture(mode) {

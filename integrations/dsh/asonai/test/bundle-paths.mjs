@@ -6,5 +6,5 @@ export const defaultBundle = new URL('../../../../.local/build/dsh/bundles/asona
 export const testBundle = process.env.ASONAI_DSH_TEST_BUNDLE
   ? pathToFileURL(resolve(process.env.ASONAI_DSH_TEST_BUNDLE) + sep) : defaultBundle
 export const dependencyManifest = process.env.ASONAI_DSH_SOURCE_TEST === '1'
-  ? new URL('../../../../.local/build/dsh/rc3/source/apps/cli/package.json', import.meta.url)
+  ? new URL('../../../../.local/build/dsh/alpha1/source/apps/cli/package.json', import.meta.url)
   : new URL('package.json', testBundle)

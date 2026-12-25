@@ -299,10 +299,10 @@ test('过期引用、跨设备、跨激活、重连或审批拒绝均不派发�
 })
 
 test('固定宿主的真实工具调度向模型呈现标尺图，公开值仅含窗口引用和参考信息', async () => {
-  const require = createRequire(join(fileURLToPath(new URL('../../../../../.local/build/dsh/rc3/source/', import.meta.url)), 'apps/cli/package.json'))
+  const require = createRequire(join(fileURLToPath(new URL('../../../../../.local/build/dsh/alpha1/source/', import.meta.url)), 'apps/cli/package.json'))
   const load = name => import(pathToFileURL(require.resolve('@deepseek-ai/' + name)).href)
   const [{ Context }, { default: SystemPrompt }] = await Promise.all([load('cordis'), load('dsh-system-prompt')])
-  const { default: ToolRuntime } = await import(pathToFileURL(join(fileURLToPath(new URL('../../../../../.local/build/dsh/rc3/source/', import.meta.url)), 'packages/core/tools/lib/index.js')).href)
+  const { default: ToolRuntime } = await import(pathToFileURL(join(fileURLToPath(new URL('../../../../../.local/build/dsh/alpha1/source/', import.meta.url)), 'packages/core/tools/lib/index.js')).href)
   const ctx = new Context()
   try {
     await ctx.plugin((await load('dsh-agent-loop-testkit')).MemorySessionDataService)

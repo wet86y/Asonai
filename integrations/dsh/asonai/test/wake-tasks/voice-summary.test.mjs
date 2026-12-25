@@ -7,7 +7,7 @@ import {createRequire} from 'node:module'
 import {testBundle} from '../bundle-paths.mjs'
 import {executeTool} from '../fixtures/execute-tool.mjs'
 
-const kit=createRequire(new URL('../../../../../.local/build/dsh/rc3/source/apps/cli/package.json',import.meta.url))
+const kit=createRequire(new URL('../../../../../.local/build/dsh/alpha1/source/apps/cli/package.json',import.meta.url))
 
 test('仅语音根的提醒正文默认摘要，完整查询与结构化原件保留历史',async t=>{
   const dir=mkdtempSync(join(tmpdir(),'voice-summary-'))

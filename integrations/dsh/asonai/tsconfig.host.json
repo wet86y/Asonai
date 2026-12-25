@@ -1,5 +1,5 @@
 {
-  "extends": "../../../.local/build/dsh/rc3/source/tsconfig.base.json",
+  "extends": "../../../.local/build/dsh/alpha1/source/tsconfig.base.json",
   "compilerOptions": {
     "noEmit": true,
     "composite": false,
@@ -17,133 +17,133 @@
     "src/client/**"
   ],
   "references": [
-    { "path": "../../../.local/build/dsh/rc3/source/packages/interaction/permission-presets" },
-    { "path": "../../../.local/build/dsh/rc3/source/packages/llm/llm-pi-ai" },
+    { "path": "../../../.local/build/dsh/alpha1/source/packages/interaction/permission-presets" },
+    { "path": "../../../.local/build/dsh/alpha1/source/packages/llm/llm-pi-ai" },
     {
-      "path": "../../../.local/build/dsh/rc3/source/packages/compaction/compaction-basic"
+      "path": "../../../.local/build/dsh/alpha1/source/packages/compaction/compaction-basic"
     },
     {
-      "path": "../../../.local/build/dsh/rc3/source/packages/llm/llm-deepseek-api-key"
+      "path": "../../../.local/build/dsh/alpha1/source/packages/llm/llm-deepseek-api-key"
     },
     {
-      "path": "../../../.local/build/dsh/rc3/source/packages/util/launch-environment"
+      "path": "../../../.local/build/dsh/alpha1/source/packages/util/launch-environment"
     },
     {
-      "path": "../../../.local/build/dsh/rc3/source/packages/identity/anonymous-user-id"
+      "path": "../../../.local/build/dsh/alpha1/source/packages/identity/anonymous-user-id"
     },
     {
-      "path": "../../../.local/build/dsh/rc3/source/packages/attachment/attachment-local"
+      "path": "../../../.local/build/dsh/alpha1/source/packages/attachment/attachment-local"
     },
     {
-      "path": "../../../.local/build/dsh/rc3/source/packages/llm/llm-deepseek"
+      "path": "../../../.local/build/dsh/alpha1/source/packages/llm/llm-deepseek"
     },
     {
-      "path": "../../../.local/build/dsh/rc3/source/packages/session/session-projection"
+      "path": "../../../.local/build/dsh/alpha1/source/packages/session/session-projection"
     },
     {
-      "path": "../../../.local/build/dsh/rc3/source/packages/attachment/attachment"
+      "path": "../../../.local/build/dsh/alpha1/source/packages/attachment/attachment"
     },
     {
-      "path": "../../../.local/build/dsh/rc3/source/vendor/cordis"
+      "path": "../../../.local/build/dsh/alpha1/source/vendor/cordis"
     },
     {
-      "path": "../../../.local/build/dsh/rc3/source/vendor/schemastery"
+      "path": "../../../.local/build/dsh/alpha1/source/vendor/schemastery"
     },
     {
-      "path": "../../../.local/build/dsh/rc3/source/packages/core/tools"
+      "path": "../../../.local/build/dsh/alpha1/source/packages/core/tools"
     },
     {
-      "path": "../../../.local/build/dsh/rc3/source/packages/schedule/schedule"
+      "path": "../../../.local/build/dsh/alpha1/source/packages/schedule/schedule"
     },
     {
-      "path": "../../../.local/build/dsh/rc3/source/packages/core/agent"
+      "path": "../../../.local/build/dsh/alpha1/source/packages/core/agent"
     },
     {
-      "path": "../../../.local/build/dsh/rc3/source/packages/core/agent-loop"
+      "path": "../../../.local/build/dsh/alpha1/source/packages/core/agent-loop"
     },
     {
-      "path": "../../../.local/build/dsh/rc3/source/packages/core/session"
+      "path": "../../../.local/build/dsh/alpha1/source/packages/core/session"
     },
     {
-      "path": "../../../.local/build/dsh/rc3/source/packages/preset/agent-preset-registry"
+      "path": "../../../.local/build/dsh/alpha1/source/packages/preset/agent-preset-registry"
     },
     {
-      "path": "../../../.local/build/dsh/rc3/source/packages/core/agent-default-model"
+      "path": "../../../.local/build/dsh/alpha1/source/packages/core/agent-default-model"
     },
     {
-      "path": "../../../.local/build/dsh/rc3/source/packages/host/webserver"
+      "path": "../../../.local/build/dsh/alpha1/source/packages/host/webserver/tsconfig.host.json"
     },
     {
-      "path": "../../../.local/build/dsh/rc3/source/packages/llm/llm"
+      "path": "../../../.local/build/dsh/alpha1/source/packages/llm/llm"
     },
     {
-      "path": "../../../.local/build/dsh/rc3/source/packages/session/session-title"
+      "path": "../../../.local/build/dsh/alpha1/source/packages/session/session-title"
     },
     {
-      "path": "../../../.local/build/dsh/rc3/source/packages/settings/settings"
+      "path": "../../../.local/build/dsh/alpha1/source/packages/settings/settings"
     },
     {
-      "path": "../../../.local/build/dsh/rc3/source/packages/workspace/workspace"
+      "path": "../../../.local/build/dsh/alpha1/source/packages/workspace/workspace"
     },
     {
-      "path": "../../../.local/build/dsh/rc3/source/packages/llm/token-meter"
+      "path": "../../../.local/build/dsh/alpha1/source/packages/llm/token-meter"
     },
     {
-      "path": "../../../.local/build/dsh/rc3/source/vendor/loader"
+      "path": "../../../.local/build/dsh/alpha1/source/vendor/loader"
     },
     {
-      "path": "../../../.local/build/dsh/rc3/source/packages/compaction/compaction"
+      "path": "../../../.local/build/dsh/alpha1/source/packages/compaction/compaction/tsconfig.host.json"
     },
     {
-      "path": "../../../.local/build/dsh/rc3/source/packages/core/tool-registry-native"
+      "path": "../../../.local/build/dsh/alpha1/source/packages/core/tool-registry-native"
     },
     {
-      "path": "../../../.local/build/dsh/rc3/source/packages/subagent/subagent"
+      "path": "../../../.local/build/dsh/alpha1/source/packages/subagent/subagent"
     },
     {
-      "path": "../../../.local/build/dsh/rc3/source/packages/core/scope"
+      "path": "../../../.local/build/dsh/alpha1/source/packages/core/scope"
     },
     {
-      "path": "../../../.local/build/dsh/rc3/source/packages/session/working-directory"
+      "path": "../../../.local/build/dsh/alpha1/source/packages/session/working-directory"
     },
     {
-      "path": "../../../.local/build/dsh/rc3/source/packages/session/session-persistence"
+      "path": "../../../.local/build/dsh/alpha1/source/packages/session/session-persistence"
     },
     {
-      "path": "../../../.local/build/dsh/rc3/source/packages/session-query/session-query"
+      "path": "../../../.local/build/dsh/alpha1/source/packages/session-query/session-query"
     },
     {
-      "path": "../../../.local/build/dsh/rc3/source/packages/typert/protocol"
+      "path": "../../../.local/build/dsh/alpha1/source/packages/typert/protocol"
     },
     {
-      "path": "../../../.local/build/dsh/rc3/source/packages/util/brand"
+      "path": "../../../.local/build/dsh/alpha1/source/packages/util/brand"
     },
     {
-      "path": "../../../.local/build/dsh/rc3/source/packages/util/chunked-list"
+      "path": "../../../.local/build/dsh/alpha1/source/packages/util/chunked-list"
     },
     {
-      "path": "../../../.local/build/dsh/rc3/source/packages/util/time"
+      "path": "../../../.local/build/dsh/alpha1/source/packages/util/time"
     },
     {
-      "path": "../../../.local/build/dsh/rc3/source/packages/util/values"
+      "path": "../../../.local/build/dsh/alpha1/source/packages/util/values"
     },
     {
-      "path": "../../../.local/build/dsh/rc3/source/packages/core/session-store"
+      "path": "../../../.local/build/dsh/alpha1/source/packages/core/session-store"
     },
     {
-      "path": "../../../.local/build/dsh/rc3/source/packages/core/session-data"
+      "path": "../../../.local/build/dsh/alpha1/source/packages/core/session-data"
     },
     {
-      "path": "../../../.local/build/dsh/rc3/source/packages/account/deepseek-auth"
+      "path": "../../../.local/build/dsh/alpha1/source/packages/account/deepseek-auth"
     },
     {
-      "path": "../../../.local/build/dsh/rc3/source/packages/experimental/exec-host"
+      "path": "../../../.local/build/dsh/alpha1/source/packages/experimental/exec-host"
     },
     {
-      "path": "../../../.local/build/dsh/rc3/source/packages/experimental/exec-host-ssh"
+      "path": "../../../.local/build/dsh/alpha1/source/packages/experimental/exec-host-ssh"
     },
     {
-      "path": "../../../.local/build/dsh/rc3/source/packages/api/settings-controller"
+      "path": "../../../.local/build/dsh/alpha1/source/packages/api/settings-controller"
     }
   ]
 }

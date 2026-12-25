@@ -1,7 +1,7 @@
 {
   "schema": 1,
-  "version": "0.3.0-rc.3",
-  "includeVersion": "1.2.1",
+  "version": "0.4.0-alpha.1",
+  "includeVersion": "1.2.2-alpha.3",
   "preset": "shadow-agent",
   "fields": {
     "includeVersion": "独立配置包含组件版本",
@@ -23,7 +23,6 @@
     "@deepseek-ai/dsh-experimental-inspector-profile": "检查器配置",
     "@deepseek-ai/dsh-experimental-liveshare": "实时共享",
     "@deepseek-ai/dsh-experimental-plugin-market-bundle": "插件市场",
-    "@deepseek-ai/dsh-experimental-ralph-bundle": "自动迭代",
     "@deepseek-ai/dsh-experimental-session-search": "会话搜索",
     "@deepseek-ai/dsh-experimental-session-titles-bundle": "会话标题",
     "@deepseek-ai/dsh-experimental-terminal-bundle": "终端",
@@ -62,7 +61,7 @@
     {"id":"tools","label":"工具执行","strategy":"dispatch","modules":["@deepseek-ai/dsh-tools"],"entry":"tools","replacement":"asonai-tools","scope":"仅受管代理接管执行批次。等待只属于原任务，不需要声明独立工作。通用作业按顶层调用独立计时，专用程序入口各有 1000 毫秒前台预算，其他普通工具各有 400 毫秒"},
     {"id":"subagent","label":"子代理调度","strategy":"dispatch","modules":["@deepseek-ai/dsh-subagent"],"entry":"subagent","replacement":"asonai-subagents","settings":["maxDepth","maxActiveSubagents"],"scope":"按语音树、原委派和控制代次交付，普通结果就绪时通知，忙时随步领取，继承委派深度和活动容量。仅受管语音根使用 agent_create（创建）、agent_guide（引导）、agent_query（查询）、agent_control（控制），通过 materials（资料引用）交接当前获准版本。保留子代理通信、原角色能力和其他预设"},
     {"id":"jobs","label":"作业控制","strategy":"dispatch","modules":["@deepseek-ai/dsh-tool-jobs"],"scope":"预设局部替换，按作业所有者交付。用户关闭助手时，所属语音树的作业结果保留消息而不唤起新推理，普通预设保持原策略。受管根后台工具原结果空闲直接续接、忙时随正常步骤领取，普通委派由原消息就绪事件调度。通用自动后台作业的终态若已在紧接运行回执的下一次正式模型请求中就绪，则在该请求合入原工具结果，原回执和通知保留在会话日志。失败优先保留诊断，长正文保留首尾。job_output（读取作业）默认读取增量，受管根可用 original（原件模式）按原作业和根执行范围分段补读已保存图文，不消费通知。原生独立后台沿用原交付"},
-    {"id":"log","label":"官方特定会话日志","strategy":"blocked","modules":["@deepseek-ai/dsh-session-log-deepseek"],"entry":"session-log-deepseek","scope":"沿用既有宿主禁用约束，后续独立复核"},
+    {"id":"log","label":"官方特定会话日志","strategy":"blocked","modules":["@deepseek-ai/dsh-session-log-deepseek"],"entry":"session-log-deepseek","scope":"受管宿主所有预设按用户决定禁用额外会话日志及其子代理标头，产品遥测与反馈上传由启动环境关闭"},
     {"id":"schedule","label":"官方自动化任务","strategy":"coexist","modules":["@deepseek-ai/dsh-experimental-schedule-bundle"],"scope":"官方会话任务与项目唤醒任务独立调度"}
   ]
 }

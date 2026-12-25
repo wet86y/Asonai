@@ -4,7 +4,7 @@
   "commit": "b640f268c1e1ee1134e6fa5b51f15736b2bab26b",
   "version": "0.1.1",
   "license": "MIT",
-  "target_dsh_version": "0.3.0-rc.3",
+  "target_dsh_version": "0.4.0-alpha.1",
   "adaptation_revision": 2,
   "imported_files": [
     {

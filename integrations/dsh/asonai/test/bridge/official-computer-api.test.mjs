@@ -97,13 +97,19 @@ test('统一指南包含平台输入、动作语义与项目扩展，隔离独�
 test('官方技能、平台与通用指引升级时复核中文操作语义',async()=>{
   const {createHash}=await import('node:crypto')
   const {readFile}=await import('node:fs/promises')
-  const root=new URL('../../../../../.local/build/dsh/rc3/source/packages/computer-use/',import.meta.url)
+  const root=new URL('../../../../../.local/build/dsh/alpha1/source/packages/computer-use/',import.meta.url)
   for(const [file,expected] of Object.entries({
-    'cua/assets/computer-use.md':'95588ff91fa3cb082546fb6b5675b9c6b731c30b80cbe847ffcfe7fb48e8861e',
-    'cua-windows/src/guidance.ts':'2e6cea51d0525407c0c600520edeeadfb387ed7488c2f29a50e3284c0f6bcdf9',
-    'cua/src/guidance.ts':'927a8a39908132f371500bcd33a6a31db99f8bfc8c6f38b6ed88d694b75b9e58',
+    'cua/assets/computer-use.md':'5e7aa3b0e231e1ad409c8a4954e5df391ffd1f5618e7486039b5ebe599051e0a',
+    'cua-windows/src/guidance.ts':'cbd91ead3a210528fa5be7a6e446beb0c4f75d0b72a6c0ff120448d6f1f02dbe',
+    'cua/src/guidance.ts':'41884d62920d4c6fc737ba1c1f13fd9e21676d7911de470085db10af2168d710',
   })){
     const source=(await readFile(new URL(file,root),'utf8')).replaceAll('\r\n','\n')
     assert.equal(createHash('sha256').update(source).digest('hex'),expected,'官方指导已变化，请复核统一指南。'+file)
   }
+})
+
+test('相对位移接受负增量，不与窗口千分坐标混用',()=>{
+  const params={appHandle:'app',windowId:'1',x:-12,y:3,moveBy:true,useSystemInput:true}
+  assert.deepEqual(validateProgramOperation('mouseMove',params).params,params)
+  assert.throws(()=>validateProgramOperation('mouseMove',{...params,normalized:true}))
 })

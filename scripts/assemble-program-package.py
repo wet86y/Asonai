@@ -58,7 +58,7 @@ def bundle_speaker_seed(program: Path) -> dict:
                        'to_model': '升级目标模型', 'delete_legacy_profiles': '升级成功后删除旧声纹档案'}}
 
 def assemble(desktop: Path, build: str = '', *, candidate: bool = False) -> Path:
-    cache = ROOT / ('.local/build/dsh/rc3/program-package' if candidate else '.local/build/program-package')
+    cache = ROOT / ('.local/build/dsh/alpha1/program-package' if candidate else '.local/build/program-package')
     if cache.resolve() != cache:
         raise ValueError('程序包构建目录不能经过链接。')
     cache.mkdir(parents=True, exist_ok=True)

@@ -46,8 +46,8 @@ def apply(entry: Path) -> None:
                 try { return await operation.Perform(); }
                 finally { if (target is { } end) ProgramAnimator.Settle(state.Connection,end.WindowId); }
             });""")
-    _change(path, "Windows.ShowTarget(app, null, context)",
-            "Windows.ShowTarget(app, state.ActivateWindow, context)")
+    _change(path, "case \"activate\":\n            {\n                var target = Windows.ShowTarget(app, WindowId(parameters), context)",
+            "case \"activate\":\n            {\n                var target = Windows.ShowTarget(app, state.ActivateWindow ?? WindowId(parameters), context)")
     _change(path, "ShellLaunch.Launch(app.LaunchTarget)",
             "DesktopLaunch.Launch(app.LaunchTarget, state.BeforeLaunch)")
     _change(path, "showDiff, state.Notifications, context), cancellation));",
@@ -93,7 +93,7 @@ def apply(entry: Path) -> None:
     # 按官方选定的接收者投递全部字符。等序列结束再报告全失败或部分失败。
     _change(path, "nint recipient = 0;\n            for (var index = 0; index < text.Length; index++)",
             "nint recipient = 0;\n            int delivered = 0;\n            for (var index = 0; index < text.Length; index++)")
-    _change(path, "Win32.PostMessage(recipient, 0x0102u, (nuint)(ushort)character, (nint)1);\n                posted();",
+    _change(path, "if (Win32.PostMessage(recipient, 0x0102u, (nuint)(ushort)character, (nint)1)) posted();",
             """if (Win32.PostMessage(recipient, 0x0102u, (nuint)(ushort)character, (nint)1))
                 {
                     delivered++;
@@ -112,12 +112,15 @@ def apply(entry: Path) -> None:
         post = "PostWindowMouse(window, recipient,"
         hold = "HoldWindowModifiers(window, pressed);"
         release = "finally { ReleaseWindowModifiers(window, pressed); }"
-        if block.count(post) != (3 if gesture == "Click" else 4) or block.count(hold) != 1 or block.count(release) != 1:
+        motion = "PostWindowMove(window, geometry, recipient,"
+        if block.count(post) != 2 or block.count(motion) != (1 if gesture == "Click" else 2) or block.count(hold) != 1 or block.count(release) != 1:
             raise ValueError("请核对官方后台鼠标投递序列。")
         _change(path, block, block.replace(hold, "bool delivered = true;\n            " + hold)
                 .replace(post, "delivered &= " + post)
+                .replace(motion + " 0,", "delivered &= " + motion + " 0,")
+                .replace(")) last = screen;", ")) last = screen; else delivered = false;")
                 .replace(release, release + "\n            if (!delivered) " + failure))
-    move = "PostWindowMouse(window, recipient, Win32.WM_MOUSEMOVE, capture?.Buttons ?? 0, screen, 0, context)"
+    move = "PostWindowMove(window, geometry, recipient, capture?.Buttons ?? 0, screen, 0, context)"
     _change(path, move + ";", f"if (!{move}) {failure}")
     _change(path, "buttons, screen, 0, context)) return;", "buttons, screen, 0, context)) " + failure)
     # 复用官方释放回调。失败时保留按下状态，供原实例重试。

@@ -3,7 +3,7 @@ import { createRequire } from 'node:module'
 import { dependencyManifest } from './bundle-paths.mjs'
 const require = createRequire(dependencyManifest)
 const { Context } = require('@deepseek-ai/cordis')
-const { MemorySessionDataService } = createRequire(new URL('../../../../.local/build/dsh/rc3/source/apps/cli/package.json', import.meta.url))('@deepseek-ai/dsh-agent-loop-testkit')
+const { MemorySessionDataService } = createRequire(new URL('../../../../.local/build/dsh/alpha1/source/apps/cli/package.json', import.meta.url))('@deepseek-ai/dsh-agent-loop-testkit')
 const { Session } = require('@deepseek-ai/dsh-session-store')
 const { buildSessionHeader, SessionLogOffset } = require('@deepseek-ai/dsh-session')
 const ctx = new Context()

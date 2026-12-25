@@ -139,7 +139,7 @@ def test_profile_local_bundle_survives_official_plugin_install_and_relocation(tm
     """复现旧物理包迁移，再经锁定官方 pnpm 入口安装、重装及失败，最后搬迁工作区。"""
     from asonai.dsh.distribution import discover_node, target_spec
     root = Path(__file__).resolve().parents[1]
-    runtime = root / ".local/build/dsh/rc3/host"
+    runtime = root / ".local/build/dsh/alpha1/host"
     if not (runtime / "dsh-bootstrap.mjs").is_file():
         runtime = root / ".local/runtimes/dsh"
     if not (runtime / "dsh-bootstrap.mjs").is_file():

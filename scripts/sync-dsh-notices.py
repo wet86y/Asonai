@@ -88,7 +88,7 @@ def synchronize(source: Path, check: bool) -> dict:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--source', type=Path, default=ROOT / '.local/build/dsh/rc3/source', help='已包含锁定提交的上游源码缓存；不自动下载或切换分支。')
+    parser.add_argument('--source', type=Path, default=ROOT / '.local/build/dsh/alpha1/source', help='已包含锁定提交的上游源码缓存；不自动下载或切换分支。')
     parser.add_argument('--check', action='store_true', help='只核对许可证、来源和转换结果，不写文件。')
     args = parser.parse_args()
     try:

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+from copy import deepcopy
 import time
 from collections import OrderedDict
 from dataclasses import dataclass, field, replace
@@ -150,7 +151,42 @@ class RemoteDeviceSessionHub:
 
     def execution_workspaces(self, device_id: str) -> list[dict[str, Any]]:
         session = self._sessions.get(device_id)
-        return [dict(item) for item in session.workspaces] if session else []
+        return deepcopy(session.workspaces) if session else []
+
+    @staticmethod
+    def _checked_workspaces(workspaces, capabilities):
+        registered = [] if workspaces is None else workspaces
+        if (not isinstance(registered, list) or len(registered) > 16
+                or any(not isinstance(row, dict) or set(row) - {"directories"} != {"workspace_id", "path", "default", "scope_id", "temporary_path"}
+                       or not valid_device_request_id(row["workspace_id"])
+                       or not isinstance(row["path"], str) or not row["path"] or len(row["path"]) > 2048
+                       or any(ord(c) < 32 for c in row["path"]) or type(row["default"]) is not bool
+                       or not isinstance(row["scope_id"], str) or not 1 <= len(row["scope_id"]) <= 256
+                       or not isinstance(row["temporary_path"], str) or not row["temporary_path"] for row in registered)
+                or len({row["workspace_id"] for row in registered}) != len(registered)
+                or ("execution_v1" in capabilities and sum(row["default"] for row in registered) != 1)):
+            raise ValueError("执行工作区登记无效。")
+        for row in registered:
+            # directories（附加目录）属于同一个执行工作区，不单独参与默认目标选择。
+            directories = row.get("directories", [])
+            if not isinstance(directories, list) or any(
+                not isinstance(item, dict) or set(item) != {"path", "scope_id"}
+                or not isinstance(item["scope_id"], str) or not item["scope_id"]
+                or not isinstance(item["path"], str) or any(ord(c) < 32 for c in item["path"])
+                or not (PureWindowsPath(item["path"]).is_absolute() or PurePosixPath(item["path"]).is_absolute())
+                for item in directories
+            ):
+                raise ValueError("附加目录缺少绝对路径或物理身份。")
+        if any(not (PurePosixPath(row[key]).is_absolute() or PureWindowsPath(row[key]).is_absolute())
+               or len(row[key]) > 2048 or any(ord(char) < 32 for char in row[key])
+               for row in registered for key in ("path", "temporary_path")):
+            raise ValueError("执行工作区必须登记端点的绝对路径。")
+        return registered
+
+    def replace_workspaces(self, device_id: str, connection_generation: int, executor_generation: int, workspaces: list) -> None:
+        """接收本轮已认证设备的完整目录快照，旧租约不得覆盖当前连接。"""
+        session = self._get_session(device_id, connection_generation, executor_generation)
+        session.workspaces = deepcopy(self._checked_workspaces(workspaces, session.connection.capabilities))
 
     async def open(self, device_id: str, capabilities: list[str], workspaces: list[dict[str, Any]] | None = None) -> DeviceConnection:
         """open（登记远端客户端）：只有通过上游身份认证的网关路由可调用。"""
@@ -163,21 +199,7 @@ class RemoteDeviceSessionHub:
                 or (CUA_CAPABILITY in capabilities or "desktop_identity_v1" in capabilities or "window_preview_v2" in capabilities)
                 and REMOTE_DESKTOP_CAPABILITY not in capabilities):
             raise ValueError("远端设备能力不在固定受管能力清单中。")
-        registered = workspaces or []
-        if (not isinstance(registered, list) or len(registered) > 16
-                or any(not isinstance(row, dict) or set(row) != {"workspace_id", "path", "default", "scope_id", "temporary_path"}
-                       or not valid_device_request_id(row["workspace_id"])
-                       or not isinstance(row["path"], str) or not row["path"] or len(row["path"]) > 2048
-                       or any(ord(c) < 32 for c in row["path"]) or type(row["default"]) is not bool
-                       or not isinstance(row["scope_id"], str) or not 1 <= len(row["scope_id"]) <= 256
-                       or not isinstance(row["temporary_path"], str) or not row["temporary_path"] for row in registered)
-                or len({row["workspace_id"] for row in registered}) != len(registered)
-                or ("execution_v1" in capabilities and sum(row["default"] for row in registered) != 1)):
-            raise ValueError("执行工作区登记无效。")
-        if any(not (PurePosixPath(row[key]).is_absolute() or PureWindowsPath(row[key]).is_absolute())
-               or len(row[key]) > 2048 or any(ord(char) < 32 for char in row[key])
-               for row in registered for key in ("path", "temporary_path")):
-            raise ValueError("执行工作区必须登记端点的绝对路径。")
+        registered = self._checked_workspaces(workspaces, capabilities)
         async with self._lock:
             previous = self._sessions.get(device_id)
             if previous is not None:
@@ -188,7 +210,7 @@ class RemoteDeviceSessionHub:
                 connection=connection,
                 ready=asyncio.Condition(self._lock),
                 last_seen=time.monotonic(),
-                workspaces=[dict(row) for row in registered],
+                workspaces=deepcopy(registered),
             )
             transport = _RemoteDeviceTransport(self, device_id, connection)
             try:

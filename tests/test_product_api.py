@@ -177,8 +177,9 @@ class ProductApiTests(unittest.TestCase):
             assert response.json()["core_session_id"] == self.runtime.core_session_id
             assert response.json()["desktop_cua_version"] == 8
             assert response.json()["desktop_identity_version"] == 1
+            assert response.json()["execution_directories"] is True
             assert set(response.json()) == {"protocol_version", "ready", "core_session_id", "desktop_cua_version",
-                                            "desktop_identity_version", "window_preview_v2", "fields"}
+                                            "desktop_identity_version", "window_preview_v2", "execution_directories", "fields"}
             assert response.json()["window_preview_v2"] is True
             replay = await self._gateway_request(
                 "POST", "/v1/status", json={"protocol_version": 1}, headers=signed_headers,

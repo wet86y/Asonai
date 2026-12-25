@@ -574,9 +574,12 @@ export class SubagentRuntime extends TypertRemoteService {
         'UNSUPPORTED_CAPABILITY',
       )
     }
+    if (request.outputSchema !== undefined && !provider.continuable &&
+        !('outputSchema' in provider.capabilities && provider.capabilities.outputSchema === true)) {
+      throw new SubagentError('该代理提供方不支持结构化报告。', 'UNSUPPORTED_CAPABILITY')
+    }
     const needs: { when: boolean; cap: keyof SubagentCapabilities }[] = [
       { when: request.agentOptions !== undefined, cap: 'agentOptions' },
-      { when: request.outputSchema !== undefined, cap: 'outputSchema' },
       { when: request.maxDepth !== undefined, cap: 'depthLimit' },
     ]
     for (const { when, cap } of needs) {

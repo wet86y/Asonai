@@ -33,7 +33,7 @@ const originLock = JSON.parse(await readFile(resolve(here, '../../../config/dsh/
 const jobsLock = JSON.parse(await readFile(resolve(here, '../../../config/dsh/tool-jobs-upstream.lock.json'), 'utf8'))
 if (jobsLock.commit !== originLock.commit || jobsLock.version !== manifest.engines.dsh || createHash('sha256').update(await readFile(resolve(here, '../../../licenses/dsh-tool-jobs-MIT.txt'))).digest('hex') !== jobsLock.license_sha256) throw new Error('作业控制来源或许可不匹配')
 for (const imported of [...originLock.imported_files, ...jobsLock.imported_files]) {
-  const original = await readFile(resolve(here, '../../../.local/build/dsh/rc3/source', imported.source)).catch(error => {
+  const original = await readFile(resolve(here, '../../../.local/build/dsh/alpha1/source', imported.source)).catch(error => {
     if (error.code === 'ENOENT') return undefined
     throw error
   })

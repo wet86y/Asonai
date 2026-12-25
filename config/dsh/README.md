@@ -3,10 +3,10 @@
 变更插件、预设、功能占用或宿主版本前，先查[兼容性核对与登记](../../docs/guides/dsh-plugin-maintenance.md#兼容性核对与登记)。[兼容性清单](plugin-compatibility.json)中的 `rules`（能力规则）决定项目接管范围，`officialInventory`（官方可选目录快照）仅用于升级比较。新增官方包不会因进入快照而自动受限。
 
 Asonai 选定的 DeepSeek Harness（DSH，代理执行宿主）目标版本为预发布版
-`dsh-v0.3.0-rc.3`，提交号为
-`181d6850adc0aee018af2e4d66def7f42f23e3be`。这不是稳定版；升级必须显式更新锁定文件、许可证快照和回归检查，
+`dsh-v0.4.0-alpha.1`，提交号为
+`e018ed8b99eca2bef24dcd5299146e4e9ab002c4`。这不是稳定版；升级必须显式更新锁定文件、许可证快照和回归检查，
 不追踪浮动版本。当前源码将 Bridge（桥接）、Wake Tasks（项目唤醒任务）和 Shadow preset（影子代理预设）合并为
-`@asonai/dsh-plugin`（统一功能包）源码版本 0.3.0-rc.3，Bridge protocol（桥接协议）仍为 2.0。组件职责、兼容契约和维护门槛见
+`@asonai/dsh-plugin`（统一功能包）源码版本 0.4.0-alpha.1，Bridge protocol（桥接协议）仍为 2.0。组件职责、兼容契约和维护门槛见
 [DSH 插件维护手册](../../docs/guides/dsh-plugin-maintenance.md)。构建记录格式为 6；实际安装、分发和公开发行状态见[当前交付](../../docs/releases/current-release.md)，不从下方早期部署数字推断当前状态。
 
 ## 早期部署记录（2026-10-05 至 2026-10-07）
@@ -27,7 +27,7 @@ Bridge（桥接插件）22 passed（通过）；Wake Tasks（唤醒任务插件�
 
 组件安装、更新与修复通过正式程序的 DSH 组件卡片执行。`scripts/setup-dsh.ps1` 加上 `-BuildOnly`（仅构建）可独立准备候选源码和编译项目插件。省略此选项的默认维护流程会同步生产配置，正式组件升级使用组件卡片。只核对安装状态可使用 PowerShell 7 的
 `pwsh -NoProfile -File scripts/setup-dsh.ps1 -ValidateOnly`。官方源码和项目专属 DSH_HOME（DSH 数据目录）
-分别位于 Git（版本控制）忽略的 `.local/build/dsh/rc3/source/`（唯一上游源码缓存）和 `.local/data/dsh/`（唯一代理持久数据）。
+分别位于 Git（版本控制）忽略的 `.local/build/dsh/alpha1/source/`（唯一上游源码缓存）和 `.local/data/dsh/`（唯一代理持久数据）。
 实际业务只使用 `.local/runtimes/dsh/`（生产宿主），不在源码缓存内保留第二套代理状态。
 项目插件随 `.local/app/`（当前程序）更新；DSH 运行组件由正式组件任务按锁定目标准备候选、校验并事务启用，成功后回收事务旧组件；程序本体覆盖发布不代替组件升级。
 升级不制作源码、模型或环境备份；重要用户数据只保留一份滚动备份，规则见[本地目录与覆盖发布](../../docs/guides/local-layout.md)。
@@ -42,13 +42,13 @@ profile（网页配置），并通过 `agent-preset-registry`（Agent 预设注�
 直接访问实际端口、不带 launch token（临时访问令牌）时不能完成网页授权。不要收藏、记录或分享带
 `?token=` 的完整地址。
 
-`asonai-shadow-bridge`（保留的桥接加载行与设置命名空间）使用 DSH v0.3.0-rc.3 的公开插件接口。
+`asonai-shadow-bridge`（保留的桥接加载行与设置命名空间）使用 DSH v0.4.0-alpha.1 的公开插件接口。
 设置页面继续使用 `configForms`（设置表单服务）；旧的 `settingsScope` 接口已移除。页面注册受服务
 生命周期控制，避免服务尚未就绪时插件启动失败。
 
 ## 第三候选版升级基线
 
-宿主与官方配套包统一锁定 0.3.0-rc.3；项目功能包为 0.3.0-rc.3，Bridge 协议保持 2.0。Node.js（脚本运行环境）支持 ^24.22.3 || >=26.13.1；无合格系统环境或缺少 npm 时，正式组件任务按需准备 `node.lock.json` 指定的 24.22.3 Windows x64 完整包。普通启动不下载环境，不改变全局 Node 或已有环境绑定。
+宿主与官方配套包统一锁定 0.4.0-alpha.1；项目功能包为 0.4.0-alpha.1，Bridge 协议保持 2.0。Node.js（脚本运行环境）支持 ^24.22.3 || >=26.13.1；无合格系统环境或缺少 npm 时，正式组件任务按需准备 `node.lock.json` 指定的 24.22.3 Windows x64 完整包。普通启动不下载环境，不改变全局 Node 或已有环境绑定。
 
 项目功能包使用 Cordis（插件框架）`~4.2.1`、Loader（加载器）`~1.2.1`、Schemastery（配置模式库）`~3.20.1` 和 Zod（数据校验库）`4.6.6`。工具执行采用公开批量接口，按 `callId`（调用标识）关联结果；异步审批恢复使用所属代理作用域的官方原生执行器。会话投影在插件初始化时异步注册并持有类型化句柄，不在主语音普通派发路径增加初始化等待。完整接口边界见[插件维护手册](../../docs/guides/dsh-plugin-maintenance.md#宿主接口适配)。
 

@@ -2,7 +2,7 @@
 import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
 import { readFile } from 'node:fs/promises'
-const root = new URL('../../../.local/build/dsh/rc3/source/', import.meta.url)
+const root = new URL('../../../.local/build/dsh/alpha1/source/', import.meta.url)
 const dependency = createRequire(new URL('apps/cli/package.json', root))
 export async function buildComputerBootstrap() {
   const { build } = await import('esbuild')

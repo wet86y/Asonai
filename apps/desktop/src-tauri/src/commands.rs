@@ -82,6 +82,7 @@ macro_rules! desktop_command_registry {
             gpu_environment_probe,
             environment_guide,
             workspace_info,
+            execution_directories,
             workspace_choose,
             workspace_link,
             workspace_migrate,

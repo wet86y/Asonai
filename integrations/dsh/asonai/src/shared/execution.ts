@@ -1,5 +1,9 @@
 /** 设备执行作用域。 */
-export interface ExecutionWorkspace { workspace_id: string; path: string; default: boolean; scope_id: string; temporary_path: string }
+export interface ExecutionWorkspace {
+  workspace_id: string; path: string; default: boolean; scope_id: string; temporary_path: string
+  // directories（本设备附加目录），path（绝对路径），scope_id（物理身份）。
+  directories?: { path: string; scope_id: string }[]
+}
 export const HOST_PRINCIPAL_PREFIX = 'execution-host:' // 独立执行主机专用授权身份前缀。
 export interface ExecutionDevice {
   host_id?: string // host_id（独立计算主机编号，不能用于桌面或语音媒体）。

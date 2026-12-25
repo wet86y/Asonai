@@ -29,7 +29,7 @@ def test_window_chord_dispatch_matches_official_source(tmp_path):
 
     actual = dispatch(tmp_path)
     assert actual == dispatch(official)
-    assert "if (!posted && events.Length == 1) return 0;" in actual
+    assert "if (posted) context?.Posted(window, keyboard: true);\n                else if (events.Length == 1) return 0;" in actual
     assert "else window.PressedKeys.Remove(key.Key);" in actual
 
 
@@ -55,6 +55,9 @@ def test_background_input_preserves_official_targets_and_full_sequences(tmp_path
         method = section(generated, "Input.cs", "internal static Action " + name, "\n    }")
         assert method.index("if (!delivered)") > method.index("finally { ReleaseWindowModifiers")
         restored = method.replace("bool delivered = true;\n            ", "").replace("delivered &= ", "")
+        if name == "ResolveDragWindowMouse":
+            assert "last = screen; else delivered = false;" in method
+            restored = restored.replace("last = screen; else delivered = false;", "last = screen;")
         restored = restored[:restored.index("\n            if (!delivered)")] + "\n        };"
         assert restored == section(official, "Input.cs", "internal static Action " + name, "\n    }")
     text = section(generated, "Input.cs", "internal static Func<Task> ResolveType", "\n    }")

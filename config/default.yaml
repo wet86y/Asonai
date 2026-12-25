@@ -42,7 +42,7 @@ shadow_agent:
 dsh:
   enabled: true
   auto_start: true
-  source_dir: .local/build/dsh/rc3/source # source_dir（上游源码缓存）：业务启动不从源码选择运行环境。
+  source_dir: .local/build/dsh/alpha1/source # source_dir（上游源码缓存）：业务启动不从源码选择运行环境。
   home_dir: .local/data/dsh # home_dir（代理持久状态）：实际位置由唯一安装上下文解析。
   profile: web
   host: 127.0.0.1

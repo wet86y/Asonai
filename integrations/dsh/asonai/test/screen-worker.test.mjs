@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { setImmediate as tick } from 'node:timers/promises'
 import { ScreenWorker } from '../../../../.local/build/dsh/bundles/asonai-test/lib/bridge/screen-worker.js'
 import { createRequire } from 'node:module'
-const require=createRequire(new URL('../../../../.local/build/dsh/rc3/source/apps/cli/package.json',import.meta.url))
+const require=createRequire(new URL('../../../../.local/build/dsh/alpha1/source/apps/cli/package.json',import.meta.url))
 const { pluginRecordOf }=require('@deepseek-ai/dsh-session-store')
 const { SessionId }=require('@deepseek-ai/dsh-session')
 const { registerVoiceScope } = await import('../../../../.local/build/dsh/bundles/asonai-test/lib/shared/voice-scope.js')

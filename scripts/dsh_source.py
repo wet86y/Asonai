@@ -43,7 +43,7 @@ def prepare(kind: str, offline: bool = True, verify_only: bool = False) -> None:
         prefix = "deepseek-harness-" + lock["commit"]
         url = "https://codeload.github.com/deepseek-ai/deepseek-harness/zip/" + lock["commit"]
         expected = lock["source_zip_sha256"]
-    cache = BUILD / ("rc3" if kind == "source" else "alpha")
+    cache = BUILD / ("alpha1" if kind == "source" else "alpha")
     dest = cache / kind
     if dest.resolve() != dest or any(p.is_junction() or p.is_symlink() for p in (dest, cache, cache.parent, cache.parent.parent, ROOT / ".local")):
         raise ValueError("构建路径不能通过目录链接。")

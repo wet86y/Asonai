@@ -3,7 +3,7 @@ import { createRequire } from 'node:module'
 import { readFile } from 'node:fs/promises'
 import { buildComputerGuidance } from './computer-guidance.mjs'
 
-const fromHost = createRequire(new URL('../../../.local/build/dsh/rc3/source/node_modules/.pnpm/package.json', import.meta.url))
+const fromHost = createRequire(new URL('../../../.local/build/dsh/alpha1/source/node_modules/.pnpm/package.json', import.meta.url))
 const read = path => readFile(new URL(path, import.meta.url), 'utf8')
 
 export async function managedPrompts() {

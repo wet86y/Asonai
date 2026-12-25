@@ -32,6 +32,11 @@ struct State {
     pending_cancellation: HashSet<String>,
 }
 impl DeviceExecutionManager {
+    /// 更新后续派发使用的目录，已受理作业仍由原执行实例结算。
+    pub fn replace_workspaces(&self, workspaces: Vec<ExecutionWorkspace>) -> Result<(), String> {
+        self.inner.lock().map_err(|e| e.to_string())?.workspaces = workspaces;
+        Ok(())
+    }
     pub fn new(privilege:Arc<crate::device_privilege::DevicePrivilegeService>)->Self {
         Self {privilege,inner:Default::default()}
     }
@@ -181,7 +186,7 @@ impl DeviceExecutionManager {
         };
         progress(json!({"phase":"started","text":"已固定设备工作区，开始执行。"}));
         let result = run(
-            Path::new(&workspace.path),
+            &workspace,
             Path::new(&workspace.temporary_path),
             request,
             &cancel,
@@ -241,8 +246,23 @@ fn within(root: &Path, target: &Path) -> bool {
         target.starts_with(root)
     }
 }
+fn within_environment(workspace: &ExecutionWorkspace, target: &Path) -> Result<bool, String> {
+    if within(Path::new(&workspace.path), target) {
+        return Ok(true);
+    }
+    for dir in &workspace.directories {
+        let path = Path::new(&dir.path);
+        if path.is_absolute() && within(path, target) {
+            if crate::execution_workspace::physical_identity(path)? != dir.scope_id {
+                return Err("附加目录已替换，本次操作未执行。".into());
+            }
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
 fn run(
-    root: &Path,
+    workspace: &ExecutionWorkspace,
     temporary: &Path,
     request: &Value,
     cancel: &AtomicBool,
@@ -250,6 +270,7 @@ fn run(
     pwsh: &Path,
     permit:Option<&crate::device_privilege::Permit<'_>>,
 ) -> Result<Value, String> {
+    let root = Path::new(&workspace.path);
     let tool = text(request, "tool")?;
     let parameters = request["arguments"].get("_parameters_file");
     let mut temporary_parameters = TemporaryParameters(None);
@@ -284,7 +305,7 @@ fn run(
         return Err("执行已取消。".into());
     }
     if tool == "pwsh" || tool == "bash" {
-        return command(root, temporary, tool, args, request, cancel, progress, pwsh, permit.ok_or("命令未取得派发许可。")?);
+        return command(workspace, temporary, tool, args, request, cancel, progress, pwsh, permit.ok_or("命令未取得派发许可。")?);
     }
     let target = path(
         root,
@@ -367,7 +388,7 @@ fn run(
             )
         }
         "write" | "edit" => {
-            if !within(root, &target) && request["allow_outside_write"] != true {
+            if request["allow_outside_write"] != true && !within_environment(workspace, &target)? {
                 return Err("结构化写入超出已授权工作区。".into());
             }
             let before = if tool == "edit" {
@@ -705,7 +726,7 @@ fn command_account_scope(elevated: bool) -> &'static str {
 
 #[cfg(windows)]
 fn command(
-    root: &Path,
+    workspace: &ExecutionWorkspace,
     temporary: &Path,
     shell: &str,
     args: &Value,
@@ -717,8 +738,8 @@ fn command(
 ) -> Result<Value, String> {
     // 是否允许执行由设备授权和 DSH 原有审批决定；系统身份只决定子进程实际采用哪个令牌。
     let elevated = permit.elevated;
-    let cwd = path(root, args["workdir"].as_str().unwrap_or("."))?;
-    if !within(root, &cwd) && request["allow_outside_write"] != true {
+    let cwd = path(Path::new(&workspace.path), args["workdir"].as_str().unwrap_or("."))?;
+    if request["allow_outside_write"] != true && !within_environment(workspace, &cwd)? {
         return Err("显式命令目录超出授权范围。".into());
     }
     let program = if shell == "pwsh" {
@@ -812,7 +833,7 @@ fn command(
 }
 #[cfg(not(windows))]
 fn command(
-    _: &Path,
+    _: &ExecutionWorkspace,
     _: &Path,
     _: &str,
     _: &Value,
@@ -941,6 +962,9 @@ mod tests {
         let root =
             std::env::temp_dir().join(format!("voice-execution-test-{}", uuid::Uuid::new_v4()));
         crate::execution_workspace::ensure(&root, "test").unwrap();
+        let extra = root.join("documents");
+        fs::create_dir(&extra).unwrap();
+        crate::execution_workspace::set_directories(&root, "test", vec![extra.to_string_lossy().into_owned()]).unwrap();
         let workspace = crate::execution_workspace::snapshot(&root, "test")
             .unwrap()
             .remove(0);
@@ -977,6 +1001,13 @@ mod tests {
         )
         .is_err());
         assert!(!root.join("data/outside.txt").exists());
+        let doc = extra.join("result.txt");
+        call("write", json!({"file_path":doc,"content":"ok"}), false).unwrap();
+        assert_eq!(fs::read_to_string(&doc).unwrap(), "ok");
+        fs::rename(&extra, root.join("former-documents")).unwrap();
+        fs::create_dir(&extra).unwrap();
+        assert!(call("write", json!({"file_path":doc,"content":"stale"}), false).is_err());
+        assert!(!doc.exists());
         fs::write(Path::new(&workspace.path).join(".ignore"), "hidden.txt\n").unwrap();
         fs::write(Path::new(&workspace.path).join("hidden.txt"), "done").unwrap();
         let grep = call("grep", json!({"pattern":"done"}), false).unwrap();

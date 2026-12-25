@@ -57,7 +57,7 @@ let cachedDecoder
 export async function loadDecoder() {
   if (cachedDecoder !== undefined) return cachedDecoder
   // 私有帧扫描器只随上游构建缓存提供；生产组件只公开打包后的业务入口。
-  const lib = join(install, 'build/dsh/rc3/source/packages/session/session-persistence-jsonl/lib/types/zstd.js')
+  const lib = join(install, 'build/dsh/alpha1/source/packages/session/session-persistence-jsonl/lib/types/zstd.js')
   cachedDecoder = await import(pathToFileURL(lib).href)
   return cachedDecoder
 }

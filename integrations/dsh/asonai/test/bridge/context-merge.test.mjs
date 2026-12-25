@@ -11,7 +11,7 @@ import { exportSessionPage, readSessionTelemetry } from '../../../../../.local/b
 import { armRuntimeReminder, deliverRuntimeReminder, enqueueAuthoritativeContext, installStepExchange, installVoiceTimeContext, preserveUnwrittenContext, promoteAuthoritativeContext, recordRootToolConclusion, stopRuntimeReminder } from '../../../../../.local/build/dsh/bundles/asonai-test/lib/bridge/context.js'
 import { pathToFileURL } from 'node:url'
 import { resolve } from 'node:path'
-const { assertV4MessageSources } = await import(pathToFileURL(resolve(fileURLToPath(new URL('../../../../../.local/build/dsh/rc3/source/', import.meta.url)), 'packages/session/session-format-v3-to-v4/src/message-sources.ts')).href)
+const { assertV4MessageSources } = await import(pathToFileURL(resolve(fileURLToPath(new URL('../../../../../.local/build/dsh/alpha1/source/', import.meta.url)), 'packages/session/session-format-v3-to-v4/src/message-sources.ts')).href)
 
 import { readContextChunks } from '../../../../../.local/build/dsh/bundles/asonai-test/lib/shared/protocol.js'
 import { renderContextFrame } from '../../../../../.local/build/dsh/bundles/asonai-test/lib/shared/voice-context-rendering.js'

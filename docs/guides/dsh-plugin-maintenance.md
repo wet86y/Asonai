@@ -1,8 +1,8 @@
 # 项目内 DSH 插件维护手册
 
-本手册维护项目内 DeepSeek Harness（DSH，代理执行宿主）集成。唯一安装包为 `@asonai/dsh-plugin`（呼应功能包），项目插件源码版本为 `0.3.0-rc.3`，桥接协议版本为 `2.0`。上游宿主锁定预发布版 `dsh-v0.3.0-rc.3`，提交号 `181d6850adc0aee018af2e4d66def7f42f23e3be`；三种版本分别管理，不以插件版本推断宿主或协议版本。源码版本不代表已经覆盖当前正式安装。
+本手册维护项目内 DeepSeek Harness（DSH，代理执行宿主）集成。唯一安装包为 `@asonai/dsh-plugin`（呼应功能包），项目插件源码版本为 `0.4.0-alpha.1`，桥接协议版本为 `2.0`。上游宿主锁定预发布版 `dsh-v0.4.0-alpha.1`，提交号 `e018ed8b99eca2bef24dcd5299146e4e9ab002c4`；三种版本分别管理，不以插件版本推断宿主或协议版本。源码版本不代表已经覆盖当前正式安装。
 
-统一包入口是 [`integrations/dsh/asonai/`](../../integrations/dsh/asonai/README.md)。运行源码、产物和数据分别位于项目 `.local/build/dsh/rc3/source`（官方源码）、`.local/build/dsh/bundles/asonai`（统一插件产物）及 `.local/data/dsh`（项目数据目录）。本流程不安装或维护用户级 DSH，不变更语音端的后端选择，也不发布桌面程序。
+统一包入口是 [`integrations/dsh/asonai/`](../../integrations/dsh/asonai/README.md)。运行源码、产物和数据分别位于项目 `.local/build/dsh/alpha1/source`（官方源码）、`.local/build/dsh/bundles/asonai`（统一插件产物）及 `.local/data/dsh`（项目数据目录）。本流程不安装或维护用户级 DSH，不变更语音端的后端选择，也不发布桌面程序。
 
 ## 兼容性核对与登记
 
@@ -123,7 +123,7 @@
 
 不能把此私有包声明为普通 npm 版本并直接复制到 `node_modules`：官方插件入口会调用 pnpm，pnpm 可能将手工副本移入 `.ignored`，随后向注册表请求这个未公开的包，导致其他插件安装失败及桥接丢失。安装回归需覆盖经官方入口添加其他本地插件、正常及冻结重装、安装失败后桥接仍可解析，以及工作区搬迁后的重新接入。
 
-本地依赖来源遵循[锁定版本官方插件安装文档](https://github.com/deepseek-ai/deepseek-harness/blob/181d6850adc0aee018af2e4d66def7f42f23e3be/docs/user/develop/basic/publish.zh.md)。现有 profile 的普通版本依赖随程序的配置准备迁移为本地链接；仅切换 npm 镜像、重装宿主或把 `.ignored` 中的副本搬回去不能替代该迁移。首次迁移后如需生成完整 pnpm 锁，先通过官方入口正常执行 `install`，再使用冻结锁重装；链接单独丢失时，启动前配置准备会重新接入，也可在明确需要重建依赖时通过官方入口执行 `install --force`。不在正常语音请求中运行这些安装操作。
+本地依赖来源遵循[锁定版本官方插件安装文档](https://github.com/deepseek-ai/deepseek-harness/blob/e018ed8b99eca2bef24dcd5299146e4e9ab002c4/docs/user/develop/basic/publish.zh.md)。现有 profile 的普通版本依赖随程序的配置准备迁移为本地链接；仅切换 npm 镜像、重装宿主或把 `.ignored` 中的副本搬回去不能替代该迁移。首次迁移后如需生成完整 pnpm 锁，先通过官方入口正常执行 `install`，再使用冻结锁重装；链接单独丢失时，启动前配置准备会重新接入，也可在明确需要重建依赖时通过官方入口执行 `install --force`。不在正常语音请求中运行这些安装操作。
 
 正式模板、兼容记录和桌面辅助脚本均从 `config/dsh/profile/bundles/asonai` 取文件；模板内不生成 `node_modules` 链接。运行配置档中的链接在本机创建，工作区搬迁后由配置准备重新绑定。修复在采用更新后的源码入口或正式程序包后生效，独立 DSH 验证不代表已经覆盖当前正式程序。
 
@@ -201,12 +201,12 @@ graph LR
 
 ## 依赖与官方规范
 
-规范以锁定提交的官方源码为准，不照搬其他版本的例子。主要依据是 [官方开发约定](https://github.com/deepseek-ai/deepseek-harness/blob/181d6850adc0aee018af2e4d66def7f42f23e3be/AGENTS.md)、[包维护约定](https://github.com/deepseek-ai/deepseek-harness/blob/181d6850adc0aee018af2e4d66def7f42f23e3be/packages/AGENTS.md)、[插件发布文档](https://github.com/deepseek-ai/deepseek-harness/blob/181d6850adc0aee018af2e4d66def7f42f23e3be/docs/user/develop/basic/publish.md)、[工具添加指南](https://github.com/deepseek-ai/deepseek-harness/blob/181d6850adc0aee018af2e4d66def7f42f23e3be/docs/cookbook/adding-a-tool.md)、[防御模式](https://github.com/deepseek-ai/deepseek-harness/blob/181d6850adc0aee018af2e4d66def7f42f23e3be/docs/defensive-patterns.md)、[浏览器维护约定](https://github.com/deepseek-ai/deepseek-harness/blob/181d6850adc0aee018af2e4d66def7f42f23e3be/packages/client/AGENTS.md)和[界面插槽规范](https://github.com/deepseek-ai/deepseek-harness/blob/181d6850adc0aee018af2e4d66def7f42f23e3be/docs/subsystems/slots.md)。
+规范以锁定提交的官方源码为准，不照搬其他版本的例子。主要依据是 [官方开发约定](https://github.com/deepseek-ai/deepseek-harness/blob/e018ed8b99eca2bef24dcd5299146e4e9ab002c4/AGENTS.md)、[包维护约定](https://github.com/deepseek-ai/deepseek-harness/blob/e018ed8b99eca2bef24dcd5299146e4e9ab002c4/packages/AGENTS.md)、[插件发布文档](https://github.com/deepseek-ai/deepseek-harness/blob/e018ed8b99eca2bef24dcd5299146e4e9ab002c4/docs/user/develop/basic/publish.md)、[工具添加指南](https://github.com/deepseek-ai/deepseek-harness/blob/e018ed8b99eca2bef24dcd5299146e4e9ab002c4/docs/cookbook/adding-a-tool.md)、[防御模式](https://github.com/deepseek-ai/deepseek-harness/blob/e018ed8b99eca2bef24dcd5299146e4e9ab002c4/docs/defensive-patterns.md)、[浏览器维护约定](https://github.com/deepseek-ai/deepseek-harness/blob/e018ed8b99eca2bef24dcd5299146e4e9ab002c4/packages/client/AGENTS.md)和[界面插槽规范](https://github.com/deepseek-ai/deepseek-harness/blob/e018ed8b99eca2bef24dcd5299146e4e9ab002c4/docs/subsystems/slots.md)。
 
 | 依赖类别 | 当前配置 | 维护原则 |
 | --- | --- | --- |
 | `dependencies`（普通运行依赖） | `@deepseek-ai/schemastery`（配置模式库）`~3.20.1` | 纯配置构建依赖；不要夹带第二套宿主服务 |
-| `peerDependencies`（同宿主运行依赖） | Cordis（插件框架）`~4.2.1`，DSH 工具、调度、模型、会话和工作区包 `0.3.0-rc.3` | 使用宿主提供的包实例与公开导出；开发版本必须与同宿主版本一致 |
+| `peerDependencies`（同宿主运行依赖） | Cordis（插件框架）`~4.2.1`，DSH 工具、调度、模型、会话和工作区包 `0.4.0-alpha.1` | 使用宿主提供的包实例与公开导出；开发版本必须与同宿主版本一致 |
 | `devDependencies`（开发依赖） | 上述同宿主包、公开服务类型、浏览器包、React（界面库）、TypeScript（静态类型语言） | 类型专用导入使用 `import type`（仅类型导入）；不能靠开发依赖掩盖实际运行导入 |
 | `dsh.client.inject`（浏览器注入依赖） | 9 个官方会话、工作区、语言、控件、渲染、设置、模型目录、会话消息和聊天包 | 只声明实际使用服务，不用跨界面包的值导入获取其他组件 |
 
@@ -237,7 +237,7 @@ graph LR
 
 `SessionData`（会话数据服务）提供只读视图。冷恢复通过 `observeSession`（只读观察）在游标截点内读取事件，使用后释放租约。投影通过 `getProjections`（读取投影）选取所需标量。控制台通过 `models.catalog`（模型目录）读取全局选项。观察及研究按实际目的地址向官方认证服务请求凭据。图片请求将缩放策略和凭据身份计入缓存。
 
-从仓库根目录运行 `scripts/setup-dsh.ps1 -BuildOnly`（仅构建）可按提交和归档摘要准备独立源码、执行冻结依赖构建，随后编译统一插件。仅验证本地源码和解释器可运行 `scripts/dsh_source.py --offline --verify-only`（离线核验）。候选宿主及测试资料使用 `.local/build/dsh/rc3`（候选目录）和 `.local/tmp`（临时目录）。旧会话、模型和生产宿主不得用作试迁移样本。
+从仓库根目录运行 `scripts/setup-dsh.ps1 -BuildOnly`（仅构建）可按提交和归档摘要准备独立源码、执行冻结依赖构建，随后编译统一插件。仅验证本地源码和解释器可运行 `scripts/dsh_source.py --offline --verify-only`（离线核验）。候选宿主及测试资料使用 `.local/build/dsh/alpha1`（候选目录）和 `.local/tmp`（临时目录）。旧会话、模型和生产宿主不得用作试迁移样本。
 
 上下文、任务投递和会话边界投影在插件初始化时注册并持有类型化句柄，日常读取不再依赖已弃用的按键查询接口。类型检查在原输入目录解析宿主与浏览器源码并直接调用同一 TypeScript 编译器诊断，输出实际源码数量；Zod 链接跟随锁定宿主版本更新，不放宽类型检查。
 

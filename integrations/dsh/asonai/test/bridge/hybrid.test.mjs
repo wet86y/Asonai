@@ -8,7 +8,7 @@ import { writeFile, mkdtemp, readFile, mkdir, realpath } from 'node:fs/promises'
 import assert from 'node:assert/strict'
 import { performance } from 'node:perf_hooks'
 const base = fileURLToPath(new URL('../../../../../', import.meta.url))
-const source = join(base, '.local/build/dsh/rc3/source')
+const source = join(base, '.local/build/dsh/alpha1/source')
 const fromCli = createRequire(join(source,'apps/cli/package.json'))
 const mod = name => import(pathToFileURL(fromCli.resolve('@deepseek-ai/'+name)).href)
 const {Context} = await mod('cordis')

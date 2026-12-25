@@ -8,7 +8,7 @@ import { runInNewContext } from 'node:vm'
 import { testBundle } from './bundle-paths.mjs'
 
 test('浏览器安装包在会话输入区和工具历史分别渲染任务状态', async () => {
-  const require = createRequire(new URL('../../../../.local/build/dsh/rc3/source/packages/client/ui-conversation/package.json', import.meta.url))
+  const require = createRequire(new URL('../../../../.local/build/dsh/alpha1/source/packages/client/ui-conversation/package.json', import.meta.url))
   const { createElement } = require('react')
   const { renderToStaticMarkup } = require('react-dom/server')
   const views = new Map()

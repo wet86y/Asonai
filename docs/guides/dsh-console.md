@@ -136,7 +136,7 @@ Voice 停止监听时，事件保留到下次手动启动处理，不会自动�
 
 会话、设置和凭据位于所选数据目录下的 `dsh/`（DSH_HOME）。开发默认目录为 `.local/data/dsh/`，其中 `session-mappings-v3.json` 保存语音会话到 DSH 会话的映射。备份和恢复时以工作区 `portable.json` 的 `data_dir` 为准。
 
-开发用的固定上游源码位于 `.local/build/dsh/rc3/source/`，构建缓存可重新生成。诊断工具按安装清单核验现用产物。
+开发用的固定上游源码位于 `.local/build/dsh/alpha1/source/`，构建缓存可重新生成。诊断工具按安装清单核验现用产物。
 
 ## 答复动作询问
 

@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { createRequire } from 'node:module'
 
-const require = createRequire(new URL('../../../../.local/build/dsh/rc3/source/apps/cli/package.json', import.meta.url))
+const require = createRequire(new URL('../../../../.local/build/dsh/alpha1/source/apps/cli/package.json', import.meta.url))
 const load = name => import(pathToFileURL(require.resolve('@deepseek-ai/' + name)).href)
 const { Context } = await load('cordis')
 const { mountAgentLoopTestDependencies, mountAgentLoopTestHarness } = await load('dsh-agent-loop-testkit')

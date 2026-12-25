@@ -11,7 +11,8 @@ namespace DeepSeek.Cua.Windows;
 internal sealed partial class DesktopExecutor
 {
     internal RequestContext Context(NativeConfig config, CancellationToken token)
-        => new(config, token, mta, sta, _ => { }, inputs);
+        // 业务观察上下文不模拟外部用户输入。正式动作仍由官方执行器绑定连接。
+        => new(config, token, mta, sta, _ => { }, inputs, null, Guid.Empty);
 }
 
 internal sealed partial class DeviceBridge(DesktopExecutor executor, ClientState state, NativeConfig config, string generation)

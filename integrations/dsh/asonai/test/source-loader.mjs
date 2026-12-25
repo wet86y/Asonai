@@ -11,8 +11,8 @@ const packageLib = process.env.ASONAI_DSH_SOURCE_TEST !== '1' && process.env.ASO
 const source = new URL('../src/', import.meta.url)
 const plugin = new URL('../', import.meta.url).href
 const repo = new URL('../../../../', import.meta.url)
-const host = fileURLToPath(new URL('.local/build/dsh/rc3/source/', repo))
-const hostRequire = createRequire(new URL('.local/build/dsh/rc3/source/apps/cli/package.json', repo))
+const host = fileURLToPath(new URL('.local/build/dsh/alpha1/source/', repo))
+const hostRequire = createRequire(new URL('.local/build/dsh/alpha1/source/apps/cli/package.json', repo))
 // JSON5 已在锁定宿主的 pnpm hoist（依赖解析目录）中；不绑定版本目录或增加依赖。
 const configRequire = createRequire(resolvePath(host, 'node_modules/.pnpm/package.json'))
 let hostPathsPromise

@@ -8,6 +8,38 @@ import type { Config } from './index.js'
 import type { AsonaiSettings } from '../shared/settings-contract.js'
 import { ASONAI_SETTINGS_NAMESPACE } from '../shared/settings-contract.js'
 
+// 新版工作区按环境编号读取主目录，旧宿主在组件更新前仍使用单目录对象。
+type ProjectWorkspace = { readonly id: string } & (
+  { readonly defaultEnvironmentId: string } | { readonly path: string; status(): Promise<string> }
+)
+type EnvironmentRegistry = {
+  environments?: {
+    mainDirectory(id: string): string
+    unavailable(resources: { kind: 'dir'; path: string }[]): Promise<readonly unknown[]>
+  }
+  resolveBySession?(id: SessionId): ProjectWorkspace | undefined
+}
+
+export function mainDirectory(registry: Context['workspaceRegistry'], workspace: ProjectWorkspace): string {
+  if ('path' in workspace) return workspace.path
+  const { environments } = registry as EnvironmentRegistry
+  if (!environments) throw new Error('工作区缺少环境登记服务')
+  return environments.mainDirectory(workspace.defaultEnvironmentId)
+}
+
+async function available(ctx: Context, workspace: ProjectWorkspace) {
+  if ('path' in workspace) return await workspace.status() === 'ok'
+  const registry = ctx.workspaceRegistry as EnvironmentRegistry
+  const path = mainDirectory(ctx.workspaceRegistry, workspace)
+  return (await registry.environments!.unavailable([{ kind: 'dir', path }])).length === 0
+}
+
+export function sessionOwner(registry: Context['workspaceRegistry'], id: SessionId) {
+  const current = registry as EnvironmentRegistry
+  // null 表示新版未分组，只有旧版缺少此接口时才能按路径反查。
+  return current.resolveBySession ? current.resolveBySession(id) ?? null : undefined
+}
+
 /** Stable fallback workspace（稳定备用工作区）：便携程序使用用户数据目录，避免跟随版本目录。 */
 async function ensureProjectWorkspace(ctx: Context) {
   const path = resolve(process.env.ASONAI_DATA_DIR || process.cwd(), 'workspace')
@@ -48,7 +80,7 @@ export async function initializeAsonaiSettings(ctx: Context, config: Config): Pr
   const settings = createSettingsAdapter(ctx, config)
   const current = settings.get() as AsonaiSettings
   const selected = current.workspaceId ? ctx.workspaceRegistry.get(WorkspaceId(current.workspaceId)) : undefined
-  const defaultWorkspace = selected !== undefined && await selected.status() === 'ok'
+  const defaultWorkspace = selected !== undefined && await available(ctx, selected)
     ? selected : await ensureProjectWorkspace(ctx)
   const patch: Record<string, string> = {}
   if (current.workspaceId === undefined || current.workspaceId === '') {
@@ -79,7 +111,7 @@ async function resolveVoiceWorkspace(ctx: Context, settings: ReturnType<typeof c
   const current = settings.get() as AsonaiSettings
   const selectedId = current.workspaceId
   const selected = selectedId ? ctx.workspaceRegistry.get(WorkspaceId(selectedId)) : undefined
-  if (selected !== undefined && await selected.status() === 'ok') return selected
+  if (selected !== undefined && await available(ctx, selected)) return selected
 
   const defaultWorkspace = await ensureProjectWorkspace(ctx)
   if (current.defaultWorkspaceId !== String(defaultWorkspace.id)) {
@@ -109,7 +141,7 @@ export async function createAttachedVoiceSession(options: {
   const handle = await options.ctx.agents.create({
     sessionId: SessionId(options.sessionId),
     agentOptions: modelSelection,
-    meta: { cwd: workspace.path, agentPreset: options.presetId },
+    meta: { cwd: mainDirectory(options.ctx.workspaceRegistry, workspace), agentPreset: options.presetId },
     setup: options.setup,
   })
   try {

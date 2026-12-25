@@ -38,7 +38,9 @@ class DshPresetTests(unittest.TestCase):
         delegated_ids = {row["id"] for row in delegated}
         self.assertIn("tool-subagent", delegated_ids)
         self.assertIn("tool-subagent-control", delegated_ids)
-        self.assertIn("workflow-ptc", delegated_ids)
+        for retired in ("workflow-ptc", "tool-workflow", "tool-ralph"):
+            self.assertNotIn(retired, delegated_ids)
+        self.assertNotIn("workflowEngine", by_id["delegation"].get("isolate", {}))
         self.assertNotIn("workflow-worker-thread", delegated_ids)
         self.assertNotIn("restrict", (self.preset_dir / "agent.cordis.yml").read_text(encoding="utf-8").lower())
 

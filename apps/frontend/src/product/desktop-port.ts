@@ -177,6 +177,8 @@ export interface DesktopWorkspacePort {
   resourceInstallPlan(resourceId: string): Promise<ResourceInstallPlan>
   /** workspace_info（工作区信息）：可在 Voice（语音服务）就绪前读取。 */
   workspaceInfo(): Promise<WorkspaceInfo>
+  /** executionDirectories（本机附加目录），add 打开目录选择，remove 移除登记。 */
+  executionDirectories?(add: boolean, remove?: string): Promise<string[]>
   setAgentDebugAllowed(allowed: boolean): Promise<void>
   setStartupIdentity(administrator: boolean, restart: boolean): Promise<void>
   /** workspace_choose（选择工作区）：打开原生文件夹选择器，取消时返回 null。 */
@@ -317,6 +319,7 @@ export function desktopPort(): DesktopPort {
     floatingWindow: action => call('floating_window_command', { action }),
     controlFloatingSession: action => call('control_floating_session', { action }),
     workspaceInfo: () => call<WorkspaceInfo>('workspace_info'),
+    executionDirectories: (add, remove) => call<string[]>('execution_directories', { add, remove }),
     setAgentDebugAllowed: allowed => call('agent_debug_set_allowed', { allowed }),
     setStartupIdentity: (administrator, restart) => call('desktop_startup_identity', { administrator, restart }),
     chooseWorkspace: () => call<WorkspaceChoice | null>('workspace_choose'),

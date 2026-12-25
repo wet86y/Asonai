@@ -15,7 +15,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { ToolSchema } from '@deepseek-ai/dsh-llm'
 import type { ToolExecution, ToolRunContext } from '@deepseek-ai/dsh-tools'
 import { ToolArgsError, validateJsonSchemaValue, type ObjectJsonSchema } from '@deepseek-ai/dsh-tools'
-import { SubagentError } from './error.js'
+import { HarnessError } from '@deepseek-ai/dsh-llm'
 
 /** The model-facing tool name a structured child must call to finish. */
 export const STRUCTURED_OUTPUT_TOOL = 'structured_output'
@@ -103,7 +103,7 @@ export function attachStructuredRuntime(
       // within the same turn, exactly like a schema-validated defineTool call.
       if (violations.length > 0) { failures++; throw new ToolArgsError(violations) }
       if (!canComplete()) {
-        throw new SubagentError('Process pending messages before submitting structured output.', 'STRUCTURED_OUTPUT_PENDING_INPUT')
+        throw new HarnessError('Process pending messages before submitting structured output.', 'STRUCTURED_OUTPUT_PENDING_INPUT')
       }
       // Two-phase commit, keyed by THIS execution: later transformable
       // waterfalls may still turn the success into an error. ToolRuntime has
@@ -116,7 +116,7 @@ export function attachStructuredRuntime(
 
   childCtx.systemPrompt.section({
     name: `tool:${STRUCTURED_OUTPUT_TOOL}`,
-    order: childCtx.systemPrompt.getSectionOrder('STRUCTURED_OUTPUT'),
+    order: 9900, // 保留原结构化提交指引的末尾顺序。
     text: STRUCTURED_OUTPUT_INSTRUCTION,
   })
 

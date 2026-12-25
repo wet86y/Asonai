@@ -10,7 +10,7 @@ import { presetTools } from '../../../config/dsh/compatibility.mjs'
 const here = dirname(fileURLToPath(import.meta.url))
 import { projectRoot } from '../../../scripts/project-root.mjs'
 const repo = projectRoot(import.meta.url)
-const sourceRoot = resolve(repo, '.local/build/dsh/rc3/source')
+const sourceRoot = resolve(repo, '.local/build/dsh/alpha1/source')
 const outputRoot = resolve(process.argv[2] ?? resolve(repo, '.local/build/dsh/bundles/asonai'))
 const runtimeBundles = resolve(repo, '.local/build/dsh/bundles')
 const rel = relative(runtimeBundles, outputRoot)
@@ -62,10 +62,10 @@ const pluginPeers = Object.entries(manifest.peerDependencies)
 if (sourcePackage.version !== hostLock.version
   || pluginPeers.some(([name, version]) => name.startsWith('@deepseek-ai/dsh-') && version !== hostLock.version)
   || manifest.engines?.dsh !== hostLock.version
-  || manifest.peerDependencies['@deepseek-ai/cordis'] !== '~4.2.1'
-  || manifest.dependencies['@deepseek-ai/schemastery'] !== '~3.20.1'
+  || manifest.peerDependencies['@deepseek-ai/cordis'] !== '~4.2.2-alpha.3'
+  || manifest.dependencies['@deepseek-ai/schemastery'] !== '~3.20.2-alpha.3'
   || manifest.dependencies.zod !== hostZod.version
-  || manifest.devDependencies['@deepseek-ai/cordis-plugin-loader'] !== '~1.2.1') {
+  || manifest.devDependencies['@deepseek-ai/cordis-plugin-loader'] !== '~1.2.2-alpha.3') {
   throw new Error('插件源码、兼容范围或 DSH（代理宿主）依赖尚未同步至目标版本')
 }
 await compile(resolve(here, 'src'))
@@ -106,7 +106,7 @@ const yamlField = field => {
   return JSON.stringify(value)
 }
 const composition = (await readFile(resolve(here, 'preset/shadow-agent/agent.cordis.yml'), 'utf8')).trimEnd()
-for (const id of ['tool-pwsh', 'tool-fs', 'tool-jobs', 'tool-skill', 'compaction-basic', 'tool-subagent', 'tool-web', 'workflow-ptc']) {
+for (const id of ['tool-pwsh', 'tool-fs', 'tool-jobs', 'tool-skill', 'compaction-basic', 'tool-subagent', 'tool-subagent-control', 'tool-web']) {
   if (!composition.includes(`id: ${id}`)) throw new Error(`代理预设缺少原有能力：${id}`)
 }
 if (/tools\.restrict|exact safe tool surface/u.test(composition)) throw new Error('影子代理预设不得缩减默认工具可见性')

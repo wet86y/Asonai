@@ -1,26 +1,26 @@
 {
   "schema_version": 1,
   "repository": "https://github.com/deepseek-ai/deepseek-harness",
-  "commit": "181d6850adc0aee018af2e4d66def7f42f23e3be",
-  "version": "0.3.0-rc.3",
+  "commit": "e018ed8b99eca2bef24dcd5299146e4e9ab002c4",
+  "version": "0.4.0-alpha.1",
   "license": "MIT",
   "adaptation_revision": 4,
   "imported_files": [
     {
       "source": "packages/subagent/subagent/src/index.ts",
-      "source_sha256": "41ecc39e1a32bbced00b5f5a5c1d7db58caf609e7d5d8c366685a0a01e2d2ed9",
+      "source_sha256": "3de798d357195f8fa9143dae65b115737d412178a40dc82880442156171e6af4",
       "destination": "integrations/dsh/asonai/src/subagents/upstream/index.ts",
       "changes": "一换一提供官方同名服务、官方远程协议与会话投影；接入统一角色任务所有者；语音树拒绝无法安装固定模板的外部执行后端。"
     },
     {
       "source": "packages/subagent/subagent/src/manager.ts",
-      "source_sha256": "0b1e770953cbc1f048caaf6758e52c0ae1e636deb8f73d1a2e2f300928ffb1e7",
+      "source_sha256": "f96bad9166a6e0fde7bae1fccc7fd8496c2a7edf8b5540b1937d503a9f2f63d6",
       "destination": "integrations/dsh/asonai/src/subagents/upstream/manager.ts",
       "changes": "共同创建/恢复入口应用固定角色及实际深度；程序任务延迟首输入、保留驻留；后台创建/恢复和协作独立于根结算，关闭仍追踪排空；冷恢复通知与结果所有者持久交付；显式父消息在目标落盘后确认，保存未确认保留原结论；普通失败回传脱敏诊断；普通委派消息和结果校验创建时的根会话与控制代次稳定执行身份，普通结果由就绪事件合并调度；控制台沿用官方结算。"
     },
     {
       "source": "packages/subagent/subagent/src/activation.ts",
-      "source_sha256": "01885557bd6dcbcbfa03192d5298e5fd96154747e7213e710b958b7ced9db91c",
+      "source_sha256": "4a70b1396d5b0231cb46e605b73c0ff47cb093e9e3fbe080f6cc54fb34093f2c",
       "destination": "integrations/dsh/asonai/src/subagents/upstream/activation.ts",
       "changes": "保留官方结算与公共类型、错误身份；项目内相对导入使用 .js（脚本文件）；保存普通委派的父执行身份，保存普通执行失败的脱敏错误码与说明，沿现有父通知回传，不以笼统失败替代诊断。"
     },
@@ -38,7 +38,7 @@
     },
     {
       "source": "packages/subagent/subagent/src/continuation-messages.ts",
-      "source_sha256": "13acfac9cd56e3a47bcd74080bdd8dc145fb3c387510a0fbfaa7a7f08caf5393",
+      "source_sha256": "acbcdb932228c270e4709d79354c3d171d67506e84354169b3b1ed4c3bb6a58d",
       "destination": "integrations/dsh/asonai/src/subagents/upstream/continuation-messages.ts",
       "changes": "保留官方实现，仅将项目内相对导入后缀改为发布后的 .js（脚本文件）；公共类型和错误身份重新导出官方包。"
     },
@@ -73,6 +73,7 @@
       "changes": "保留官方实现，仅将项目内相对导入后缀改为发布后的 .js（脚本文件）；公共类型和错误身份重新导出官方包。"
     },
     {
+      "source_commit": "181d6850adc0aee018af2e4d66def7f42f23e3be",
       "source": "packages/subagent/subagent/src/structured.ts",
       "source_sha256": "527a3626904425cd949854390464305bd0df9b9a01db855e747abae6d611b7d9",
       "destination": "integrations/dsh/asonai/src/subagents/upstream/structured.ts",
@@ -94,6 +95,7 @@
     "adaptation_revision": "项目派生修订",
     "imported_files": "导入文件与原文摘要",
     "source": "原始源码路径",
+    "source_commit": "保留上游已退役文件时对应的原始提交",
     "source_sha256": "原文内容摘要",
     "destination": "项目维护路径",
     "changes": "项目修改说明",

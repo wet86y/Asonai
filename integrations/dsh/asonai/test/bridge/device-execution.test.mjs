@@ -18,6 +18,24 @@ function frozenFixture() {
   return {binding,execution,update,exec,calls}
 }
 
+test('工作区写入可直接使用附加目录，但不授予相邻目录或完全权限', async () => {
+  const execution = new DeviceExecution({}, {})
+  const target = {device_id:'client', workspace_id:'workspace', path:'D:/work', cwd:'D:/work',
+    directories:[{path:'E:/docs',scope_id:'docs-id'}]}
+  execution.prepare = async () => target
+  execution.contexts.validate = () => {}
+  execution.dispatch = async (_exec, frozen, args, _signal, allowOutside) => {
+    assert.equal(frozen, target)
+    assert.equal(allowOutside, false)
+    return args
+  }
+  const agent = {id:'root',session:{},ctx:{get:()=>({resolve:()=>({mode:'workspace-write'})})}}
+  const write = file_path => execution.invoke({name:'write',agent,signal:new AbortController().signal},{file_path,content:'ok'})
+  assert.equal((await write('E:/docs/result.txt')).file_path.replaceAll('\\','/'), 'E:/docs/result.txt')
+  await assert.rejects(write('E:/docs-other/result.txt'), /超出工作区权限/u)
+  await assert.rejects(write('E:/docs/../result.txt'), /超出工作区权限/u)
+})
+
 test('办公转换期间同设备重连，原产物不能在新代次写回',async()=>{
   const f=frozenFixture(),entered=Promise.withResolvers(),release=Promise.withResolvers()
   const work=f.execution.document(f.exec,{input:'input.pdf'},{async execute(){entered.resolve();await release.promise;return {file:'MUST_NOT_READ_OR_UPLOAD'}}})
@@ -58,10 +76,10 @@ test('原生执行流断开保留原任务与设备编号，明确准入拒绝�
   await assert.rejects(f.execution.dispatch(f.exec, target, {}, f.exec.signal, false), error => error === denied)
 })
 
-test('命令准备超时后失去原终态时保留未知错误，不合成已停止的成功回执',async()=>{
+for (const description of ['终态未知回归', undefined]) test('命令准备超时后失去原终态时保留未知错误，不合成已停止的成功回执：'+(description ?? '省略说明'),async()=>{
   let task,killCount=0,removeCount=0
   const registry={
-    start(spec){task=spec.run({append(){},updateProgress(){}});return 'owned-command'},
+    start(spec){assert.ok(!spec.label.includes('undefined'));task=spec.run({append(){},updateProgress(){}});return 'owned-command'},
     async wait(){return {status:'running'}},
     kill(){++killCount;task.cancel()},
     remove(){++removeCount},
@@ -78,7 +96,7 @@ test('命令准备超时后失去原终态时保留未知错误，不合成已�
   }
   const agent={id:'agent',session:{},ctx:{get:()=>({resolve:()=>({mode:'workspace-write'})})}}
   await assert.rejects(execution.invoke({agent,name:'pwsh',callId:'original-call',signal:new AbortController().signal},
-    {command:'Write-Output value',description:'终态未知回归'}),/UNKNOWN_RESULT/u)
+    {command:'Write-Output value',...(description ? {description} : {})}),/UNKNOWN_RESULT/u)
   assert.equal(killCount,1)
   assert.equal(removeCount,0,'未知操作保留原生作业，不能假装已结算后清除')
 })

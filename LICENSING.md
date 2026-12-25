@@ -79,16 +79,16 @@ PolyForm Noncommercial 1.0.0 仅许可符合该许可证定义的非商业用途
 
 ## DSH 子代理服务派生组件
 
-`integrations/dsh/asonai/src/subagents/upstream/`（子代理服务派生目录）中的管理器及配套实现来自 DeepSeek Harness（深度求索代理宿主）`0.3.0-rc.3`，原始版权为 `Copyright (c) 2026 DeepSeek`，采用 MIT（宽松开源许可证）。[来源锁](config/dsh/subagents-upstream.lock.json)记录固定提交、逐文件原文摘要和修改范围，[完整许可](licenses/dsh-subagent-MIT.txt)随功能包保留为 `dsh-subagent-MIT.txt`。
+`integrations/dsh/asonai/src/subagents/upstream/`（子代理服务派生目录）中的管理器及配套实现来自 DeepSeek Harness（深度求索代理宿主）`0.4.0-alpha.1`，其中已经退役的结构化提交实现保留 `0.3.0-rc.3` 的来源，原始版权为 `Copyright (c) 2026 DeepSeek`，采用 MIT（宽松开源许可证）。[来源锁](config/dsh/subagents-upstream.lock.json)记录固定提交、逐文件原文摘要和修改范围，[完整许可](licenses/dsh-subagent-MIT.txt)随功能包保留为 `dsh-subagent-MIT.txt`。
 
 项目新增的角色策略、逐任务提交、持久交付和业务接入按根目录 Apache-2.0（Apache 2.0 开源许可证）授权；这不替换派生代码原有的 MIT 版权和许可条件。官方安装包及上游仓库不承载项目修改。
 
 ### 原生电脑控制
 
-`integrations/dsh/cua-windows`（项目适配源码）在隔离目录中适配 [DeepSeek Harness（代理宿主）官方电脑控制源码](https://github.com/deepseek-ai/deepseek-harness/tree/181d6850adc0aee018af2e4d66def7f42f23e3be/packages/computer-use/cua-windows/native)。[组件来源锁](config/dsh/cua-windows.lock.json)记录原始文件、项目适配、依赖与本地重建清单摘要。完整程序及轻客户端保留上游许可及第三方声明。三项 JSON（结构化数据）相关依赖 Json.More.Net、JsonPointer.Net 和 JsonSchema.Net 附带 `OSMFEULA.txt`（维护费用许可协议），公开分发前须核对这些依赖的许可条件及随包声明。
+`integrations/dsh/cua-windows`（项目适配源码）在隔离目录中适配 [DeepSeek Harness（代理宿主）官方电脑控制源码](https://github.com/deepseek-ai/deepseek-harness/tree/e018ed8b99eca2bef24dcd5299146e4e9ab002c4/packages/computer-use/cua-windows/native)。[组件来源锁](config/dsh/cua-windows.lock.json)记录原始文件、项目适配、依赖与本地重建清单摘要。完整程序及轻客户端保留上游许可及第三方声明。三项 JSON（结构化数据）相关依赖 Json.More.Net、JsonPointer.Net 和 JsonSchema.Net 附带 `OSMFEULA.txt`（维护费用许可协议），公开分发前须核对这些依赖的许可条件及随包声明。
 
 ## 官方电脑组件与应用投屏
 
-官方 DSH（代理执行宿主）电脑控制、PTC（程序化工具调用）及 App Cast（应用投屏）固定来源提交为 `181d6850adc0aee018af2e4d66def7f42f23e3be`，版本 `0.3.0-rc.3`。来源、原始文件摘要及适配摘要分别见 `config/dsh/cua-windows.lock.json`（电脑组件锁）、`config/dsh/ptc-computer.lock.json`（程序运行器锁）和 `config/dsh/app-cast.lock.json`（投屏锁）。项目扩展不改变官方代码的原许可证。
+官方 DSH（代理执行宿主）电脑控制、PTC（程序化工具调用）及 App Cast（应用投屏）固定来源提交为 `e018ed8b99eca2bef24dcd5299146e4e9ab002c4`，版本 `0.4.0-alpha.1`。来源、原始文件摘要及适配摘要分别见 `config/dsh/cua-windows.lock.json`（电脑组件锁）、`config/dsh/ptc-computer.lock.json`（程序运行器锁）和 `config/dsh/app-cast.lock.json`（投屏锁）。项目扩展不改变官方代码的原许可证。
 
 派生程序运行器与对象引导保留官方来源，并随插件保留官方 MIT（宽松开源许可证）副本；原生电脑组件随包携带对应官方及依赖许可。App Cast 原生组件在 `tools/dsh-app-cast/win-x64`（投屏组件目录）内携带官方 MIT 许可及构建清单，插件派生宿主状态机保留同一官方来源。像素通道适配及项目专门业务新增代码的适用范围与根许可证一致。

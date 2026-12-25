@@ -1,7 +1,7 @@
 {
-  "version": "0.3.0-rc.3",
-  "commit": "181d6850adc0aee018af2e4d66def7f42f23e3be",
-  "source": "https://github.com/deepseek-ai/deepseek-harness/tree/181d6850adc0aee018af2e4d66def7f42f23e3be/packages/computer-use/app-cast",
+  "version": "0.4.0-alpha.1",
+  "commit": "e018ed8b99eca2bef24dcd5299146e4e9ab002c4",
+  "source": "https://github.com/deepseek-ai/deepseek-harness/tree/e018ed8b99eca2bef24dcd5299146e4e9ab002c4/packages/computer-use/app-cast",
   "platform": "win32-x64",
   "license_sha256": "ebb4f09972aee8608be255debaf78451a68e95c290f55c240dec2ecfa16ea6be",
   "source_files": {
@@ -28,6 +28,6 @@
     "manifest_sha256": "已审核构建清单的 SHA-256（安全散列算法）摘要",
     "host_sha256": "官方投屏宿主状态机源码的 SHA-256（安全散列算法）摘要"
   },
-  "manifest_sha256": "bc3076fae76ef1bdff94652df0fdcfbe69e321e23c3821a7bf7f2bf9e7e3f84c",
+  "manifest_sha256": "bdc91ab983ed39330d1aab9bff9aca4b967acd7bb063fe0c87688c1e1f781fb1",
   "host_sha256": "91230d8c1e0d11ff18bb3c0577d8c287728970b588d3b5aad73a8d5298167070"
 }

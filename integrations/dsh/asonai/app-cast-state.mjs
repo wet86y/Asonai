@@ -3,7 +3,7 @@ import {readFile} from 'node:fs/promises'
 import {createHash} from 'node:crypto'
 
 export async function buildAppCastState() {
-  const source=await readFile(new URL('../../../.local/build/dsh/rc3/source/packages/computer-use/app-cast/lib/index.js',import.meta.url),'utf8')
+  const source=await readFile(new URL('../../../.local/build/dsh/alpha1/source/packages/computer-use/app-cast/lib/index.js',import.meta.url),'utf8')
   const lock=JSON.parse(await readFile(new URL('../../../config/dsh/app-cast.lock.json',import.meta.url),'utf8'))
   if(createHash('sha256').update(source).digest('hex')!==lock.host_sha256)throw Error('官方投屏状态机源码摘要变化，需复核。')
   const start=source.indexOf('\t\tisDismissed(sessionId, windowId) {')

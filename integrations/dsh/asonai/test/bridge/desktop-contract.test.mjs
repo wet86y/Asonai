@@ -9,7 +9,7 @@ import { deviceQueries, rootDeviceTools } from '../../../../../.local/build/dsh/
 import { capabilityOf } from '../../../../../.local/build/dsh/bundles/asonai-test/lib/subagents/roles.js'
 import { pathToFileURL } from 'node:url'
 
-const host = path => new URL('../../../../../.local/build/dsh/rc3/source/' + path, import.meta.url)
+const host = path => new URL('../../../../../.local/build/dsh/alpha1/source/' + path, import.meta.url)
 const requireHost = createRequire(host('apps/cli/package.json'))
 const loadHost = name => import(pathToFileURL(requireHost.resolve('@deepseek-ai/' + name)).href)
 const { Context } = await loadHost('cordis')

@@ -64,7 +64,7 @@ def verify_cua(directory: Path) -> None:
 
 
 def _source(lock: dict) -> Path:
-    for path in (LOCAL / "build/dsh/rc3/source", LOCAL / "build/dsh/source"):
+    for path in (LOCAL / "build/dsh/alpha1/source", LOCAL / "build/dsh/source"):
         if not (path / SOURCE).is_dir():
             continue
         _plain(path)

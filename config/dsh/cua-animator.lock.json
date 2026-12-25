@@ -1,5 +1,5 @@
 {
-  "commit": "181d6850adc0aee018af2e4d66def7f42f23e3be",
+  "commit": "e018ed8b99eca2bef24dcd5299146e4e9ab002c4",
   "dependencies": [
     {
       "content_hash": "hyLfq7fRYbq8m3ENGqgEYkqxLeLx2xmNMlf6UG1a7RQo9OsTsfm4Ch/E6O+A5vYQ2ThneLUn1CHF644lmH5QhA==",
@@ -138,5 +138,5 @@
     "dsh-cua-animator.json": "0e5ad8c319adfc5988b6e9d6ab178436aeff2f734e8771689a7f0565494ab89d"
   },
   "packages_sha256": "fb12b4ccc1f94e28911fb01a572c19611ed9a2ef661f26f81b5754d00d959cd9",
-  "source": "https://github.com/deepseek-ai/deepseek-harness/tree/181d6850adc0aee018af2e4d66def7f42f23e3be/packages/computer-use/cua-windows"
+  "source": "https://github.com/deepseek-ai/deepseek-harness/tree/e018ed8b99eca2bef24dcd5299146e4e9ab002c4/packages/computer-use/cua-windows"
 }

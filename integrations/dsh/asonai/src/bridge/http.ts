@@ -21,7 +21,7 @@ import type { Json } from '../shared/protocol.js'
 import { BUNDLE_VERSION } from '../shared/version.js'
 import { CallbackScope } from '../shared/callback.js'
 import { BRIDGE_NAME as name, MAX_OBSERVER_RECORDS } from '../shared/identity.js'
-import { createAttachedVoiceSession } from './settings.js'
+import { createAttachedVoiceSession, mainDirectory, sessionOwner } from './settings.js'
 import { installRootTools } from './tools.js'
 import { installDispatch } from '../subagents/dispatch-tools.js'
 import { installMaterialReader } from './material-reader.js'
@@ -322,7 +322,8 @@ export function createBridgeRoute(ctx: Context, config: Config, bindings: Map<st
               async opened(strict = false) {
                 // 使用根会话持久工作目录；设置变更不能把旧根的研究资料改挂到另一个工作区。
                 const cwd = binding.handle!.agent.session.header.cwd
-                const workspace = cwd ? await ctx.workspaceRegistry.resolveByPath(cwd) : undefined
+                const ownerWorkspace = sessionOwner(ctx.workspaceRegistry, binding.handle!.agent.session.id)
+                const workspace = ownerWorkspace === undefined && cwd ? await ctx.workspaceRegistry.resolveByPath(cwd) : ownerWorkspace
                 if (!workspace) {
                   if (strict) throw new Error('根会话工作区不可用，无法确认所有代理上下文重置。')
                   console.error('[voice-session-context] 根会话缺少已登记工作区，研究分支未开启。'); return
@@ -368,7 +369,7 @@ export function createBridgeRoute(ctx: Context, config: Config, bindings: Map<st
                     binding.researchCards = tool
                     return () => { if (binding.researchCards === tool) delete binding.researchCards }
                   },
-                  voiceSessionId: binding.voiceSessionId, epoch: binding.epoch, workspaceId, cwd: workspace.path,
+                  voiceSessionId: binding.voiceSessionId, epoch: binding.epoch, workspaceId, cwd: cwd ?? mainDirectory(ctx.workspaceRegistry, workspace),
                   captureResearchFiles: async (paths, exec) => binding.routedExecution?.captureResearchFiles(paths, exec),
                   updateExecutionSnapshot: snapshot => {
                     if (binding.state === 'active' && binding.voiceSessionId === body.voice_session_id && binding.epoch === body.epoch) binding.execution?.update(snapshot)

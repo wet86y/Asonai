@@ -1,7 +1,7 @@
 /** 脚本等待候选的语法及兼容回归，只解析代码，不访问真实设备。 */
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {parse} from '../../../../../.local/build/dsh/rc3/source/node_modules/.pnpm/acorn@8.18.0/node_modules/acorn/dist/acorn.mjs'
+import {parse} from '../../../../../.local/build/dsh/alpha1/source/node_modules/.pnpm/acorn@8.18.0/node_modules/acorn/dist/acorn.mjs'
 import {adaptComputerWaits} from '../../adaptive-waits.mjs'
 
 const rewrite=code=>adaptComputerWaits(code,parse)

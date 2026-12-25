@@ -8,7 +8,7 @@ import { projectRoot } from './project-root.mjs'
 const repoRoot = projectRoot(import.meta.url)
 const bridgeDir = resolve(process.argv[2] ?? resolve(repoRoot, 'integrations/dsh/asonai'))
 const artifactDir = resolve(process.argv[3] ?? resolve(repoRoot, '.local/build/dsh/bundles/asonai'))
-const sourceDir = resolve(process.argv[4] ?? resolve(repoRoot, '.local/build/dsh/rc3/source'))
+const sourceDir = resolve(process.argv[4] ?? resolve(repoRoot, '.local/build/dsh/alpha1/source'))
 const clientRoot = resolve(sourceDir, 'packages/client')
 
 function assertContained(parent, target) {

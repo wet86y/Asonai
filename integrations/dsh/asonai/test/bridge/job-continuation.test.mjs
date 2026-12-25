@@ -16,7 +16,7 @@ import { installRootMaterials } from '../../../../../.local/build/dsh/bundles/as
 import { installRootTools } from '../../../../../.local/build/dsh/bundles/asonai-test/lib/bridge/tools.js'
 import { finishStep } from '../../../../../.local/build/dsh/bundles/asonai-test/lib/context-reuse/managed.js'
 import * as controls from '../../../../../.local/build/dsh/bundles/asonai-test/lib/bridge/job-controls/index.js'
-const require = createRequire(new URL('../../../../../.local/build/dsh/rc3/source/apps/cli/package.json', import.meta.url))
+const require = createRequire(new URL('../../../../../.local/build/dsh/alpha1/source/apps/cli/package.json', import.meta.url))
 const load = name => import(pathToFileURL(require.resolve('@deepseek-ai/' + name)).href)
 const { Context } = await load('cordis')
 const { mountAgentLoopTestHarness } = await load('dsh-agent-loop-testkit')

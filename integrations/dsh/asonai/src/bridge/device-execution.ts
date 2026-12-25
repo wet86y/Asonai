@@ -1,4 +1,5 @@
 import { executionId } from '../shared/execution-identity.js'
+import { sessionOwner } from './settings.js'
 import { randomUUID, createHash } from 'node:crypto'
 import { win32, posix } from 'node:path'
 import { defineTool, type ToolDefinition, type ToolExecution, type ToolRunContext } from '@deepseek-ai/dsh-tools'
@@ -39,7 +40,7 @@ export const hostCommand = defineTool({
         name:'host_command', description:'先用 execution_context（执行环境）核对独立主机和工作区。host_command（沙箱命令）按已核验的执行权限运行。仅有 host_checked_command（普通用户命令）时没有进程隔离，仅在已开启完全权限时执行，命令可能访问该账户权限内的其他位置。禁止自动转为无隔离执行、重做或改投。',
         parameters:{
           command:{type:'string',required:true,description:'command（远端命令正文），微软系统使用 Windows PowerShell（系统命令行），其他主机使用 /bin/sh（系统命令解释器）。'},
-          description:{type:'string',required:true,description:'description（操作目的）。'},
+          description:{type:'string',description:'description（可选操作目的，提供时须为非空文本）。'},
           workdir:{type:'string',description:'workdir（工作目录），限已登记的实际工作区。'},
           timeoutMs:{type:'integer',description:'timeoutMs（前台等待毫秒数）。'},
           run_in_background:{type:'boolean',description:'run_in_background（是否后台执行）。'},
@@ -104,8 +105,10 @@ export class DeviceExecution {
       try {const info=statSync(directory,{bigint:true});this.contexts.directoryIdentity(agent,directory,`${info.dev}:${info.ino}`)} catch {this.contexts.directoryIdentity(agent,directory,'unavailable')}
     }
     if (directory && agent.id === this.binding.dshSessionId) {
-      const workspace = this.ctx.get('workspaceRegistry')?.list().find(workspace => workspace.path === (agent.session.header?.cwd ?? directory))
-      const root = workspace?.path ?? agent.session.header?.cwd ?? directory
+      const registry = this.ctx.get('workspaceRegistry')
+      const root = agent.session.header?.cwd ?? directory
+      const owner = registry && sessionOwner(registry, agent.session.id)
+      const workspace = owner === undefined ? registry?.list().find(item => 'path' in item && item.path === root) : owner
       const info = statSync(root,{bigint:true})
       this.contexts.setLocal(String(workspace?.id ?? 'server-workspace'), root, `${info.dev}:${info.ino}`)
     }
@@ -308,8 +311,7 @@ export class DeviceExecution {
     const policy = exec.agent!.ctx.get('sandboxPolicy')!.resolve({ session: exec.agent!.session })
     const file = typeof args.file_path === 'string' ? executionPath(target, args.file_path) : undefined
     const cwd = executionPath(target, typeof args.workdir === 'string' ? args.workdir : '.')
-    const paths = /^[A-Za-z]:|^\\\\/.test(target.path) ? win32 : posix
-    const inside = (path: string) => { const relative = paths.relative(target.path, path); return !relative.startsWith('..' + paths.sep) && relative !== '..' && !paths.isAbsolute(relative) }
+    const inside = (path: string) => insideWorkspace(target, path)
     const write = exec.name === 'write' || exec.name === 'edit'
     const command = exec.name === 'pwsh' || exec.name === 'bash' || exec.name === 'host_command'
     if (target.host_id) {
@@ -323,7 +325,8 @@ export class DeviceExecution {
       }
     }
     if(command && args.run_in_background===true && !backgroundAllowed) throw new Error('本部署未启用 run_in_background。')
-    if (command && (typeof args.command !== 'string' || !args.command.trim() || typeof args.description !== 'string' || !args.description.trim()
+    if (command && (typeof args.command !== 'string' || !args.command.trim()
+      || args.description !== undefined && (typeof args.description !== 'string' || !args.description.trim())
       || args.timeoutMs !== undefined && (typeof args.timeoutMs !== 'number' || !Number.isFinite(args.timeoutMs) || args.timeoutMs <= 0)
       )) {
       throw new Error('命令、说明或超时不符合原生 Shell 工具契约；本次未派发。')
@@ -351,7 +354,7 @@ export class DeviceExecution {
     const controller=new AbortController(), terminal=Promise.withResolvers<Record<string,Json>>()
     void terminal.promise.catch(()=>undefined)
     let spawned=false
-    const id=registry.start({kind:'device-command',owner:exec.agent!.id,label:exec.name+' · '+target.device_id+' · '+String(args.description),
+    const id=registry.start({kind:'device-command',owner:exec.agent!.id,label:[exec.name,target.device_id,args.description].filter(Boolean).join(' · '),
       toolCall:{callId:exec.callId,rootCallId:exec.rootCallId},run:job=>({cancel:()=>controller.abort(),
         done:Promise.resolve().then(()=>this.dispatch(exec,target,{...args,timeoutMs},controller.signal,allowOutside,event=>{
           if(event.phase==='spawned') spawned=true
@@ -470,6 +473,10 @@ export function executionPath(target: ExecutionTarget, path: string): string {
 
 export function insideWorkspace(target: ExecutionTarget, path: string): boolean {
   const paths = /^[A-Za-z]:|^\\\\/.test(target.path) ? win32 : posix
-  const relative = paths.relative(target.path, executionPath(target, path))
-  return relative !== '..' && !relative.startsWith('..' + paths.sep) && !paths.isAbsolute(relative)
+  const absolute = executionPath(target, path)
+  const within = (root: string) => {
+    const relative = paths.relative(root, absolute)
+    return relative !== '..' && !relative.startsWith('..' + paths.sep) && !paths.isAbsolute(relative)
+  }
+  return within(target.path) || (!target.host_id && target.directories?.some(dir => within(dir.path)) === true)
 }

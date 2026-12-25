@@ -16,7 +16,7 @@ import { prepareMaterial } from '../../../../../.local/build/dsh/bundles/asonai-
 
 const binding = { state: 'active', dshSessionId: 'root' }
 // hostRequire（固定宿主依赖解析）：供应商与裁剪插件由宿主持有，不要求业务包重复安装。
-const hostRequire = createRequire(new URL('../../../../../.local/build/dsh/rc3/source/apps/cli/package.json', import.meta.url))
+const hostRequire = createRequire(new URL('../../../../../.local/build/dsh/alpha1/source/apps/cli/package.json', import.meta.url))
 // executionMetadata（执行事实元数据夹具）：模拟宿主事件，独立于模型可见正文。
 const executionMetadata = new Map()
 function modelBinding(scope, messages) {

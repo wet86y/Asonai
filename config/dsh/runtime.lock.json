@@ -1,9 +1,9 @@
 {
   "schema_version": 1,
   "repository": "https://github.com/deepseek-ai/deepseek-harness.git",
-  "tag": "dsh-v0.3.0-rc.3",
-  "commit": "181d6850adc0aee018af2e4d66def7f42f23e3be",
-  "version": "0.3.0-rc.3",
+  "tag": "dsh-v0.4.0-alpha.1",
+  "commit": "e018ed8b99eca2bef24dcd5299146e4e9ab002c4",
+  "version": "0.4.0-alpha.1",
   "package_manager": "pnpm@11.28.5",
   "minimum_node_version": "24.22.3",
   "supported_platforms": [
@@ -62,5 +62,5 @@
     "plugin_record": "项目插件适配记录",
     "source_zip_sha256": "锁定提交官方源码压缩包的 SHA-256（安全摘要）"
   },
-  "source_zip_sha256": "d1aba527a4ae90d6d099d70fdef1a620c1d69d41b26667384ff1f9fa4c8596e0"
+  "source_zip_sha256": "77c0e2d773a345ba0b2010ec49d282b58dd2c739b912c53ec81800704d8f37e4"
 }

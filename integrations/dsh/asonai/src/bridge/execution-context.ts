@@ -107,7 +107,12 @@ export class ExecutionContexts {
         const workspace = record(entry)
         if (typeof workspace.workspace_id !== 'string' || typeof workspace.path !== 'string'
           || typeof workspace.default !== 'boolean' || typeof workspace.scope_id !== 'string' || typeof workspace.temporary_path !== 'string') continue
-        workspaces.push({ workspace_id: workspace.workspace_id, path: workspace.path, default: workspace.default, scope_id: workspace.scope_id, temporary_path: workspace.temporary_path })
+        const directories = Array.isArray(workspace.directories) ? workspace.directories.flatMap(item => {
+          const {path, scope_id} = record(item)
+          return typeof path === 'string' && typeof scope_id === 'string' ? [{path, scope_id}] : []
+        }) : []
+        workspaces.push({ workspace_id: workspace.workspace_id, path: workspace.path, default: workspace.default,
+          scope_id: workspace.scope_id, temporary_path: workspace.temporary_path, ...(directories.length ? {directories} : {}) })
       }
       devices.set(row.device_id, { device_id: row.device_id, connected: row.connected,
         connection_generation: Number(row.connection_generation), executor_generation: Number(row.executor_generation),

@@ -2055,6 +2055,9 @@ impl SshDeviceConnection {
 /// SshDeviceManager（SSH 设备管理器）：串行管理一条当前信任主机连接。
 #[derive(Default)]
 pub struct SshDeviceManager {
+    // pending_workspaces（本机设置变更），复用已有任务拉取，收到匹配代次的回执后清除。
+    pending_workspaces: Mutex<Option<Arc<Vec<crate::execution_workspace::ExecutionWorkspace>>>>,
+    execution_directories: AtomicBool, // 复用连接时的主机状态，旧端只认识默认目录。
     #[cfg(test)]
     material_timings: std::sync::Mutex<std::collections::BTreeMap<String, [f64; 3]>>,
     key_root: Mutex<Option<PathBuf>>, // key_root（当前工作区的项目私钥目录根；不使用用户目录）。
@@ -3117,9 +3120,11 @@ impl SshDeviceManager {
         if !valid_capabilities {
             return Err("远端设备能力列表必须是固定清单中的排序子集。".into());
         }
+        let mut supports_directories = false;
         if capabilities.iter().any(|value| value == CUA_CAPABILITY || value == "desktop_identity_v1" || value == "window_preview_v2") {
             let status = self.post_json("/v1/status", &serde_json::json!({"protocol_version":1}),
                 timeout.min(Duration::from_secs(5))).await;
+            supports_directories = status.as_ref().is_ok_and(|s| s.status == 200 && s.body["execution_directories"] == true);
             if capabilities.iter().any(|value| value == CUA_CAPABILITY) && !status.as_ref().is_ok_and(desktop_cua_supported) {
                 return Err("电脑操控协议版本不匹配，请同步升级服务端和客户端。".into());
             }
@@ -3133,6 +3138,10 @@ impl SshDeviceManager {
         }
         let mut registration = serde_json::json!({"protocol_version":1,"capabilities":capabilities});
         if capabilities.iter().any(|value| value == "execution_v1") {
+            let mut workspaces = workspaces;
+            if !supports_directories {
+                for workspace in &mut workspaces { workspace.directories.clear(); }
+            }
             registration["workspaces"] = serde_json::to_value(workspaces).map_err(|e| e.to_string())?;
         }
         let response = self
@@ -3166,8 +3175,14 @@ impl SshDeviceManager {
             return Err("主机租约包含客户端未登记的能力。".into());
         }
         drop(slot);
+        self.execution_directories.store(supports_directories, Ordering::Release);
         *self.active_lease.lock().await = Some(lease.clone());
         Ok(lease)
+    }
+
+    pub fn publish_workspaces(&self, rows: Vec<crate::execution_workspace::ExecutionWorkspace>) -> Result<(), String> {
+        *self.pending_workspaces.lock().map_err(|e| e.to_string())? = Some(Arc::new(rows));
+        Ok(())
     }
 
     /// poll_remote_device_task（拉取普通设备任务）：不创建旧播放专用轮询。
@@ -3181,12 +3196,18 @@ impl SshDeviceManager {
         if wait_ms > 5_000 || timeout.is_zero() || timeout > Duration::from_secs(15) {
             return Err("远端设备轮询等待或超时时限无效。".into());
         }
-        let payload = serde_json::json!({
+        let mut payload = serde_json::json!({
             "protocol_version":1,
             "connection_generation":lease.connection_generation,
             "executor_generation":lease.executor_generation,
             "wait_ms":wait_ms,
         });
+        let update = if self.execution_directories.load(Ordering::Acquire) {
+            self.pending_workspaces.lock().map_err(|e| e.to_string())?.clone()
+        } else { None };
+        if let Some(rows) = &update {
+            payload["workspaces"] = serde_json::json!(rows.as_ref());
+        }
 
         let response = self.post_json("/v1/session/poll", &payload, timeout).await?;
         if response.status != 200 {
@@ -3209,6 +3230,12 @@ impl SshDeviceManager {
         if let Some(task) = &poll.task {
             validate_remote_device_task(task, lease)?;
 
+        }
+        if let Some(sent) = update {
+            let mut pending = self.pending_workspaces.lock().map_err(|e| e.to_string())?;
+            if pending.as_ref().is_some_and(|rows| Arc::ptr_eq(rows, &sent)) {
+                *pending = None;
+            }
         }
         Ok(poll.task)
     }

@@ -12,8 +12,8 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 LOCK = ROOT / 'config/dsh/app-cast.lock.json'
-SOURCE = ROOT / '.local/build/dsh/rc3/source/packages/computer-use/app-cast'
-LICENSE = ROOT / '.local/build/dsh/rc3/source/LICENSE'
+SOURCE = ROOT / '.local/build/dsh/alpha1/source/packages/computer-use/app-cast'
+LICENSE = ROOT / '.local/build/dsh/alpha1/source/LICENSE'
 ADAPTER = ROOT / 'integrations/dsh/app-cast'
 ARTIFACT = ROOT / '.local/build/tools/dsh-app-cast/win-x64'
 

@@ -25,9 +25,10 @@ export function installImageCapabilityGuard(ctx: Context, binding: Binding): voi
   // 根代理上下文中的图片都必须按最终模型路由核对视觉能力，覆盖截图工具的直接结果。
   const ownsImages = (messages: readonly { role: string; source: unknown; content: readonly ContentBlock[] }[]) =>
     messages.some(message => message.content.some(part => part.type === 'image' || hasObservation(part)))
-  ctx.on('agent/request-error', async ({ agent, failure }, next) => {
-    if (failure.code === IMAGE_OFFLOAD_REQUIRED_CODE && ownsImages(agent.session.deriveMessages())) {
-      // 截止本次错误，保留原材料；整段上下文仍可走既有正常整理，不能单独卸载图片。
+  ctx.on('agent/request-finish', async ({ agent, reason }, next) => {
+    if ((reason.kind === 'error' || reason.kind === 'aborted') &&
+        reason.failure.code === IMAGE_OFFLOAD_REQUIRED_CODE && ownsImages(agent.session.deriveMessages())) {
+      // 保留语音根会话原图，阻止默认卸载重试。真实失败仍由宿主结算。
       console.warn('[voice-shadow-bridge] image budget exceeded; visual history retained')
       return undefined
     }

@@ -497,7 +497,7 @@ def _dsh_default(key: str) -> str:
 class DshConfig:
     enabled: bool = True
     auto_start: bool = True
-    source_dir: Path = Path(".local/build/dsh/rc3/source")
+    source_dir: Path = Path(".local/build/dsh/alpha1/source")
     home_dir: Path = Path(".local/data/dsh")
     profile_patch: Path = Path("config/dsh/web-profile.patch.yml")
     profile: str = "web"
@@ -814,7 +814,7 @@ class AppConfig:
             dsh=DshConfig(
                 enabled=_bool(dsh.get("enabled"), True),
                 auto_start=_bool(dsh.get("auto_start"), True),
-                source_dir=dsh_runtime_path(dsh.get("source_dir"), ".local/build/dsh/rc3/source", "source_dir"),
+                source_dir=dsh_runtime_path(dsh.get("source_dir"), ".local/build/dsh/alpha1/source", "source_dir"),
                 home_dir=dsh_runtime_path(dsh.get("home_dir"), ".local/data/dsh", "home_dir"),
                 profile_patch=(root / "config" / "dsh" / "web-profile.patch.yml").resolve(),
                 profile=_string(dsh.get("profile"), "web"),

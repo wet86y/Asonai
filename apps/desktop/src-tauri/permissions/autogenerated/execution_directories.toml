@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-execution-directories"
+description = "Enables the execution_directories command without any pre-configured scope."
+commands.allow = ["execution_directories"]
+
+[[permission]]
+identifier = "deny-execution-directories"
+description = "Denies the execution_directories command without any pre-configured scope."
+commands.deny = ["execution_directories"]

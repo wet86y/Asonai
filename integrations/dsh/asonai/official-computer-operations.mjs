@@ -4,11 +4,11 @@ import { createHash } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
 
-const source = new URL('../../../.local/build/dsh/rc3/source/packages/computer-use/cua/src/', import.meta.url)
+const source = new URL('../../../.local/build/dsh/alpha1/source/packages/computer-use/cua/src/', import.meta.url)
 const files = {
-  'coordinates.ts': '10dd16cff7687a947769fe2c4e8511e30c9bb73ab4064c530f79b991e6ab751e',
+  'coordinates.ts': '7de16124d099c7ce48ac9fbe7ae35449884b52f59cf19754e3b08b71c81e1e24',
   'native-observation.ts': '9e3e4c4c2d46cf030a3504e82f13690f8be0c4cb524218f01eaac93f0b56cc28',
-  'native-client.ts': '3fd0a07eefc26d59d41661900a0617204cb773b88bcbe71f5334a6d25ed86121',
+  'native-client.ts': '09160247ffa7526fa1b76f723873f825d832e69163a236d6e4065fe198bb8bd2',
 }
 
 export async function buildOfficialComputerOperations() {

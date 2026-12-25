@@ -100,12 +100,12 @@ def paths_for(stage: str, optimization='release', components='desktop,bootstrap'
     if stage == 'plugin':
         return (['integrations/dsh/asonai', 'config/dsh', 'config/shadow_agent',
                  'scripts/build-dsh-client.mjs', 'scripts/project-root.mjs',
-                 '.local/build/dsh/rc3/source/package.json', '.local/build/dsh/rc3/source/pnpm-lock.yaml',
-                 '.local/build/dsh/rc3/source/packages/ptc-runtime/ptc-runtime-node/lib/index.js',
-                 '.local/build/dsh/rc3/source/packages/ptc-runtime/ptc-runtime-node/lib/process.js',
-                 '.local/build/dsh/rc3/source/packages/ptc-runtime/ptc-runtime-node/lib/configuration.js',
-                 '.local/build/dsh/rc3/source/packages/computer-use/app-cast/lib/index.js',
-                 '.local/build/dsh/rc3/source/tsconfig.json', '.local/build/dsh/rc3/source/tsconfig.base.json'],
+                 '.local/build/dsh/alpha1/source/package.json', '.local/build/dsh/alpha1/source/pnpm-lock.yaml',
+                 '.local/build/dsh/alpha1/source/packages/ptc-runtime/ptc-runtime-node/lib/index.js',
+                 '.local/build/dsh/alpha1/source/packages/ptc-runtime/ptc-runtime-node/lib/process.js',
+                 '.local/build/dsh/alpha1/source/packages/ptc-runtime/ptc-runtime-node/lib/configuration.js',
+                 '.local/build/dsh/alpha1/source/packages/computer-use/app-cast/lib/index.js',
+                 '.local/build/dsh/alpha1/source/tsconfig.json', '.local/build/dsh/alpha1/source/tsconfig.base.json'],
                 ['.local/build/dsh/bundles/asonai'])
     if stage == 'product':
         outputs = []
@@ -182,19 +182,19 @@ def state_path(root: Path, stage: str, optimization: str, components: str, quali
 def inputs_for(root, stage, optimization, components, qualification, build):
     sources, outputs = paths_for(stage, optimization, components, qualification)
     if stage in {'plugin', 'package'}:
-        source = root / '.local/build/dsh/rc3/source'
+        source = root / '.local/build/dsh/alpha1/source'
         if source.with_suffix('.zip').is_file():
             import zipfile
             archive = source.with_suffix('.zip')
             sources.append(archive.relative_to(root).as_posix())
             with zipfile.ZipFile(archive) as bundle:
-                sources += ['.local/build/dsh/rc3/source/' + item.filename.partition('/')[2]
+                sources += ['.local/build/dsh/alpha1/source/' + item.filename.partition('/')[2]
                             for item in bundle.infolist() if not item.is_dir()]
         elif (source / '.git').exists():
             # 仅盘点上游源码索引与未忽略的新源码，不扫描其已安装依赖和生成物。
             listed = subprocess.check_output(['git', '-C', str(source), 'ls-files', '-z', '--cached',
                                                '--others', '--exclude-standard', '--', 'packages', 'python/sdk-runtime'])
-            sources += ['.local/build/dsh/rc3/source/' + name for name in listed.decode('utf-8').split('\0')
+            sources += ['.local/build/dsh/alpha1/source/' + name for name in listed.decode('utf-8').split('\0')
                         if name and not any(part in IGNORED for part in Path(name).parts)]
     inputs = inventory(root, sources)
     inputs['<tools>'] = json.dumps(tool_identity(root, stage, inputs), sort_keys=True)

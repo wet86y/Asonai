@@ -6,6 +6,46 @@ import { catalog, createPolicy, policy, presetTools } from '../../../../config/d
 import { adapt, inventoryDiff } from '../../../../config/dsh/compatibility-loader.mjs'
 
 const original = ['tools', 'subagent', 'session-log-deepseek']
+
+test('语音派发不等附加目录检查，撤销后迟到的读盘结果不恢复写入范围', {timeout:5000}, async t => {
+  const {registerHooks} = await import('node:module')
+  const entry = new URL('../../../../.local/build/dsh/alpha1/source/packages/session/session-environment/lib/index.js',import.meta.url)
+  const hook = registerHooks({load(url, context, next) {
+    const result = next(url, context)
+    return url === entry.href ? {...result, source:adapt('@deepseek-ai/dsh-session-environment',Buffer.from(result.source).toString('utf8'))} : result
+  }})
+  t.after(() => hook.deregister())
+  const {apply} = await import(entry.href)
+  const handlers = {}, clean = [], roots = new Set()
+  const pending = Promise.withResolvers(), ready = Promise.withResolvers()
+  const {resolve} = await import('node:path')
+  const paths = [resolve('fixture-main'), resolve('fixture-extra')]
+  const environments = {get:()=>({resources:paths.map(path=>({path,kind:'dir'}))})}
+  await apply({
+    get: key => key === 'workspaceRegistry' ? {environments} : undefined,
+    sessionProjections:{register:async()=>({stateOf:()=>({id:'env'})})},
+    on:(name, handler)=>{handlers[name]=handler}, effect:f=>clean.push(f()),
+    systemPrompt:{context(){},getContextOrder:()=>0},
+    fs:{resolve:async path=>{await pending.promise;return path},stat:async()=>({type:'directory'}),processPath:path=>path},
+    logger:console,sandboxPolicy:{registerWritableRoot(_,path){roots.add(path);ready.resolve();return ()=>roots.delete(path)}},
+  })
+  const agent={session:{header:{cwd:paths[0]}},ctx:{get:key=>key==='tools'?{isVoiceManaged:()=>true}:undefined}}
+  const signal=new AbortController().signal
+  t.after(async()=>{pending.resolve();handlers['agent/disposed']({agent});for(const f of clean.reverse())await f()})
+  await handlers['agent/created']({agent,signal})
+  const step = () => handlers['agent/pre-step']({agent,signal,step:1},async()=>true)
+  assert.equal(await step(),true)
+  assert.equal(roots.size,0)
+  pending.resolve()
+  await ready.promise
+  assert.ok(roots.has(paths[1]))
+  await step()
+  paths.pop()
+  for (const notify of policy.environmentListeners) notify(environments,'env')
+  assert.equal(roots.size,0)
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.equal(roots.size,0)
+})
 function fixture() {
   const rows = Object.entries(catalog.required).map(([id,name]) => ({id,name,config:{}}))
   rows.find(row => row.id === 'preset-shadow-agent').config.id = catalog.preset

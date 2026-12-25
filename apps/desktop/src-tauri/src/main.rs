@@ -516,6 +516,7 @@ fn frontend_capability(
         if let Some(permissions) = capability["permissions"].as_array_mut() {
             permissions.push(serde_json::json!("allow-agent-debug-set-allowed"));
             permissions.push(serde_json::json!("allow-desktop-startup-identity"));
+            permissions.push(serde_json::json!("allow-execution-directories"));
             permissions.push(serde_json::json!("allow-agent-debug-trace-native"));
             permissions.push(serde_json::json!("allow-device-config-status"));
             permissions.push(serde_json::json!("allow-device-config-save"));
@@ -7153,6 +7154,40 @@ fn console_url(value: &str) -> Result<tauri::Url, String> {
     }
     Ok(url)
 }
+#[tauri::command]
+async fn execution_directories(
+    window: WebviewWindow, state: tauri::State<'_, Arc<Desktop>>,
+    add: bool, remove: Option<String>,
+) -> Result<Vec<String>, String> {
+    use asonai_desktop_common::execution_workspace::{set_directories, snapshot};
+    require_local_workspace(&window, &state)?;
+    let desktop = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let context = desktop.context().ok_or("缺少本机工作区")?;
+        let root = &context.install;
+        let id = &context.workspace_id;
+        let selected = if add {
+            asonai_desktop_common::native_ui::choose_folder("选择本机附加目录")?
+        } else { None };
+        let mut rows = snapshot(root, id)?;
+        let mut paths = rows[0].directories.iter().map(|d| d.path.clone()).collect::<Vec<_>>();
+        if let Some(folder) = selected {
+            paths.push(folder.to_str().ok_or("目录路径不能表示。")?.to_string());
+        } else if let Some(path) = remove {
+            paths.retain(|p| p != &path);
+        } else {
+            return Ok(paths);
+        }
+        set_directories(root, id, paths)?;
+        rows = snapshot(root, id)?;
+        let result = rows[0].directories.iter().map(|d| d.path.clone()).collect();
+        desktop.device_execution.replace_workspaces(rows.clone())?;
+        #[cfg(feature = "ssh-device")]
+        desktop.ssh_device.publish_workspaces(rows)?;
+        Ok(result)
+    }).await.map_err(|e| e.to_string())?
+}
+
 #[tauri::command]
 fn workspace_info(
     window: WebviewWindow,

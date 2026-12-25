@@ -6,7 +6,7 @@ import {createHash} from 'node:crypto'
 import {build} from 'esbuild'
 import {adaptComputerWaits} from './adaptive-waits.mjs'
 export async function computerRuntimeFiles(){
-  const upstream=fileURLToPath(new URL('../../../.local/build/dsh/rc3/source/',import.meta.url))
+  const upstream=fileURLToPath(new URL('../../../.local/build/dsh/alpha1/source/',import.meta.url))
   const source=resolve(upstream,'packages/ptc-runtime/ptc-runtime-node/lib')
   const lock=JSON.parse(await readFile(new URL('../../../config/dsh/ptc-computer.lock.json',import.meta.url),'utf8'))
   const files={}

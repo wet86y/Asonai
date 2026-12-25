@@ -26,7 +26,7 @@ public static class NativeWindowFixture {
     if (GetWindowThreadProcessId(handle, out pid) == 0 || pid != Process.GetCurrentProcess().Id
       || IsWindowVisible(handle) || !GetWindowRect(handle, out rect)) throw new Exception("Invalid fixture window");
     var config = T("PrivateEntry").GetField("Config", Flags).GetValue(null);
-    var ctx = Make("RequestContext", config, CancellationToken.None, null, null, null, null);
+    var ctx = Make("RequestContext", config, CancellationToken.None, null, null, null, null, null, Guid.Empty);
     var window = Make("WindowState", Make("ResolvedWindow",handle,"Fixture",null,"Fixture",pid,null));
     var area = Make("Win32+Rect");
     foreach (var field in typeof(Rect).GetFields())

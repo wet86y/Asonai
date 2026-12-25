@@ -1,10 +1,10 @@
 {
-  "extends": "../../../.local/build/dsh/rc3/source/tsconfig.base.client.json",
+  "extends": "../../../.local/build/dsh/alpha1/source/tsconfig.base.client.json",
   "compilerOptions": {
     "typeRoots": [
-      "../../../.local/build/dsh/rc3/source/scripts/types",
-      "../../../.local/build/dsh/rc3/source/node_modules/@types",
-      "../../../.local/build/dsh/rc3/source/packages/client/ui-settings/node_modules/@types"
+      "../../../.local/build/dsh/alpha1/source/scripts/types",
+      "../../../.local/build/dsh/alpha1/source/node_modules/@types",
+      "../../../.local/build/dsh/alpha1/source/packages/client/ui-settings/node_modules/@types"
     ],
     "types": [
       "client-build-environment",
@@ -25,43 +25,43 @@
   ],
   "references": [
     {
-      "path": "../../../.local/build/dsh/rc3/source/vendor/cordis"
+      "path": "../../../.local/build/dsh/alpha1/source/vendor/cordis"
     },
     {
-      "path": "../../../.local/build/dsh/rc3/source/packages/api/remotes/tsconfig.client.json"
+      "path": "../../../.local/build/dsh/alpha1/source/packages/api/remotes/tsconfig.client.json"
     },
     {
-      "path": "../../../.local/build/dsh/rc3/source/packages/api/session-controller/tsconfig.client.json"
+      "path": "../../../.local/build/dsh/alpha1/source/packages/api/session-controller/tsconfig.client.json"
     },
     {
-      "path": "../../../.local/build/dsh/rc3/source/packages/api/workspace-controller/tsconfig.client.json"
+      "path": "../../../.local/build/dsh/alpha1/source/packages/api/workspace-controller/tsconfig.client.json"
     },
     {
-      "path": "../../../.local/build/dsh/rc3/source/packages/client/locale/tsconfig.client.json"
+      "path": "../../../.local/build/dsh/alpha1/source/packages/client/locale/tsconfig.client.json"
     },
     {
-      "path": "../../../.local/build/dsh/rc3/source/packages/client/ui-primitives"
+      "path": "../../../.local/build/dsh/alpha1/source/packages/client/ui-primitives"
     },
     {
-      "path": "../../../.local/build/dsh/rc3/source/packages/client/ui-renderer"
+      "path": "../../../.local/build/dsh/alpha1/source/packages/client/ui-renderer"
     },
     {
-      "path": "../../../.local/build/dsh/rc3/source/packages/client/ui-settings/tsconfig.client.json"
+      "path": "../../../.local/build/dsh/alpha1/source/packages/client/ui-settings/tsconfig.client.json"
     },
     {
-      "path": "../../../.local/build/dsh/rc3/source/packages/client/ui-conversation/tsconfig.client.json"
+      "path": "../../../.local/build/dsh/alpha1/source/packages/client/ui-conversation/tsconfig.client.json"
     },
     {
-      "path": "../../../.local/build/dsh/rc3/source/packages/client/ui-tool/tsconfig.client.json"
+      "path": "../../../.local/build/dsh/alpha1/source/packages/client/ui-tool/tsconfig.client.json"
     },
     {
-      "path": "../../../.local/build/dsh/rc3/source/packages/client/ui-chat/tsconfig.client.json"
+      "path": "../../../.local/build/dsh/alpha1/source/packages/client/ui-chat/tsconfig.client.json"
     },
     {
-      "path": "../../../.local/build/dsh/rc3/source/packages/client/ui-slots"
+      "path": "../../../.local/build/dsh/alpha1/source/packages/client/ui-slots"
     },
     {
-      "path": "../../../.local/build/dsh/rc3/source/packages/api/settings-controller/tsconfig.json"
+      "path": "../../../.local/build/dsh/alpha1/source/packages/api/settings-controller/tsconfig.json"
     }
   ]
 }

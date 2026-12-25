@@ -137,13 +137,17 @@ test('图片预算错误不会进入默认卸载重试，保留已收到的视�
   await prepareContextImages(f.binding, frames); enqueueAuthoritativeContext(f.binding, f.body(1, frames), 'snapshot')
   const ctx = { on(event, callback, options) { handlers.set(event, callback); if (event !== 'llm/stream') assert.equal(options.prepend, true) } }
   installImageCapabilityGuard(ctx, f.binding)
-  let delegated = 0
   const agent = { session: { deriveMessages: () => f.queue } }
-  const answer = await handlers.get('agent/request-error')({ agent, failure: { code: 'IMAGE_OFFLOAD_REQUIRED', offloadImages: 1 } }, async () => { delegated++; return { kind: 'retry' } })
-  assert.equal(answer, undefined); assert.equal(delegated, 0)
+  assert.equal(handlers.has('agent/request-error'), false)
+  const finish = handlers.get('agent/request-finish')
+  for (const kind of ['error','aborted']) {
+    assert.equal(await finish({agent, reason:{kind, failure:{code:'IMAGE_OFFLOAD_REQUIRED'}}},
+      async () => assert.fail('不得触发卸载重试')), undefined)
+  }
+  for (const reason of [{kind:'stop'},{kind:'error',failure:{code:'TIMEOUT'}},{kind:'max-tokens'}]) {
+    assert.equal(await finish({agent,reason}, async () => 'next'), 'next')
+  }
   assert.equal(f.queue[0].content.filter(p => p.type === 'image').length, 2)
-  await handlers.get('agent/request-error')({ agent, failure: { code: 'TIMEOUT' } }, async () => { delegated++; return undefined })
-  assert.equal(delegated, 1)
 })
 
 test('持久事件投影在普通整理抹去旧表面后仍阻止冷恢复重复图片', async () => {

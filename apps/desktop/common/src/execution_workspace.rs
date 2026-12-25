@@ -18,6 +18,16 @@ struct Registry {
     schema_version: u32,
     installation_workspace_id: String,
     workspaces: Vec<RegisteredWorkspace>,
+    /// directories（用户在本机添加的目录及其登记时的物理身份）。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    directories: Vec<Directory>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Directory {
+    pub path: String, // path（本机绝对路径）
+    pub scope_id: String, // scope_id（目录物理身份）
 }
 
 /// 连接时交付的物理路径快照；不能在服务端按本机路径解释。
@@ -29,6 +39,8 @@ pub struct ExecutionWorkspace {
     pub default: bool,
     pub scope_id: String,
     pub temporary_path: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub directories: Vec<Directory>,
 }
 
 fn read(root: &Path, installation_id: &str) -> Result<Registry, String> {
@@ -54,6 +66,7 @@ pub fn ensure(root: &Path, installation_id: &str) -> Result<(), String> {
     } else {
         Registry {
             schema_version: 1,
+            directories: vec![],
             installation_workspace_id: installation_id.into(),
             workspaces: vec![RegisteredWorkspace {
                 workspace_id: format!("{installation_id}-default"),
@@ -71,6 +84,36 @@ pub fn ensure(root: &Path, installation_id: &str) -> Result<(), String> {
         crate::workspace::atomic_json(&path, &value)?;
     }
     Ok(())
+}
+
+/// 本机设置保存。未改动的目录保留原物理身份，不能因另一项变更自动接管替换目录。
+pub fn set_directories(root: &Path, installation_id: &str, paths: Vec<String>) -> Result<(), String> {
+    let mut registry = read(root, installation_id)?;
+    let mut directories = Vec::new();
+    let mut identities = std::collections::HashSet::from([physical_identity(&root.join(DEFAULT_PATH))?]);
+    for path in paths {
+        let entry = if let Some(existing) = registry.directories.iter().find(|d| d.path == path) {
+            existing.clone()
+        } else {
+            let input = Path::new(&path);
+            if !input.is_absolute() || !input.is_dir() {
+                return Err("请选择本机现有目录。".into());
+            }
+            crate::device_files::reject_reparse_chain(input)?;
+            let physical = crate::canonical_path(input)?;
+            Directory {
+                path: physical.to_str().ok_or("目录路径不能表示。")?.into(),
+                scope_id: physical_identity(&physical)?,
+            }
+        };
+        if !identities.insert(entry.scope_id.clone()) {
+            return Err("目录已在当前工作环境中。".into());
+        }
+        directories.push(entry);
+    }
+    registry.directories = directories;
+    crate::workspace::atomic_json(&crate::workspace::safe_path(root, REGISTRY)?,
+        &serde_json::to_value(registry).map_err(|e| e.to_string())?)
 }
 
 /// 仅在连接准备时读取；日常工具执行复用已发布快照。
@@ -91,6 +134,7 @@ pub fn snapshot(root: &Path, installation_id: &str) -> Result<Vec<ExecutionWorks
                 scope_id: physical_identity(&path)?,
                 path: path.to_str().ok_or("执行工作区路径不能表示。")?.into(),
                 default: true,
+                directories: registry.directories.clone(),
                 temporary_path: crate::canonical_path(&root.join("tmp/execution"))?
                     .to_string_lossy()
                     .into_owned(),

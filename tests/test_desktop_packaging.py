@@ -269,11 +269,11 @@ def test_native_cache_records_lock_changes_without_deleting_channel_outputs(tmp_
 def test_dsh_cache_refresh_preserves_tracked_sources(tmp_path, monkeypatch):
     module = script('prepare-build-cache')
     monkeypatch.setattr(module, 'ROOT', tmp_path)
-    source = tmp_path / '.local/build/dsh/rc3/source'
-    for relative in ('config/dsh/runtime.lock.json', '.local/build/dsh/rc3/source/pnpm-lock.yaml',
-                     '.local/build/dsh/rc3/source/packages/a/lib/tracked.js',
-                     '.local/build/dsh/rc3/source/packages/b/lib/generated.js',
-                     '.local/build/dsh/rc3/source/node_modules/old.js'):
+    source = tmp_path / '.local/build/dsh/alpha1/source'
+    for relative in ('config/dsh/runtime.lock.json', '.local/build/dsh/alpha1/source/pnpm-lock.yaml',
+                     '.local/build/dsh/alpha1/source/packages/a/lib/tracked.js',
+                     '.local/build/dsh/alpha1/source/packages/b/lib/generated.js',
+                     '.local/build/dsh/alpha1/source/node_modules/old.js'):
         path = tmp_path / relative
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text('content')

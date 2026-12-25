@@ -17,6 +17,56 @@ def workspace(tmp_path):
     return program, data
 
 
+def test_dsh_04_cutover_retries_without_retiring_new_sessions(tmp_path, monkeypatch):
+    program, data = workspace(tmp_path)
+    lock = program / "config/dsh/runtime.lock.json"
+    lock.parent.mkdir()
+    lock.write_text('{"version":"0.4.0-alpha.1"}', encoding="utf-8")
+    files = ["history/active-voice-session-v3.json", "dsh/session-mappings-v3.json",
+             "history/session-v3/archives/.journals/active-session.sqlite3-wal",
+             "dsh/sessions/example/child/raw"]
+    for name in [*files, "history/session-v3/archives/closed.md", "workspace/keep.txt"]:
+        path = data / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"old")
+    rename = Path.rename
+    def interrupt(path, target):
+        if path == data / "dsh/sessions":
+            raise PermissionError("模拟会话被占用")
+        return rename(path, target)
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "rename", interrupt)
+        with pytest.raises(PermissionError):
+            repair(program, data)
+    assert (data / files[-1]).read_bytes() == b"old"
+    assert repair(program, data)["ready"]
+    group = data / "archives/compatibility/dsh-04"
+    for name in files:
+        assert (group / name).read_bytes() == b"old"
+        assert not (data / name).exists()
+    rows = json.loads((group / "manifest.json").read_text(encoding="utf-8"))["items"]
+    assert len(rows) == len(files) and all(row["state"] == "archived" for row in rows)
+    (data / files[0]).write_bytes(b"new")
+    assert repair(program, data)["ready"]
+    assert (data / files[0]).read_bytes() == b"new"
+    assert (data / "workspace/keep.txt").read_bytes() == b"old"
+    assert (data / "history/session-v3/archives/closed.md").read_bytes() == b"old"
+
+
+def test_fresh_dsh_04_maintenance_leaves_subsequent_sessions_active(tmp_path):
+    program, data = workspace(tmp_path)
+    lock = program / "config/dsh/runtime.lock.json"
+    lock.parent.mkdir()
+    lock.write_text('{"version":"0.4.0-alpha.1"}', encoding="utf-8")
+    assert repair(program, data)["ready"]
+    assert not (data / "archives/compatibility/dsh-04").exists()
+    session = data / "dsh/sessions/new/root/raw"
+    session.parent.mkdir(parents=True)
+    session.write_bytes(b"new")
+    assert repair(program, data)["ready"]
+    assert session.read_bytes() == b"new"
+
+
 def test_missing_default_reference_is_valid_and_does_not_archive_imported_audio(tmp_path):
     from asonai.compatibility import Archive, _repair_voices
     from asonai.tts.voices import ModelVoiceLibraries

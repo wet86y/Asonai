@@ -29,12 +29,12 @@ async function observationPromptExcerpt(role,options) {
   await writeFile(join(root,`观察检测命名-${role}提示摘录.json`),JSON.stringify({来源:'隔离真实宿主模拟模型请求，仅观察相关内容',测试包:process.env.ASONAI_DSH_TEST_BUNDLE,
     模型供应商:options.provider,模型:options.model,prompts,tools},null,2))
 }
-const source = fileURLToPath(new URL('../../../../../.local/build/dsh/rc3/source/', import.meta.url))
+const source = fileURLToPath(new URL('../../../../../.local/build/dsh/alpha1/source/', import.meta.url))
 const runtime = process.env.ASONAI_DSH_TEST_RUNTIME ? await realpath(process.env.ASONAI_DSH_TEST_RUNTIME) : undefined
 if (runtime !== undefined) {
   const rel = relative(resolve(repo, '.local/tmp'), runtime)
   const production = await realpath(join(repo, '.local/runtimes/dsh')).catch(() => undefined)
-  const candidate = resolve(repo, '.local/build/dsh/rc3/host')
+  const candidate = resolve(repo, '.local/build/dsh/alpha1/host')
   if (runtime !== candidate && runtime !== production && (!rel || rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel))) {
     throw Error('宿主联调仅复用本仓库生产宿主或既有隔离验收候选，数据目录始终隔离')
   }
@@ -629,7 +629,7 @@ try {
     const { executionProbe } = await import('./device-execution-probe.mjs')
     await executionProbe({ctx, api, prefix, llm, temporary, received})
   } else composition: {
-  assert.equal((await api(prefix + 'health')).bundle_version, '0.3.0-rc.3')
+  assert.equal((await api(prefix + 'health')).bundle_version, '0.4.0-alpha.1')
   if (runtime) {
     const directory = await api(prefix + 'host.execution.manage', { operation:'list' })
     assert.equal(directory.result,'accepted')

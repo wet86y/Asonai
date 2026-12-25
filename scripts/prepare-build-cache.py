@@ -14,13 +14,13 @@ from asonai.paths import atomic_json
 
 def prepare(kind, toolchain):
     local = ROOT / '.local'
-    inputs = [ROOT / 'apps/desktop/Cargo.lock'] if kind == 'desktop' else [ROOT / 'config/dsh/runtime.lock.json', local / 'build/dsh/rc3/source/pnpm-lock.yaml']
+    inputs = [ROOT / 'apps/desktop/Cargo.lock'] if kind == 'desktop' else [ROOT / 'config/dsh/runtime.lock.json', local / 'build/dsh/alpha1/source/pnpm-lock.yaml']
     stamp = hashlib.sha256(toolchain.encode() + b''.join(p.read_bytes() for p in inputs)).hexdigest()
-    marker = local / ('build/dsh/rc3/cache.json' if kind == 'dsh' else f'build/{kind}-cache.json')
+    marker = local / ('build/dsh/alpha1/cache.json' if kind == 'dsh' else f'build/{kind}-cache.json')
     before = json.loads(marker.read_text(encoding='utf-8')) if marker.is_file() else None
     if before and before['fingerprint'] != stamp:
         if kind != 'desktop':
-            source = local / 'build/dsh/rc3/source'
+            source = local / 'build/dsh/alpha1/source'
             # 只处理本版本归档外的编译输出，保留固定源码和其他候选。
             with zipfile.ZipFile(source.with_suffix('.zip')) as archive:
                 tracked = [name.partition('/')[2] for name in archive.namelist()]

@@ -34,10 +34,18 @@ export function boundProgramParameters(method:string,params:Record<string,unknow
   if(element&&!reference.elementId)throw Error('该步骤需要前序控件结果。')
   return {...params,appHandle:reference.appHandle,windowId:reference.windowId,...(element?{snapshotId:reference.snapshotId,elementId:reference.elementId}:{})}
 }
+// 旧 relative（窗口千分坐标）与新 normalized 同义，不能解释为 moveBy（有符号位移）。
+function coordinateNames(method:string, params:Record<string,unknown>) {
+  if (!['mouseMove','click','drag','scroll'].includes(method) || !Object.hasOwn(params,'relative')) return params
+  const {relative, ...rest} = params
+  if ('normalized' in rest && rest.normalized !== relative) throw Error('窗口千分坐标参数互相冲突。')
+  return {...rest, normalized:relative}
+}
 export function validateProgramOperation(method:string,params:unknown,batchStep=false): {method:string;params:Record<string,unknown>} {
   if(method==='batch') {
     const value=z.object({steps:z.array(z.object({method:z.string(),params:z.record(z.string(),z.unknown()),fromStep:z.number().int().nonnegative().optional()}).strict()).min(1).max(32),feedback:z.boolean()}).strict().parse(params)
     for(const [index,step] of value.steps.entries()) {
+      step.params=coordinateNames(step.method,step.params)
       if(['batch','getApp','launchApp','inspectWindow','getCapabilities','listApps','findApps','getActionSchema','activate'].includes(step.method))throw Error('批次不接受嵌套、应用启动或观察交接；使用对应项目入口。')
       if(step.fromStep!==undefined){
         if(step.method==='sceneAction')throw Error('现场引用仅适用于采集时的原窗口。')
@@ -51,5 +59,7 @@ export function validateProgramOperation(method:string,params:unknown,batchStep=
   }
   if(method in business){if(!batchStep)throw Error('等待、查找和验证替换仅用于业务批次。');return {method,params:business[method as keyof typeof business].parse(params)}}
   const schema=extensions[method as keyof typeof extensions]
-  return schema?{method,params:schema.parse(params)}:SystemInputRequest.parse({method,params})
+  if (schema) return {method,params:schema.parse(params)}
+  if (params && typeof params === 'object' && !Array.isArray(params)) params=coordinateNames(method,params as Record<string,unknown>)
+  return SystemInputRequest.parse({method,params})
 }

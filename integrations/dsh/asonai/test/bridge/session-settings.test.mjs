@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { inject } from '../../../../../.local/build/dsh/bundles/asonai-test/lib/bridge/index.js'
-import { createAttachedVoiceSession, initializeAsonaiSettings } from '../../../../../.local/build/dsh/bundles/asonai-test/lib/bridge/settings.js'
+import { createAttachedVoiceSession, initializeAsonaiSettings, sessionOwner } from '../../../../../.local/build/dsh/bundles/asonai-test/lib/bridge/settings.js'
 
 test('Bridge 的 inject（依赖注入声明）包含设置代码调用的 llm（模型服务）', () => {
   assert.ok(inject.includes('llm'))
@@ -59,6 +59,26 @@ function fixture({ selection = {}, selectedWorkspace, attachmentError } = {}) {
 
 const setup = async () => {}
 const globalSelection = { provider: 'global-provider', model: 'global-model', reasoningEffort: 'medium' }
+
+test('多目录环境按主目录启动，同路径工作区按会话归属区分', async () => {
+  const workspace = { id: 'second', defaultEnvironmentId: 'env2', async attachSession() {} }
+  const state = fixture({ selection: { workspaceId: workspace.id }, selectedWorkspace: workspace })
+  const registry = state.ctx.workspaceRegistry
+  registry.environments = {
+    mainDirectory(id) { assert.equal(id, 'env2'); return 'D:/shared' },
+    async unavailable(resources) {
+      assert.deepEqual(resources, [{ kind: 'dir', path: 'D:/shared' }])
+      return []
+    },
+  }
+  registry.resolveBySession = id => id === 'bound' ? workspace : undefined
+  registry.resolveByPath = async () => assert.fail('不能根据共享路径猜测归属')
+  await createAttachedVoiceSession({ ctx: state.ctx, settings: state.settings, sessionId: 'bound',
+    presetId: 'shadow-agent', globalSelection, setup })
+  assert.equal(state.createOptions().meta.cwd, 'D:/shared')
+  assert.equal(sessionOwner(registry, 'bound'), workspace)
+  assert.equal(sessionOwner(registry, 'ungrouped'), null)
+})
 
 test('new voice session inherits DSH global model and attaches before returning', async () => {
   const state = fixture({ selection: { workspaceId: 'default-workspace' } })

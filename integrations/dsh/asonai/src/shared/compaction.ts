@@ -5,7 +5,7 @@ import schema from '@deepseek-ai/schemastery'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { BasicCompactionEngine, type BasicCompactionConfig } from '@deepseek-ai/dsh-compaction-basic'
 import { isCompactCheckpointSource, toolPairingBalancedAfter, type CompactionTrigger } from '@deepseek-ai/dsh-compaction'
-import { BlockAssembler, LlmError, type ContentBlock, type Message, type TokenUsage, type ToolSchema } from '@deepseek-ai/dsh-llm'
+import { BlockAssembler, LlmError, type ContentBlock, type Message, type RequestMessage, type TokenUsage, type ToolSchema } from '@deepseek-ai/dsh-llm'
 import type { SessionSeq } from '@deepseek-ai/dsh-session'
 import { voiceScope, ASONAI_CONTEXT_TOKENS, SPECIALIST_CONTEXT_TOKENS } from './voice-scope.js'
 import type { VoiceSessionContext } from './voice-session-context.js'
@@ -80,7 +80,7 @@ function boundary(agent: Agent) {
   return context && { voice_session_id: context.voiceSessionId, epoch: context.epoch }
 }
 
-interface SummaryInput { messages: readonly Message[]; tools?: readonly ToolSchema[] }
+interface SummaryInput { messages: readonly RequestMessage[]; tools?: readonly ToolSchema[] }
 interface Summary {
   summary: ContentBlock[]
   provider: string
@@ -274,6 +274,8 @@ export default class VoiceCompaction extends BasicCompactionEngine {
       const abort = AbortSignal.any([agentSignal, signal])
       await compactSurfaceRegion({
         meter: this.ctx.tokenMeter,
+        fileText: ref => this.ctx.llm.fileRequestText(ref),
+        shorten: () => null, // 保留语音原材料，不通过缩短工具结果重发。
         summarize: async (input, owner, stop) => {
           const summary = await this.generate(owner, input, stop)
           checkBinding()
@@ -282,7 +284,10 @@ export default class VoiceCompaction extends BasicCompactionEngine {
         recover: (error, owner, sourceEventSeqs, stop) => this.ctx.waterfall('compaction/summary-error', {
           session: owner.session, sourceEventSeqs, error, ...(stop ? { signal: stop } : {}),
         }, () => false),
-      }, session, start, end, agent, { owner: null, stability: 'selected-span', flush: async () => {
+      }, session, start, end, agent, { owner: null, stability: 'selected-span',
+        quoteTokens: 0, quoteBeforeSummary: false, includeFailedToolCalls: false, maxSummaryOmissions: 0,
+        toolResultLimits: { thresholdChars: Number.MAX_SAFE_INTEGER, headChars: 0, tailChars: 0 },
+        flush: async () => {
         if (!await this.ctx.sessions.flush(session)) throw new Error('会话压缩检查点保存失败。')
       } }, abort)
       return 'published'
@@ -317,6 +322,14 @@ export default class VoiceCompaction extends BasicCompactionEngine {
     return null
   }
 
+  /** voiceRange（语音选区）：供新版基础引擎直接进入内部压缩事务时复用。 */
+  voiceRange(agent: Agent, start?: SessionSeq, end?: SessionSeq) {
+    if (!boundary(agent)) return undefined
+    if (start === undefined || end === undefined) return true
+    const select = children.get(agent)?.selectRange
+    return select ? select(start, end) : { start, end }
+  }
+
   override compactRegion(start: SessionSeq, end: SessionSeq, agent: Agent, signal?: AbortSignal) {
     const selectRange = children.get(agent)?.selectRange
     if (selectRange) {
@@ -324,12 +337,27 @@ export default class VoiceCompaction extends BasicCompactionEngine {
       if (!range || this.committing.has(agent) && (range.start !== start || range.end !== end)) {
         throw new Error('卡片任务边界内没有可提交的已闭合历史。')
       }
-      return super.compactRegion(range.start, range.end, agent, signal)
+      start = range.start
+      end = range.end
     }
-    return super.compactRegion(start, end, agent, signal)
+    if (!boundary(agent)) return super.compactRegion(start, end, agent, signal)
+    // 后台候选已按语音策略选区。提交时不把刚压缩的原文再次附加到检查点。
+    return compactSurfaceRegion({
+      meter: this.ctx.tokenMeter,
+      fileText: ref => this.ctx.llm.fileRequestText(ref),
+      shorten: () => null,
+      summarize: (input, owner, stop) => this.summarize(input, owner, stop),
+      recover: (error, owner, sourceEventSeqs, stop) => this.ctx.waterfall('compaction/summary-error', {
+        session: owner.session, sourceEventSeqs, error, ...(stop ? { signal: stop } : {}),
+      }, () => false),
+    }, agent.session, start, end, agent, {
+      owner: 'current-turn', stability: 'whole-surface',
+      quoteTokens: 0, quoteBeforeSummary: false, includeFailedToolCalls: false, maxSummaryOmissions: 0,
+      toolResultLimits: { thresholdChars: Number.MAX_SAFE_INTEGER, headChars: 0, tailChars: 0 },
+    }, signal)
   }
 
-  protected override async summarize(input: SummaryInput, agent: Agent, signal?: AbortSignal) {
+  protected override async summarize(input: SummaryInput & { readonly inputTokens: number }, agent: Agent, signal?: AbortSignal) {
     const candidate = this.committing.get(agent)
     if (candidate) {
       if (!candidate.ready || !this.current(agent, candidate)) throw new Error('已冻结的历史或路由已变化。')

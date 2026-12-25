@@ -338,9 +338,53 @@ def _archive_session(data: Path, archive: Archive) -> None:
     pending.unlink()
 
 
+def _archive_dsh_04(program: Path, data: Path) -> None:
+    """仅在分发器切换宿主资料格式时归档，后续同版维护不触碰新会话。"""
+    lock = program / "config/dsh/runtime.lock.json"
+    marker = _safe(data, "state/dsh-04-cutover.json")
+    if marker.is_file() or not lock.is_file():
+        return
+    if not json.loads(lock.read_text(encoding="utf-8-sig"))["version"].startswith("0.4."):
+        return
+    group = "archives/compatibility/dsh-04"
+    archive = Archive(data)
+    archive.relative = group
+    manifest = _safe(data, group + "/manifest.json")
+    if manifest.exists():
+        archive.rows = json.loads(manifest.read_text(encoding="utf-8"))["items"]
+    # 仅切换活动资料。已封存的历史、工作文件、共享日程及用户设置保留原位。
+    sources = (
+        "history/active-voice-session-v3.json", "dsh/session-mappings-v3.json",
+        "history/session-v3/archives/.journals",
+        *("history/session-v3/" + name + ".json" for name in (
+            "pending-transfer", "archive-backlog", "continuity-state", "continuity-handoff", "voice-mailbox")),
+        "dsh/sessions", "dsh/storages/session_projcache",
+    )
+    for name in sources:
+        target = _safe(data, f"{group}/{name}")
+        source = _safe(data, name)
+        if target.exists():
+            if source.exists():
+                raise FileExistsError(f"升级归档与活动资料同名，保留两份原件：{name}")
+            continue
+        # 上次在写入准备记录后、实际移动前中断。复用该条目的位置。
+        archive.rows = [row for row in archive.rows
+                        if row["path"] != name or row["state"] != "prepared"]
+        archive.move(name, "代理宿主 0.4 升级，保留旧会话原件")
+    # 移动完成后、清单提交前中断时，沿原位置补记，不重复移动。
+    for row in archive.rows:
+        if row["state"] == "prepared" and row["path"] in sources and _safe(data, group + "/" + row["path"]).exists():
+            row["state"] = "archived"
+    if archive.rows:
+        archive._save()
+    atomic_json(marker, {"archive": group if archive.rows else None,
+                         "fields": {"archive": "旧会话归档目录，空值表示没有旧会话"}})
+
+
 def repair(program: Path, data: Path, *, reset_devices: bool = False) -> dict:
     """repair（强制修复）：执行后只返回已验证配置，不返回无法确认。"""
     _safe(data, "")
+    _archive_dsh_04(program, data)
     archive = Archive(data)
     _archive_session(data, archive)
     environment = _safe(data, ".env.local")

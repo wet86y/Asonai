@@ -71,6 +71,7 @@
     "allow-workspace-info",
     "allow-agent-debug-set-allowed",
     "allow-desktop-startup-identity",
+    "allow-execution-directories",
     "allow-agent-debug-trace-native",
     "allow-workspace-choose",
     "allow-workspace-link",

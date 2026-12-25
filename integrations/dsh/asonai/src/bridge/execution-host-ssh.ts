@@ -150,7 +150,7 @@ export async function inspectHost(directory: string, id: string, host: Registrat
   resources.push(account ? '已核对普通用户。无进程沙箱时仅允许明确申请并获准的无隔离命令，命令可访问账号权限内的其他位置。'
     : '未确认普通用户，不提供无隔离命令。')
   const components = [
-    'DSH（代理宿主）0.3.0-rc.3 守护程序 · ' + daemonPath,
+    'DSH（代理宿主）0.4.0-alpha.1 守护程序 · ' + daemonPath,
     'Node.js（脚本运行环境）' + node.version + ' · ' + paths.join(home, '.cache', 'dsh', 'daemon', 'node'),
     ...(windows ? ['此平台不安装远端搜索工具'] :
       ['ripgrep（文件搜索）' + search.version + ' · ' + paths.join(paths.dirname(daemonPath), 'rg-' + search.version + '-*')]),

@@ -40,7 +40,7 @@ export async function installObserverComputer(ctx: Context, definitions: ToolDef
 }
 
 // 锁定宿主为通用程序生成的扩权建议不适用于受管电脑程序。
-const escalationAdvice = ' A sandbox escalation approves this complete program for one execution only. Nested tools retain their own policies and approvals. Request wider access only after evidence of a denial. Earlier effects may already have completed: inspect them before explicitly retrying. Programs are never replayed automatically.'
+const escalationAdvice = ' A sandbox escalation approves this complete program and its nested tool calls for one execution only. Request wider access only after evidence of a denial. Earlier effects may already have completed: inspect them before explicitly retrying. Programs are never replayed automatically.'
 
 function withoutEscalationAdvice(text: string): string {
   const index = text.lastIndexOf(escalationAdvice)
