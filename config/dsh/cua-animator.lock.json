@@ -133,10 +133,10 @@
     "Vortice.Direct3D12.dll": "706f25bccf311bb0bb5bd5a24fa7cdbe3085cf429ec6f06e1c517d3b62c22425",
     "Vortice.DirectX.dll": "b1fb2528c1cd1f981e997287eff74d4ea75828637bd5b20393d19a7461b6c682",
     "Vortice.Mathematics.dll": "0991938bf81512da3530ab26b860393a714d2cb74e897af258b4f9bb82bee7b2",
-    "dsh-cua-animator.exe": "c489936ee2c7e1c94d5c7eaaf0c3de858f4b18dccc4f7c2e002c0fb39428276f",
+    "dsh-cua-animator.exe": "e89ff4342bfeecd90faec1a73840e92879d80431b411888714a1499146e79565",
     "dsh-cua-animator.exe.config": "1cf0d7e25aefb8355cb4df5faf1eab0f2c189cdb59ec99796efb5926ae91feae",
-    "dsh-cua-animator.json": "0e5ad8c319adfc5988b6e9d6ab178436aeff2f734e8771689a7f0565494ab89d"
+    "dsh-cua-animator.json": "2c0dc36b26114a0facc78a040110d4d98949b30070f1b338a49f0e991c63970e"
   },
   "packages_sha256": "fb12b4ccc1f94e28911fb01a572c19611ed9a2ef661f26f81b5754d00d959cd9",
-  "source": "https://github.com/deepseek-ai/deepseek-harness/tree/e018ed8b99eca2bef24dcd5299146e4e9ab002c4/packages/computer-use/cua-windows"
+  "source": "https://github.com/deepseek-ai/deepseek-harness/tree/e018ed8b99eca2bef24dcd5299146e4e9ab002c4/packages/computer-use/cua-animations"
 }

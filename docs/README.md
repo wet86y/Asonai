@@ -20,7 +20,7 @@
 | 执行权限与主语音提醒 | [主语音权限提醒](architecture/approvals.md#权限不足时的主语音提醒)、[手动开关和作业验收](testing/operations-and-quality.md#执行审批验收) |
 | 接入、替换或移除插件与代理功能 | 先查[兼容性核对与登记](guides/dsh-plugin-maintenance.md#兼容性核对与登记)和[官方能力清单](../config/dsh/plugin-compatibility.json)，再按[工具接入规范](development/tool-integration.md)实现，按[兼容性专项验收](testing/operations-and-quality.md#插件兼容性验收)回归 |
 | 首次安装、组件配置 | [统一正式程序与安装器](guides/unified-product-installer.md)、[组件设置](guides/component-settings.md)、[模型运行环境](guides/模型运行环境配置指南.md) |
-| 代理宿主升级与电脑操控 | [第三候选版维护边界与验收](development/dsh-rc3.md)、[官方对象、统一执行与旧脚本退役](architecture/root-agent-hybrid-runtime.md#统一桌面维护约束)、[宿主接口与构建](guides/dsh-plugin-maintenance.md#宿主接口适配)、[完整包与轻端组件交付](development/desktop-pipeline.md#电脑操控组件随包交付)、[应用与窗口操作](guides/device-window-control.md#应用发现与启动)、[手动权限](architecture/approvals.md) |
+| 代理宿主升级与电脑操控 | [第三候选版历史维护记录](development/dsh-rc3.md)、[官方对象、统一执行与旧脚本退役](architecture/root-agent-hybrid-runtime.md#统一桌面维护约束)、[宿主接口与构建](guides/dsh-plugin-maintenance.md#宿主接口适配)、[完整包与轻端组件交付](development/desktop-pipeline.md#电脑操控组件随包交付)、[应用与窗口操作](guides/device-window-control.md#应用发现与启动)、[手动权限](architecture/approvals.md) |
 | 管理员启动与设备身份 | [设备执行身份与手动权限](architecture/device-permission.md) · [权限不足与手动重启](guides/device-window-control.md#窗口权限不足时的处理) · [本机与双机验收](testing/operations-and-quality.md#设备执行身份与权限验证) |
 | 独立主机登记与执行 | [登记、检查及准备](guides/device-connection.md#独立执行主机)、[执行范围与沙箱](architecture/device-execution.md#独立执行主机)、[回环与现场验收](testing/operations-and-quality.md#统一设备执行验收) |
 | 设备连接、配对及远程业务 | [设备层合同](architecture/devices.md)、[设备操作指南](guides/device-connection.md)、[分布式设备架构](architecture/distributed-device-runtime.md)、[远程代理网页](architecture/remote-dsh-console.md)、[局域网版本同步](architecture/lan-version-sync.md) |
