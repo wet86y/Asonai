@@ -35,12 +35,21 @@ declare module '@deepseek-ai/dsh-session/types' {
   interface PluginRecordMap { 'plugin:asonai/session-boundary': VoiceSessionBoundary }
 }
 
+/** 受管角色及运行软预算，仅用于显示。 */
+export interface VoiceBudget {
+  session: string
+  role: 'root' | 'delegate' | 'observer' | 'research'
+  tokens: number
+}
+
 declare module '@deepseek-ai/dsh-session-projection/types' {
   interface SessionProjectionMap {
+    voiceBudget: SessionProjectionSummaryExcluded<VoiceBudget> | null
     voiceSessionBoundary: SessionProjectionSummaryExcluded<Pick<VoiceSessionBoundary,
       'voice_session_id' | 'epoch' | 'record_start'>> | null
   }
   interface SessionProjectionStateMap {
+    voiceBudget: VoiceBudget | null
     /** 从完整事件恢复的当前语音轮次；用于模型上下文和聊天显示边界。 */
     voiceSessionBoundary: VoiceSessionBoundary | null
   }

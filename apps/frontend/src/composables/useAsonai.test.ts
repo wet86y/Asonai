@@ -388,6 +388,33 @@ describe('V0.6 session protocol', () => {
     }
   })
 
+  it('监听、空识别和静默切换重发结束状态时不复用旧轮次计时', () => {
+    vi.useFakeTimers()
+    try {
+      const { socket, terminal } = openTerminal()
+      const finalizing = { state: 'FINALIZING', listening: true, can_start: false }
+      socket.push('session.state', 1, { state: 'IDLE', listening: true })
+      expect(terminal.perceptualLatencyRunning.value).toBe(false)
+      socket.push('input.started', 2, {}, { turn_id: 'old' })
+      socket.push('session.state', 3, finalizing, { turn_id: 'old' })
+      socket.push('input.finalized', 4, { source: 'paraformer', text: '  ' }, { turn_id: 'old' })
+      expect(terminal.perceptualLatencyRunning.value).toBe(false)
+      socket.push('input.completed', 5, { output_status: 'empty_input' }, { turn_id: 'old' })
+      socket.push('session.state', 6, finalizing)
+      socket.push('runtime.snapshot', 7, { listening: true, silenced: true })
+      socket.push('session.state', 8, finalizing)
+      socket.push('runtime.snapshot', 9, { listening: true, silenced: false })
+      socket.push('session.state', 10, finalizing)
+      vi.advanceTimersByTime(100000)
+      expect(terminal.perceptualLatencyRunning.value).toBe(false)
+      expect(terminal.perceptualLatencyMs.value).toBeNull()
+      socket.push('input.started', 11, {}, { turn_id: 'next' })
+      socket.push('input.finalized', 12, { text: '你好' }, { turn_id: 'next' })
+      expect(terminal.perceptualLatencyRunning.value).toBe(true)
+      terminal.dispose()
+    } finally { vi.useRealTimers() }
+  })
+
   it('主动观察复用用户轮次时不覆盖首音计时或分段指标', () => {
     vi.useFakeTimers()
     try {

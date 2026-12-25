@@ -48,7 +48,7 @@ def test_budget_is_updated_after_send_and_local_count_only_covers_missing_usage(
         official = type(usage) is int and usage > 0
         assert calls == ([] if official else ["estimate"])
         assert runtime.context_token_estimate == (usage if official else 123)
-        assert runtime.context_usage_percent == pytest.approx(runtime.context_token_estimate * 100 / 272000)
+        assert runtime.context_usage_percent == pytest.approx(runtime.context_token_estimate * 100 / 64000)
 
     asyncio.run(scenario())
 

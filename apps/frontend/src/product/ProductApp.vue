@@ -361,6 +361,8 @@ const failureMessage = computed(() => {
     .filter(row => row.blocking && !['READY', 'RUNNING', 'STREAMING', 'CONNECTED', 'DISABLED', 'STARTING', 'LOADING', 'WAITING', 'CONNECTING', 'RETRYING'].includes(row.state))
   if (failure?.phase) return `${failure.name}：${failure.error || failure.phase}`
   if (rows.length) return `语音能力暂不可用：${rows.map(row => row.label).join('、')}。请查看对应组件的故障详情。`
+  const voice = applicationSnapshot.value?.components.find(row => row.id === 'voice')
+  if (voice?.error) return `${voice.name}：${voice.error}`
   const component = applicationSnapshot.value?.components.find(row => row.state === 'failed')
   return component ? `${component.name}：${component.error || component.phase}` : '语音服务尚未就绪，请查看本地组件。'
 });

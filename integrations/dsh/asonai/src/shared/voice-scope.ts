@@ -2,9 +2,11 @@
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { UserMessage } from '@deepseek-ai/dsh-llm'
 
-export const ASONAI_CONTEXT_TOKENS = 512 * 1024
+export const ASONAI_CONTEXT_TOKENS = 300_000
+export const SPECIALIST_CONTEXT_TOKENS = 128_000
 
 interface VoiceScopeSource {
+  compaction?: import('./compaction.js').SessionCompactionSettings // 压缩器的实际角色预算。
   voiceSessionId: string // voiceSessionId（当前语音身份）。
   assistantPaused?: boolean // 用户关闭总开关，待办可入箱但不可唤起运行
   pendingResults?: Set<string> // 待投递的普通委派和作业结果
@@ -70,6 +72,8 @@ export async function backgroundResult(agent: Agent, messageId: string, executio
     ...(hostDriven ? { host_driven: true } : {}),
   })
 }
+
+export function voiceCompactionSettings(root: Agent): VoiceScopeSource['compaction'] { return scopes.get(root)?.compaction }
 
 /** 工具开始时冻结身份；等待交接锁的迟到事件仍携带原代次。 */
 export function voiceScope(agent: Agent): { voice_session_id: string; epoch: number } | undefined {

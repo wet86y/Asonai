@@ -209,6 +209,109 @@ def test_profile_local_bundle_survives_official_plugin_install_and_relocation(tm
     home, profile = moved, moved / "profiles/web"
     env["DSH_HOME"] = str(home)
     link_profile_bundles(profile)
-    # 独占夹具允许 pnpm 在搬迁后重建自身目录元数据，不等待交互终端确认。
-    env["CI"] = "true"
+    # 迁移后无需重装，直接交给正式包管理入口卸载隔离的测试插件。
+    plugin("remove", "voice-install-probe", "--config.offline=true")
+    assert "voice-install-probe" not in json.loads((profile / "package.json").read_text())["dependencies"]
     plugin("install", "--offline", "--frozen-lockfile")
+
+
+def test_former_profile_keeps_current_settings_and_unrelated_plugins(tmp_path):
+    profile = tmp_path / "profiles/web"
+    patch = profile / "cordis.patch.yml"
+    for name, package in (("bundles/asonai", PLUGIN_PACKAGE), ("bundles/voice-terminal", "@voice-terminal/dsh-plugin"),
+                          ("node_modules/.ignored/@voice-terminal/dsh-plugin", "@voice-terminal/dsh-plugin"),
+                          ("node_modules/@third/plugin", "@third/plugin")):
+        target = profile / name
+        target.mkdir(parents=True)
+        (target / "package.json").write_text(json.dumps({"name": package}))
+    patch.write_text("- id: voice-terminal-shadow-bridge\n  name: '@voice-terminal/dsh-plugin'\n  config:\n    workspaceId: retired\n"
+                     "- id: asonai-shadow-bridge\n  name: '@asonai/dsh-plugin'\n  config:\n    workspaceId: current\n"
+                     "- id: voice-terminal-presearch\n  name: '@voice-terminal/dsh-plugin/presearch'\n  config:\n    enabled: true\n"
+                     "- id: keep\n  name: '@third/plugin'\n  disabled: true\n")
+    for _ in range(2):
+        migrate_plugin_patch(patch)
+        link_profile_bundles(profile)
+    assert not (profile / "bundles/voice-terminal").exists()
+    assert not (profile / "node_modules/.ignored/@voice-terminal/dsh-plugin").exists()
+    assert (profile / "node_modules/@third/plugin/package.json").exists()
+    text = patch.read_text()
+    assert "voice-terminal" not in text and "workspaceId: current" in text
+    assert "asonai-presearch" in text and "enabled: true" in text and "disabled: true" in text
+
+
+def test_relocate_profile_relinks_only_dependencies_from_local_virtual_store(tmp_path):
+    from asonai.dsh.profile import _relocate_dependencies
+    home = tmp_path / "old"
+    profile = home / "profiles/web"
+    modules = profile / "node_modules"
+    store = home / "pnpm/bin/store/v11"
+    target = modules / ".pnpm/package/node_modules/example"
+    target.mkdir(parents=True)
+    store.mkdir(parents=True)
+    (target / "probe").write_text("local")
+    external = tmp_path / "external"
+    external.mkdir()
+    for name, dest in (("example", target), ("external", external)):
+        if os.name == "nt":
+            import _winapi
+            _winapi.CreateJunction(str(dest), str(modules / name))
+        else:
+            (modules / name).symlink_to(dest, target_is_directory=True)
+    (modules / ".modules.yaml").write_text(json.dumps({"virtualStoreDir": str(modules / ".pnpm"),
+        "storeDir": str(store), "packageManager": "pnpm@11.28.5"}))
+    (modules / ".pnpm-workspace-state-v1.json").write_text(json.dumps({"projects": {str(profile): {"name": "voice-terminal-managed-profile"}}}))
+    moved = home.rename(tmp_path / "new")
+    profile = moved / "profiles/web"
+    modules = profile / "node_modules"
+    for _ in range(2):
+        _relocate_dependencies(profile)
+    assert (modules / "example/probe").read_text() == "local"
+    assert (modules / "external").resolve() == external.resolve()
+    assert json.loads((modules / ".modules.yaml").read_text())["storeDir"] == str(moved / "pnpm/bin/store/v11")
+    assert str(profile) in json.loads((modules / ".pnpm-workspace-state-v1.json").read_text())["projects"]
+
+
+def test_upgrade_archives_old_workspace_and_never_replays_tasks(tmp_path):
+    import sqlite3
+    import zipfile
+    from asonai.dsh.takeover import migrate_home
+    data = tmp_path / "Asonai/.local/data"
+    home = data / "dsh"
+    db = home / "storages"
+    db.mkdir(parents=True)
+    old = tmp_path / "语音前端/.local/data/workspace"
+    registry = db / "workspace.json"
+    registry.write_text(json.dumps({"global":{"workspaceIds":["prior","active","other"],"archivedSessionIds":["abc","now"],"pinnedSessionIds":["abc"]},"tables":{"workspaces":{
+        "prior":{"path":str(old),"sessionIds":["abc"]},
+        "active":{"path":str(data/"workspace"),"sessionIds":["now"],"title":"Voice Terminal"},
+        "other":{"path":str(tmp_path/"another/.local/data/workspace"),"sessionIds":[]}}}}))
+    sessions = home/"sessions/old/abc"
+    sessions.mkdir(parents=True)
+    (sessions/"raw").write_bytes(b"old")
+    old_db = db / "voice-terminal-presearch.sqlite"
+    with sqlite3.connect(old_db) as conn:
+        conn.executescript("create table cards(id,workspace,data);create table jobs(id,workspace,data);")
+        conn.execute("insert into cards values('c','prior',?)",(json.dumps({"workspace":"prior","archived":True}),))
+        conn.execute("insert into jobs values('j','prior',?)",(json.dumps({"workspace":"prior","root":"r","status":"running"}),))
+    conn.close()
+    (db/"voice-terminal-wake-tasks.json").write_text(json.dumps({"schema_version":1,"tasks":[
+        {"task_id":"one","status":"pending"},{"task_id":"two","status":"archived"}]}))
+    usage = home/"token-usage/sessions.json"
+    usage.parent.mkdir()
+    usage.write_text(json.dumps({"first":{"cwd":str(old)}}))
+    migrate_home(home)
+    migrate_home(home)
+    assert not sessions.exists() and not old_db.exists()
+    assert json.loads(registry.read_text())["global"] == {
+        "workspaceIds":["active","other"], "archivedSessionIds":["now"], "pinnedSessionIds":[]}
+    assert set(json.loads(registry.read_text())["tables"]["workspaces"]) == {"active","other"}
+    assert json.loads(usage.read_text())["first"]["cwd"] == str(data/"workspace")
+    assert [x["task_id"] for x in json.loads((db/"asonai-wake-tasks.json").read_text())["tasks"]] == ["two"]
+    with sqlite3.connect(db/"asonai-presearch.sqlite") as conn:
+        assert conn.execute("select workspace from cards").fetchall()==[("active",)]
+        assert json.loads(conn.execute("select data from jobs").fetchone()[0])["status"]=="interrupted"
+    conn.close()
+    archives = list(data.glob("asonai-dsh-*.zip"))
+    assert len(archives)==1
+    with zipfile.ZipFile(archives[0]) as archive:
+        assert archive.read("sessions/old/abc/raw")==b"old"

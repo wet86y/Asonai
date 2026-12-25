@@ -153,3 +153,28 @@ test('新根沿全局默认，恢复不用新默认且历史自动审核不会�
   }
   assert.throws(() => policy.permissionName(ctx,session,'auto',{resolve: key => ({sandbox:key,approval:'never'})}), /组合不匹配/)
 })
+
+
+test('插件更新后仅针对已移除的版本目录重读一次元信息', () => {
+  const source = [
+    'function readPluginMeta(specifier, parentURL) {',
+    '  const packageName = specifier',
+    '  try { return read(parentURL) } catch (error) {',
+    '    return { error: `Plugin metadata for ${specifier}: ${String(error)}` };',
+    '  }',
+    '}',
+    'function manifestOf(ctx, name, parentURL) {}',
+    'async function boot(){const entry = bootstrapIncludes.get(ctx);await this.root.update(tree);}',
+  ].join('\n')
+  const context = { vtPolicy: { registerResolver() {}, metadataParent: () => 'current' }, calls: [] }
+  context.read = url => {
+    context.calls.push(url)
+    if (url === 'current') return '新版'
+    throw Object.assign(new Error('旧版本已移除'), { code: 'ENOENT' })
+  }
+  runInNewContext(adapt('@deepseek-ai/dsh-app-boot',source).split('\n').slice(1).join('\n'),context)
+  assert.equal(context.readPluginMeta('example','old'), '新版')
+  assert.deepEqual(context.calls,['old','current'])
+  context.read = () => { throw Object.assign(new Error('永久缺失'),{code:'ENOENT'}) }
+  assert.match(context.readPluginMeta('example','old').error,/永久缺失/)
+})

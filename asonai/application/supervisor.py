@@ -294,7 +294,7 @@ class ApplicationHost:
         if key == "analysis":
             tensor_models = ("smart_turn",) if "endpoint" in self.manifest.get("analysis_lanes", ()) else ()
         elif key == "voice":
-            tensor_models = ("voice_vad", "kws")
+            tensor_models = ("voice_vad",)
         tensor_device = (self.manifest.get("asr_parent_device", "cpu") if key == "asr" else
                          "cuda" if any(devices.get(name, "cpu") != "cpu" for name in tensor_models) else "cpu")
         env["ASONAI_TENSOR_DEVICE"] = "cpu" if key in self.gpu_fallback_roles else tensor_device
@@ -746,8 +746,7 @@ class ApplicationHost:
                         log.info("断句状态刷新暂不可用，保留语音接口健康：%s", type(exc).__name__)
                 if "语音结束判断" in self.state.value.get("worker_broadcast_blockers", {}).get("analysis", []):
                     services = {**services, "analysis": "ERROR"}
-            if data.get("wake_enabled"):
-                names["kws"] = SERVICE_LABELS["kws"]
+            # 转写唤醒复用主识别流，独立关键词检测器不参与就绪判断。
             # 使用语音运行时的就绪契约；开始监听后的 RUNNING（运行中）以及
             # 语音合成中的 STREAMING（流式传输中）都属于正常工作状态。
             # loading（加载中）是瞬态：显示“启动中”并暂时拦截主监听，不判核心能力失败。
@@ -929,7 +928,7 @@ class ApplicationHost:
         if isinstance(enabled, dict) and all(type(enabled.get(key)) is bool for key in ("endpoint", "emotion", "acoustic")):
             self.analysis_broadcast_enabled = {key: enabled[key] for key in ("endpoint", "emotion", "acoustic")}
         # 兼容旧核心缺少字段；只采用已知能力的状态行，不因诊断附加字段拒绝整个状态请求。
-        known = {"audio", "asr", "llm", "tts", "kws", "speaker", "dsh", "analysis"}
+        known = {"audio", "asr", "llm", "tts", "speaker", "dsh", "analysis"}
         self.capability_rows = [dict(row) for row in reported
                                 if isinstance(row, dict) and row.get("id") in known
                                 and isinstance(row.get("state"), str)] if isinstance(reported, list) else []

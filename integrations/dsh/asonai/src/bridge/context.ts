@@ -16,7 +16,7 @@ import { BRIDGE_PROTOCOL_VERSION } from '../shared/protocol.js'
 import type { Json, Envelope } from '../shared/protocol.js'
 import { BRIDGE_NAME as name, MAX_OBSERVER_RECORDS } from '../shared/identity.js'
 import { bindingCallback } from './callbacks.js'
-import { createBridgeUserMessage } from './messages.js'
+import { budgetSource, createBridgeUserMessage } from './messages.js'
 import type { Binding, PendingContext } from './contracts.js'
 import { exchangeKinds, frameKey, freshFrames, imageContent, knownUserFrames, rememberUserFrames, prepareContextImages } from './images.js'
 import { contextHeading, internalObservationFrame } from '../shared/voice-context-rendering.js'
@@ -77,7 +77,7 @@ function contextMessage(binding: Binding, pending: PendingContext): UserMessage 
   const steer = Boolean(binding.activationId) && fresh.some(frame => frame.origin === 'user'
     && ['user_selection', 'user_text', 'user_input', 'asr_refinement'].includes(String(frame.kind)))
   const resume = steer || Boolean(binding.activationId && fresh.length)
-  return { ...message, source: { kind: 'plugin:asonai-shadow-bridge', voice_reuse: Object.fromEntries(Object.entries(declarations).map(([index, source]) => [String(Number(index) + 1), source])), voice_context: { ...(steer ? { steer } : {}), ...(resume ? { resume } : {}), epoch: binding.epoch, voice_session_id: binding.voiceSessionId, frames: keys } } }
+  return { ...message, source: { kind: 'plugin:asonai-shadow-bridge', voice_reuse: Object.fromEntries(Object.entries(declarations).map(([index, source]) => [String(Number(index) + 1), source])), ...budgetSource(binding), voice_context: { ...(steer ? { steer } : {}), ...(resume ? { resume } : {}), epoch: binding.epoch, voice_session_id: binding.voiceSessionId, frames: keys } } }
 }
 
 function exchangeRevisions(frames: Json[]): number[] {

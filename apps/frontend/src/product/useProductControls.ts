@@ -814,7 +814,7 @@ export function useProductControls() {
   function formatResponseLatency(value: number | null | undefined) {
     if (typeof value !== "number" || !Number.isFinite(value)) return "—";
     if (value < 1000) return `${Math.round(value)} ms`;
-    const seconds = Number((value / 1000).toFixed(2));
+    const seconds = (value / 1000).toFixed(2);
     return `${seconds} s`;
   }
   function formatTokens(value: number | null | undefined) {

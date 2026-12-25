@@ -601,6 +601,7 @@ class SupervisorTests(unittest.IsolatedAsyncioTestCase):
             services = dict(audio="READY", asr="READY", llm="READY", tts="READY", kws="READY")
             for stage, changes in (
                 ("standby", {}),  # standby（待机）。
+                ("transcript-wake", dict(audio="RUNNING", asr="RUNNING", kws="DISABLED")),
                 ("listening", dict(audio="RUNNING", kws="RUNNING")),  # listening（监听）。
                 ("speaking", dict(asr="RUNNING", llm="STREAMING", tts="STREAMING")),  # speaking（播报）。
                 ("stopped", dict(audio="READY", asr="READY", llm="READY", tts="READY", kws="READY")),
@@ -626,7 +627,7 @@ class SupervisorTests(unittest.IsolatedAsyncioTestCase):
         try:
             app.state.update(startup_complete=True)
             services = dict(audio="RUNNING", asr="READY", llm="READY", tts="READY", kws="RUNNING")
-            for service, label in (("kws", "KWS（关键词唤醒）"), ("asr", "ASR（语音识别）")):
+            for service, label in (("audio", "音频设备"), ("asr", "ASR（语音识别）")):
                 with self.subTest(service=service):
                     with patch.object(app, "http", AsyncMock(return_value={"wake_enabled": True, "services": {**services, service: "ERROR"}})):
                         self.assertTrue(await app.probe("voice"))

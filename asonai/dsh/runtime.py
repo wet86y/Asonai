@@ -344,7 +344,14 @@ class DshRuntimeManager:
         from .profile import retire_desktop_script
         retire_desktop_script(profile, self.repo_root / "config/dsh/desktop-retirement.json")
         # 本地插件实体不放在 pnpm 管理的 node_modules 中；启动前接入声明的 link 依赖。
-        await asyncio.to_thread(link_profile_bundles, profile)
+        from .takeover import migrate_home
+        def prepare_local_profile():
+            try:
+                migrate_home(profile.parents[1])
+            except Exception as exc:
+                logger.warning("旧代理资料未完成迁移，保留原件等待重试：%s", type(exc).__name__)
+            link_profile_bundles(profile)
+        await asyncio.to_thread(prepare_local_profile)
         # 运行包的安装锚点和配置档解析器负责宿主依赖定位，不再建立整棵依赖联接。
         self._remove_legacy_modules_link(modules_target)
         managed_patch = profile / "cordis.patch.yml"

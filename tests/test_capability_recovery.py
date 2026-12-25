@@ -45,10 +45,9 @@ def test_capability_rows_report_loading_failure_and_disabled(runtime):
     assert rows["tts"]["error"] == ""
     # 子环节错误归属同一能力：VAD 失败直接呈现在识别能力行上。
     assert rows["asr"]["error"] == "检测器加载失败"
-    # 唤醒按配置停用时不进入阻塞能力，也不提供恢复入口。
-    assert rows["kws"]["state"] == "DISABLED"
-    assert rows["kws"]["blocking"] is False
-    assert rows["kws"]["retry"] is None
+    # 转写唤醒没有独立组件或维修入口。
+    assert "kws" not in rows
+    assert "kws" not in runtime._CAPABILITY_RECOVERY
 
 
 def test_llm_retry_rereads_its_credential_and_binds_the_running_session(runtime, tmp_path, monkeypatch):

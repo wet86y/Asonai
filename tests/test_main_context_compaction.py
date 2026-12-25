@@ -55,7 +55,7 @@ def test_main_compaction_does_not_wait_and_excludes_current_transaction():
         ledger.commit_input('old', '已闭合原话')
         ledger.commit_input('current', '当前输入')
         ledger.model_context_messages()
-        runtime = SimpleNamespace(provider=Provider(), ledger=ledger, context_token_estimate=244800, _background_tools=set())
+        runtime = SimpleNamespace(provider=Provider(), ledger=ledger, context_token_estimate=51200, _background_tools=set())
         assert start_compaction(runtime, 'current')
         await entered.wait()
         assert not ledger._model_generation.task.done()
@@ -107,7 +107,7 @@ def test_closed_latest_turn_allows_visual_history_to_compact():
         ledger = SessionLedger()
         ledger.commit_input('latest', '最近已完成交互')
         ledger.model_context_messages()
-        runtime = SimpleNamespace(provider=Provider(), ledger=ledger, context_token_estimate=244800,
+        runtime = SimpleNamespace(provider=Provider(), ledger=ledger, context_token_estimate=51200,
                                   _background_tools=set(), _closed_model_turns={'latest'})
         assert start_compaction(runtime, 'latest')
         await ledger._model_generation.task
@@ -134,7 +134,7 @@ def test_transient_summary_failure_has_bounded_retry_with_same_material():
         ledger.commit_input('old', '完整原文')
         ledger.model_context_messages()
         before = ledger.model_context_messages()
-        runtime = SimpleNamespace(provider=provider, ledger=ledger, context_token_estimate=244800,
+        runtime = SimpleNamespace(provider=provider, ledger=ledger, context_token_estimate=51200,
                                   _background_tools=set(), _closed_model_turns={'old'})
         with patch('asonai.agent.context_compaction.asyncio.sleep', new_callable=AsyncMock) as sleep:
             assert start_compaction(runtime, 'old')
@@ -162,7 +162,7 @@ def test_chunk_failure_keeps_whole_old_generation_and_originals(empty_chunk):
         ledger = SessionLedger()
         ledger.commit_input('closed', '完整原文' * 30)
         before = ledger.model_context_messages()
-        runtime = SimpleNamespace(provider=Provider(), ledger=ledger, context_token_estimate=244800,
+        runtime = SimpleNamespace(provider=Provider(), ledger=ledger, context_token_estimate=51200,
                                   _background_tools=set(), _closed_model_turns={'closed'})
         with patch('asonai.agent.context_compaction.summary_chunks',
                    side_effect=lambda source: summary_chunks(source, text_chars=17)):
@@ -271,7 +271,7 @@ def test_ready_compaction_rejects_source_changes_before_request_boundary(change)
         async def summarize(_source):
             return {'interaction_summary': '不得发布的旧摘要', 'observation_summary': ''}
 
-        assert manager.maybe_compact(244800, 1, summarize)
+        assert manager.maybe_compact(51200, 1, summarize)
         await manager.task
         assert manager.pending_result is not None
         if change == 'replace':
@@ -307,7 +307,7 @@ def test_reset_during_compaction_preparation_cannot_publish_or_persist_old_resul
         async def summarize(_source):
             return {'interaction_summary': '旧摘要', 'observation_summary': ''}
 
-        assert manager.maybe_compact(244800, 1, summarize)
+        assert manager.maybe_compact(51200, 1, summarize)
         try:
             assert await asyncio.to_thread(entered.wait, 5)
             ledger.reset()
@@ -338,14 +338,14 @@ def test_session_compaction_threshold_publishes_at_checkpoint_and_preserves_late
             await release.wait()
             return {"interaction_summary": "静默前的摘要", "observation_summary": ""}
         runtime = SimpleNamespace(provider=SimpleNamespace(summarize_context=summarize), ledger=ledger,
-            options=SimpleNamespace(max_context_tokens=272000), active_request_source_turn_id=None,
+            options=SimpleNamespace(max_context_tokens=64000), active_request_source_turn_id=None,
             last_turn_id="old", _closed_model_turns={"old"}, input_scope_closed=False,
-            context_token_estimate=95201, _background_tools=set())
+            context_token_estimate=22401, _background_tools=set())
         store = PendingTransferStore(tmp_path / "slots.json")
-        manager.measured_usage = (manager.epoch, 95200)
+        manager.measured_usage = (manager.epoch, 22400)
         assert await compact_session_context(runtime, manual=False, pending_transfers=store) == "below_threshold"
         assert manager.task is None
-        manager.measured_usage = (manager.epoch, 95201)
+        manager.measured_usage = (manager.epoch, 22401)
         assert await compact_session_context(runtime, manual=False, pending_transfers=store) == "scheduled"
         await asyncio.wait_for(entered.wait(), 1)
         ledger.commit_input("new", "摘要期间到达的新话")
@@ -376,7 +376,7 @@ def test_manual_compresses_full_current_history_and_consumes_only_published_priv
             await release.wait()
             return {"interaction_summary": "本轮已结束，结果仍待传达", "observation_summary": ""}
         episode = SimpleNamespace(provider=SimpleNamespace(summarize_context=summarize), ledger=ledger,
-            options=SimpleNamespace(max_context_tokens=272000), active_request_source_turn_id=None,
+            options=SimpleNamespace(max_context_tokens=64000), active_request_source_turn_id=None,
             last_turn_id="b", _closed_model_turns=set(), input_scope_closed=True, context_token_estimate=10,
             _background_tools=set())
         owner.controller = SimpleNamespace(episode=episode)
@@ -409,9 +409,9 @@ def test_idle_compaction_estimates_restored_context_including_static_frames_off_
             assert actual_provider is provider and actual_schema == schema
             assert "固定提示" in str(messages) and "恢复的模型历史" in str(messages)
             assert get_ident() != parent_thread
-            return 95200
+            return 22400
         monkeypatch.setattr("asonai.agent.context_budget.estimate_context", estimate)
-        runtime = SimpleNamespace(ledger=ledger, provider=provider, options=SimpleNamespace(max_context_tokens=272000),
+        runtime = SimpleNamespace(ledger=ledger, provider=provider, options=SimpleNamespace(max_context_tokens=64000),
             _static_context_frames=lambda: [{"role": "system", "content": "固定提示"}], _decision_schema=lambda: schema)
         assert await compact_session_context(runtime, manual=False,
             pending_transfers=PendingTransferStore(tmp_path / "slots.json")) == "below_threshold"

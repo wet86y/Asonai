@@ -287,7 +287,7 @@ export function useAsonai(options: UseAsonaiOptions = {}) {
   }
 
   function startPerceptualLatency(turnId: string | null, timestamp?: string | null) {
-    if (!turnId) return
+    if (!turnId || silenced.value) return
     // A late SenseVoice refinement can arrive after the primary final input;
     // it must not restart a stopwatch that is already measuring this turn.
     if (perceptualLatencyTurnId === turnId
@@ -981,11 +981,12 @@ export function useAsonai(options: UseAsonaiOptions = {}) {
     if (typeof payload.listening === 'boolean') listening.value = payload.listening
     if (typeof payload.can_start === 'boolean') canStart.value = payload.can_start
     if (turnId) adoptTurn(turnId)
-    if (payload.state === 'FINALIZING') {
+    if (payload.state === 'FINALIZING' && payload.listening !== false && turnId) {
       // This is the earliest public end-of-input boundary.  The clock is
       // local to the browser, so later backend latency snapshots cannot move
       // or delay the displayed perceptual measurement.
-      startPerceptualLatency(turnId ?? currentTurnId.value, timestamp)
+      // 静默切换会重发上一状态，未携带轮次的通知不能复用上一轮计时。
+      startPerceptualLatency(turnId, timestamp)
     }
     if (payload.listening === false && payload.state === 'IDLE') {
       // Stopping the microphone is not an output cancellation boundary. The
@@ -1347,8 +1348,12 @@ export function useAsonai(options: UseAsonaiOptions = {}) {
           // FINALIZING normally starts the timer earlier.  Keep this as a
           // compatibility fallback for servers that only send transcript
           // finalization, and make late refinements a no-op for the same turn.
-          startPerceptualLatency(message.turn_id ?? readString(payload, 'turn_id'), message.timestamp)
+          const turn = message.turn_id ?? readString(payload, 'turn_id')
           const text = readString(payload, 'text')
+          if (turn && text !== null) {
+            if (text.trim()) startPerceptualLatency(turn, message.timestamp)
+            else cancelPerceptualLatency(turn)
+          }
           if (text !== null) {
             current.final_text = text
             current.partial_text = ''

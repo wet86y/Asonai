@@ -136,13 +136,13 @@ VOICE AUTHORITATIVE CONTEXT r7 (delta)
 
 DeepSeek Responses API（响应接口）是无状态接口；每次多轮请求都须在 `input`（输入字段）中发送本次需要的完整对话历史。`instructions`（系统指令字段）会作为首条 system（系统角色）消息加入上下文。当前实现按稳定指令、历史消息、当前请求尾部构造输入，未依赖服务端保存上一轮响应。`input` 与 `instructions` 至少提供其一。
 
-DeepSeek 的 `deepseek-flash`（Flash 模型）官方规格列出 1M context length（上下文长度）和 384K max output（最大输出）。本项目当前将主 Agent 的 `max_context_tokens`（输入上下文预算）设为 272000，将 `max_output_tokens`（生成上限，含思考与可见输出）设为 393216。本地输入计数是预算估算，官方 API 返回的 `usage.input_tokens`（实际输入词元数）才是请求实际计量值。
+DeepSeek 的 `deepseek-flash`（Flash 模型）官方规格列出 1M context length（上下文长度）和 384K max output（最大输出）。本项目当前将主 Agent 的 `max_context_tokens`（输入上下文预算）设为 64000，将 `max_output_tokens`（生成上限，含思考与可见输出）设为 393216。本地输入计数是预算估算，官方 API 返回的 `usage.input_tokens`（实际输入词元数）才是请求实际计量值。
 
 主语音派发前不做本地分词或完整请求预算计算。软预算优先采用同一上下文代次最近一次返回的有效官方输入用量，收到用量后触发既有后台压缩；允许统计落后一至两轮，不因此等待、截断或拒绝新请求。仅在请求结束后仍缺少有效官方输入用量时，在线程中进行本地分词估算，分词器不可用时采用字符估算。后台结果绑定本次调用和上下文代次，不能覆盖后续调用或新代次的统计；新代次等待自己的用量，不沿用压缩前的大值。审计中的 `context_token_estimate`（软预算）表示最近已就绪的统计，不是本次请求的前置计数。
 
 Responses API（响应接口）的 `input_image`（图片内容块）只允许出现在 `user`（用户角色）或 `developer`（开发者角色）消息以及工具输出中，`image_url`（图片地址）和 `file_id`（图片文件标识）必须且只能传一个；支持 JPEG、PNG、GIF、WebP。图片放在 `system`（系统角色）或 `assistant`（助手角色）消息中会返回 HTTP 400（请求错误）。当前抓屏输入作为用户消息传递，使用文件上传标识或 Base64 data URL（内嵌图片地址），符合官方结构。图片输入的官方估算上界为每张 1024 tokens（词元）；本地上下文估算按每张 1024 计，实际用量以响应中的 usage（用量）为准。
 
-主模型使用 `ContextGeneration`（模型历史代次）：272000 词元为软上限，244800 词元触发后台压缩。压缩冻结已闭合的历史前缀，保护尚未派发的输入、在途请求及未闭合的交付事实；独立低思考请求生成交互摘要和观察摘要，完整成功后在请求边界发布内存新代次，检查点及依赖正文交由既有存储线程原子提交，不等待磁盘落地。失败保留旧摘要与完整尾段。原始台账不被摘要覆盖，`read_interaction_originals`（交互原文读取）按序号和字符偏移取回原文。首次投影之后迟到的精修只更新原台账及既有更新通道，不回写已冻结的模型历史。旧会话重建原文投影并恢复摘要水位；临时观察图片不会随持久会话复活。软上限不是硬截断，静态资料与当前事务过大时仍需依照容量错误处理。观察图片、记录点和字幕生命周期见[持续屏幕观察合同](screen-observation-principles.md)。当前日志中的无 HTTP 响应读取超时不能单独证明上下文非法；应区分超时与服务端返回的 HTTP 400（请求错误）或 Responses API `response.failed`（响应失败事件）。
+主模型使用 `ContextGeneration`（模型历史代次）：64,000 词元为默认软预算，达到有效预算的 80%（默认 51,200 词元）触发后台压缩。模型登记的可用窗口更小时以较小值计算。压缩冻结已闭合的历史前缀，保护尚未派发的输入、在途请求及未闭合的交付事实；独立低思考请求生成交互摘要和观察摘要，完整成功后在请求边界发布内存新代次，检查点及依赖正文交由既有存储线程原子提交，不等待磁盘落地。失败保留旧摘要与完整尾段。原始台账不被摘要覆盖，`read_interaction_originals`（交互原文读取）按序号和字符偏移取回原文。首次投影之后迟到的精修只更新原台账及既有更新通道，不回写已冻结的模型历史。旧会话重建原文投影并恢复摘要水位；临时观察图片不会随持久会话复活。软上限不是硬截断，静态资料与当前事务过大时仍需依照容量错误处理。观察图片、记录点和字幕生命周期见[持续屏幕观察合同](screen-observation-principles.md)。当前日志中的无 HTTP 响应读取超时不能单独证明上下文非法；应区分超时与服务端返回的 HTTP 400（请求错误）或 Responses API `response.failed`（响应失败事件）。
 
 请求结构与图片限制以 [DeepSeek Responses API 指南](https://api-docs.deepseek.com/guides/responses_api/)、[Responses API 参数说明](https://api-docs.deepseek.com/api/create-response/)、[模型规格与上下文长度](https://api-docs.deepseek.com/quick_start/pricing/) 和 [Vision 图片限制](https://api-docs.deepseek.com/guides/vision/) 为准。
 
@@ -305,12 +305,17 @@ Shadow 的活动状态只保留当前运行的有限产品投影；完整 trace 
 
 ### DSH 受管会话的节点压缩
 
-`shadow-agent`（后台代理）预设的 `./compaction`（节点压缩器）供语音根会话和每个调研卡片会话共用。各会话独立计量，按 `thresholdRatio`（压缩阈值比例，默认 0.8）向下取整触发。预设默认值如下。[预设定义](../../integrations/dsh/asonai/preset/shadow-agent/agent.cordis.yml)
+`shadow-agent`（后台代理）预设的 `./compaction`（节点压缩器）供语音根会话、普通子代理、观察和调研代理共用。各会话独立计量，按 `thresholdRatio`（压缩阈值比例，默认 0.8）向下取整触发。下表按 1K 等于 1,000 词元列出常规压缩阈值。主语音使用独立的历史管理器。[预设定义](../../integrations/dsh/asonai/preset/shadow-agent/agent.cordis.yml)
 
 | 会话角色 | 预设配置项 | 输入软预算 | 后台摘要触发用量 |
 | --- | --- | ---: | ---: |
-| 语音根会话 | `rootContextTokens`（根上下文词元数） | 512K（524,288） | 419,430 |
-| 每个调研卡片会话 | `researchContextTokens`（研究上下文词元数） | 272K（278,528） | 222,822 |
+| 主语音 | `max_context_tokens`（主语音输入预算） | 64K | 51,200 |
+| 根代理 | `rootContextTokens`（根代理输入预算） | 300K | 240,000 |
+| 普通子代理 | 跟随根代理，每个会话独立计量 | 300K | 240,000 |
+| 观察代理 | `observerContextTokens`（观察输入预算） | 128K | 102,400 |
+| 调研代理 | `researchContextTokens`（调研输入预算） | 128K | 102,400 |
+
+[共同静默压缩](continuity-foundation.md)仍只针对主语音和根代理，独立按各自有效预算严格超过 35% 判断。
 
 宿主提供模型窗口时，还会考虑物理容量、输出预算和预留空间，空间较紧时提前压缩。独立 DSH 会话沿用宿主策略。主语音请求使用自己的历史预算与检查点。[主语音压缩与检查点](llm-context-cache-contract.md#压缩准备与检查点发布)
 

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import hashlib
+import logging
 from copy import deepcopy
 import os
 from pathlib import Path
@@ -12,11 +13,12 @@ import tempfile
 
 from ..distribution import files
 from ..paths import atomic_json
-from ..local_files import remove_tree
+from ..local_files import remove_tree, reparse
 
 BUNDLES = ("asonai",)
 PLUGIN_PACKAGE = "@asonai/dsh-plugin"
-LEGACY_PACKAGES = frozenset(("@asonai/dsh-shadow-bridge", "@asonai/dsh-shadow-agent-preset", "@asonai/dsh-wake-tasks"))
+FORMER_PLUGIN = "@voice-terminal/dsh-plugin"  # 改名前的受管包，不包含用户安装的插件。
+LEGACY_PACKAGES = frozenset((FORMER_PLUGIN, "@asonai/dsh-shadow-bridge", "@asonai/dsh-shadow-agent-preset", "@asonai/dsh-wake-tasks"))
 NATIVE_SCHEDULE_BUNDLE = "@deepseek-ai/dsh-experimental-schedule-bundle"
 
 
@@ -53,6 +55,21 @@ def migrate_plugin_patch(path: Path) -> None:
         return
     original = path.read_text(encoding="utf-8-sig")
     text = original
+    # 同名新旧设置并存时，以新行作为用户当前选择。仅迁移属于原内置包的顶层行。
+    for suffix, entry in (("shadow-bridge", ""), ("presearch", "/presearch"), ("wake-tasks", "/wake-tasks")):
+        old_id, new_id = "voice-terminal-" + suffix, "asonai-" + suffix
+        if old_id not in text:
+            continue
+        pattern = rf"(?m)^- id: {old_id}[ \t]*\n(?:[ \t]+[^\n]*\n?)*"
+        def migrate_row(match: re.Match) -> str:
+            block = match.group()
+            if not re.search(rf"""(?m)^  name:\s*(['"]?){re.escape(FORMER_PLUGIN + entry)}\1\s*$""", block):
+                return block
+            if re.search(rf"(?m)^- id: {new_id}[ \t]*$", text):
+                return ""
+            return (block.replace(old_id, new_id, 1).replace(FORMER_PLUGIN, PLUGIN_PACKAGE, 1)
+                    .replace("routePrefix: /api/voice-terminal-shadow/v1", "routePrefix: /api/asonai-shadow/v1"))
+        text = re.sub(pattern, migrate_row, text)
     for previous, current in (("@asonai/dsh-shadow-bridge", PLUGIN_PACKAGE),
                               ("@asonai/dsh-wake-tasks", PLUGIN_PACKAGE + "/wake-tasks")):
         pattern = rf"(?m)^([ \t]+name:[ \t]+)(['\"]?){re.escape(previous)}\2([ \t]*(?:#.*)?)$"
@@ -153,8 +170,100 @@ def build_profile(program: Path, bundles: Path, destination: Path) -> None:
     migrate_schedule_patch(patch, native_enabled=native_schedule_enabled(destination))
 
 
+def _relocate_dependencies(profile: Path) -> None:
+    """仅工作区搬迁时修复包管理器自身保存的绝对路径，不重装或改变第三方版本。"""
+    modules = profile / "node_modules"
+    layout = modules / ".modules.yaml"
+    if not modules.is_dir() or reparse(modules) or not layout.is_file() or reparse(layout):
+        return
+    # 锁定的 pnpm 11（包管理器）使用 JSON 格式记录布局。其他布局留给原包管理器。
+    text = layout.read_text(encoding="utf-8-sig")
+    if not text.lstrip().startswith("{"):
+        return
+    state = json.loads(text)
+    virtual = Path(state.get("virtualStoreDir") or "")
+    if (not virtual.is_absolute() or virtual == modules / ".pnpm"
+            or virtual.parts[-4:] != ("profiles", "web", "node_modules", ".pnpm")
+            or ".." in virtual.parts or not (modules / ".pnpm").is_dir() or reparse(modules / ".pnpm")):
+        return
+    old_profile = virtual.parent.parent
+    home, old_home = profile.parents[1], old_profile.parents[1]
+    store = Path(state.get("storeDir") or "")
+    if store.is_relative_to(old_home / "pnpm") and ".." not in store.parts:
+        replacement = home / store.relative_to(old_home)
+        if not replacement.is_dir():
+            return
+        state["storeDir"] = str(replacement)
+    # 只处理原依赖树内的绝对联接。不遍历联接，不改外部开发包和相对符号链接。
+    pending = [modules]
+    while pending:
+        for item in pending.pop().iterdir():
+            if not reparse(item):
+                if item.is_dir():
+                    pending.append(item)
+                continue
+            if not (item.is_junction() or item.is_symlink()):
+                continue
+            target = Path(os.readlink(item).removeprefix("\\\\?\\"))
+            if not target.is_relative_to(virtual.parent) or ".." in target.parts:
+                continue
+            local = modules / target.relative_to(virtual.parent)
+            if not local.is_dir() or not local.resolve().is_relative_to(modules):
+                continue
+            if item.is_junction():
+                import _winapi
+                item.rmdir()
+                try:
+                    _winapi.CreateJunction(str(local), str(item))
+                except OSError:
+                    _winapi.CreateJunction(str(target), str(item))
+                    raise
+            else:
+                item.unlink()
+                try:
+                    item.symlink_to(local, target_is_directory=True)
+                except OSError:
+                    item.symlink_to(target, target_is_directory=True)
+                    raise
+    workspace = modules / ".pnpm-workspace-state-v1.json"
+    if workspace.is_file() and not reparse(workspace):
+        info = json.loads(workspace.read_text(encoding="utf-8-sig"))
+        projects = info.get("projects", {})
+        if str(old_profile) in projects:
+            project = projects.pop(str(old_profile))
+            if project.get("name") == "voice-terminal-managed-profile":
+                project["name"] = "asonai-managed-profile"
+            projects.setdefault(str(profile), project)
+            atomic_json(workspace, info)
+    # 最后提交布局。若被中断，已修复的联接会在下次搬迁检查时被跳过。
+    state["virtualStoreDir"] = str(modules / ".pnpm")
+    atomic_json(layout, state)
+
+
+def _retire_former_plugin(profile: Path) -> None:
+    """只回收已接管的原内置包和包管理器保存的同名副本。"""
+    modules = profile / "node_modules"
+    for path in (modules / FORMER_PLUGIN, modules / ".ignored" / FORMER_PLUGIN, profile / "bundles/voice-terminal"):
+        if any(reparse(p) for p in path.parents if p != profile and p.is_relative_to(profile) and p.exists()):
+            continue
+        if path.is_junction() or path.is_symlink():
+            if path == modules / FORMER_PLUGIN:
+                remove_tree(path, profile)
+            continue
+        manifest = path / "package.json"
+        if manifest.is_file() and not reparse(manifest) and json.loads(manifest.read_text(encoding="utf-8-sig")).get("name") == FORMER_PLUGIN:
+            remove_tree(path, profile)
+
+
 def link_profile_bundles(profile: Path) -> None:
     """在运行配置档接入本地功能包；发行模板保持普通文件，不携带机器绝对联接。"""
+    profile = profile.resolve()
+    if (profile / "bundles/asonai/package.json").is_file():
+        for migrate in (_relocate_dependencies, _retire_former_plugin):
+            try:
+                migrate(profile)
+            except (OSError, ValueError, TypeError, AttributeError) as exc:
+                logging.getLogger(__name__).warning("代理配置档迁移未完成，保留重试：%s，%s", migrate.__name__, type(exc).__name__)
     for name in BUNDLES:
         target = profile / "bundles" / name
         if not (target / "package.json").is_file():

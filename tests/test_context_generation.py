@@ -90,8 +90,9 @@ def test_background_compaction_retains_increment_and_does_not_retry_same_waterma
             await ready.wait()
             # 没有压缩产物长度上限；大摘要不触发错误循环。
             return {"interaction_summary": "摘要" * 20000, "observation_summary": ""}
-        assert manager.maybe_compact(244800, 1, summarize)
-        assert not manager.maybe_compact(244800, 1, summarize)
+        assert not manager.maybe_compact(51199, 1, summarize)
+        assert manager.maybe_compact(51200, 1, summarize)
+        assert not manager.maybe_compact(51200, 1, summarize)
         manager.append(HistoryItem(2, "assistant", "后来交付"))
         ready.set(); await manager.task
         assert manager.through_seq == 1

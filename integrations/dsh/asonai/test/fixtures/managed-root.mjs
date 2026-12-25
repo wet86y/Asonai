@@ -83,7 +83,7 @@ export function managedRootProbe(llm) {
       } else {
         yield* call('return_shadow_result', { text: '根会话验收 ' + phase })
       }
-      yield { type: 'usage', usage: { inputTokens: phase === 'idle-low' ? 183_500 : phase === 'idle-high' ? 183_501 : ['high', 'failure'].includes(phase) ? 419_430 : 200, outputTokens: 10 } }
+      yield { type: 'usage', usage: { inputTokens: phase === 'idle-low' ? 105_000 : phase === 'idle-high' ? 105_001 : ['high', 'failure'].includes(phase) ? 240_000 : 200, outputTokens: 10 } }
       yield { type: 'finish', reason: { kind: tools ? 'tool-calls' : 'stop' } }
     },
     receipt(body) {
@@ -225,14 +225,14 @@ export function managedRootProbe(llm) {
         const baseline = compressed(), attempts = summaries
         phase = 'idle-low'
         await wake()
-        assert.equal(ctx.tokenMeter.contextPressure(agent.session).pressureTokens, 183_500)
+        assert.equal(ctx.tokenMeter.contextPressure(agent.session).pressureTokens, 105_000)
         const low = await api(prefix + 'session.compact', request({ mode: 'idle' }))
         assert.deepEqual(low.outcomes, { root: 'dispatched', monitor: 'inactive' })
         await tick()
         assert.equal(summaries, attempts)
         phase = 'idle-high'
         await wake()
-        assert.equal(ctx.tokenMeter.contextPressure(agent.session).pressureTokens, 183_501)
+        assert.equal(ctx.tokenMeter.contextPressure(agent.session).pressureTokens, 105_001)
         await api(prefix + 'session.compact', request({ mode: 'idle' }))
         await reached(idleStarted.promise, '共同静默未按根会话自己的 35% 门槛分发')
         phase = 'during-idle'

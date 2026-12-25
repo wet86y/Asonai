@@ -153,7 +153,7 @@ function facts(component?: ApplicationComponent) {
 }
 // capabilityCards（能力与原组件卡片的对应关系），状态和恢复共用同一映射。
 const capabilityCards = new Map([
-  ['smart_turn', 'analysis'], ['paraformer', 'asr'], ['campplus', 'speaker'], ['kws', 'kws'],
+  ['smart_turn', 'analysis'], ['paraformer', 'asr'], ['campplus', 'speaker'],
   ['deepseek', 'llm'], ['minimax', 'tts'], ['tts-aniflive', 'tts'], ['dsh', 'dsh'],
 ])
 const loadingStates = new Set(['STARTING', 'LOADING', 'WAITING', 'CONNECTING', 'RETRYING'])

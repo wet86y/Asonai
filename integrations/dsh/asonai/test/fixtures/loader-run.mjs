@@ -658,6 +658,14 @@ try {
     assert.throws(() => ctx.goals.create(agent, {objective:'预设隔离验证'}), /项目任务清单/)
   }
   assert.ok(agent, '完整官方预设创建代理成功')
+  // 压缩器挂在子会话的独立作用域。记录正式步骤调用的实例，不能从父作用域查找。
+  const { default: Compressor } = await import(pathToFileURL(join(installed, 'lib/shared/compaction.js')).href)
+  const invoked = new WeakMap()
+  const originalCompact = Compressor.prototype.compactIfNeeded
+  Compressor.prototype.compactIfNeeded = function (target, ...args) {
+    invoked.set(target, this.settings)
+    return originalCompact.call(this, target, ...args)
+  }
   const rolePolicy = await import(pathToFileURL(join(installed, 'lib/subagents/roles.js')).href)
   rolePolicy.assertToolClassifications(ctx.tools.getAll(agent))
   for (const name of ['computer_run','device_materials','agent_checklists','execution_context','host_command']) {
@@ -717,6 +725,8 @@ try {
     agent.model.select({ provider, model: models[0], reasoningEffort: 'high' })
     assert.equal((await api(prefix + 'observation.open', { ...envelope(), worker_id })).result, 'accepted')
     const child = ctx.agents.get(worker_id)
+    assert.deepEqual(ctx.sessionProjections.getProjections(child.session, ['voiceBudget']).values.voiceBudget,
+      { session: child.id, role: 'observer', tokens: 128000 })
     ctx.on('session/event', (session, event) => {
       if (session.id === worker_id && event.type === 'turn/end' && event.data.reason?.kind !== 'completed') {
         console.error('隔离观察代理未完成：', event.data.reason)
@@ -736,6 +746,7 @@ try {
       const body = { ...envelope(), worker_id, assignment: {focus: '进度'}, observation_protocol: 2, step_number: index + 1,
         model_policy:{requires_images:false}, reference:{cycle_id:'fixture',assets:[]}, transcripts:[{text:'正在安装'}], display_available: false }
       const response = await api(prefix + 'observation.step', body)
+      assert.equal(invoked.get(child)?.observerContextTokens, 128000)
       assert.equal(child.session.eventAt(child.session.surface.nodes[0]).type, 'system/message', '观察首步保留官方系统头')
       assert.equal(child.session.surface.nodes.filter(seq=>child.session.eventAt(seq).type==='assistant/message').length,index+1,'同目标逐轮累计原生观察输出')
       assert.equal(await ctx.sessions.flush(child.session), true)
@@ -841,8 +852,9 @@ try {
   if (researchEnabled) {
     const contexts = ctx.voiceSessionContexts.current()
     assert.equal(contexts.length, 1)
-    assert.equal(contexts[0].compaction.rootContextTokens, 512 * 1024)
-    assert.equal(contexts[0].compaction.researchContextTokens, 272 * 1024)
+    assert.equal(contexts[0].compaction.rootContextTokens, 300_000)
+    assert.equal(contexts[0].compaction.observerContextTokens, 128_000)
+    assert.equal(contexts[0].compaction.researchContextTokens, 128_000)
     assert.equal(contexts[0].compaction.thresholdRatio, 0.8)
     assert.equal(ctx.agents.list().filter(child => researchChildOf(child.id, agent)).length, 0)
     let researchTree = await ctx.subagents.listDescendants(agent.id)
@@ -893,6 +905,8 @@ try {
     const firstWorker = ctx.agents.list().find(child => researchChildOf(child.id, agent))
     assert.ok(firstWorker, '卡片完成后保留绑定代理以便直接续接')
     assert.equal(firstWorker.session.header.parentSession, agent.id)
+    assert.deepEqual(ctx.sessionProjections.getProjections(firstWorker.session, ['voiceBudget']).values.voiceBudget,
+      { session: firstWorker.id, role: 'research', tokens: 128000 })
     assert.equal(firstWorker.session.header.delegationDepth, 1)
     assert.equal(firstWorker.options.subagentDepth, 1)
     assert.equal(ctx.sessionProjections.getProjections(firstWorker.session, ['subagent']).values.subagent.mode, 'continuable')
@@ -1129,6 +1143,8 @@ try {
   const cached = ctx.sessionProjections.getProjections(agent.session, ['contextPressure', 'tokenUsage'])
   assert.ok(cached?.values.contextPressure && cached.values.tokenUsage,
     '实际宿主预设应已注册并维护上下文压力和用量投影')
+  const rootBudget = ctx.sessionProjections.getProjections(agent.session, ['voiceBudget']).values.voiceBudget
+  assert.deepEqual(rootBudget, { session: agent.id, role: 'root', tokens: 300000 })
   const telemetryBinding = { handle: { agent } }
   const telemetry = readSessionTelemetry(telemetryBinding, ctx.sessionProjections)
   assert.equal(telemetry.provider_usage_scope, 'session')
@@ -1393,6 +1409,8 @@ try {
     try {
       const child = ctx.agents.get(childActivation.childId)
       assert.ok(child, '官方子代理应在登记后可查')
+      assert.deepEqual(ctx.sessionProjections.getProjections(child.session, ['voiceBudget']).values.voiceBudget,
+        { session: child.id, role: 'delegate', tokens: 300000 })
       const childInput = await child.ctx.systemPrompt.assemble(assembleContextFor(child))
       assert.ok(!childInput.tools.some(tool => ['write', 'edit', 'pwsh', 'bash'].includes(tool.name)))
       const deniedFile = join(dir, 'child-must-not-write.txt')
@@ -1400,6 +1418,10 @@ try {
         agent: child, callId: llm.ToolCallId(randomUUID()), signal: new AbortController().signal })
       assert.equal(denied.isError, true)
       await assert.rejects(readFile(deniedFile))
+      // 创建回执先于首个模型步骤，等隔离用例的首次压缩回调后检查实际配置。
+      for (let i = 0; !invoked.has(child) && i < 120; i++) await new Promise(resolve => setTimeout(resolve, 25))
+      assert.equal(invoked.get(child)?.rootContextTokens, 300000,
+        '普通委派的首步应使用根预算：' + JSON.stringify(child.session.snapshotEvents().slice(-6).map(e => e.type)))
     } finally {
       await childActivation.dispose()
     }

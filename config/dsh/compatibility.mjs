@@ -1,5 +1,21 @@
 /** 固定宿主的兼容规则。只处理已合成的运行副本，不改任何配置文件。 */
-import { readFileSync } from 'node:fs'
+import { readFileSync, realpathSync } from 'node:fs'
+import { join, sep } from 'node:path'
+import { pathToFileURL } from 'node:url'
+
+// 仅处理当前网页配置档中的依赖版本切换，不接管模块加载或执行插件代码。
+function metadataParent(name, parentURL, missing, home = process.env.DSH_HOME) {
+  if (!home || typeof missing !== 'string') return
+  const modules = join(home, 'profiles/web/node_modules')
+  const store = join(modules, '.pnpm') + sep
+  if (!missing.startsWith(store)) return
+  try {
+    const file = realpathSync.native(join(modules, name, 'package.json'))
+    if (!file.startsWith(store) || !file.endsWith(sep + join('node_modules', name, 'package.json'))) return
+    const url = pathToFileURL(file).href
+    if (parentURL !== url && JSON.parse(readFileSync(file, 'utf8')).name === name) return url
+  } catch { /* 正在卸载或清单缺失时保留原诊断。 */ }
+}
 const json = name => JSON.parse(readFileSync(new URL(name, import.meta.url), 'utf8').replace(/^\uFEFF/, ''))
 export const catalog = json('./plugin-compatibility.json')
 export const presetTools = catalog.rules.filter(rule => rule.strategy === 'local').flatMap(rule => rule.tools ?? [])
@@ -116,6 +132,6 @@ export function createPolicy(data, version) {
       overrides: bundle.overrides.filter(id => !reserved.has(id)),
     }))
   }
-  return { enforce, hidden, check, restricted, protectedRow, bundles, shadow, registerResolver, permissionRoot, permissionName, initialPermission }
+  return { metadataParent, enforce, hidden, check, restricted, protectedRow, bundles, shadow, registerResolver, permissionRoot, permissionName, initialPermission }
 }
 export const policy = createPolicy(catalog, json('./runtime.lock.json').version)

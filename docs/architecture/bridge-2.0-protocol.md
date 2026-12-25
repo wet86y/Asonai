@@ -230,7 +230,9 @@ DSH（代理执行宿主）在内存中维护五槽活动快照，主语音按�
 
 ### 会话统计投影
 
-插件只调用 DSH 公开的 `sessionProjections.cachedSnapshot`（已缓存会话投影）读取 `contextPressure`（上下文占用）与 `tokenUsage`（实际会话用量）；不调用会补折历史的投影接口、不读取上下文正文、不调用 `tokenMeter.measure`，也不扫描历史查找用量。上下文展示优先映射 DSH 已维护的 `projectedTokens`，缺失时映射其 `pressureTokens`，上限来自同一投影的 `contextWindow`。投影尚未提供的字段保持缺失，可能滞后于刚发生的会话事件，不触发同步补算。
+桥接插件通过 `sessionProjections.getProjections`（读取会话投影）取得 `contextPressure`（上下文占用）和 `tokenUsage`（实际会话用量）。用量优先取 `projectedTokens`（下一次请求预计输入量），缺失时取 `pressureTokens`（最近一次请求的输入量）。上限取根代理软预算与 `contextWindow`（模型物理窗口）中的较小值。已知用量但缺少物理窗口时，以根代理软预算显示。两者均缺失时不补算。桥接不读取上下文正文，也不扫描历史来重算用量。[用量读取实现](../../integrations/dsh/asonai/src/bridge/observer.ts)
+
+受管会话标题栏使用 `voiceBudget`（角色预算投影），从根代理唤醒消息、上下文来源或子代理角色登记中取得会话编号、角色和预算。只展示与当前会话编号一致的预算，避免分支继承父会话的读数。各角色的预算和压缩触发条件见[受管会话的节点压缩](context-and-tools.md#dsh-受管会话的节点压缩)。
 
 供应商统计映射 DSH 的会话累计非缓存输入、缓存读取、缓存写入及输出；输入总数是前三者之和，缓存命中率为累计缓存读取除以累计输入总数。回传和产品投影使用 `provider_usage_scope=session`／`provider.usage_scope=session`（会话累计口径），并提供累计输出计数，避免将会话累计缓存量与最近请求输入混算。插件不另外维护估算器、用量存储或重算任务。
 

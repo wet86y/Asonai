@@ -2764,11 +2764,12 @@ class SessionRuntime(AssistantRuntimeMixin, InferenceRuntimeMixin, ProductSettin
             previous_config,
             agent=replace(
                 previous_config.agent,
-                max_context_tokens=int(
+                # 模型登记的是可用窗口，不能把主语音的角色软预算扩大到整个模型窗口。
+                max_context_tokens=min(previous_config.agent.max_context_tokens, int(
                     voice_settings.get("max_context_tokens")
                     or voice.get("max_context_tokens")
                     or previous_config.agent.max_context_tokens
-                ),
+                )),
             ),
             llm=replace(
                 previous_config.llm,
@@ -3644,13 +3645,12 @@ class SessionRuntime(AssistantRuntimeMixin, InferenceRuntimeMixin, ProductSettin
         ("asr", "ASR（语音识别）", "识别工作进程连接"),
         ("llm", "LLM（大语言模型）", "主模型客户端"),
         ("tts", "TTS（语音合成）", "语音合成路由与播放器"),
-        ("kws", "KWS（关键词唤醒）", "关键词唤醒"),
         ("speaker", "声纹工作进程", "声纹工作进程"),
     )
     # _CAPABILITY_RECOVERY（能力恢复方法）：只重建一个能力，不重启语音服务进程。
     _CAPABILITY_RECOVERY = {
         "audio": "_initialize_audio", "asr": "_initialize_asr", "llm": "_retry_llm",
-        "tts": "_retry_tts", "kws": "_initialize_kws", "speaker": "_initialize_speaker",
+        "tts": "_retry_tts", "speaker": "_initialize_speaker",
     }
     # _CAPABILITY_ERROR_ALIASES（错误归属别名）：子环节失败记录在自己的键上，但归属同一能力。
     _CAPABILITY_ERROR_ALIASES = {"audio": ("audio", "audio_processing"), "asr": ("asr", "vad")}
@@ -3666,9 +3666,8 @@ class SessionRuntime(AssistantRuntimeMixin, InferenceRuntimeMixin, ProductSettin
         """capability_rows（分能力状态）：宿主与界面据此显示“启动中/不可用”并单独恢复。"""
         rows: list[dict[str, Any]] = []
         for capability, label, phase in self._CAPABILITY_ROWS:
-            disabled = ((capability == "kws" and not self.config.wake.enabled)
-                        or (capability == "speaker" and self.config.speaker.mode == "off"
-                            and not self.config.speaker.owner_only_barge_in))
+            disabled = (capability == "speaker" and self.config.speaker.mode == "off"
+                        and not self.config.speaker.owner_only_barge_in)
             if disabled:
                 rows.append({"id": capability, "label": label, "state": "DISABLED", "blocking": False,
                              "phase": "按配置停用", "error": "", "retry": None})

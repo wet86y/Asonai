@@ -12,7 +12,7 @@ const { missingResearchSources, researchSubmission } = await import(new URL('pre
 const { researchResultContract } = await import(new URL('subagents/result-contracts.js', build))
 const { ResearchAdapter, INPUT_MARKER, SEARCH_LIMIT_MS } = await import(new URL('presearch/adapter.js', build))
 const { VoiceSessionContexts } = await import(new URL('shared/voice-session-context.js', build))
-const { bindResearchCompaction } = await import(new URL('shared/compaction.js', build))
+const { bindChildCompaction, roleBudget } = await import(new URL('shared/compaction.js', build))
 const { ResearchFiles } = await import(new URL('presearch/files.js', build))
 const { PresearchService, researchBudget } = await import(new URL('presearch/service.js', build))
 const { apply: applyPresearch } = await import(new URL('presearch/plugin.js', build))
@@ -1284,7 +1284,7 @@ test('根重置同步清空卡片上下文，单纯执行作用域替换保留�
 })
 
 test('驻留研究角色随根预设换绑预算，同一配置只挂载一次，卸载回收原压缩器', async () => {
-  const mounted = [], disposed = [], agent = {}, scope = { context: () => undefined }
+  const mounted = [], disposed = [], agent = {}, scope = { role: 'research', context: () => undefined }
   const ctx = { isolate(name) { assert.equal(name, 'compaction'); return { plugin(_engine, config) {
     mounted.push(config.researchContextTokens)
     return { ownerBudget: config.researchContextTokens, async dispose() {
@@ -1292,14 +1292,18 @@ test('驻留研究角色随根预设换绑预算，同一配置只挂载一次�
       disposed.push(config.researchContextTokens)
     } }
   } } } }
-  const original = { rootContextTokens: 524288, researchContextTokens: 278528, thresholdRatio: 0.8 }
+  const original = { rootContextTokens: 300000, observerContextTokens: 128000, researchContextTokens: 128000, thresholdRatio: 0.8 }
+  assert.deepEqual([undefined, 'delegate', 'observer', 'research'].map(role => roleBudget(original, role) * original.thresholdRatio),
+    [240000, 240000, 102400, 102400])
+  assert.equal(roleBudget({ ...original, rootContextTokens: 90000 }, 'delegate'), 90000)
+  assert.equal(roleBudget({ ...original, observerContextTokens: 80000 }, 'observer'), 80000)
   const updated = { ...original, researchContextTokens: 200000 }
-  await bindResearchCompaction(ctx, agent, original, scope)
-  await bindResearchCompaction(ctx, agent, original, scope)
-  await Promise.all([bindResearchCompaction(ctx, agent, updated, scope), bindResearchCompaction(ctx, agent, updated, scope)])
-  assert.deepEqual(mounted, [278528, 200000])
-  assert.deepEqual(disposed, [278528])
-  await bindResearchCompaction(ctx, agent, undefined, scope)
+  await bindChildCompaction(ctx, agent, original, scope)
+  await bindChildCompaction(ctx, agent, original, scope)
+  await Promise.all([bindChildCompaction(ctx, agent, updated, scope), bindChildCompaction(ctx, agent, updated, scope)])
+  assert.deepEqual(mounted, [128000, 200000])
+  assert.deepEqual(disposed, [128000])
+  await bindChildCompaction(ctx, agent, undefined, scope)
   assert.deepEqual(disposed, mounted)
 })
 

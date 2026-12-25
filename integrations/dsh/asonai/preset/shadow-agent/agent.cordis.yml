@@ -157,8 +157,9 @@
     - id: compaction-basic
       name: '@asonai/dsh-plugin/compaction'
       config:
-        rootContextTokens: 524288
-        researchContextTokens: 278528
+        rootContextTokens: 300000
+        observerContextTokens: 128000
+        researchContextTokens: 128000
         thresholdRatio: 0.8
 
     - id: command-compact

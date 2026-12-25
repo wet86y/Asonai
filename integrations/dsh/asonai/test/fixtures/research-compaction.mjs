@@ -87,13 +87,13 @@ export function researchCompactionProbe() {
         await root.whenIdle()
         seed('卡片独有的旧事实' + 'A'.repeat(16_000))
         seed('卡片保留尾段' + 'B'.repeat(180_000))
-        probe.pressure = 180_000
+        probe.pressure = 90_000
         await round()
         assert.equal(summaries.card, 0)
-        probe.pressure = 222_822
+        probe.pressure = 102_400
         await round()
         await Promise.race([cardStarted.promise, new Promise((_, reject) => {
-          timer = setTimeout(() => reject(Error('卡片272K预算的80%未启动摘要')), 6000)
+          timer = setTimeout(() => reject(Error('卡片128K预算的80%未启动摘要')), 6000)
         })])
         assert.equal(count(), 0)
         probe.pressure = 100

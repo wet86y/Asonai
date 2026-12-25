@@ -1044,6 +1044,9 @@ time {
   gap: clamp(8px, 2vh, 20px);
 }
 .workbench-orb {
+  /* 反馈仅落在球体上，不给整块点击区域叠色。 */
+  --button-hover-wash: transparent;
+  --button-press-wash: transparent;
   display: grid;
   grid-template-rows: minmax(0, 1fr);
   width: min(100%, 300px);
@@ -1120,7 +1123,6 @@ time {
   border-radius: 10px;
   font-size: var(--font-body);
 }
-.workbench-orb:not(:disabled):hover .voice-orb { filter: brightness(1.08); }
 .workbench-orb:not(:disabled):active .orb-stage { transform: scale(.97); }
 .voice-controls .session-management summary:hover,
 .dialogue-modes button:not(:disabled):hover { color: var(--text); background-color: #95aafa14; }
@@ -1132,9 +1134,21 @@ time {
   background: none;
   flex-direction: row;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 2px 6px;
+  min-width: 0;
   height: auto;
   padding: 0;
+}
+/* 以完整读数预留空间。窄栏按同一宽度换行，数字更新不会挤动标题。 */
+.system-column .voice-controls .metric-card > span {
+  white-space: nowrap;
+}
+.system-column .voice-controls .metric-card > strong {
+  flex: 0 0 auto;
+  min-inline-size: max(8ch, 4.3em);
+  text-align: start;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
 .voice-mode-enter-active,
 .voice-mode-leave-active {

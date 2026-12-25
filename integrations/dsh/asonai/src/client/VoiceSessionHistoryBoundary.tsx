@@ -3,6 +3,7 @@ import { useEffect, useRef } from 'react'
 import type { Context } from '@deepseek-ai/cordis'
 import type { InjectFace, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type {} from '../shared/voice-session-boundary.js'
+import type {} from '@deepseek-ai/dsh-token-meter/client'
 import { voiceSessionBoundarySource, voiceSessionVisibility } from './voice-session-view.js'
 
 interface BoundaryInjected {
@@ -11,7 +12,7 @@ interface BoundaryInjected {
 }
 type Props = PropsRuntime<'conversation.session.header.actions'> & InjectFace<BoundaryInjected>
 
-export function VoiceSessionHistoryBoundary({ sessionId, useSession, useVoiceBoundary, useChat, useConversation, useOutline }: Props) {
+export function VoiceSessionHistoryBoundary({ sessionId, useSession, useProjection, useVoiceBoundary, useChat, useConversation, useOutline }: Props) {
   const boundary = useVoiceBoundary(value => value)
   const opened = useSession(snapshot => snapshot.openState === 'open')
   const previous = useRef<{ sessionId: string; epoch: number | null } | undefined>(undefined)
@@ -28,7 +29,17 @@ export function VoiceSessionHistoryBoundary({ sessionId, useSession, useVoiceBou
   const conversation = useConversation(snapshot => snapshot)
   const outline = useOutline(value => value)
   const rules = voiceSessionVisibility(sessionId, boundary?.record_start, chat, conversation, outline)
-  return rules ? <style data-voice-session-boundary={sessionId}>{rules}</style> : null
+  const budget = useProjection('voiceBudget')
+  const pressure = useProjection('contextPressure')
+  const used = pressure?.projectedTokens ?? pressure?.pressureTokens
+  const limit = budget?.session === sessionId ? Math.min(budget.tokens, pressure?.contextWindow ?? budget.tokens) : 0
+  const name = budget && ({ root: '根代理', observer: '观察代理', research: '调研代理', delegate: '子代理' })[budget.role]
+  return <>
+    {rules && <style data-voice-session-boundary={sessionId}>{rules}</style>}
+    {limit > 0 && <small title="角色输入软预算，原生用量表显示模型物理窗口" style={{ whiteSpace: 'nowrap' }}>
+      {name}上下文 {used === undefined ? '' : Math.round(used / 100) / 10 + 'K / '}{limit / 1000}K
+    </small>}
+  </>
 }
 
 export function registerVoiceSessionHistoryBoundary(ctx: Context): () => void {

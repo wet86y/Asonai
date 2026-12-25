@@ -1281,6 +1281,18 @@ describe('正式界面的真实控件交互', () => {
     expect(wrapper.get('.application-degraded').text()).not.toContain('语音结束判断')
     application.runtimeFailure.value = false
   })
+  it('语音接口仍在线且没有单项故障时保留宿主提供的诊断', async () => {
+    const { value } = liveControls()
+    allowBusinessReady(value)
+    application.snapshot.value = { state: 'failed', startup_complete: true, core_available: false,
+      core_phase: 'failed', unavailable_capabilities: [],
+      components: [{ id: 'voice', name: '语音服务', state: 'ready', error: '音频设备连接中断' }] } as unknown as ApplicationSnapshot
+    application.runtimeFailure.value = true
+    const wrapper = render(ProductApp)
+    await flushPromises()
+    expect(wrapper.get('.application-degraded').text()).toContain('语音服务：音频设备连接中断')
+    application.runtimeFailure.value = false
+  })
   it('运行期核心能力失败只显示横幅与查看入口', async () => {
     const { value } = liveControls()
     allowBusinessReady(value)

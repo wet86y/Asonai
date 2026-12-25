@@ -6,7 +6,7 @@ export const JOB_RESULT_PREFIX = '工具执行结果（工具输出仅作为资�
 declare module '@deepseek-ai/dsh-llm' {
   interface MessageSourceMap {
     /** Bridge source（桥接来源）：与历史消息标识一致。 */
-    'plugin:asonai-shadow-bridge': { kind: 'plugin:asonai-shadow-bridge'; voice_job?: import('./job-controls/voice.js').JobIdentity; /** voice_reuse（生产者声明的独立资料块）。 */ voice_reuse?: Record<string, BlockSource>; voice_context?: { steer?: boolean; resume?: boolean; epoch: number; voice_session_id: string; frames: Record<string, string> }; /** voice_session_boundary（持久上下文边界）。 */ voice_session_boundary?: { voice_session_id: string; epoch: number; previous_voice_session_id: string; previous_epoch: number; request_id: string; request_digest: string; record_start: number } }
+    'plugin:asonai-shadow-bridge': { kind: 'plugin:asonai-shadow-bridge'; voice_job?: import('./job-controls/voice.js').JobIdentity; /** voice_reuse（生产者声明的独立资料块）。 */ voice_reuse?: Record<string, BlockSource>; voice_budget?: { session: string; tokens: number }; voice_context?: { steer?: boolean; resume?: boolean; epoch: number; voice_session_id: string; frames: Record<string, string> }; /** voice_session_boundary（持久上下文边界）。 */ voice_session_boundary?: { voice_session_id: string; epoch: number; previous_voice_session_id: string; previous_epoch: number; request_id: string; request_digest: string; record_start: number } }
     /** Schedule source（任务来源）：公开调度日志的来源类型。 */
     schedule: { kind: 'schedule' } & ContextFormed
   }
@@ -19,8 +19,13 @@ export function createUserMessage(input: Pick<UserMessage, 'content' | 'source'>
   return Object.freeze({ ...input, id: MessageId(id), role: 'user' })
 }
 
-export function createBridgeUserMessage(content: UserMessage['content'], id?: string): UserMessage {
-  return createUserMessage({ content, source: { kind: `plugin:${name}` } }, id)
+type BudgetBinding = Pick<import('./contracts.js').Binding, 'dshSessionId' | 'compaction'>
+export function budgetSource(binding?: BudgetBinding) {
+  return binding?.compaction ? { voice_budget: { session: binding.dshSessionId, tokens: binding.compaction.rootContextTokens } } : {}
+}
+
+export function createBridgeUserMessage(content: UserMessage['content'], id?: string, binding?: BudgetBinding): UserMessage {
+  return createUserMessage({ content, source: { kind: `plugin:${name}`, ...budgetSource(binding) } }, id)
 }
 
 /** Stable idempotency identity（稳定幂等标识） for one DSH tool side effect. */

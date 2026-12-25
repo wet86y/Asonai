@@ -10,6 +10,7 @@ from copy import copy, deepcopy
 from datetime import datetime
 from typing import Awaitable, Callable
 
+from ..agent.options import AgentOptions
 from .context_frames import ContextFrame, ContextLane
 from .event_time import event_time
 from ..core.json_values import json_value_key, matches_json_key
@@ -52,8 +53,12 @@ class PreparedCompaction:
 
 
 class ContextGeneration:
-    SOFT_TOKENS = 272000  # SOFT_TOKENS（上下文软上限令牌数）。
-    TRIGGER_TOKENS = 244800  # TRIGGER_TOKENS（九成压缩触发令牌数）。
+    SOFT_TOKENS = AgentOptions.max_context_tokens  # 主语音默认软预算，单位为词元。
+
+    @staticmethod
+    def compaction_threshold(budget: int) -> int:
+        """普通后台压缩在当前有效预算的八成启动，静默压缩单独判断。"""
+        return budget * 4 // 5
 
     def __init__(self):
         self.epoch = 1
@@ -323,8 +328,9 @@ class ContextGeneration:
         return True
 
     def maybe_compact(self, tokens: int, through_seq: int,
-                      summarize: Callable[[CompactionSnapshot], Awaitable[dict]], *, force: bool = False) -> bool:
-        if (not force and tokens < self.TRIGGER_TOKENS) or through_seq <= self.through_seq or self.pending_result is not None or (self.task and not self.task.done()):
+                      summarize: Callable[[CompactionSnapshot], Awaitable[dict]], *, force: bool = False,
+                      budget: int = SOFT_TOKENS) -> bool:
+        if (not force and tokens < self.compaction_threshold(budget)) or through_seq <= self.through_seq or self.pending_result is not None or (self.task and not self.task.done()):
             return False
         if self._attempted == (self.epoch, through_seq) and not force:
             return False

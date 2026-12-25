@@ -14,7 +14,7 @@ import type { Agent, AgentHandle } from '@deepseek-ai/dsh-agent'
 import type { Context } from '../shared/services.js'
 import type { VoiceContextListener, VoiceContextReason, VoiceSessionContext } from '../shared/voice-session-context.js'
 import { markPrivateResearchAgent } from '../shared/voice-session-context.js'
-import { bindResearchCompaction } from '../shared/compaction.js'
+import { bindChildCompaction } from '../shared/compaction.js'
 import type { VoiceSessionBoundary } from '../shared/voice-session-boundary.js'
 import { callback } from '../shared/callback.js'
 import { record } from '../shared/json-record.js'
@@ -130,7 +130,7 @@ export class PresearchService implements VoiceContextListener {
     return this.bindCompaction(agentCtx, agent, rt, rt.context, cardId)
   }
   private bindCompaction(agentCtx: Context, agent: Agent, rt: RootRuntime, context: VoiceSessionContext, cardId?: string): Promise<void> {
-    return bindResearchCompaction(agentCtx, agent, context.compaction, { context: () => compactionContext(rt),
+    return bindChildCompaction(agentCtx, agent, context.compaction, { role: 'research', context: () => compactionContext(rt),
       ...(cardId ? { selectRange: (start, end) => cardCompactionRange(agent.session, rt.cardAgents.get(cardId)?.historyThrough, start, end) } : {}) })
   }
   private async openRoot(context: VoiceSessionContext): Promise<void> {

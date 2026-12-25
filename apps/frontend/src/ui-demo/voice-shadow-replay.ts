@@ -66,7 +66,7 @@ export function projectVoiceShadowReplay(fixture: VoiceReplayFixture): VoiceShad
   }))
   const used = fixture.shadow.context?.used_tokens
   const limit = fixture.shadow.context?.limit_tokens
-  const context = used == null || limit == null ? '不可用' : `${Math.round(used / 1024)}K / ${Math.round(limit / 1024)}K`
+  const context = used == null || limit == null ? '不可用' : `${Math.round(used / 1000)}K / ${Math.round(limit / 1000)}K`
   const hitRatio = fixture.shadow.provider?.cache_hit_ratio
   const cache = hitRatio == null ? '不可用' : `${Math.round(hitRatio * 100)}%`
   const latencyMs = fixture.currentLatency?.speech_end_to_playback_ms ?? fixture.currentLatency?.agent_request_to_speak_ms

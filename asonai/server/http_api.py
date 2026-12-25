@@ -2364,7 +2364,7 @@ def create_app(runtime: SessionRuntime, *, lifespan: Any = None,
         capability = payload.get("capability")
         if payload["action"] == "capability-retry":
             if not isinstance(capability, str) or capability not in {
-                "audio", "asr", "llm", "tts", "kws", "speaker",
+                "audio", "asr", "llm", "tts", "speaker",
             }:
                 raise HTTPException(status_code=422, detail="组件能力标识无效。")
         if payload["action"] in {"reinitialize", "initialize-session"}:

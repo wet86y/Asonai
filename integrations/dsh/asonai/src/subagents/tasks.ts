@@ -13,7 +13,8 @@ import type { SubagentActivationSpec, SubagentActivation } from '@deepseek-ai/ds
 import { ToolArgsError } from '@deepseek-ai/dsh-tools'
 import type { ToolExecution } from '@deepseek-ai/dsh-tools'
 import type { Context } from '../shared/services.js'
-import { voiceScope, toolResultWakeEnabled } from '../shared/voice-scope.js'
+import { bindChildCompaction, roleBudget } from '../shared/compaction.js'
+import { voiceScope, voiceCompactionSettings, toolResultWakeEnabled } from '../shared/voice-scope.js'
 import { markPrivateResearchAgent } from '../shared/voice-session-context.js'
 import { digest, redactSensitive, type Json } from '../shared/protocol.js'
 import { record } from '../shared/json-record.js'
@@ -22,6 +23,7 @@ import { modelSchema, resolveObservationReferences } from './result-contracts.js
 import { handoffDelegationMaterials, installDelegationReports } from './delegation.js'
 
 interface RoleRecord {
+  budget?: number // 本角色的上下文软预算，供会话显示。
   child: string // child（子会话编号，阻止分支继承的父记录冒充当前角色）。
   root: string // root（真实根会话编号）。
   voice_session_id: string // voice_session_id（绑定语音身份）。
@@ -103,7 +105,7 @@ function savedRole(session: Session): RoleRecord | undefined {
     if (value.child === session.id && typeof value.root === 'string' && typeof value.voice_session_id === 'string'
       && typeof value.epoch === 'number' && ['observer', 'research', 'delegate'].includes(String(value.role))) {
       return { child: String(value.child), root: value.root, voice_session_id: value.voice_session_id, epoch: value.epoch,
-        role: value.role as AgentRole, retained: value.retained === true, background: value.background === true || value.retained === true,
+        role: value.role as AgentRole, ...(typeof value.budget === 'number' ? { budget: value.budget } : {}), retained: value.retained === true, background: value.background === true || value.retained === true,
         ...(typeof record(value.task).parent === 'string' && typeof record(value.task).id === 'string'
           ? { task: { parent: String(record(value.task).parent), id: String(record(value.task).id) } } : {}) }
     }
@@ -148,7 +150,10 @@ export class VoiceAgentTasks {
       || parent && parent !== taskAgent && this.affiliations.get(parent)?.parent !== task.parent
       || parent && parent !== taskAgent && this.affiliations.get(parent)?.id !== task.id)) throw new Error('旧任务的协作者不能恢复到新的业务任务。')
     const background = retained || previous?.background === true || Boolean(parent && this.background.has(parent))
-    if (!previous || changed) appendPluginRecord(agent.session, 'plugin:asonai/agent-role', {
+    const settings = voiceCompactionSettings(root)
+    const budget = settings && roleBudget(settings, role)
+    if (!previous || changed || previous.budget !== budget) appendPluginRecord(agent.session, 'plugin:asonai/agent-role', {
+      ...(budget ? { budget } : {}),
       child: String(agent.id), root: String(root.id), ...scope, role, retained, background, ...(task ? { task } : {}),
     })
     if (retained) { this.retained.add(agent); markPrivateResearchAgent(agent) }
@@ -156,6 +161,14 @@ export class VoiceAgentTasks {
     if (task) this.affiliations.set(agent, task)
     this.restoreDeferred(agent, scope.voice_session_id, scope.epoch)
     if (registration) { await registration.setup(ctx, agent); this.configured.add(agent) }
+    // 调研卡片由调研服务挂载专属范围；观察与普通委派仅继承预算及根代次。
+    if (settings && role !== 'research') {
+      await bindChildCompaction(ctx, agent, settings, { role, context: () => {
+        const live = voiceScope(root)
+        return live?.voice_session_id === scope.voice_session_id && live.epoch === scope.epoch
+          ? { voiceSessionId: live.voice_session_id, epoch: live.epoch } : undefined
+      } })
+    }
     const materialRoot = root.ctx.get('workingDirectory')?.get(root.session) ?? root.session.header.cwd
     if (!materialRoot) throw new Error('固定角色缺少受托资料根。')
     ctx.get?.('voiceContextReuse')?.bind(agent)

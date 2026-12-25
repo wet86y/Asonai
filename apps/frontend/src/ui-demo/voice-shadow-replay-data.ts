@@ -111,8 +111,8 @@ const shadow: ShadowProductSnapshot = {
   last_activity_at: '2026-09-14T22:25:43+08:00',
   context: {
     used_tokens: 41069,
-    limit_tokens: 524288,
-    usage_percent: 7.83,
+    limit_tokens: 300000,
+    usage_percent: 13.69,
   },
   provider: {
     input_tokens: 40569,
@@ -149,9 +149,9 @@ const agent: AgentEpisodeSnapshot = {
   trace_id: '80a1593c96a94ae9b6dcf2fa485b9be7',
   request_id: '80a1593c96a94ae9b6dcf2fa485b9be7',
   context_chars: 25568,
-  context_limit_tokens: 524288,
+  context_limit_tokens: 64000,
   context_token_estimate: 6392,
-  context_usage_percent: 1.22,
+  context_usage_percent: 9.99,
   agent_busy: false,
   user_speaking: false,
   current_action: 'speak',

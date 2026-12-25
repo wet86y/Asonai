@@ -130,4 +130,4 @@
 
 核心主机的 `pwsh`（PowerShell 命令执行工具）实际版本通过只读探测进入官方运行上下文。首次模型请求声明完整版本、引擎类别、进程位数和程序路径，变化后追加更新；未变化和恢复会话不重复追加，旧历史保留。探测失败明确标记尚未核实，隐藏命令工具的代理不接收这项事实。该声明只代表核心主机通用命令，远端客户端普通命令和常驻桌面辅助进程独立选择解释器，不能据此推断它们的版本。探测、重试和生效边界见[PowerShell（脚本引擎）版本提醒](../../../docs/guides/dsh-plugin-maintenance.md#powershell脚本引擎版本提醒)，客户端选择规则见[统一设备执行](../../../docs/architecture/device-execution.md#工具与执行端)。
 
-根会话及每张卡片共用预设中的 `./compaction`，分别维护自己的检查点。根会话的 `rootContextTokens` 默认为 524288，每张卡片的 `researchContextTokens` 默认为 278528。各自达到 `thresholdRatio`（默认 80%）时，后台压缩闭合的历史节点，在后续请求边界应用就绪检查点。原始事件仍可导出。[各角色的预算与保留规则](../../../docs/architecture/context-and-tools.md#dsh-受管会话的节点压缩)
+受管会话共用预设中的 `./compaction`（节点压缩器），分别维护自己的检查点。根代理和普通子代理使用 `rootContextTokens`（根输入预算），默认各 300,000 词元。观察和调研分别使用 `observerContextTokens`（观察输入预算）和 `researchContextTokens`（调研输入预算），默认各 128,000 词元。各自达到 `thresholdRatio`（默认 80%）时，后台压缩闭合的历史节点，在后续请求边界应用就绪检查点。原始事件仍可导出。[各角色的预算与保留规则](../../../docs/architecture/context-and-tools.md#dsh-受管会话的节点压缩)

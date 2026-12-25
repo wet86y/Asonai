@@ -19,6 +19,10 @@ const adapters = {
     ['text: `preset ${name}`', 'text: `preset ${this.current(agent.session)}`'],
   ],
   'app-boot': [
+    // 更新后旧版本目录已失效时，仅重读一次包元信息，仍由官方解析器处理导出和图标。
+    ['function readPluginMeta(specifier, parentURL) {', 'function readPluginMeta(specifier, parentURL, retry = true) {'],
+    ['return { error: `Plugin metadata for ${specifier}: ${String(error)}` };',
+      'const live = retry && error?.code === "ENOENT" && vtPolicy.metadataParent(packageName, parentURL, error.path); if (live) return readPluginMeta(specifier, live, false); return { error: `Plugin metadata for ${specifier}: ${String(error)}` };'],
     ['function manifestOf(ctx, name, parentURL) {', 'vtPolicy.registerResolver(manifestOf);\nfunction manifestOf(ctx, name, parentURL) {'],
     // 拒绝不完整的热更新时，不能先卸载旧服务。
     guard('const entry = bootstrapIncludes.get(ctx);',

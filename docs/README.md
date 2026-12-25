@@ -145,7 +145,7 @@
 ## 交付
 
 - [交付状态查询](releases/current-release.md)
-- [v1.1.1 发行说明](releases/v1.1.1.md)
+- [v1.1.1 旧工作区接管与插件更新修复](releases/v1.1.1.md)
 - [v1.1.0 发行说明](releases/v1.1.0.md)
 - [v1.0.0 发行说明](releases/v1.0.0.md)
 - [v0.9.12 发行说明](releases/v0.9.12.md)

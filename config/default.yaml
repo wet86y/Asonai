@@ -220,6 +220,6 @@ speaker_worker:
 
 agent:
   enabled: true
-  max_context_tokens: 272000 # max_context_tokens（主语音上下文软上限，令牌）。
+  max_context_tokens: 64000 # max_context_tokens（主语音上下文软上限，令牌）。
   trace_limit: 200
   output_limit: 32

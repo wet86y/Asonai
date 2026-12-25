@@ -577,7 +577,7 @@ export function createBridgeRoute(ctx: Context, config: Config, bindings: Map<st
             const wake = createBridgeUserMessage([{ type: 'text', text: observation
               ? observationStart
               : `VOICE SHADOW ACTIVATION\nActivation: ${existing.activationId}\nRevision: ${existing.revision}`
-              + (existing.continuous ? '\n评估本批最新对话与事件，自主执行有价值的工作、研究或引导。没有工作即可自然结束，不重复已完成的操作。' : '\nJudge and execute the current task. End only with a Voice Bridge terminal tool.') }])
+              + (existing.continuous ? '\n评估本批最新对话与事件，自主执行有价值的工作、研究或引导。没有工作即可自然结束，不重复已完成的操作。' : '\nJudge and execute the current task. End only with a Voice Bridge terminal tool.') }], undefined, existing)
             if (existing.handle!.agent.status === 'idle') existing.handle!.agent.followup(wake)
             else if (!observation) existing.handle!.agent.steer(wake)
             armRuntimeReminder(existing)
@@ -656,7 +656,7 @@ export function createBridgeRoute(ctx: Context, config: Config, bindings: Map<st
             existing.runtimePrepared = false
             promoteAuthoritativeContext(existing, { ...body, resume_activation_id: existing.activationId })
             const continuation = createBridgeUserMessage([{ type: 'text',
-              text: '总开关重新开启。沿用原会话继续被中断的任务。核对原任务编号、子任务和工具回执，仅续办未完成步骤。状态未知时先查回执或实际结果，避免重复执行已经生效的操作。' }], body.request_id)
+              text: '总开关重新开启。沿用原会话继续被中断的任务。核对原任务编号、子任务和工具回执，仅续办未完成步骤。状态未知时先查回执或实际结果，避免重复执行已经生效的操作。' }], body.request_id, existing)
             root.followup(continuation)
             armRuntimeReminder(existing)
           }

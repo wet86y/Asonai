@@ -16,7 +16,8 @@ def start_compaction(runtime, source_turn_id, *, force=False, through_seq=None):
         return False
     tokens = runtime.context_token_estimate
     # 软预算只决定是否安排后台工作，未达线或已有产物时不准备历史。
-    if ((not force and tokens < manager.TRIGGER_TOKENS) or manager.pending_result is not None
+    budget = getattr(getattr(runtime, "options", None), "max_context_tokens", manager.SOFT_TOKENS)
+    if ((not force and tokens < manager.compaction_threshold(budget)) or manager.pending_result is not None
             or (manager.task is not None and not manager.task.done())):
         return False
     through = manager.items[-1].sequence if through_seq is None else through_seq
@@ -54,7 +55,7 @@ def start_compaction(runtime, source_turn_id, *, force=False, through_seq=None):
                     await asyncio.sleep(.8 * (2 ** attempt))
         return result
     manager.defer_publish = True
-    started = manager.maybe_compact(tokens, manager.items[end - 1].sequence, compact, force=force)
+    started = manager.maybe_compact(tokens, manager.items[end - 1].sequence, compact, force=force, budget=budget)
     if started:
         runtime._compaction_provider = provider
         runtime._background_tools.add(manager.task)
