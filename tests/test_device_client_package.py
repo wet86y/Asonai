@@ -13,6 +13,18 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def test_validation_installer_has_separate_outputs_and_state(tmp_path):
+    state = runpy.run_path(str(ROOT / "scripts/desktop-build-state.py"))
+    variants = [("installer", False), ("installer", True), ("client-validation", False)]
+    outputs = [state["paths_for"]("installer", "release", *args)[1] for args in variants]
+    assert outputs == [
+        [".local/build/desktop/installer/release/AsonaiSetup.exe"],
+        [".local/build/desktop/installer-qualification/release/AsonaiSetup.exe"],
+        [".local/build/desktop/client-validation/release/AsonaiClientValidationSetup.exe"],
+    ]
+    assert len({state["state_path"](tmp_path, "installer", "release", *args) for args in variants}) == 3
+
+
 @pytest.fixture
 def package(monkeypatch):
     # 打包脚本为命令行入口调整模块路径，恢复后不影响同进程的其他用例。
@@ -42,7 +54,8 @@ def test_client_compatibility_worker_reads_packaged_lock_after_update(tmp_path, 
     device = config / "device-runtime.json"
     marker = b'{"schema_version":4,"device_id":"fixture","mode":"remote"}'
     device.write_bytes(marker)
-    for name in ("config/default.yaml", "config/dsh/runtime.lock.json", "scripts/voice-environment-worker.py"):
+    for name in ("pyproject.toml", "config/default.yaml", "config/runtime-resources.json",
+                 "config/dsh/runtime.lock.json", "scripts/voice-environment-worker.py"):
         if package["keep_member"]("app/" + name):
             (app / name).parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(ROOT / name, app / name)

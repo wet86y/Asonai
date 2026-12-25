@@ -125,6 +125,10 @@ def paths_for(stage: str, optimization='release', components='desktop,bootstrap'
                 raise ValueError('未知原生入口职责')
         return native, outputs
     if stage == 'installer':
+        if components == 'client-validation':
+            # 验收包摘要由 embedded_package（实际内嵌包）记录，与正式安装器分开复用。
+            return (native + ['apps/desktop/installer'],
+                    [f'.local/build/desktop/client-validation/{optimization}/AsonaiClientValidationSetup.exe'])
         cache = 'installer-qualification' if qualification else 'installer'
         return (native + ['apps/desktop/installer', '.local/build/program-package/program.zip'],
                 [f'.local/build/desktop/{cache}/{optimization}/AsonaiSetup.exe'])

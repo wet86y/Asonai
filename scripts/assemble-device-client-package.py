@@ -1,4 +1,4 @@
-"""Assemble a component-free remote-client validation package from the current product package."""
+"""仅供远端设备专项验收。日常安装和更新统一使用完整分发器。"""
 from __future__ import annotations
 
 import argparse
@@ -298,7 +298,7 @@ def assemble(source: Path, output_dir: Path, *, revision: int = CLIENT_REVISION,
         },
     }
     atomic_json(output_dir / f"{client_build}-package-info.json", package_info)
-    print(f"轻量客户端候选：{archive_path}；构建 {client_build}；{archive_path.stat().st_size / 1024**2:.1f} MiB（兆二进制字节）。")
+    print(f"轻客户端专项验收包（不用于正式分发）：{archive_path}；构建 {client_build}；{archive_path.stat().st_size / 1024**2:.1f} MiB（兆二进制字节）。")
     return archive_path
 
 

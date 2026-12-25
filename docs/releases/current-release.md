@@ -1,13 +1,12 @@
 # 交付状态查询
 
-按实际清单确认交付状态。同一产品版本可能有多个构建。核对时同时读取版本、构建编号及适用的程序包摘要。
+服务端和客户端共用一个正式安装器。历史目录 `.local/releases/lan-client` 仅存放旧验收产物，后续无需更新或核对。需要测试裁剪环境时见[轻客户端专项验收](../development/desktop-pipeline.md#轻客户端专项验收)。同一产品版本可能有多个构建。核对时同时读取版本、构建编号及适用的程序包摘要。
 
 | 范围 | 权威来源 |
 | --- | --- |
 | 各设备已安装程序 | 在对应设备检查 `.local/app/release.json`。普通用户工作区对应 `app/release.json`。 |
 | 候选程序包 | `.local/build/program-package/package-info.json`，记录构建和程序包摘要。 |
 | 本地分发安装器 | `.local/releases/installer/delivery.json`，将安装器身份与内嵌程序包对应起来。维护副本查对应工作区的 `maintenance/installer.json`。 |
-| 本地轻客户端安装器 | `.local/releases/lan-client/delivery.json`；核对 `source_build`（来源构建编号）等于完整包的 `build`（构建编号），再分别核对轻包与安装器摘要。 |
 | 公开发行 | 查发行标签与公开 `delivery.json`、`update.json`。本机最近核验回执为 `.local/cache/reports/release-public-latest.json`。 |
 | 未打包源码 | Git 提交与工作区差异。源码回归、候选组包、实际安装及实机验收分别记录。 |
 

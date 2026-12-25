@@ -333,7 +333,7 @@ npm --prefix integrations/dsh/asonai test -- test/bridge/powershell-context.test
 
 ### 电脑控制与统一观察的验收边界
 
-截至 2026 年 12 月 13 日，[电脑控制](../guides/device-window-control.md)和[持续观察](../architecture/screen-observation-principles.md)已接入统一设备执行层。完整程序和轻客户端须同步升级。更改桌面操作或角色时，先更新[桌面合同来源](../../scripts/desktop_contract.py)，同步生成三端清单，再运行跨语言一致性检查和宿主入口回归。历史故障样本独立维护，新增动作还需提供有效参数与目标。
+截至 2026 年 12 月 13 日，[电脑控制](../guides/device-window-control.md)和[持续观察](../architecture/screen-observation-principles.md)已接入统一设备执行层。正式设备使用同一完整安装器同步升级。下列涉及轻客户端的专项测试才需要[按需准备验收包](../development/desktop-pipeline.md#轻客户端专项验收)。更改桌面操作或角色时，先更新[桌面合同来源](../../scripts/desktop_contract.py)，同步生成三端清单，再运行跨语言一致性检查和宿主入口回归。历史故障样本独立维护，新增动作还需提供有效参数与目标。
 
 | 验收范围 | 本轮已验证 | 仍需单独验证 |
 |---|---|---|

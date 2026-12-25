@@ -2,6 +2,7 @@
   [switch]$Debug,[switch]$SkipFrontend,
   [ValidateSet('product','installer')][string]$BuildTarget='product', # BuildTarget（入口职责构建目标）。
   [ValidateSet('debug','release')][string]$OptimizationLevel='release',
+  [switch]$ClientValidation, # ClientValidation（按需构建轻客户端专项验收安装器）。
   [switch]$Qualification,[switch]$DesktopOnly,[switch]$BootstrapOnly,[switch]$DemoLauncherOnly,[switch]$RequireExisting,
   [string]$ProgramPackage='' # ProgramPackage（安装器嵌入的统一正式程序包）。
 )
@@ -13,6 +14,7 @@ if ($args.Count) { throw '构建脚本不接受产品运行参数。' }
 if ($Debug) { $OptimizationLevel='debug' }
 if ($DesktopOnly -and $BootstrapOnly) { throw '不能同时指定仅构建宿主和仅构建根入口。' }
 if ($DemoLauncherOnly -and ($DesktopOnly -or $BootstrapOnly -or $BuildTarget -ne 'product')) {throw '演示启动器不能与其它入口选择同时指定。'}
+if ($ClientValidation -and ($BuildTarget -ne 'installer' -or $Qualification)) {throw '轻客户端专项验收仅用于独立安装器构建。'}
 if ($Qualification -and $BuildTarget -ne 'installer') { throw '自动验收仅用于安装器；正式程序始终使用同一构建。' }
 if ($BuildTarget -eq 'installer' -and -not (Test-Path -LiteralPath $ProgramPackage -PathType Leaf)) { throw '安装器必须嵌入已组装的正式程序包。' }
 $SavedTarget=$env:CARGO_TARGET_DIR;$SavedCargo=$env:CARGO_HOME;$SavedRustup=$env:RUSTUP_HOME;$SavedFlags=$env:RUSTFLAGS;$SavedEncoded=$env:CARGO_ENCODED_RUSTFLAGS;$SavedPackage=$env:ASONAI_PROGRAM_PACKAGE;$SavedEmbedded=$env:ASONAI_EMBEDDED_APP
@@ -20,7 +22,12 @@ Enter-DesktopPipeline
 try {
   $CargoCommand=Join-Path $DesktopRepo '.local/tools/rust/cargo/bin/cargo.exe'
   $env:CARGO_HOME=Join-Path $DesktopRepo '.local/tools/rust/cargo';$env:RUSTUP_HOME=Join-Path $DesktopRepo '.local/tools/rust/rustup'
-  $CacheTarget=if ($Qualification) {'installer-qualification'} else {$BuildTarget}
+  $InstallerName='AsonaiSetup.exe'
+  if ($ClientValidation) {
+    $InstallerName='AsonaiClientValidationSetup.exe'
+    Write-Host '仅供轻客户端专项验收，不更新本机或正式分发目录。'
+  }
+  $CacheTarget=if ($ClientValidation) {'client-validation'} elseif ($Qualification) {'installer-qualification'} else {$BuildTarget}
   $OutputRoot=Join-Path $DesktopRepo ".local/build/desktop/$CacheTarget"
   if ($BuildTarget -eq 'product' -and ($OptimizationLevel -eq 'debug' -or $DesktopOnly -or $BootstrapOnly -or $DemoLauncherOnly)) {$OutputRoot=Join-Path $DesktopRepo ".local/build/desktop/product/stamps/$OptimizationLevel"}
   $env:CARGO_TARGET_DIR=Join-Path $DesktopRepo ".local/build/desktop/product" # 两个职责复用原生依赖编译缓存。
@@ -45,6 +52,7 @@ try {
     if ($BuildTarget -eq 'installer') {
       $Features='asonai-installer/custom-protocol';if ($Qualification) {$Features+=',asonai-installer/qualification'}
       $CargoArgs+=@('-p','asonai-installer','--bin','AsonaiSetup','--features',$Features);$Built=@('installer')
+      if ($ClientValidation) { $Built=@('client-validation') }
     } else {
       $Features=@()
       if (-not $BootstrapOnly -and -not $DemoLauncherOnly) {
@@ -81,7 +89,7 @@ try {
         if ($LASTEXITCODE) {throw '原生构建失败。'}
         if ($BuildTarget -eq 'installer') {
           $InstallerOutput=Join-Path $OutputRoot $OptimizationLevel;New-Item -ItemType Directory -Path $InstallerOutput -Force | Out-Null
-          Copy-Item -LiteralPath (Join-Path $env:CARGO_TARGET_DIR "$OptimizationLevel/AsonaiSetup.exe") -Destination (Join-Path $InstallerOutput 'AsonaiSetup.exe') -Force
+          Copy-Item -LiteralPath (Join-Path $env:CARGO_TARGET_DIR "$OptimizationLevel/AsonaiSetup.exe") -Destination (Join-Path $InstallerOutput $InstallerName) -Force
         }
         Invoke-DesktopBuildState -Operation record -Stage $BuildTarget -Optimization $OptimizationLevel -Components $Components -Qualification:$Qualification
       }
@@ -93,6 +101,7 @@ try {
       }
     }
     $Stamp=[ordered]@{schema=2;version=(Get-Content package.json -Raw -Encoding UTF8 | ConvertFrom-Json).version;role=$BuildTarget;optimization_level=$OptimizationLevel;qualification=[bool]$Qualification;built_components=$Built;program_package_sha256=$(if ($ProgramPackage) {Get-Sha256File -LiteralPath $ProgramPackage} else {$null});fields=[ordered]@{schema='统一构建戳格式';version='产品版本';role='product（正式程序）或 installer（安装器）';optimization_level='debug（调试）或 release（优化）';qualification='是否开放隔离自动验收';built_components='已构建入口职责';program_package_sha256='安装器内嵌统一包的 SHA-256（摘要）'}}
+    if ($ClientValidation) { $Stamp.role='client-validation';$Stamp.fields.role='client-validation（仅供轻客户端专项验收）' }
     New-Item -ItemType Directory -Path $OutputRoot -Force | Out-Null
     [IO.File]::WriteAllText((Join-Path $OutputRoot 'build-stamp.json'),($Stamp | ConvertTo-Json -Depth 6),[Text.UTF8Encoding]::new($false))
     Write-Host "构建完成：$DesktopRepo/.local/build/desktop/$CacheTarget/$OptimizationLevel" -ForegroundColor Green
