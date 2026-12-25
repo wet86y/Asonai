@@ -33,8 +33,8 @@ export interface NativeCommandInvoker {
 
 type NativeWindow = Window & {
   __TAURI_INTERNALS__?: NativeCommandInvoker
-  /** __VOICE_AGENT_DEBUG__（正式调试启动标志）：仅由本机正式宿主初始化。 */
-  __VOICE_AGENT_DEBUG__?: true
+  /** __ASONAI_AGENT_DEBUG__（正式调试启动标志）：仅由本机正式宿主初始化。 */
+  __ASONAI_AGENT_DEBUG__?: true
   /** __TAURI_EVENT_PLUGIN_INTERNALS__（桌面事件插件内部接口）：同步移除本地事件回调。 */
   __TAURI_EVENT_PLUGIN_INTERNALS__?: {
     unregisterListener(event: string, eventId: number): void
@@ -45,7 +45,7 @@ type NativeWindow = Window & {
 export function locateNativeInvoker(target: Window | undefined = typeof window === 'undefined' ? undefined : window): NativeCommandInvoker | null {
   const desktop = target as NativeWindow | undefined
   const native = desktop?.__TAURI_INTERNALS__
-  if (!native || !desktop?.__VOICE_AGENT_DEBUG__) return native ?? null
+  if (!native || !desktop?.__ASONAI_AGENT_DEBUG__) return native ?? null
   return {
     metadata: native.metadata,
     transformCallback: native.transformCallback?.bind(native),
@@ -143,7 +143,7 @@ export async function runDesktopPreflight(options: DesktopPreflightOptions): Pro
     const content = makeElement('div', '', 'startup-content')
     const icon = makeElement('img', '', 'startup-icon')
     icon.src = startupIcon
-    icon.alt = '语音终端'
+    icon.alt = '呼应'
     icon.width = icon.height = 72
     const heading = makeElement('h1', title, 'startup-title')
     const description = makeElement('p', detail, `startup-status${error ? ' is-error' : ''}`)
@@ -244,7 +244,7 @@ export function finishStartupFallback() {
 }
 
 function startupGuard() {
-  return (window as Window & { __VOICE_STARTUP__?: { start: () => void; ready: () => void; failed: boolean } }).__VOICE_STARTUP__
+  return (window as Window & { __ASONAI_STARTUP__?: { start: () => void; ready: () => void; failed: boolean } }).__ASONAI_STARTUP__
 }
 
 /** assertStartupActive（拒绝迟到挂载）：超时或退出之后，不再用异步加载结果覆盖错误及退出画面。 */

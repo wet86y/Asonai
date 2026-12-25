@@ -8,8 +8,8 @@ import sys
 import zipfile
 
 import pytest
-from voice_terminal.distribution import digest, manifest, verify, verify_install
-from voice_terminal.paths import atomic_json
+from asonai.distribution import digest, manifest, verify, verify_install
+from asonai.paths import atomic_json
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -30,11 +30,11 @@ DSH_COMMIT = 'b830ec950faba0a46dda564be3e2d854afed94f1'  # commit（源码提交
 
 @pytest.fixture
 def publisher(tmp_path, monkeypatch):
-    from voice_terminal.local_layout import default_portable
+    from asonai.local_layout import default_portable
     module = script('assemble-desktop')
     root, desktop = tmp_path / '本机', tmp_path / '原生构建'
     desktop.mkdir()
-    for name in ('VoiceTerminal.exe', 'VoiceTerminalUIDemo.exe', 'VoiceTerminalDesktop.exe'):
+    for name in ('Asonai.exe', 'AsonaiUIDemo.exe', 'AsonaiDesktop.exe'):
         (desktop / name).write_bytes(b'new-native')
     for kind, relative in (('python', 'runtimes/python'), ('dsh', 'runtimes/dsh'), ('webview2', 'runtimes/webview2'), ('models', 'models')):
         component = root / relative
@@ -140,9 +140,9 @@ def test_project_candidate_moves_without_retaining_a_second_copy(publisher):
 
 @pytest.mark.parametrize('failure', ['renamed:app', 'installed:app', 'installed:portable.json', 'verified'])
 def test_failed_swap_restores_full_combination(publisher, monkeypatch, failure):
-    from voice_terminal import local_update
+    from asonai import local_update
     module, root, desktop = publisher
-    before = (root / 'app/release.json').read_bytes(), (root / 'portable.json').read_bytes(), (root / 'VoiceTerminal.exe').read_bytes()
+    before = (root / 'app/release.json').read_bytes(), (root / 'portable.json').read_bytes(), (root / 'Asonai.exe').read_bytes()
     original = local_update.install
     def install(*args, **kwargs):
         def checkpoint(step):
@@ -150,14 +150,14 @@ def test_failed_swap_restores_full_combination(publisher, monkeypatch, failure):
         return original(*args, **kwargs, checkpoint=checkpoint)
     monkeypatch.setattr(local_update, 'install', install)
     with pytest.raises(OSError): module.refresh_program(root, desktop, 'failed')
-    assert before == ((root / 'app/release.json').read_bytes(), (root / 'portable.json').read_bytes(), (root / 'VoiceTerminal.exe').read_bytes())
+    assert before == ((root / 'app/release.json').read_bytes(), (root / 'portable.json').read_bytes(), (root / 'Asonai.exe').read_bytes())
     verify_install(root)
     assert not (root / 'tmp/publish').exists()
 
 
 @pytest.mark.parametrize('failure', ['renamed:app', 'installed:app', 'installed:portable.json'])
 def test_interrupted_update_recovers_before_next_publish(publisher, monkeypatch, failure):
-    from voice_terminal import local_update
+    from asonai import local_update
     module, root, desktop = publisher
     before = (root / 'app/release.json').read_bytes()
     original = local_update.install
@@ -181,7 +181,7 @@ def test_export_only_current_declared_files_and_overwrites_latest(publisher):
     _, root, _ = publisher
     (root / 'cache').mkdir()
     (root / 'cache/private.log').write_text('不交付', encoding='utf-8')
-    destination = root / 'releases/VoiceTerminal-latest.zip'
+    destination = root / 'releases/Asonai-latest.zip'
     export = script('package-desktop').export
     for _ in range(2):
         export(root, destination)
@@ -189,18 +189,18 @@ def test_export_only_current_declared_files_and_overwrites_latest(publisher):
             assert archive.testzip() is None
             assert all(not name.startswith(('data/', 'cache/', 'tmp/', 'build/', 'backups/', 'tools/', 'releases/')) for name in archive.namelist())
             assert json.loads(archive.read('portable.json'))['schema'] == 2
-    assert {p.name for p in destination.parent.iterdir()} == {'VoiceTerminal-latest.zip', 'downloads.json'}
+    assert {p.name for p in destination.parent.iterdir()} == {'Asonai-latest.zip', 'downloads.json'}
 
 
 def test_backup_restores_important_data_without_dependencies_or_cache(tmp_path):
-    from voice_terminal.local_files import backup_user_data
+    from asonai.local_files import backup_user_data
     root = tmp_path / '本机'
     for name in ('config/local.yaml', 'persona/user.md', 'speaker/user.npy', 'history/session.json', 'dsh/storages/tasks.json', '.env.local'):
         path = root / 'data' / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(name.encode())
     for name in ('cache/large.bin', 'logs/runtime.log', 'dsh/node_modules/large.bin',
-                 'dsh/profiles/web/bundles/voice-terminal/plugin.js'):
+                 'dsh/profiles/web/bundles/asonai/plugin.js'):
         path = root / 'data' / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(b'exclude')
@@ -216,8 +216,8 @@ def test_backup_restores_important_data_without_dependencies_or_cache(tmp_path):
 
 def test_backup_restores_shared_aniflive_voice_libraries(tmp_path):
     from tests.test_tts_voices import _create_voice
-    from voice_terminal.local_files import backup_user_data
-    from voice_terminal.tts.voices import ModelVoiceLibraries
+    from asonai.local_files import backup_user_data
+    from asonai.tts.voices import ModelVoiceLibraries
     import shutil
 
     root = tmp_path / '音色备份'
@@ -294,7 +294,7 @@ def test_real_file_lock_rolls_back_without_mixed_version(publisher):
     kernel = ctypes.WinDLL('kernel32', use_last_error=True)
     kernel.CreateFileW.restype = ctypes.c_void_p
     kernel.CreateFileW.argtypes = [ctypes.c_wchar_p, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_void_p]
-    handle = kernel.CreateFileW(str(root / 'VoiceTerminal.exe'), 0x80000000, 1, None, 3, 0, None)
+    handle = kernel.CreateFileW(str(root / 'Asonai.exe'), 0x80000000, 1, None, 3, 0, None)
     assert handle != ctypes.c_void_p(-1).value
     before = (root / 'app/release.json').read_bytes()
     try:
@@ -378,18 +378,18 @@ def test_cuda_probe_requires_a_real_successful_calculation(monkeypatch, tmp_path
     monkeypatch.setattr(module.subprocess, 'run', lambda *args, **kwargs:result)
     with pytest.raises(RuntimeError, match='实际计算验证失败'):
         module.verify_cuda(tmp_path / 'python.exe', env={}, cwd=tmp_path)
-    result.returncode, result.stdout, result.stderr = 0, 'VOICE_CUDA_RESULT={"verified":true,"matrix_sum":262144.0}', ''
+    result.returncode, result.stdout, result.stderr = 0, 'ASONAI_CUDA_RESULT={"verified":true,"matrix_sum":262144.0}', ''
     assert module.verify_cuda(tmp_path / 'python.exe', env={}, cwd=tmp_path)['verified'] is True
 
 
 def test_onnx_cuda_probe_rejects_provider_listing_without_actual_gpu_kernel(monkeypatch, tmp_path):
     from types import SimpleNamespace
     module = script('build-runtime')
-    result = SimpleNamespace(returncode=0, stdout='VOICE_ONNX_CUDA_RESULT={"verified":true,"matrix_sum":262144.0,"cuda_matmul_calls":0}', stderr='')
+    result = SimpleNamespace(returncode=0, stdout='ASONAI_ONNX_CUDA_RESULT={"verified":true,"matrix_sum":262144.0,"cuda_matmul_calls":0}', stderr='')
     monkeypatch.setattr(module.subprocess, 'run', lambda *args, **kwargs:result)
     with pytest.raises(RuntimeError, match='内核追踪'):
         module.verify_onnx_cuda(tmp_path / 'python.exe', env={}, cwd=tmp_path)
-    result.stdout = 'VOICE_ONNX_CUDA_RESULT={"verified":true,"matrix_sum":262144.0,"cuda_matmul_calls":1}'
+    result.stdout = 'ASONAI_ONNX_CUDA_RESULT={"verified":true,"matrix_sum":262144.0,"cuda_matmul_calls":1}'
     assert module.verify_onnx_cuda(tmp_path / 'python.exe', env={}, cwd=tmp_path)['verified'] is True
 
 

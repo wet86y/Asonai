@@ -38,7 +38,7 @@ function inspect() { application.inspect() }
 <template>
   <div v-if="overlay || entering || exiting" class="startup-screen application-startup" :class="{ 'is-exiting': exiting }" role="dialog" aria-modal="true" :aria-hidden="entering || undefined" aria-label="应用启动与运行反馈">
     <section class="startup-content">
-      <img class="startup-icon" :src="startupIcon" alt="语音终端" width="72" height="72">
+      <img class="startup-icon" :src="startupIcon" alt="呼应" width="72" height="72">
       <h1 class="startup-title">{{ title }}</h1>
       <p v-if="startupItems" class="startup-status startup-status-components" :aria-label="`正在启动：${startupItems}`" aria-live="polite">
         <span class="startup-status-prefix">正在启动：</span>

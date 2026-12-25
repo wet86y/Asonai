@@ -12,7 +12,7 @@ const source = join(root, 'apps/frontend/src/assets/app-icon.svg')
 const directory = join(root, 'apps/desktop/src-tauri/icons')
 const sizes = [16, 20, 24, 32, 40, 48, 64, 128, 256] // sizes（Windows 常用图标像素尺寸）。
 const candidates = [
-  process.env.VOICE_TERMINAL_ICON_BROWSER,
+  process.env.ASONAI_ICON_BROWSER,
   join(process.env['PROGRAMFILES(X86)'] || 'C:/Program Files (x86)', 'Microsoft/Edge/Application/msedge.exe'),
   join(process.env.PROGRAMFILES || 'C:/Program Files', 'Microsoft/Edge/Application/msedge.exe'),
 ].filter(Boolean)
@@ -20,7 +20,7 @@ let browser
 for (const candidate of candidates) {
   try { await access(candidate); browser = candidate; break } catch { }
 }
-assert.ok(browser, '未找到图标渲染引擎，请设置 VOICE_TERMINAL_ICON_BROWSER（图标渲染浏览器路径）。')
+assert.ok(browser, '未找到图标渲染引擎，请设置 ASONAI_ICON_BROWSER（图标渲染浏览器路径）。')
 const runtime = join(root, '.local/tmp')
 await mkdir(runtime, { recursive: true })
 const profile = await mkdtemp(join(runtime, 'app-icon-render-'))

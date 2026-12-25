@@ -10,10 +10,10 @@ from unittest.mock import AsyncMock, call, patch
 
 import pytest
 
-from voice_terminal.audio_enhancements import AudioEnhancements
-from voice_terminal.config import AppConfig, ComputeConfig
-from voice_terminal.server.product import ProductSettingsStore
-from voice_terminal.server.settings_runtime import ProductSettingsRuntimeMixin
+from asonai.audio_enhancements import AudioEnhancements
+from asonai.config import AppConfig, ComputeConfig
+from asonai.server.product import ProductSettingsStore
+from asonai.server.settings_runtime import ProductSettingsRuntimeMixin
 
 
 def model_status(device: str, *, requested="cpu"):
@@ -61,10 +61,10 @@ def make_runtime(tmp_path: Path, *, initial_listening=True):
 
 def gpu_preflight():
     return (
-        patch("voice_terminal.server.websocket.hardware_status",
+        patch("asonai.server.websocket.hardware_status",
               return_value={"models": {"paraformer": {"gpu_available": True}}}),
-        patch("voice_terminal.compute.model_hardware_status", side_effect=lambda value, *_args, **_kwargs: value),
-        patch("voice_terminal.application.resource_readiness.inspect_model_resources", return_value={}),
+        patch("asonai.compute.model_hardware_status", side_effect=lambda value, *_args, **_kwargs: value),
+        patch("asonai.application.resource_readiness.inspect_model_resources", return_value={}),
     )
 
 
@@ -84,7 +84,7 @@ async def test_compute_commit_preserves_settings_applied_during_save(tmp_path, m
         return result
 
     monkeypatch.setattr(runtime.product_settings, "save_compute_model", delayed_save)
-    with patch("voice_terminal.application.resource_readiness.inspect_model_resources", return_value={}):
+    with patch("asonai.application.resource_readiness.inspect_model_resources", return_value={}):
         task = asyncio.create_task(runtime.switch_compute_device({"model_id": "paraformer", "device": "auto"}))
         try:
             await asyncio.wait_for(saved.wait(), 5)
@@ -106,7 +106,7 @@ async def test_auto_switch_uses_actual_device_and_persists_only_after_verificati
     runtime.asr = SimpleNamespace(configure_compute=AsyncMock(return_value=target))
     runtime.compute_status.return_value["models"]["paraformer"]["requested_device"] = "cpu"
 
-    with patch("voice_terminal.application.resource_readiness.inspect_model_resources", return_value={}):
+    with patch("asonai.application.resource_readiness.inspect_model_resources", return_value={}):
         saved = await runtime.switch_compute_device({"model_id": "paraformer", "device": "auto"})
 
     runtime.asr.configure_compute.assert_awaited_once_with("auto", allow_cuda_fallback=False)
@@ -146,7 +146,7 @@ async def test_explicit_cuda_to_cpu_switch_keeps_unlistened_state(tmp_path):
     runtime.asr = SimpleNamespace(configure_compute=AsyncMock(
         return_value=model_status("cpu", requested="cpu")))
 
-    with patch("voice_terminal.application.resource_readiness.inspect_model_resources", return_value={}):
+    with patch("asonai.application.resource_readiness.inspect_model_resources", return_value={}):
         saved = await runtime.switch_compute_device({"model_id": "paraformer", "device": "cpu"})
 
     assert saved["devices"]["paraformer"] == "cpu"
@@ -206,7 +206,7 @@ async def test_rollback_can_restore_cpu_fallback_under_old_cuda_preference(tmp_p
         RuntimeError("target load failed"), model_status("cpu", requested="cuda"),
     ]))
 
-    with patch("voice_terminal.application.resource_readiness.inspect_model_resources", return_value={}):
+    with patch("asonai.application.resource_readiness.inspect_model_resources", return_value={}):
         with pytest.raises(RuntimeError, match="target load failed"):
             await runtime.switch_compute_device({"model_id": "paraformer", "device": "cpu"})
 
@@ -258,7 +258,7 @@ async def test_cancel_during_device_save_waits_for_disk_and_restores_only_target
         return result if already_written else save(model_id, device, **kwargs)
 
     monkeypatch.setattr(runtime.product_settings, "save_compute_model", delayed_save)
-    with patch("voice_terminal.application.resource_readiness.inspect_model_resources", return_value={}):
+    with patch("asonai.application.resource_readiness.inspect_model_resources", return_value={}):
         task = asyncio.create_task(runtime.switch_compute_device({"model_id": "paraformer", "device": "auto"}))
         try:
             await asyncio.wait_for(entered.wait(), 3)
@@ -304,7 +304,7 @@ async def test_failed_settings_restore_after_cancel_keeps_listener_stopped(tmp_p
         return result
 
     monkeypatch.setattr(runtime.product_settings, "save_compute_model", delayed_save)
-    with patch("voice_terminal.application.resource_readiness.inspect_model_resources", return_value={}):
+    with patch("asonai.application.resource_readiness.inspect_model_resources", return_value={}):
         task = asyncio.create_task(runtime.switch_compute_device({"model_id": "paraformer", "device": "auto"}))
         try:
             await asyncio.wait_for(entered.wait(), 3)

@@ -1,6 +1,6 @@
 //! 本地验收：复用桌面原生资源校验，仅输出就绪信息，不读取或输出密钥正文。
 use std::path::PathBuf;
-use voice_desktop_common::{credentials, resources, LaunchContext};
+use asonai_desktop_common::{credentials, resources, LaunchContext};
 fn main() {
     let root = PathBuf::from(std::env::args().nth(1).expect("需要安装目录"));
     let context = LaunchContext::portable(&root).expect("启动上下文不可用");

@@ -58,9 +58,9 @@ export function invalidateRemoteConnection(): void {
   statusInFlight = null
   connectionSnapshot.value = null
   deviceState.value = null
-  if (typeof window !== 'undefined' && window.__VOICE_APPLICATION__) {
-    window.__VOICE_APPLICATION__.business_ready = false
-    window.__VOICE_APPLICATION__.host_id = null
+  if (typeof window !== 'undefined' && window.__ASONAI_APPLICATION__) {
+    window.__ASONAI_APPLICATION__.business_ready = false
+    window.__ASONAI_APPLICATION__.host_id = null
   }
   standby = null
   versionBlockedHost = null

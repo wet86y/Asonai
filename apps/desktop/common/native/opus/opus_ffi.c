@@ -1,4 +1,4 @@
-/* voice_opus（Voice Terminal Opus 适配）：为 Rust 提供固定签名的 C ABI。 */
+/* voice_opus（Asonai Opus 适配）：为 Rust 提供固定签名的 C ABI。 */
 #include <stdint.h>
 #include <opus/opus.h>
 

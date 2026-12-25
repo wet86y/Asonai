@@ -19,7 +19,7 @@ use std::{
 };
 pub const ITEMS: &[&str] = &[
     "app",
-    "VoiceTerminal.exe",
+    "Asonai.exe",
     "Verify-Package.ps1",
     "使用与环境说明.md",
 ];
@@ -185,16 +185,16 @@ pub fn ensure_idle(root: &Path) -> Result<(), String> {
         let mut row: PROCESSENTRY32W = std::mem::zeroed();
         row.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
         let mut has = Process32FirstW(snapshot, &mut row);
-        let expected = canonical_path(&root.join("app/VoiceTerminalDesktop.exe")).ok();
+        let expected = ["app/AsonaiDesktop.exe", "app/VoiceTerminalDesktop.exe"].map(|name| canonical_path(&root.join(name)).ok());
         let result: Result<(), String> = (|| {
             while has != 0 {
                 if row.th32ProcessID != std::process::id() {
                     let name = String::from_utf16_lossy(&row.szExeFile)
                         .trim_end_matches('\0')
                         .to_owned();
-                    if name.eq_ignore_ascii_case("VoiceTerminalDesktop.exe") {
+                    if name.eq_ignore_ascii_case("AsonaiDesktop.exe") || name.eq_ignore_ascii_case("VoiceTerminalDesktop.exe") {
                         if let Some((_, path)) = workspace::process_identity(row.th32ProcessID)? {
-                            if expected.as_ref().is_some_and(|expected| {
+                            if expected.iter().flatten().any(|expected| {
                                 path.to_string_lossy()
                                     .eq_ignore_ascii_case(&expected.to_string_lossy())
                             }) {
@@ -541,6 +541,7 @@ fn activate(
     }
     let mut migration_rows =
         crate::compatibility::prepare_upgrade(root, stage, &mut release, cancel, progress)?;
+    crate::workspace_takeover::prepare(root, stage, &mut migration_rows)?;
     migration_rows.extend(prepare_retired_tts(
         root,
         stage,
@@ -805,7 +806,7 @@ fn read_acknowledgement(path: &Path) -> Result<Value, String> {
 }
 pub fn launch(root: &Path) -> Result<u32, String> {
     launch_with_handoff(root, |token| {
-        let mut command = Command::new(root.join("VoiceTerminal.exe"));
+        let mut command = Command::new(root.join("Asonai.exe"));
         command.args(["--startup-handoff", token]).current_dir(root);
         command
             .stdin(std::process::Stdio::null())
@@ -825,7 +826,7 @@ pub fn launch_with_handoff(
     root: &Path,
     start: impl FnOnce(&str) -> Result<(), String>,
 ) -> Result<u32, String> {
-    let expected = canonical_path(&root.join("app/VoiceTerminalDesktop.exe"))?;
+    let expected = canonical_path(&root.join("app/AsonaiDesktop.exe"))?;
     let token = workspace::new_id();
     let path = safe_path(root, &format!("tmp/handoff-{token}.json"))?;
     atomic_json(
@@ -940,11 +941,11 @@ mod tests {
         run(&payload, &root).unwrap();
         let folder = root.join("tmp/delivery");
         fs::create_dir_all(&folder).unwrap();
-        let installer = folder.join("VoiceTerminalSetup.exe");
+        let installer = folder.join("AsonaiSetup.exe");
         fs::write(&installer, vec![1; 1024 * 1024]).unwrap();
         let packed = folder.join("program.zip");
         fs::write(&packed, &payload).unwrap();
-        let mut receipt = json!({"role":"installer","version":package_version(&payload).unwrap(),"build":"retained-build","entry":"VoiceTerminalSetup.exe","size":1024*1024,"sha256":file_hash(&installer).unwrap(),"program_package_sha256":file_hash(&packed).unwrap()});
+        let mut receipt = json!({"role":"installer","version":package_version(&payload).unwrap(),"build":"retained-build","entry":"AsonaiSetup.exe","size":1024*1024,"sha256":file_hash(&installer).unwrap(),"program_package_sha256":file_hash(&packed).unwrap()});
         atomic_json(&folder.join("delivery.json"), &receipt).unwrap();
         crate::app_update::retain_local_delivery(&root, &installer, &packed).unwrap();
         assert!(crate::app_update::retained(
@@ -993,7 +994,7 @@ mod tests {
         let hash = "a".repeat(64);
         let row = |path: &str| json!({"path":path,"size":1,"sha256":hash});
         let roots = vec![
-            row("VoiceTerminal.exe"),
+            row("Asonai.exe"),
             row("Verify-Package.ps1"),
             row("使用与环境说明.md"),
         ];
@@ -1010,15 +1011,15 @@ mod tests {
     }
     #[cfg(windows)]
     #[test]
-    #[ignore = "实际正式程序交接验证；VOICE_HANDOFF_TEST_ROOT（本轮验证工作区）须指向已安装且未运行的工作区"]
+    #[ignore = "实际正式程序交接验证；ASONAI_HANDOFF_TEST_ROOT（本轮验证工作区）须指向已安装且未运行的工作区"]
     fn installed_product_handoff() {
         let root = PathBuf::from(
-            std::env::var_os("VOICE_HANDOFF_TEST_ROOT").expect("须设置本轮验证工作区"),
+            std::env::var_os("ASONAI_HANDOFF_TEST_ROOT").expect("须设置本轮验证工作区"),
         );
         for _ in 0..3 {
             let pid = launch(&root).expect("正式程序须确认窗口交接");
             assert!(workspace::process_identity(pid).unwrap().is_some());
-            Command::new(root.join("VoiceTerminal.exe"))
+            Command::new(root.join("Asonai.exe"))
                 .arg("--exit")
                 .status()
                 .unwrap();
@@ -1109,10 +1110,10 @@ mod tests {
         app["compatibility_engine"] = json!({"schema":1,"rules_file":"config/compatibility.json"});
         app["files"].as_array_mut().unwrap().push(json!({"path":"config/compatibility.json","size":policy.len(),"sha256":format!("{:x}",Sha256::digest(&policy))}));
         entries.push(("app/config/compatibility.json", policy));
-        app["root_files"]=json!([("VoiceTerminal.exe",b"formal-entry".as_slice()),("Verify-Package.ps1",b"verify".as_slice()),("使用与环境说明.md",b"instructions".as_slice())].iter().map(|(path,data)|json!({"path":path,"size":data.len(),"sha256":format!("{:x}",Sha256::digest(data))})).collect::<Vec<_>>());
+        app["root_files"]=json!([("Asonai.exe",b"formal-entry".as_slice()),("Verify-Package.ps1",b"verify".as_slice()),("使用与环境说明.md",b"instructions".as_slice())].iter().map(|(path,data)|json!({"path":path,"size":data.len(),"sha256":format!("{:x}",Sha256::digest(data))})).collect::<Vec<_>>());
         entries.extend([
             ("app/release.json", serde_json::to_vec(&app).unwrap()),
-            ("VoiceTerminal.exe", b"formal-entry".to_vec()),
+            ("Asonai.exe", b"formal-entry".to_vec()),
             ("Verify-Package.ps1", b"verify".to_vec()),
             ("使用与环境说明.md", b"instructions".to_vec()),
         ]);
@@ -1411,6 +1412,43 @@ mod tests {
         fs::remove_dir_all(root).unwrap();
     }
     #[test]
+    fn branded_upgrade_commits_once_and_reinstall_keeps_new_connections() {
+        let root = fixture();
+        workspace::initialize(&root).unwrap();
+        let entry = root.join("VoiceTerminal.exe");
+        fs::write(&entry,b"old").unwrap();
+        atomic_json(&root.join("app/release.json"),&json!({
+            "schema":1,"kind":"app","build":"old","files":[],
+            "root_files":[{"path":"VoiceTerminal.exe"}],"components":[{"kind":"models","path":"models"}]
+        })).unwrap();
+        let client=root.join("data/config/device-runtime.json");
+        let trust=root.join("data/state/device-trust.json");
+        let host_id=uuid::Uuid::new_v4().to_string();
+        let registration=root.join(format!("data/dsh/storages/voice-execution-hosts/{host_id}/registration.json"));
+        let host=json!({"host_id":host_id,"credential_ref":host_id});
+        atomic_json(&registration,&host).unwrap();
+        atomic_json(&client,&json!({"schema_version":4,"device_id":"client","desired_role":"remote_client",
+            "mode":"remote","audio_mode":"pcm","paired_host":null,"broadcast_enabled":false})).unwrap();
+        atomic_json(&trust,&json!({"schema_version":1,"devices":[{"state":"trusted","trusted_at_ms":1}]})).unwrap();
+        let model=root.join("models/local.bin");
+        fs::write(&model,b"reusable").unwrap();
+        run(&package("new",false),&root).unwrap();
+        assert!(!entry.exists() && root.join("Asonai.exe").is_file());
+        assert_eq!(load_json(&client)["mode"],"local");
+        assert_eq!(load_json(&trust)["devices"][0]["state"],"revoked");
+        assert!(!registration.exists());
+        assert_eq!(fs::read(&model).unwrap(),b"reusable");
+        let new=json!({"schema_version":1,"devices":[{"state":"trusted","trusted_at_ms":2}]});
+        atomic_json(&registration,&host).unwrap();
+        atomic_json(&trust,&new).unwrap();
+        run(&package("next",false),&root).unwrap();
+        assert_eq!(load_json(&trust),new);
+        assert_eq!(load_json(&registration),host);
+        fs::remove_dir_all(root).unwrap();
+        fn load_json(path:&Path)->Value {crate::resources::load(path).unwrap()}
+    }
+
+    #[test]
     fn october_11_workspaces_upgrade_without_new_receipts_or_current_components() {
         // 2026-10-11（周日）发行使用第二版固定目录；较早包可能没有工作区编号，
         // webview2（网页引擎）字段也可能仍指向旧私有目录。组件版本不应阻止本体更新。
@@ -1639,13 +1677,13 @@ mod tests {
         let held = fs::OpenOptions::new()
             .read(true)
             .share_mode(0)
-            .open(root.join("VoiceTerminal.exe"))
+            .open(root.join("Asonai.exe"))
             .unwrap();
         assert!(run(&package("second", false), &root).is_err());
         drop(held);
         assert_eq!(fs::read(root.join("app/business.py")).unwrap(), b"first");
         assert_eq!(
-            fs::read(root.join("VoiceTerminal.exe")).unwrap(),
+            fs::read(root.join("Asonai.exe")).unwrap(),
             b"formal-entry"
         );
         assert!(!root.join("tmp/update-transaction.json").exists());
@@ -1657,7 +1695,7 @@ mod tests {
         use std::os::windows::fs::OpenOptionsExt;
         let root = fixture();
         run(&package("current", false), &root).unwrap();
-        let old = root.join("tmp/publish/old/app/VoiceTerminalDesktop.exe");
+        let old = root.join("tmp/publish/old/app/AsonaiDesktop.exe");
         fs::create_dir_all(old.parent().unwrap()).unwrap();
         fs::write(&old, b"old executable").unwrap();
         let user = root.join("data/user.txt");

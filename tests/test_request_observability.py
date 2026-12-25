@@ -12,10 +12,10 @@ from types import SimpleNamespace
 import httpx
 import pytest
 
-from voice_terminal import request_audit
-from voice_terminal.providers.deepseek import DeepSeekClient, DeepSeekHttpError, DeepSeekResponseTerminalError
-from voice_terminal.agent.context_audit import capture_context_snapshot
-from voice_terminal.session.context_frames import ContextFrame, ContextLane
+from asonai import request_audit
+from asonai.providers.deepseek import DeepSeekClient, DeepSeekHttpError, DeepSeekResponseTerminalError
+from asonai.agent.context_audit import capture_context_snapshot
+from asonai.session.context_frames import ContextFrame, ContextLane
 
 
 def records(caplog, kind):
@@ -85,7 +85,7 @@ def test_call_without_usage_clears_previous_live_cache_metrics():
 
 
 def test_live_first_response_samples_each_stage_once_and_clears_at_the_input_boundary():
-    from voice_terminal.core.state import RuntimeState, TerminalState
+    from asonai.core.state import RuntimeState, TerminalState
 
     state = RuntimeState(listening=True, input_owner="asr")
     monitor = state.response_latency
@@ -137,10 +137,10 @@ def test_live_first_response_samples_each_stage_once_and_clears_at_the_input_bou
 
 def test_live_trigger_is_bound_to_its_actual_request_and_missing_playback_can_be_completed(caplog):
     from tests.main_voice_support import main_voice
-    from voice_terminal.agent.runtime_events import RecoverySignal
-    from voice_terminal.controller.episode_output import EpisodeSpeechOutput, SpeechHandle
-    from voice_terminal.core.state import RuntimeState
-    from voice_terminal.session.ledger import SessionLedger
+    from asonai.agent.runtime_events import RecoverySignal
+    from asonai.controller.episode_output import EpisodeSpeechOutput, SpeechHandle
+    from asonai.core.state import RuntimeState
+    from asonai.session.ledger import SessionLedger
 
     async def run():
         state = RuntimeState(listening=True, input_owner="asr")
@@ -201,8 +201,8 @@ def test_phase_measures_sub_tick_work_with_high_resolution_clock(monkeypatch):
 @pytest.mark.parametrize("locked_chars", [0, 1])
 def test_unsubmitted_first_text_revision_uses_the_request_that_will_actually_be_heard(locked_chars):
     from tests.test_speech_admission import _output_harness
-    from voice_terminal.controller.speech_admission import AdmissionState
-    from voice_terminal.core.response_latency import ResponseLatency
+    from asonai.controller.speech_admission import AdmissionState
+    from asonai.core.response_latency import ResponseLatency
 
     async def run():
         output, h, _, _ = _output_harness("direct", 0)
@@ -416,8 +416,8 @@ def test_delegated_observation_usage_keeps_user_and_system_check_priority():
 @pytest.mark.parametrize("origin", ["user", "observation", "system_check"])
 def test_recovery_inherits_original_scope_even_with_a_new_identity(origin):
     from tests.test_observation_main_voice_requests import main_voice
-    from voice_terminal.session.ledger import SessionLedger
-    from voice_terminal.agent.runtime_events import RecoverySignal
+    from asonai.session.ledger import SessionLedger
+    from asonai.agent.runtime_events import RecoverySignal
     runtime, _ = main_voice(client(), SessionLedger())
     old_identity = (runtime.episode_id, "old-request")
     runtime._request_audits[old_identity] = request_audit.RequestAudit(*old_identity, "turn", origin)
@@ -435,9 +435,9 @@ def test_recovery_inherits_original_scope_even_with_a_new_identity(origin):
 
 @pytest.mark.parametrize("origin", ["user", "observation"])
 def test_playback_uses_its_own_request_clock_and_never_borrows_old_output_times(origin):
-    from voice_terminal.controller.episode_output import EpisodeSpeechOutput, SpeechHandle, _refresh_input_timings
-    from voice_terminal.audio.player import PlaybackSnapshot
-    from voice_terminal.core.state import RuntimeState
+    from asonai.controller.episode_output import EpisodeSpeechOutput, SpeechHandle, _refresh_input_timings
+    from asonai.audio.player import PlaybackSnapshot
+    from asonai.core.state import RuntimeState
     async def run():
         captured = {}
         class Player:
@@ -491,8 +491,8 @@ def test_playback_uses_its_own_request_clock_and_never_borrows_old_output_times(
 
 def test_observation_metrics_do_not_replace_user_latency_or_settle_user_input():
     from unittest.mock import AsyncMock, Mock
-    from voice_terminal.controller.episode_controller import EpisodeController
-    from voice_terminal.core.state import RuntimeState
+    from asonai.controller.episode_controller import EpisodeController
+    from asonai.core.state import RuntimeState
     async def run():
         controller = object.__new__(EpisodeController)
         controller.state = RuntimeState()
@@ -513,8 +513,8 @@ def test_observation_metrics_do_not_replace_user_latency_or_settle_user_input():
 
 def test_control_only_user_request_does_not_reuse_prior_model_or_audio_times():
     from unittest.mock import AsyncMock, Mock
-    from voice_terminal.controller.episode_controller import EpisodeController
-    from voice_terminal.core.state import RuntimeState
+    from asonai.controller.episode_controller import EpisodeController
+    from asonai.core.state import RuntimeState
     async def run():
         controller = object.__new__(EpisodeController)
         workspace = SimpleNamespace(turn_id="turn", settled=False, started_at=100, final_text="用户输入",
@@ -562,7 +562,7 @@ def test_main_voice_keeps_prepare_phases_and_official_usage_distinct_from_estima
 
 
 def test_context_metrics_are_pure_text_and_work_with_full_body_logging_disabled(monkeypatch):
-    from voice_terminal.agent import context_audit
+    from asonai.agent import context_audit
     audit = request_audit.RequestAudit("c", "r", "t", "user")
     messages = [ContextFrame.make(ContextLane.HISTORY, "user", [
         {"type": "text", "text": "交互正文"},
@@ -582,8 +582,8 @@ def test_request_audit_file_is_flushed_even_when_conversation_capture_is_disable
     script = '''
 import json,sys
 from pathlib import Path
-from voice_terminal.logging_setup import configure_logging, flush_audit_logs, _stop_context_audit
-from voice_terminal.request_audit import write_record
+from asonai.logging_setup import configure_logging, flush_audit_logs, _stop_context_audit
+from asonai.request_audit import write_record
 root=Path(sys.argv[1])
 configure_logging(root/'voice-server.log')
 write_record('request_usage', request_id='r', usage={'input_tokens':10,'output_tokens':2})
@@ -594,7 +594,7 @@ assert rows[0]['contains_conversation_content'] is False
 assert not (root/'voice-server-llm-context.jsonl').exists()
 _stop_context_audit()
 '''
-    env = {**os.environ, "VOICE_LLM_CONTEXT_AUDIT": "0"}
+    env = {**os.environ, "ASONAI_LLM_CONTEXT_AUDIT": "0"}
     result = subprocess.run([sys.executable, "-B", "-X", "utf8", "-c", script, str(tmp_path)],
         capture_output=True, text=True, encoding="utf-8", timeout=20, env=env)
     assert result.returncode == 0, result.stdout + result.stderr

@@ -17,7 +17,7 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     import psutil
-    from voice_terminal.session.ledger import SessionLedger
+    from asonai.session.ledger import SessionLedger
     ledger = SessionLedger(storage_dir=args.disk)
     process = psutil.Process(); samples = []; latency = []
     for index in range(args.count):

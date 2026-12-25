@@ -2,8 +2,8 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from pydantic import BaseModel
 
-from voice_terminal import agent_debug
-from voice_terminal.application.web import _match_application_operation
+from asonai import agent_debug
+from asonai.application.web import _match_application_operation
 
 
 class SettingsWrite(BaseModel):
@@ -17,9 +17,9 @@ class FutureSettings(BaseModel):
 
 
 def test_new_production_route_and_fields_are_observed_and_keep_formal_validation(monkeypatch, tmp_path):
-    from voice_terminal.config import AppConfig, PersonaConfig
-    from voice_terminal.server.product import ProductSettingsStore
-    from voice_terminal.server.websocket import SessionRuntime, create_app
+    from asonai.config import AppConfig, PersonaConfig
+    from asonai.server.product import ProductSettingsStore
+    from asonai.server.websocket import SessionRuntime, create_app
 
     events, saved = [], []
 

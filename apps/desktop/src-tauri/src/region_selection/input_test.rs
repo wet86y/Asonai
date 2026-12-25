@@ -1,7 +1,7 @@
 //! 隔离窗口的真实输入回归：复用正式消息循环、系统热键和截屏，只替换材料接收端。
 use super::*;
 use std::time::{Duration, Instant};
-use voice_desktop_common::native_screen::ScreenCaptureRuntime;
+use asonai_desktop_common::native_screen::ScreenCaptureRuntime;
 
 const SHOW_EDIT: u32 = WM_APP + 107; // SHOW_EDIT（创建测试文本框）
 const TAKE_MOUSE: u32 = WM_APP + 101; // TAKE_MOUSE（夹具实际取得鼠标捕获）。
@@ -42,7 +42,7 @@ impl CaptureHandler for FixtureCapture {
         let id = monitor.id.clone();
         let candidates = self.candidates.clone();
         thread::spawn(move || {
-            let result = voice_desktop_common::native_screen::capture_selection(
+            let result = asonai_desktop_common::native_screen::capture_selection(
                 &ScreenCaptureRuntime::default(), &[overlay], &id,
                 [bounds.0, bounds.1, bounds.2, bounds.3], rect, 1920,
             );
@@ -139,7 +139,7 @@ fn region_selection_real_click_drag_release_and_capture_handoff() {
         unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2); }
         let monitor = display(unsafe { MonitorFromPoint(cursor, MONITOR_DEFAULTTONEAREST) }).unwrap();
         let (x, y) = (monitor.bounds.0 + 100, monitor.bounds.1 + 100);
-        let class: Vec<u16> = "VoxLockSelectionInputFixture".encode_utf16().chain([0]).collect();
+        let class: Vec<u16> = "AsonaiSelectionInputFixture".encode_utf16().chain([0]).collect();
         assert_ne!(unsafe { RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(fixture_proc),
             hInstance: GetModuleHandleW(null()), lpszClassName: class.as_ptr(),
             hbrBackground: GetStockObject(BLACK_BRUSH) as _, ..Default::default() }) }, 0);

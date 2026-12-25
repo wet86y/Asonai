@@ -17,7 +17,7 @@ def read_json(relative: str) -> dict:
 
 
 def python_version() -> str:
-    tree = ast.parse((ROOT / "voice_terminal/__init__.py").read_text(encoding="utf-8"))
+    tree = ast.parse((ROOT / "asonai/__init__.py").read_text(encoding="utf-8"))
     for node in tree.body:
         if isinstance(node, (ast.Assign, ast.AnnAssign)):
             targets = node.targets if isinstance(node, ast.Assign) else [node.target]
@@ -25,7 +25,7 @@ def python_version() -> str:
                 value = node.value
                 if isinstance(value, ast.Constant) and isinstance(value.value, str):
                     return value.value
-    raise ValueError("voice_terminal.__version__（Python 程序版本）未找到。")
+    raise ValueError("asonai.__version__（Python 程序版本）未找到。")
 
 
 def main() -> int:
@@ -38,7 +38,7 @@ def main() -> int:
     checks: list[tuple[str, object]] = [
         ("pyproject.toml [project].version（Python 项目元数据版本）",
          tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]),
-        ("voice_terminal.__version__（Python 程序版本）", python_version()),
+        ("asonai.__version__（Python 程序版本）", python_version()),
         ("apps/frontend/package.json version（前端项目版本）",
          read_json("apps/frontend/package.json").get("version")),
         ("apps/desktop/Cargo.toml [workspace.package].version（桌面工作区版本）",
@@ -66,10 +66,10 @@ def main() -> int:
 
     cargo_lock = tomllib.loads((ROOT / "apps/desktop/Cargo.lock").read_text(encoding="utf-8"))
     local_crates = {
-        "voice-desktop-common",
-        "voice-terminal-bootstrap",
-        "voice-terminal-desktop",
-        "voice-terminal-installer",
+        "asonai-desktop-common",
+        "asonai-bootstrap",
+        "asonai-desktop",
+        "asonai-installer",
     }
     locked_crates = {row["name"]: row["version"] for row in cargo_lock["package"]
                      if row["name"] in local_crates}

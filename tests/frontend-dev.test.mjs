@@ -30,12 +30,12 @@ test('热更新恢复失败停止原生轮询，后续服务恢复仍接回原�
   for (let tick = 0; tick < 12; tick++) await Promise.resolve()
   assert.equal(statusCalls, 2)
   assert.deepEqual(observations, ['waiting'])
-  assert.equal(window.__VOICE_DESKTOP_RECOVERY__, true)
+  assert.equal(window.__ASONAI_DESKTOP_RECOVERY__, true)
   restoreService()
   await pending
   assert.deepEqual(observations, ['waiting', '/module.ts', 'disconnect', 'connect'])
   assert.equal(statusCalls, 2)
-  assert.equal(window.__VOICE_DESKTOP_RECOVERY__, false)
+  assert.equal(window.__ASONAI_DESKTOP_RECOVERY__, false)
 })
 
 async function request(origin, path, headers = {}) {
@@ -188,7 +188,7 @@ test('产品开发要求宿主会话，受控入口及配置由已验证本机�
     assert.equal((await request(server.origin, '/application-config.js', { Cookie })).status, 200)
     const client = await request(server.origin, '/@vite/client', { Cookie })
     assert.equal(client.status, 200)
-    assert.match(client.body, /__VOICE_DESKTOP_RECOVERY__/)
+    assert.match(client.body, /__ASONAI_DESKTOP_RECOVERY__/)
     assert.match(client.body, /hotModulesMap/)
     const oldToken = client.body.match(/const wsToken\s*=\s*["']([^"']+)["']/)?.[1]
     assert.ok(oldToken)

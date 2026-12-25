@@ -15,7 +15,7 @@ import time
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from scripts.workspace_assets import guarded, policy, write_record
-from voice_terminal.local_files import remove_tree
+from asonai.local_files import remove_tree
 
 PRODUCT = '.local/build/desktop/product'
 LEGACY = ('.local/build/desktop/audit-test', 'apps/desktop/target')

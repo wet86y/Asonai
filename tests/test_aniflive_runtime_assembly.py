@@ -5,12 +5,12 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
-from voice_terminal.config import AppConfig
-from voice_terminal.paths import AppPaths
-from voice_terminal.providers.aniflive_tts import AnifLiveTtsClient
-from voice_terminal.server.product import ProductSettingsStore
-from voice_terminal.server.websocket import SessionRuntime
-from voice_terminal.tts.router import TtsBackendRouter
+from asonai.config import AppConfig
+from asonai.paths import AppPaths
+from asonai.providers.aniflive_tts import AnifLiveTtsClient
+from asonai.server.product import ProductSettingsStore
+from asonai.server.websocket import SessionRuntime
+from asonai.tts.router import TtsBackendRouter
 
 
 def test_session_runtime_builds_aniflive_backend_without_reading_minimax_key():
@@ -75,7 +75,7 @@ def test_runtime_uses_existing_aniflive_voice_selection_without_rewriting_it():
         local_root = root / ".local"
         data_root = local_root / "data"
         from tests.test_tts_voices import _wav_bytes
-        from voice_terminal.tts.voices import ModelVoiceLibraries
+        from asonai.tts.voices import ModelVoiceLibraries
         owner = ModelVoiceLibraries(data_root / "tts")
         library = owner.for_model("test-model")
         voice = library.register_default(_wav_bytes(sample_rate=16000, channels=1),
@@ -116,7 +116,7 @@ def test_router_close_keeps_local_service_until_runtime_shutdown():
 
 def test_local_tts_player_rate_uses_aniflive_native_output():
     """AnifLive（本地语音合成）固定使用 32 kHz，在线 MiniMax（在线语音）独立保留配置率。"""
-    from voice_terminal.config import local_tts_native_rate, resolve_tts_sample_rate
+    from asonai.config import local_tts_native_rate, resolve_tts_sample_rate
 
     assert local_tts_native_rate("test-model") == 32000
     assert resolve_tts_sample_rate("aniflive", "test-model", 16000) == 32000

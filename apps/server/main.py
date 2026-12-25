@@ -13,27 +13,27 @@ from pathlib import Path
 
 if __package__ in (None, ""):
     program = next(parent for parent in Path(__file__).resolve().parents
-                   if (parent / "pyproject.toml").is_file() and (parent / "voice_terminal").is_dir())
+                   if (parent / "pyproject.toml").is_file() and (parent / "asonai").is_dir())
     sys.path.insert(0, str(program))
 
-from voice_terminal.local_layout import project_root
+from asonai.local_layout import project_root
 
-from voice_terminal.startup_logging import initialize_worker_logging, worker_imports_ready, startup_stage
+from asonai.startup_logging import initialize_worker_logging, worker_imports_ready, startup_stage
 if __name__ == "__main__":
     initialize_worker_logging("voice", "voice-server.log")
 
 import uvicorn  # type: ignore
 
-from voice_terminal.config import PersonaConfig, load_config
-from voice_terminal.paths import AppPaths
-from voice_terminal.application.managed import run_uvicorn, report as application_report
-from voice_terminal.application.managed import report_endpoint
-from voice_terminal.application.ports import bind_loopback, endpoint_url, managed_bind_port
-from voice_terminal.env import load_env_file
-from voice_terminal.logging_setup import configure_logging
-from voice_terminal.model_registry import ModelRegistryService, WindowsCredentialVault
-from voice_terminal.server.product import ProductSettingsStore
-from voice_terminal.server.websocket import SessionRuntime, create_app
+from asonai.config import PersonaConfig, load_config
+from asonai.paths import AppPaths
+from asonai.application.managed import run_uvicorn, report as application_report
+from asonai.application.managed import report_endpoint
+from asonai.application.ports import bind_loopback, endpoint_url, managed_bind_port
+from asonai.env import load_env_file
+from asonai.logging_setup import configure_logging
+from asonai.model_registry import ModelRegistryService, WindowsCredentialVault
+from asonai.server.product import ProductSettingsStore
+from asonai.server.websocket import SessionRuntime, create_app
 
 if __name__ == "__main__":
     worker_imports_ready("voice")
@@ -52,15 +52,15 @@ def _runtime_build_info(root: Path, effective_config: Path) -> dict[str, str | i
         completed = subprocess.run(
             ["git", "rev-parse", "HEAD"], cwd=root, capture_output=True,
             text=True, timeout=2, check=True,
-            creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" and os.environ.get("VOICE_APP_ORIGIN") else 0,
+            creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" and os.environ.get("ASONAI_APP_ORIGIN") else 0,
         )
         revision = completed.stdout.strip() or revision
     except (OSError, subprocess.SubprocessError):
         pass
     sources = {
-        "episode_source_mtime_ns": root / "voice_terminal" / "agent" / "episode.py",
-        "episode_controller_source_mtime_ns": root / "voice_terminal" / "controller" / "episode_controller.py",
-        "context_source_mtime_ns": root / "voice_terminal" / "session" / "context.py",
+        "episode_source_mtime_ns": root / "asonai" / "agent" / "episode.py",
+        "episode_controller_source_mtime_ns": root / "asonai" / "controller" / "episode_controller.py",
+        "context_source_mtime_ns": root / "asonai" / "session" / "context.py",
     }
     info: dict[str, str | int] = {
         "pid": os.getpid(),
@@ -148,14 +148,14 @@ def build_application(config_path: Path | None = None, *, bind_listener: bool = 
         try:
             if runtime._application_phased_startup:
                 # 接口先监听；凭据已恢复，DSH（代理执行宿主）可以与三路模型加载重叠。
-                if os.environ.get("VOICE_APP_SKIP_DSH_STARTUP") != "1":
+                if os.environ.get("ASONAI_APP_SKIP_DSH_STARTUP") != "1":
                     runtime.begin_dsh_start()
                 application_report("voice", "轻量接口已建立，等待本地模型加载放行")
             else:
                 await runtime.initialize()
                 await runtime.restore_startup_compute()
-                if (os.environ.get("VOICE_APP_SKIP_DSH_STARTUP") != "1"
-                        and not os.environ.get("VOICE_APP_ORIGIN")):
+                if (os.environ.get("ASONAI_APP_SKIP_DSH_STARTUP") != "1"
+                        and not os.environ.get("ASONAI_APP_ORIGIN")):
                     runtime.begin_dsh_start()
                 application_report("voice", "初始化完成，等待服务监听")
             if enable_device_gateway:
@@ -179,13 +179,13 @@ def build_application(config_path: Path | None = None, *, bind_listener: bool = 
         product_settings=product_settings,
     )
 
-    from voice_terminal.server.device_gateway import DeviceGateway
+    from asonai.server.device_gateway import DeviceGateway
     runtime._device_gateway = DeviceGateway(app, runtime)
     return app, runtime
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Voice Terminal Session Server")
+    parser = argparse.ArgumentParser(description="Asonai Session Server")
     parser.add_argument("--config", type=Path, default=None, help="本地 YAML 配置路径")
     parser.add_argument("--host", default=None)
     parser.add_argument("--port", type=int, default=None)

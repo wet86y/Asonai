@@ -203,7 +203,7 @@ const recentInputs: InputRecord[] = [
     conversation_id: conversationId,
     turn_id: 'input_20260914_222509_000028',
     transcript: '是吧',
-    response: '老大，影子那边卡在权限上了：它只有 docs 目录的只读权限，读不到 config/default.yaml、.env.local，也看不到进程里的 VOICE_LLM_PROVIDER 覆盖。所以真机到底挂的是哪个模型，还得你这边给一样东西。',
+    response: '老大，影子那边卡在权限上了：它只有 docs 目录的只读权限，读不到 config/default.yaml、.env.local，也看不到进程里的 ASONAI_LLM_PROVIDER 覆盖。所以真机到底挂的是哪个模型，还得你这边给一样东西。',
     completed_at: '2026-09-14T22:25:43+08:00',
     status: 'completed',
     delivery: { status: 'full' },

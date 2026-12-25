@@ -12,10 +12,10 @@ from http.cookiejar import CookieJar
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from voice_terminal.config import DshConfig
-from voice_terminal.dsh.distribution import validate_runtime, target_spec
-from voice_terminal.dsh.runtime import DshRuntimeManager
-from voice_terminal.paths import atomic_json
+from asonai.config import DshConfig
+from asonai.dsh.distribution import validate_runtime, target_spec
+from asonai.dsh.runtime import DshRuntimeManager
+from asonai.paths import atomic_json
 
 
 async def qualify(workspace: Path) -> dict:
@@ -26,11 +26,11 @@ async def qualify(workspace: Path) -> dict:
     spec = target_spec(program)
     print('正在核验独立工作区的完整 DSH（代理宿主）组件。', flush=True)
     metadata, node = validate_runtime(program, runtime, full=True)
-    environment = {key: value for key, value in os.environ.items() if not key.upper().startswith('VOICE_')}
-    environment.update(VOICE_PROGRAM_ROOT=str(program), VOICE_INSTALL_ROOT=str(workspace), VOICE_DATA_DIR=str(workspace / 'data'), VOICE_DSH_RUNTIME=str(runtime))
+    environment = {key: value for key, value in os.environ.items() if not key.upper().startswith('ASONAI_')}
+    environment.update(ASONAI_PROGRAM_ROOT=str(program), ASONAI_INSTALL_ROOT=str(workspace), ASONAI_DATA_DIR=str(workspace / 'data'), ASONAI_DSH_RUNTIME=str(runtime))
     os.environ.update(environment)
     for key in tuple(os.environ):
-        if key.upper().startswith('VOICE_') and key not in environment:
+        if key.upper().startswith('ASONAI_') and key not in environment:
             del os.environ[key]
     environment['DSH_HOME'] = str(workspace / 'data/dsh')
     environment.pop('NODE_OPTIONS', None)

@@ -6,9 +6,9 @@ import pytest
 from threading import Event, get_ident
 from unittest.mock import patch
 
-from voice_terminal.session.ledger import SessionLedger
-from voice_terminal.session.contracts import DeliveryReport
-from voice_terminal.session.storage import SessionJournal, StoredSequence
+from asonai.session.ledger import SessionLedger
+from asonai.session.contracts import DeliveryReport
+from asonai.session.storage import SessionJournal, StoredSequence
 
 
 def test_deferred_image_archive_snapshots_and_keeps_latest_revision_in_checkpoint(tmp_path, monkeypatch):
@@ -284,7 +284,7 @@ def test_metadata_written_again_after_eviction_keeps_frozen_prefix(tmp_path):
 
 
 def test_readable_document_and_archive_identity_keep_complete_records(tmp_path):
-    from voice_terminal.handoff import PairedArchiveStore, RecordView, stable_id
+    from asonai.handoff import PairedArchiveStore, RecordView, stable_id
     journal = SessionJournal(tmp_path / "journals", cache_bytes=128)
     sequence = StoredSequence(journal, "complete")
     items = [{"kind": "input", "content": "第一条"}, {"kind": "event", "content": "长文" * 10000}]
@@ -305,7 +305,7 @@ def test_readable_document_and_archive_identity_keep_complete_records(tmp_path):
 
 
 def test_native_shadow_record_view_keeps_raw_archive_and_filtered_records(tmp_path):
-    from voice_terminal.handoff import PairedArchiveStore, RecordView
+    from asonai.handoff import PairedArchiveStore, RecordView
     raw = [{"type": "assistant/message", "data": {"message": {"content": "后台完整正文"}}}]
     view = RecordView((raw, lambda value: value))
     archive = PairedArchiveStore(tmp_path, streaming=True).save(
@@ -316,7 +316,7 @@ def test_native_shadow_record_view_keeps_raw_archive_and_filtered_records(tmp_pa
 
 
 def test_same_dsh_session_different_segments_keep_repeated_text_and_absolute_ranges(tmp_path):
-    from voice_terminal.handoff import PairedArchiveStore
+    from asonai.handoff import PairedArchiveStore
     store = PairedArchiveStore(tmp_path / "archives")
     records = [{"type": "user/message", "data": {"role": "user", "content": "相同的本轮请求"}}]
     archives = [store.save(voice_session_id=f"voice-{index}", dsh_session_id="persistent-dsh", cwd="cwd",
@@ -331,7 +331,7 @@ def test_same_dsh_session_different_segments_keep_repeated_text_and_absolute_ran
 
 def test_semantic_identity_preparation_survives_cold_restore_and_reset(tmp_path, monkeypatch):
     from types import SimpleNamespace
-    from voice_terminal.agent.screen_input import ScreenInputMixin
+    from asonai.agent.screen_input import ScreenInputMixin
 
     async def scenario():
         ledger = SessionLedger()

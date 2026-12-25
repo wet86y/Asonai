@@ -21,8 +21,8 @@ describe('桌面窗口事件归属', () => {
         }),
       })
       vi.stubGlobal('__TAURI_EVENT_PLUGIN_INTERNALS__', { unregisterListener: vi.fn() })
-      vi.stubGlobal('__VOICE_AGENT_DEBUG__', debug)
-      return listenDesktopEvent('voice-terminal:floating-layout', handler)
+      vi.stubGlobal('__ASONAI_AGENT_DEBUG__', debug)
+      return listenDesktopEvent('asonai:floating-layout', handler)
     }
     const orb = vi.fn()
     const display = vi.fn()

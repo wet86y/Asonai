@@ -1,7 +1,7 @@
 import asyncio
 
-from voice_terminal.screen_observation.clock import ObservationClock
-from voice_terminal.devices.clock_sync import media_clock
+from asonai.screen_observation.clock import ObservationClock
+from asonai.devices.clock_sync import media_clock
 
 
 def test_device_wall_clock_skew_does_not_replace_capture_time_with_arrival():

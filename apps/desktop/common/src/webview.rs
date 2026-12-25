@@ -56,7 +56,7 @@ pub fn guide(reason: &str) {
     unsafe {
         use windows_sys::Win32::UI::WindowsAndMessaging::*;
         let wide = |s: &str| s.encode_utf16().chain(Some(0)).collect::<Vec<_>>();
-        let body = format!("{reason}\n\n需要 Microsoft WebView2 Evergreen Runtime（微软自动更新网页引擎）。\n\n是：打开微软官方在线引导器\n否：打开微软官方离线安装页面\n取消：退出\n\n安装完成后请重新打开语音终端。");
+        let body = format!("{reason}\n\n需要 Microsoft WebView2 Evergreen Runtime（微软自动更新网页引擎）。\n\n是：打开微软官方在线引导器\n否：打开微软官方离线安装页面\n取消：退出\n\n安装完成后请重新打开呼应。");
         let choice = MessageBoxW(
             std::ptr::null_mut(),
             wide(&body).as_ptr(),

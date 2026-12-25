@@ -16,10 +16,10 @@ use std::{
 
 use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
-use voice_desktop_common::remote_import_contract::{
+use asonai_desktop_common::remote_import_contract::{
     valid_source_id, RemoteImportManifest, RemoteImportSourceTicket,
 };
-use voice_desktop_common::LaunchContext;
+use asonai_desktop_common::LaunchContext;
 
 const PROGRESS_EVENT: &str = "desktop://resource-progress";
 const MAX_PERSISTED_JOBS: usize = 128;
@@ -117,14 +117,14 @@ struct PendingImportSelection {
 struct ControlledProcess {
     child: Child,
     #[cfg(windows)]
-    job: voice_desktop_common::windows::Job, // job（进程树终止容器）。
+    job: asonai_desktop_common::windows::Job, // job（进程树终止容器）。
 }
 
 impl ControlledProcess {
     fn spawn(command: &mut std::process::Command) -> Result<Self, String> {
         #[cfg(windows)]
         {
-            let job = voice_desktop_common::windows::Job::new()?;
+            let job = asonai_desktop_common::windows::Job::new()?;
             let child = job.spawn(command)?;
             Ok(Self { child, job })
         }
@@ -157,7 +157,7 @@ enum JobError {
 }
 
 fn open_ssh_server_job_error(message: String) -> JobError {
-    if message == voice_desktop_common::system_feature::OPENSSH_SERVER_UAC_CANCELLED_ERROR {
+    if message == asonai_desktop_common::system_feature::OPENSSH_SERVER_UAC_CANCELLED_ERROR {
         JobError::Cancelled
     } else {
         JobError::Failed {
@@ -249,7 +249,7 @@ impl ResourceManager {
                 if !manager.accepting_jobs.load(Ordering::Acquire) {
                     continue;
                 }
-                let Ok(root) = voice_desktop_common::workspace::safe_path(
+                let Ok(root) = asonai_desktop_common::workspace::safe_path(
                     &manager.context.install,
                     "cache/aniflive-tts/import-jobs",
                 ) else {
@@ -270,7 +270,7 @@ impl ResourceManager {
                     {
                         continue;
                     }
-                    let Ok(path) = voice_desktop_common::workspace::safe_path(
+                    let Ok(path) = asonai_desktop_common::workspace::safe_path(
                         &manager.context.install,
                         &format!("cache/aniflive-tts/import-jobs/{id}.json"),
                     ) else {
@@ -305,17 +305,17 @@ impl ResourceManager {
         service_control: ServiceControl,
     ) -> Result<Self, String> {
         if let Err(error) =
-            voice_desktop_common::resources::disable_unavailable_enhancements(&context)
+            asonai_desktop_common::resources::disable_unavailable_enhancements(&context)
         {
             eprintln!("可选增强组件状态检查失败：{error}");
         }
         let process_temp =
-            voice_desktop_common::workspace::safe_path(&context.install, "tmp/process")?;
+            asonai_desktop_common::workspace::safe_path(&context.install, "tmp/process")?;
         fs::create_dir_all(&process_temp).map_err(|_| "资源临时目录不可用。")?;
-        let state_dir = voice_desktop_common::workspace::safe_path(&context.data, "state")?;
+        let state_dir = asonai_desktop_common::workspace::safe_path(&context.data, "state")?;
         fs::create_dir_all(&state_dir).map_err(|_| "资源任务状态目录不可用。")?;
         let jobs_path =
-            voice_desktop_common::workspace::safe_path(&context.data, "state/resource-jobs.json")?;
+            asonai_desktop_common::workspace::safe_path(&context.data, "state/resource-jobs.json")?;
         let mut jobs = Self::load_jobs(&jobs_path)?;
         if !context.install.join("tmp/native-install.json").exists() {
             if let Some(job) = jobs.get_mut("component-recovery") {
@@ -360,7 +360,7 @@ impl ResourceManager {
                         .or_else(|| job["resource_id"].as_str()),
                     job["error"].as_str(),
                 ) {
-                    voice_desktop_common::component_reset::fault(&manager.context, id, reason)?;
+                    asonai_desktop_common::component_reset::fault(&manager.context, id, reason)?;
                 }
             }
         }
@@ -370,15 +370,15 @@ impl ResourceManager {
 
     /// Inventory（资源清单）：normalize the Python resource result for the frontend.
     pub fn inventory(&self) -> Result<Vec<Value>, String> {
-        voice_desktop_common::compatibility::inventory_with(&self.context, |rows| {
-            if let Some(record) = voice_desktop_common::component_maintenance::load(&self.context)?
+        asonai_desktop_common::compatibility::inventory_with(&self.context, |rows| {
+            if let Some(record) = asonai_desktop_common::component_maintenance::load(&self.context)?
             {
                 for issue in record["issues"].as_array().into_iter().flatten() {
                     if issue["content_failure"] == true {
                         if let (Some(id), Some(reason)) =
                             (issue["resource_id"].as_str(), issue["reason"].as_str())
                         {
-                            voice_desktop_common::component_reset::fault(
+                            asonai_desktop_common::component_reset::fault(
                                 &self.context,
                                 id,
                                 reason,
@@ -387,7 +387,7 @@ impl ResourceManager {
                     }
                 }
             }
-            voice_desktop_common::component_reset::apply(&self.context, rows)?;
+            asonai_desktop_common::component_reset::apply(&self.context, rows)?;
             let failures = self
                 .validation_failures
                 .lock()
@@ -400,7 +400,7 @@ impl ResourceManager {
                     row["error"] = json!(reason);
                 }
             }
-            voice_desktop_common::resources::update_tts_readiness(&self.context, rows)?;
+            asonai_desktop_common::resources::update_tts_readiness(&self.context, rows)?;
             if rows
                 .iter()
                 .skip(1)
@@ -519,12 +519,12 @@ impl ResourceManager {
     }
 
     fn remote_import_root(&self) -> Result<PathBuf, String> {
-        let root = voice_desktop_common::workspace::safe_path(
+        let root = asonai_desktop_common::workspace::safe_path(
             &self.context.install,
             "cache/remote-management/import-staging",
         )?;
         fs::create_dir_all(&root).map_err(|_| "远程导入暂存根不可用。".to_owned())?;
-        let verified = voice_desktop_common::workspace::safe_path(
+        let verified = asonai_desktop_common::workspace::safe_path(
             &self.context.install,
             "cache/remote-management/import-staging",
         )?;
@@ -544,7 +544,7 @@ impl ResourceManager {
         request_id: &str,
         resource_id: Option<String>,
     ) -> Result<RemoteImportSourceTicket, String> {
-        if !voice_desktop_common::device_management_contract::valid_request_id(request_id) {
+        if !asonai_desktop_common::device_management_contract::valid_request_id(request_id) {
             return Err("远程导入操作编号无效。".into());
         }
         if resource_id
@@ -930,7 +930,7 @@ impl ResourceManager {
     }
 
     fn cleanup_orphaned_remote_imports(&self) -> Result<(), String> {
-        let root = voice_desktop_common::workspace::safe_path(
+        let root = asonai_desktop_common::workspace::safe_path(
             &self.context.install,
             "cache/remote-management/import-staging",
         )?;
@@ -993,26 +993,26 @@ impl ResourceManager {
     }
 
     fn require_local_runtime(&self) -> Result<(), String> {
-        let snapshot = voice_desktop_common::device_config::inspect(&self.context.data);
-        voice_desktop_common::system_feature::require_local_runtime(&snapshot)
+        let snapshot = asonai_desktop_common::device_config::inspect(&self.context.data);
+        asonai_desktop_common::system_feature::require_local_runtime(&snapshot)
     }
 
     /// open_ssh_server_status（读取 OpenSSH Server 状态）：只读且仅限本地运行设备。
     pub fn open_ssh_server_status(
         &self,
         refresh: bool, // refresh（显式检查按钮强制读取，其他请求合并短时快照）。
-    ) -> Result<voice_desktop_common::system_feature::OpenSshServerStatus, String> {
+    ) -> Result<asonai_desktop_common::system_feature::OpenSshServerStatus, String> {
         self.require_local_runtime()?;
-        voice_desktop_common::system_feature::cached_open_ssh_server_runtime_status(refresh)
+        asonai_desktop_common::system_feature::cached_open_ssh_server_runtime_status(refresh)
     }
 
     /// enable_open_ssh_server（启动受管主机功能任务）：使用固定任务编号，不进入普通文件下载器。
     pub fn enable_open_ssh_server(self: &Arc<Self>) -> Result<Value, String> {
         self.require_local_runtime()?;
-        let job_id = voice_desktop_common::system_feature::OPENSSH_SERVER_JOB_ID.to_owned();
+        let job_id = asonai_desktop_common::system_feature::OPENSSH_SERVER_JOB_ID.to_owned();
         self.start_job(
             job_id.clone(),
-            voice_desktop_common::system_feature::OPENSSH_SERVER_ID.to_owned(),
+            asonai_desktop_common::system_feature::OPENSSH_SERVER_ID.to_owned(),
             "准备 OpenSSH Server 系统功能管理".into(),
             false,
             move |manager, id| {
@@ -1023,7 +1023,7 @@ impl ResourceManager {
                 manager
                     .require_local_runtime()
                     .map_err(|message| JobError::Failed { message, installed: vec![] })?;
-                let after = voice_desktop_common::system_feature::enable_open_ssh_server_with_progress(
+                let after = asonai_desktop_common::system_feature::enable_open_ssh_server_with_progress(
                     |elapsed| {
                         manager.set_phase(&id, &open_ssh_server_wait_phase(elapsed), false, 0, None);
                     },
@@ -1048,13 +1048,13 @@ impl ResourceManager {
         }))
     }
 
-    /// set_open_ssh_project_access（设置项目专用入站访问）：只操作 Voice Terminal 命名的防火墙规则。
+    /// set_open_ssh_project_access（设置项目专用入站访问）：只操作 Asonai 命名的防火墙规则。
     pub fn set_open_ssh_project_access(
         &self,
         enabled: bool,
-    ) -> Result<voice_desktop_common::system_feature::OpenSshServerStatus, String> {
+    ) -> Result<asonai_desktop_common::system_feature::OpenSshServerStatus, String> {
         self.require_local_runtime()?;
-        voice_desktop_common::system_feature::set_open_ssh_project_access(enabled)
+        asonai_desktop_common::system_feature::set_open_ssh_project_access(enabled)
     }
 
     pub(crate) fn reset_resource(
@@ -1062,22 +1062,22 @@ impl ResourceManager {
         resource_id: String,
         token: String,
     ) -> Result<Value, String> {
-        let uninstall = voice_desktop_common::component_reset::pending(&self.context)?.is_some_and(|value|value["uninstall"] == true && value["resource_id"] == resource_id);
+        let uninstall = asonai_desktop_common::component_reset::pending(&self.context)?.is_some_and(|value|value["uninstall"] == true && value["resource_id"] == resource_id);
         self.remove_resource(resource_id, token, uninstall)
     }
     pub(crate) fn uninstall_resource(self: &Arc<Self>, resource_id: String, token: String) -> Result<Value, String> {
-        if resource_id == voice_desktop_common::runtime::GPU_RESOURCE {
-            let plan = voice_desktop_common::component_reset::uninstall_plan(&self.context, &resource_id)?;
+        if resource_id == asonai_desktop_common::runtime::GPU_RESOURCE {
+            let plan = asonai_desktop_common::component_reset::uninstall_plan(&self.context, &resource_id)?;
             if plan["token"] != token { return Err("卸载范围已变化，请重新扫描。".into()); }
             return self.configure_runtime_child("remove-gpu".into(), None);
         }
         self.remove_resource(resource_id, token, true)
     }
     fn remove_resource(self: &Arc<Self>, resource_id: String, token: String, uninstall: bool) -> Result<Value, String> {
-        let plan = if uninstall { voice_desktop_common::component_reset::uninstall_plan(&self.context, &resource_id)? }
-            else { voice_desktop_common::component_reset::plan(&self.context, &resource_id)? };
+        let plan = if uninstall { asonai_desktop_common::component_reset::uninstall_plan(&self.context, &resource_id)? }
+            else { asonai_desktop_common::component_reset::plan(&self.context, &resource_id)? };
         if plan["token"] != token
-            && voice_desktop_common::component_reset::pending(&self.context)?.is_none()
+            && asonai_desktop_common::component_reset::pending(&self.context)?.is_none()
         {
             return Err("重置范围已变化，请重新确认。".into());
         }
@@ -1097,8 +1097,8 @@ impl ResourceManager {
                 manager.remember_service_was_running(lease.was_running())?;
                 lease.keep_stopped();
                 let mut progress=|phase: &str,done,total|manager.set_phase(&id,phase,false,done,if total==0{None}else{Some(total)});
-                let removed=if uninstall { voice_desktop_common::component_reset::uninstall(&manager.context,&resource_id,&token,&mut progress)? }
-                    else { voice_desktop_common::component_reset::execute(&manager.context,&resource_id,&token,&mut progress)? };
+                let removed=if uninstall { asonai_desktop_common::component_reset::uninstall(&manager.context,&resource_id,&token,&mut progress)? }
+                    else { asonai_desktop_common::component_reset::execute(&manager.context,&resource_id,&token,&mut progress)? };
                 if let Ok(mut failures)=manager.validation_failures.lock(){for resource in &removed{failures.remove(resource);}}
                 let old=manager.snapshots();for job in old{if job["job_id"]!=id&&removed.iter().any(|r|job["resource_id"]==*r){if let Some(key)=job["job_id"].as_str(){manager.update_job(key,|row|row.recovery=Some(json!({"event":"reset","state":"resolved","next_action":"none","message":"组件已重置，等待下载或导入。"})));}}}
                 if removed.len()==1{manager.maybe_resume_service(&mut lease)?;}
@@ -1115,9 +1115,9 @@ impl ResourceManager {
     }
 
     pub fn record_recovery_failure(&self, reason: &str) -> Result<(), String> {
-        use voice_desktop_common::component_recovery::{self, Event};
+        use asonai_desktop_common::component_recovery::{self, Event};
         if let Err(error) =
-            voice_desktop_common::component_reset::transaction_fault(&self.context, reason)
+            asonai_desktop_common::component_reset::transaction_fault(&self.context, reason)
         {
             eprintln!("组件事务重置资格未能保存：{error}");
         }
@@ -1176,7 +1176,7 @@ impl ResourceManager {
     }
     /// resume_maintenance（承接主动完整性维修）：管理页挂载后复用既有资源任务。
     pub fn resume_maintenance(self: &Arc<Self>) -> Result<(), String> {
-        if let Some(pending) = voice_desktop_common::component_reset::pending(&self.context)? {
+        if let Some(pending) = asonai_desktop_common::component_reset::pending(&self.context)? {
             return self
                 .reset_resource(
                     pending["resource_id"]
@@ -1187,7 +1187,7 @@ impl ResourceManager {
                 )
                 .map(|_| ());
         }
-        let targets = voice_desktop_common::component_maintenance::pending_requests(&self.context)?;
+        let targets = asonai_desktop_common::component_maintenance::pending_requests(&self.context)?;
         if targets.is_empty() {
             return Ok(());
         }
@@ -1201,20 +1201,20 @@ impl ResourceManager {
                     let mut installed = vec![];
                     let mut remaining = targets;
                     if remaining.iter().any(|request| {
-                        request["resource_id"] == voice_desktop_common::runtime::CPU_RESOURCE
+                        request["resource_id"] == asonai_desktop_common::runtime::CPU_RESOURCE
                     }) {
                         let gpu = remaining.iter().any(|request| {
-                            request["resource_id"] == voice_desktop_common::runtime::CPU_RESOURCE
+                            request["resource_id"] == asonai_desktop_common::runtime::CPU_RESOURCE
                                 && request["runtime_profile"] == "cu128"
                         });
                         remaining.retain(|request| {
-                            request["resource_id"] != voice_desktop_common::runtime::CPU_RESOURCE
+                            request["resource_id"] != asonai_desktop_common::runtime::CPU_RESOURCE
                         });
                         let job = if gpu {
                             manager.configure_runtime_child("gpu".into(), Some(parent.clone()))
                         } else {
                             manager.download_child(
-                                voice_desktop_common::runtime::CPU_RESOURCE.into(),
+                                asonai_desktop_common::runtime::CPU_RESOURCE.into(),
                                 Some(parent.clone()),
                             )
                         }
@@ -1223,9 +1223,9 @@ impl ResourceManager {
                             installed: vec![],
                         })?;
                         let dispatch_result =
-                            voice_desktop_common::component_maintenance::dispatched(
+                            asonai_desktop_common::component_maintenance::dispatched(
                                 &manager.context,
-                                voice_desktop_common::runtime::CPU_RESOURCE,
+                                asonai_desktop_common::runtime::CPU_RESOURCE,
                             );
                         manager.wait_required(
                             &parent,
@@ -1253,7 +1253,7 @@ impl ResourceManager {
                             Ok(job) => {
                                 children.push(job["job_id"].as_str().unwrap().to_owned());
                                 if let Err(error) =
-                                    voice_desktop_common::component_maintenance::dispatched(
+                                    asonai_desktop_common::component_maintenance::dispatched(
                                         &manager.context,
                                         &id,
                                     )
@@ -1321,7 +1321,7 @@ impl ResourceManager {
                     }
                 };
                 manager.retry_download(&id, || {
-                    voice_desktop_common::resources::upgrade_bundled_with_activation(
+                    asonai_desktop_common::resources::upgrade_bundled_with_activation(
                         &manager.context,
                         &resource_id,
                         cancel.clone(),
@@ -1342,9 +1342,9 @@ impl ResourceManager {
         self.start_job(job_id.clone(),"gpu-environment".into(),"检测登记显卡环境".into(),true,move|manager,id|{
             let context=&manager.context;
             let path=context.data.join("config/gpu-environment.json");
-            let mut registration=voice_desktop_common::resources::load(&path).unwrap_or(Value::Null);
-            let state=voice_desktop_common::runtime::status(context).map_err(|message|JobError::Failed{message,installed:vec![]})?;
-            let managed=state["components"].as_array().is_some_and(|rows|rows.iter().any(|row|row["resource_id"]==voice_desktop_common::runtime::GPU_RESOURCE&&row["can_start"]==true));
+            let mut registration=asonai_desktop_common::resources::load(&path).unwrap_or(Value::Null);
+            let state=asonai_desktop_common::runtime::status(context).map_err(|message|JobError::Failed{message,installed:vec![]})?;
+            let managed=state["components"].as_array().is_some_and(|rows|rows.iter().any(|row|row["resource_id"]==asonai_desktop_common::runtime::GPU_RESOURCE&&row["can_start"]==true));
             if managed&&registration["path"]!="runtimes/python"{registration=Value::Null;}
             // 显卡卡片安装后可直接检测现用环境，无需用户再手动登记第二份解释器。
             if registration.is_null(){
@@ -1355,13 +1355,13 @@ impl ResourceManager {
             }
             let relative=registration["path"].as_str().unwrap_or("");
             if !["runtimes/python-gpu","runtimes/python"].contains(&relative){return Err(JobError::Failed{message:"登记环境路径无效".into(),installed:vec![]});}
-            let python=voice_desktop_common::workspace::safe_path(&context.install,&format!("{relative}/python.exe")).map_err(|message|JobError::Failed{message,installed:vec![]})?;
+            let python=asonai_desktop_common::workspace::safe_path(&context.install,&format!("{relative}/python.exe")).map_err(|message|JobError::Failed{message,installed:vec![]})?;
             let lease=manager.pause_service().map_err(|message|JobError::Failed{message,installed:vec![]})?;
             let cancel=manager.cancel_signal(&id)?;let mut results=serde_json::Map::new();
-            let identity=voice_desktop_common::runtime::worker(context,&python,"interpreter",&[],&cancel).map_err(|message|JobError::Failed{message,installed:vec![]})?;
+            let identity=asonai_desktop_common::runtime::worker(context,&python,"interpreter",&[],&cancel).map_err(|message|JobError::Failed{message,installed:vec![]})?;
             if identity["official"]!=true{return Err(JobError::Failed{message:"显卡解释器需要可移动的 CPython（官方实现）3.12.10、Windows x64（64 位）。".into(),installed:vec![]});}
-            let cpu=voice_desktop_common::resources::inventory(context).map_err(|message|JobError::Failed{message,installed:vec![]})?;
-            let lock=voice_desktop_common::runtime::lock(context).map_err(|message|JobError::Failed{message,installed:vec![]})?;
+            let cpu=asonai_desktop_common::resources::inventory(context).map_err(|message|JobError::Failed{message,installed:vec![]})?;
+            let lock=asonai_desktop_common::runtime::lock(context).map_err(|message|JobError::Failed{message,installed:vec![]})?;
             for (index,(model,groups)) in [("paraformer",vec!["voice-core","torch-cpu"]),("voice_vad",vec!["voice-core","torch-cpu","onnx-cpu"]),
                 ("emotion",vec!["voice-core","torch-cpu","onnx-cpu"]),("smart_turn",vec!["voice-core","torch-cpu","onnx-cpu"]),
                 ("campplus",vec!["voice-core","torch-cpu"])].into_iter().enumerate(){
@@ -1371,10 +1371,10 @@ impl ResourceManager {
                 let args=vec!["--names".into(),serde_json::to_string(&names).unwrap(),"--model".into(),model.into(),"--program".into(),context.program.to_string_lossy().into_owned(),"--install-root".into(),context.install.to_string_lossy().into_owned()];
                 let resource=match model {"paraformer"=>"paraformer-streaming","voice_vad"=>"fsmn-vad","emotion"=>"emotion2vec-plus-base","smart_turn"=>"smart-turn", _=>"campplus-zh-cn-common"};
                 let result=(||{
-                    let spec=voice_desktop_common::resources::spec(context,resource)?;
-                    let model_root=voice_desktop_common::workspace::safe_path(&context.install,&format!("models/{}",spec["destination"].as_str().ok_or("模型目录缺失")?))?;
-                    voice_desktop_common::resources::model_validate(context,&spec,&model_root)?;
-                    voice_desktop_common::runtime::worker(context,&python,"gpu",&args,&cancel)
+                    let spec=asonai_desktop_common::resources::spec(context,resource)?;
+                    let model_root=asonai_desktop_common::workspace::safe_path(&context.install,&format!("models/{}",spec["destination"].as_str().ok_or("模型目录缺失")?))?;
+                    asonai_desktop_common::resources::model_validate(context,&spec,&model_root)?;
+                    asonai_desktop_common::runtime::worker(context,&python,"gpu",&args,&cancel)
                 })();
                 let mut capability=result.unwrap_or_else(|reason|json!({"gpu_available":false,"reason":reason}));
                 capability["cpu_available"]=json!(cpu.iter().any(|item|item["resource_id"]==resource&&item["can_start"]==true));
@@ -1384,8 +1384,8 @@ impl ResourceManager {
                 capability.as_object_mut().map(|values|{values.remove("hardware");});
                 results.insert(model.into(),capability);
             }
-            let environment_fingerprint=voice_desktop_common::runtime::fingerprint(python.parent().unwrap()).map_err(|message|JobError::Failed{message,installed:vec![]})?;
-            let models_fingerprint=voice_desktop_common::runtime::fingerprint(&context.install.join("models")).map_err(|message|JobError::Failed{message,installed:vec![]})?;
+            let environment_fingerprint=asonai_desktop_common::runtime::fingerprint(python.parent().unwrap()).map_err(|message|JobError::Failed{message,installed:vec![]})?;
+            let models_fingerprint=asonai_desktop_common::runtime::fingerprint(&context.install.join("models")).map_err(|message|JobError::Failed{message,installed:vec![]})?;
             for capability in results.values_mut(){
                 if capability["gpu_available"]==true && (capability["environment_fingerprint"]!=environment_fingerprint||capability["models_fingerprint"]!=models_fingerprint){
                     capability["gpu_available"]=json!(false);capability["reason"]=json!("检测期间环境或模型已变化，请重新检测。");
@@ -1394,9 +1394,9 @@ impl ResourceManager {
             registration["models"]=json!(results);
             registration["environment_fingerprint"]=json!(environment_fingerprint);
             registration["models_fingerprint"]=json!(models_fingerprint);
-            registration["validation_identity"]=voice_desktop_common::runtime::validation_identity(&context.install,python.parent().unwrap()).map_err(|message|JobError::Failed{message,installed:vec![]})?;
+            registration["validation_identity"]=asonai_desktop_common::runtime::validation_identity(&context.install,python.parent().unwrap()).map_err(|message|JobError::Failed{message,installed:vec![]})?;
             registration["fields"]["validation_identity"]=json!("解释器及受管清单的轻量身份，日常状态不遍历目录");
-            voice_desktop_common::workspace::atomic_json(&path,&registration).map_err(|message|JobError::Failed{message,installed:vec![]})?;
+            asonai_desktop_common::workspace::atomic_json(&path,&registration).map_err(|message|JobError::Failed{message,installed:vec![]})?;
             lease.finish().map_err(|message|JobError::Failed{message,installed:vec!["gpu-environment".into()]})?;
             Ok(vec!["gpu-environment".into()])
         })?;
@@ -1420,10 +1420,10 @@ impl ResourceManager {
         let mut plan = if matches!(
             resource_id,
             "voice-server"
-                | voice_desktop_common::runtime::CPU_RESOURCE
-                | voice_desktop_common::runtime::GPU_RESOURCE
+                | asonai_desktop_common::runtime::CPU_RESOURCE
+                | asonai_desktop_common::runtime::GPU_RESOURCE
         ) {
-            let group = if resource_id == voice_desktop_common::runtime::GPU_RESOURCE {
+            let group = if resource_id == asonai_desktop_common::runtime::GPU_RESOURCE {
                 "gpu"
             } else {
                 "cpu"
@@ -1432,35 +1432,35 @@ impl ResourceManager {
                 "resource_id":resource_id,
                 "title":if group == "gpu" { "GPU（图形处理器）运行依赖" } else if resource_id == "voice-server" { "Voice Server（语音服务）运行环境" } else { "CPU（中央处理器）运行依赖" },
                 "model_bytes":0,
-                "environment":voice_desktop_common::runtime::plan(context, group)?,
+                "environment":asonai_desktop_common::runtime::plan(context, group)?,
                 "fields":{"resource_id":"固定资源编号","title":"资源名称","model_bytes":"模型文件下载字节数","environment":"完整语音运行环境安装计划"}
             })
         } else {
             if !valid_resource_id(resource_id) {
                 return Err("资源编号格式无效。".into());
             }
-            let spec = voice_desktop_common::resources::spec(context, resource_id)?;
-            let model_bytes = voice_desktop_common::resources::download_bytes(&spec);
+            let spec = asonai_desktop_common::resources::spec(context, resource_id)?;
+            let model_bytes = asonai_desktop_common::resources::download_bytes(&spec);
             let mut shared_resources = Vec::new();
             if let Some(shared) = spec["runtime_resource"]
                 .as_str()
                 .filter(|_| spec["preparation"] != "aniflive_local_build")
             {
-                let ready = voice_desktop_common::resources::inventory(context)?
+                let ready = asonai_desktop_common::resources::inventory(context)?
                     .iter()
                     .any(|row| row["resource_id"] == shared && row["can_start"] == true);
                 if !ready {
-                    let shared_spec = voice_desktop_common::resources::spec(context, shared)?;
+                    let shared_spec = asonai_desktop_common::resources::spec(context, shared)?;
                     shared_resources.push(json!({
                         "resource_id":shared,
                         "title":shared_spec["title"],
-                        "download_bytes":voice_desktop_common::resources::download_bytes(&shared_spec),
+                        "download_bytes":asonai_desktop_common::resources::download_bytes(&shared_spec),
                         "fields":{"resource_id":"需要先安装的固定共用资源编号","title":"共用资源名称","download_bytes":"共用资源最大下载字节数"}
                     }));
                 }
             }
             let environment = if spec["dependency_group"].as_str().is_some() {
-                voice_desktop_common::runtime::plan(context, "all")?
+                asonai_desktop_common::runtime::plan(context, "all")?
             } else {
                 Value::Null
             };
@@ -1476,8 +1476,8 @@ impl ResourceManager {
         let sources = if matches!(
             resource_id,
             "voice-server"
-                | voice_desktop_common::runtime::CPU_RESOURCE
-                | voice_desktop_common::runtime::GPU_RESOURCE
+                | asonai_desktop_common::runtime::CPU_RESOURCE
+                | asonai_desktop_common::runtime::GPU_RESOURCE
         ) {
             let urls = std::iter::once(&plan["environment"]["python"]["url"]).chain(
                 plan["environment"]["wheels"]
@@ -1488,8 +1488,8 @@ impl ResourceManager {
             );
             let mut hosts = Vec::new();
             for url in urls.filter_map(Value::as_str).filter(|url| !url.is_empty()) {
-                for candidate in voice_desktop_common::download_sources::candidates(url) {
-                    let host = voice_desktop_common::download_sources::host(&candidate).to_owned();
+                for candidate in asonai_desktop_common::download_sources::candidates(url) {
+                    let host = asonai_desktop_common::download_sources::host(&candidate).to_owned();
                     if !hosts.contains(&host) {
                         hosts.push(host);
                     }
@@ -1497,8 +1497,8 @@ impl ResourceManager {
             }
             hosts
         } else {
-            voice_desktop_common::download_sources::plan_sources(
-                &voice_desktop_common::resources::spec(context, resource_id)?,
+            asonai_desktop_common::download_sources::plan_sources(
+                &asonai_desktop_common::resources::spec(context, resource_id)?,
             )
         };
         plan["download_sources"] = json!(sources);
@@ -1513,7 +1513,7 @@ impl ResourceManager {
         request_id: &str,
         resource_id: &str,
     ) -> Result<Value, String> {
-        if !voice_desktop_common::device_management_contract::valid_request_id(request_id)
+        if !asonai_desktop_common::device_management_contract::valid_request_id(request_id)
             || !valid_resource_id(resource_id)
         {
             return Err("重置计划操作编号或组件编号无效。".into());
@@ -1532,7 +1532,7 @@ impl ResourceManager {
         if approvals.len() >= REMOTE_RESET_MAX_APPROVALS {
             return Err("远程重置确认容量已满，请稍后重试。".into());
         }
-        let mut plan = voice_desktop_common::component_reset::plan(&self.context, resource_id)?;
+        let mut plan = asonai_desktop_common::component_reset::plan(&self.context, resource_id)?;
         let token = plan["token"]
             .as_str()
             .ok_or("原生重置计划缺少确认值。")?
@@ -1567,7 +1567,7 @@ impl ResourceManager {
         if !confirmed {
             return Err("用户尚未确认本次组件重置。".into());
         }
-        if !voice_desktop_common::device_management_contract::valid_request_id(plan_request_id)
+        if !asonai_desktop_common::device_management_contract::valid_request_id(plan_request_id)
             || !valid_resource_id(&resource_id)
             || token.is_empty()
             || token.len() > 128
@@ -1587,7 +1587,7 @@ impl ResourceManager {
         }
         approvals.retain(|_, approval| approval.token != token);
         drop(approvals);
-        let current = voice_desktop_common::component_reset::plan(&self.context, &resource_id)?;
+        let current = asonai_desktop_common::component_reset::plan(&self.context, &resource_id)?;
         if current["token"] != token {
             return Err("组件重置范围已变化，请重新查看计划并确认。".into());
         }
@@ -1606,7 +1606,7 @@ impl ResourceManager {
         self.with_idle_cleanup(|| {
             let mut lease = self.pause_service()?;
             self.remember_service_was_running(lease.was_running())?;
-            let result = voice_desktop_common::workspace_cleanup::run_selected(&self.context, env!("CARGO_PKG_VERSION"), Some(token), true, Some(entries));
+            let result = asonai_desktop_common::workspace_cleanup::run_selected(&self.context, env!("CARGO_PKG_VERSION"), Some(token), true, Some(entries));
             let resumed = self.maybe_resume_service(&mut lease)?;
             clear_resume_intent_if_resumed(&self.resume_pending, resumed);
             if resumed { self.finish_recovery(None); }
@@ -1630,8 +1630,8 @@ impl ResourceManager {
         parent: Option<String>,
     ) -> Result<Value, String> {
         let job_id = format!("env-{group}");
-        let resource_id = if voice_desktop_common::runtime::gpu_requested(&group) {
-            voice_desktop_common::runtime::GPU_RESOURCE
+        let resource_id = if asonai_desktop_common::runtime::gpu_requested(&group) {
+            asonai_desktop_common::runtime::GPU_RESOURCE
         } else {
             "voice-server"
         };
@@ -1669,8 +1669,8 @@ impl ResourceManager {
     }
     fn import_runtime_profile(self: &Arc<Self>, group: String) -> Result<Value, String> {
         let job_id = new_job_id("env-import");
-        let resource_id = if voice_desktop_common::runtime::gpu_requested(&group) {
-            voice_desktop_common::runtime::GPU_RESOURCE
+        let resource_id = if asonai_desktop_common::runtime::gpu_requested(&group) {
+            asonai_desktop_common::runtime::GPU_RESOURCE
         } else {
             "voice-server"
         };
@@ -1680,7 +1680,7 @@ impl ResourceManager {
             "选择语音环境目录".into(),
             true,
             move |manager, id| {
-                let source = voice_desktop_common::native_ui::choose_folder(
+                let source = asonai_desktop_common::native_ui::choose_folder(
                     "选择已准备的程序私有 Python（后端环境）目录",
                 )
                 .map_err(|message| JobError::Failed {
@@ -1698,7 +1698,7 @@ impl ResourceManager {
                             message,
                             installed: vec![],
                         })?;
-                let result = voice_desktop_common::runtime::import_profile_with_activation(
+                let result = asonai_desktop_common::runtime::import_profile_with_activation(
                     &manager.context,
                     &source,
                     &group,
@@ -1708,7 +1708,7 @@ impl ResourceManager {
                 );
                 result
                     .and_then(|installed| {
-                        voice_desktop_common::compatibility::finish_deferred_settings(
+                        asonai_desktop_common::compatibility::finish_deferred_settings(
                             &manager.context,
                             &cancel,
                         )?;
@@ -1734,11 +1734,11 @@ impl ResourceManager {
     ) -> Result<Value, String> {
         if matches!(
             resource_id.as_str(),
-            "voice-server" | voice_desktop_common::runtime::CPU_RESOURCE
+            "voice-server" | asonai_desktop_common::runtime::CPU_RESOURCE
         ) {
             return self.configure_runtime_child("cpu".into(), parent);
         }
-        if resource_id == voice_desktop_common::runtime::GPU_RESOURCE {
+        if resource_id == asonai_desktop_common::runtime::GPU_RESOURCE {
             return self.configure_runtime_child("gpu".into(), parent);
         }
         if !valid_resource_id(&resource_id) {
@@ -1814,7 +1814,7 @@ impl ResourceManager {
             })?;
         let cpu_id = cpu["job_id"].as_str().unwrap().to_owned();
         self.wait_required(parent, &[cpu_id], &mut installed)?;
-        let specs = voice_desktop_common::resources::specs(&self.context).map_err(|message| {
+        let specs = asonai_desktop_common::resources::specs(&self.context).map_err(|message| {
             JobError::Failed {
                 message,
                 installed: installed.clone(),
@@ -1961,7 +1961,7 @@ impl ResourceManager {
                     installed: vec![],
                 })
                 .and_then(|_| {
-                    voice_desktop_common::download::with_attempt(Some(attempt), &mut operation)
+                    asonai_desktop_common::download::with_attempt(Some(attempt), &mut operation)
                 });
             match outcome {
                 Ok(mut result) => {
@@ -1980,17 +1980,17 @@ impl ResourceManager {
                             row.first_error = Some(message.clone());
                         }
                     });
-                    let event = voice_desktop_common::component_recovery::classify(&message);
-                    if !voice_desktop_common::component_recovery::automatic(event, attempt) {
+                    let event = asonai_desktop_common::component_recovery::classify(&message);
+                    if !asonai_desktop_common::component_recovery::automatic(event, attempt) {
                         return Err(JobError::Failed { message, installed });
                     }
-                    let guidance = voice_desktop_common::component_recovery::guidance(event, true);
+                    let guidance = asonai_desktop_common::component_recovery::guidance(event, true);
                     self.update_job(id, |row| row.recovery = Some(guidance));
                     self.set_phase(
                         id,
                         &format!(
                             "{}；准备第 {} / 3 轮",
-                            if voice_desktop_common::component_recovery::local_rebuild(event) {
+                            if asonai_desktop_common::component_recovery::local_rebuild(event) {
                                 "核验本机材料并局部重建当前组件"
                             } else {
                                 "等待后重试当前操作"
@@ -2007,7 +2007,7 @@ impl ResourceManager {
                         .ok()
                         .and_then(|rows| rows.get(id).map(|row| row.snapshot.resource_id.clone()))
                         .unwrap_or_default();
-                    if voice_desktop_common::component_recovery::local_rebuild(event) {
+                    if asonai_desktop_common::component_recovery::local_rebuild(event) {
                         if let Err(error) = self.clear_failed_candidate(&resource) {
                             return Err(JobError::Failed {
                                 message: format!("{message}；局部重建准备失败：{error}"),
@@ -2041,8 +2041,8 @@ impl ResourceManager {
         }
         if [
             "voice-server",
-            voice_desktop_common::runtime::CPU_RESOURCE,
-            voice_desktop_common::runtime::GPU_RESOURCE,
+            asonai_desktop_common::runtime::CPU_RESOURCE,
+            asonai_desktop_common::runtime::GPU_RESOURCE,
         ]
         .contains(&resource)
         {
@@ -2054,15 +2054,15 @@ impl ResourceManager {
         }
         for relative in relatives {
             let path =
-                voice_desktop_common::workspace::safe_path(&self.context.install, &relative)?;
-            voice_desktop_common::workspace::remove_owned(&path, &self.context.install)?;
+                asonai_desktop_common::workspace::safe_path(&self.context.install, &relative)?;
+            asonai_desktop_common::workspace::remove_owned(&path, &self.context.install)?;
         }
         Ok(())
     }
     fn recover_pending_transaction(&self) -> Result<(), String> {
         let mut lease = self.pause_service()?;
         self.remember_service_was_running(lease.was_running())?;
-        if let Err(error) = voice_desktop_common::resources::recover(&self.context) {
+        if let Err(error) = asonai_desktop_common::resources::recover(&self.context) {
             lease.keep_stopped();
             return Err(error);
         }
@@ -2082,10 +2082,10 @@ impl ResourceManager {
         if resource_id.as_deref() == Some("voice-server") {
             return self.import_runtime();
         }
-        if resource_id.as_deref() == Some(voice_desktop_common::runtime::CPU_RESOURCE) {
+        if resource_id.as_deref() == Some(asonai_desktop_common::runtime::CPU_RESOURCE) {
             return self.import_runtime_profile("cpu".into());
         }
-        if resource_id.as_deref() == Some(voice_desktop_common::runtime::GPU_RESOURCE) {
+        if resource_id.as_deref() == Some(asonai_desktop_common::runtime::GPU_RESOURCE) {
             return self.import_runtime_profile("gpu".into());
         }
         if let Some(id) = &resource_id {
@@ -2112,7 +2112,7 @@ impl ResourceManager {
                 return Err("资源编号格式无效。".into());
             }
         }
-        let sources = voice_desktop_common::native_ui::choose_resource(resource_id.as_deref())?;
+        let sources = asonai_desktop_common::native_ui::choose_resource(resource_id.as_deref())?;
         if sources.is_empty() {
             return Ok(json!({
                 "cancelled": true,
@@ -2229,7 +2229,7 @@ impl ResourceManager {
             return Ok(json!({ "job_id": job_id }));
         }
         let stage =
-            voice_desktop_common::workspace::safe_path(&self.context.install, &stage_relative)?;
+            asonai_desktop_common::workspace::safe_path(&self.context.install, &stage_relative)?;
         let spec = stage.join("aniflive-input.json");
         if !spec.is_file() || spec.is_symlink() {
             return Err("模型尚未完成暂存，或仍需补充参考录音与转写。".into());
@@ -2271,19 +2271,19 @@ impl ResourceManager {
                     .map_err(|message| JobError::Failed { message, installed: vec![] })?;
                 let registration_marker = stage.join("conversion-registered.json");
                 let input_cache_relative = format!("cache/aniflive-tts/inputs/imports/{task_id}");
-                let input_cache = voice_desktop_common::workspace::safe_path(&manager.context.install, &input_cache_relative)
+                let input_cache = asonai_desktop_common::workspace::safe_path(&manager.context.install, &input_cache_relative)
                     .map_err(|message| JobError::Failed { message, installed: vec![] })?;
                 let installed = if registration_marker.is_file() {
                     let marker: Value = serde_json::from_slice(&fs::read(&registration_marker)
                         .map_err(|_| JobError::Failed { message: "转换登记收据无法读取，暂存文件保留。".into(), installed: vec![] })?)
                         .map_err(|_| JobError::Failed { message: "转换登记收据格式无效，暂存文件保留。".into(), installed: vec![] })?;
                     if marker["task_id"] != task_id || marker["model_id"] != model_id
-                        || !voice_desktop_common::resources::aniflive_model_ready(&manager.context, &model_id, false).unwrap_or(false) {
+                        || !asonai_desktop_common::resources::aniflive_model_ready(&manager.context, &model_id, false).unwrap_or(false) {
                         return Err(JobError::Failed { message: "已登记模型与本次导入收据不匹配，暂存文件保留。".into(), installed: vec![] });
                     }
                     vec![format!("tts-aniflive-{model_id}")]
                 } else {
-                    let registry_path = voice_desktop_common::workspace::safe_path(&manager.context.data, "config/aniflive-models.json")
+                    let registry_path = asonai_desktop_common::workspace::safe_path(&manager.context.data, "config/aniflive-models.json")
                         .map_err(|message| JobError::Failed { message, installed: vec![] })?;
                     let mut already_registered = false;
                     if registry_path.is_file() {
@@ -2302,8 +2302,8 @@ impl ResourceManager {
                                     let Some(source) = cached[field].as_str().map(PathBuf::from) else { return false; };
                                     let Ok(relative) = source.strip_prefix(&input_cache) else { return false; };
                                     let relative = relative.to_string_lossy().replace('\\', "/");
-                                    let Ok(source) = voice_desktop_common::workspace::safe_path(&input_cache, &relative) else { return false; };
-                                    let Ok(actual) = voice_desktop_common::workspace::file_hash(&source) else { return false; };
+                                    let Ok(source) = asonai_desktop_common::workspace::safe_path(&input_cache, &relative) else { return false; };
+                                    let Ok(actual) = asonai_desktop_common::workspace::file_hash(&source) else { return false; };
                                     identity[field].as_str() == Some(actual.as_str())
                                 });
                                 let transcript = cached["reference_text"].as_str().and_then(|path| fs::read_to_string(path).ok());
@@ -2311,10 +2311,10 @@ impl ResourceManager {
                                     && transcript.as_deref().map(str::trim) == identity["reference_text"].as_str()
                                     && cached["reference_language"] == identity["language"]
                             });
-                            if !inputs_match || !voice_desktop_common::resources::aniflive_model_ready(&manager.context, &model_id, false).unwrap_or(false) {
+                            if !inputs_match || !asonai_desktop_common::resources::aniflive_model_ready(&manager.context, &model_id, false).unwrap_or(false) {
                                 return Err(JobError::Failed { message: "该模型编号已经登记；请为导入模型使用一个新的唯一编号。".into(), installed: vec![] });
                             }
-                            voice_desktop_common::workspace::atomic_json(&registration_marker,
+                            asonai_desktop_common::workspace::atomic_json(&registration_marker,
                                 &json!({"task_id":task_id,"model_id":model_id,"state":"registered","fields":{"task_id":"对应的导入任务编号","model_id":"已验证登记模型编号","state":"该导入任务已完成转换、验证与登记"}}))
                                 .map_err(|message| JobError::Failed { message: format!("已登记模型的任务收据写入失败，暂存文件保留：{message}"), installed: vec![] })?;
                             already_registered = true;
@@ -2330,7 +2330,7 @@ impl ResourceManager {
                             OsString::from("--convert"), OsString::from("--native-ack"),
                         ];
                         let installed = manager.run_aniflive_task(&id, &args, Arc::clone(&cancel))?;
-                        voice_desktop_common::workspace::atomic_json(&registration_marker,
+                        asonai_desktop_common::workspace::atomic_json(&registration_marker,
                             &json!({"task_id":task_id,"model_id":model_id,"state":"registered","fields":{"task_id":"对应的导入任务编号","model_id":"已验证登记模型编号","state":"该导入任务已完成转换、验证与登记"}}))
                             .map_err(|message| JobError::Failed { message: format!("模型已登记，但转换收据写入失败，暂存文件保留：{message}"), installed: installed.clone() })?;
                         installed
@@ -2350,7 +2350,7 @@ impl ResourceManager {
                 result.map_err(|error| if error.cancelled { JobError::Cancelled } else { JobError::Failed {
                     message: format!("模型已登记，但参考资料登记失败，可重试：{}", error.message), installed: installed.clone() } })?;
                 let receipt_relative = format!("tts/aniflive/reference-imports/{task_id}/reference-registration.json");
-                let reference_receipt = voice_desktop_common::workspace::safe_path(&manager.context.data, &receipt_relative)
+                let reference_receipt = asonai_desktop_common::workspace::safe_path(&manager.context.data, &receipt_relative)
                     .map_err(|message| JobError::Failed { message, installed: installed.clone() })?;
                 // 大模型的完整摘要核验可能超过三分钟；超时仍保留模型与全部暂存供重试。
                 let deadline = Instant::now() + Duration::from_secs(1800);
@@ -2375,10 +2375,10 @@ impl ResourceManager {
                     if cached["import_id"] != task_id || cached["model_id"] != model_id {
                         return Err(JobError::Failed { message: "导入输入缓存不属于本次任务，未执行清理。".into(), installed });
                     }
-                    voice_desktop_common::workspace::remove_owned(&input_cache, &manager.context.install)
+                    asonai_desktop_common::workspace::remove_owned(&input_cache, &manager.context.install)
                         .map_err(|message| JobError::Failed { message: format!("模型已登记，但本次输入缓存清理失败：{message}"), installed: installed.clone() })?;
                 }
-                let stage_for_cleanup = voice_desktop_common::workspace::safe_path(&manager.context.install, &stage_relative)
+                let stage_for_cleanup = asonai_desktop_common::workspace::safe_path(&manager.context.install, &stage_relative)
                     .map_err(|message| JobError::Failed { message, installed: installed.clone() })?;
                 let saved_bytes = fs::read(stage_for_cleanup.join("import-manifest.json"))
                     .map_err(|_| JobError::Failed { message: "导入暂存清单丢失，原件保留。".into(), installed: installed.clone() })?;
@@ -2387,7 +2387,7 @@ impl ResourceManager {
                 if saved["task_id"] != task_id {
                     return Err(JobError::Failed { message: "导入暂存目录不属于本次任务，未执行清理。".into(), installed });
                 }
-                voice_desktop_common::workspace::remove_owned(&stage_for_cleanup, &manager.context.install)
+                asonai_desktop_common::workspace::remove_owned(&stage_for_cleanup, &manager.context.install)
                     .map_err(|message| JobError::Failed { message: format!("模型已登记，但本次暂存文件清理失败：{message}"), installed: installed.clone() })?;
                 Ok(installed)
             })?;
@@ -2396,9 +2396,9 @@ impl ResourceManager {
 
     /// OpenSource（打开来源）：read only the locally pinned URL from the packaged catalog.
     pub fn open_source(&self, resource_id: &str) -> Result<(), String> {
-        if resource_id == voice_desktop_common::runtime::GPU_RESOURCE {
+        if resource_id == asonai_desktop_common::runtime::GPU_RESOURCE {
             #[cfg(windows)]
-            return voice_desktop_common::windows::open_url(
+            return asonai_desktop_common::windows::open_url(
                 "https://pytorch.org/get-started/locally/",
             )
             .map_err(|_| "无法打开 PyTorch（张量框架）官方来源。".into());
@@ -2407,10 +2407,10 @@ impl ResourceManager {
         }
         if matches!(
             resource_id,
-            "voice-server" | voice_desktop_common::runtime::CPU_RESOURCE
+            "voice-server" | asonai_desktop_common::runtime::CPU_RESOURCE
         ) {
             #[cfg(windows)]
-            return voice_desktop_common::windows::open_url(
+            return asonai_desktop_common::windows::open_url(
                 "https://www.python.org/downloads/release/python-31210/",
             )
             .map_err(|_| "无法打开 Python（后端解释器）官方来源。".into());
@@ -2421,11 +2421,11 @@ impl ResourceManager {
             return Err("资源编号格式无效。".into());
         }
         if resource_id == "dsh" {
-            let spec = voice_desktop_common::resources::spec(&self.context, resource_id)?;
-            if spec["origin"] == "npm_package" && !voice_desktop_common::dsh::node_installed() {
+            let spec = asonai_desktop_common::resources::spec(&self.context, resource_id)?;
+            if spec["origin"] == "npm_package" && !asonai_desktop_common::dsh::node_installed() {
                 #[cfg(windows)]
-                return voice_desktop_common::windows::open_url(
-                    voice_desktop_common::download_sources::policy()["node_download_page"]
+                return asonai_desktop_common::windows::open_url(
+                    asonai_desktop_common::download_sources::policy()["node_download_page"]
                         .as_str()
                         .unwrap(),
                 );
@@ -2459,7 +2459,7 @@ impl ResourceManager {
         }
         #[cfg(windows)]
         {
-            voice_desktop_common::windows::open_url(url.as_str())
+            asonai_desktop_common::windows::open_url(url.as_str())
                 .map_err(|_| "无法打开系统默认浏览器。".into())
         }
         #[cfg(not(windows))]
@@ -2593,14 +2593,14 @@ impl ResourceManager {
             .map_err(|message| {
                 self.update_job(job_id, |row| {
                     row.failure_resource_id =
-                        Some(voice_desktop_common::runtime::CPU_RESOURCE.into())
+                        Some(asonai_desktop_common::runtime::CPU_RESOURCE.into())
                 });
                 JobError::Failed {
                     message,
                     installed: vec![],
                 }
             })?;
-        let item = voice_desktop_common::resources::spec(&self.context, resource_id).map_err(
+        let item = asonai_desktop_common::resources::spec(&self.context, resource_id).map_err(
             |message| JobError::Failed {
                 message,
                 installed: installed.clone(),
@@ -2716,7 +2716,7 @@ impl ResourceManager {
                     message,
                     installed: installed.clone(),
                 })?;
-            let result = voice_desktop_common::resources::download_resource_with_activation(
+            let result = asonai_desktop_common::resources::download_resource_with_activation(
                 &self.context,
                 shared,
                 cancel.clone(),
@@ -2729,7 +2729,7 @@ impl ResourceManager {
             })?;
             installed.extend(result);
         }
-        let result = voice_desktop_common::resources::download_resource_with_activation(
+        let result = asonai_desktop_common::resources::download_resource_with_activation(
             &self.context,
             resource_id,
             cancel,
@@ -2814,7 +2814,7 @@ impl ResourceManager {
             }
         })?;
         if result["runtime_ready"] == true
-            && voice_desktop_common::resources::native_runtime_status(&self.context)
+            && asonai_desktop_common::resources::native_runtime_status(&self.context)
                 .is_ok_and(|row| row["can_start"] == true)
         {
             return Ok(vec!["tts-aniflive-runtime".into()]);
@@ -2825,7 +2825,7 @@ impl ResourceManager {
                 message: "模型任务未返回登记身份。".into(),
                 installed: vec![],
             })?;
-        if !voice_desktop_common::resources::aniflive_model_ready(&self.context, model, false)
+        if !asonai_desktop_common::resources::aniflive_model_ready(&self.context, model, false)
             .unwrap_or(false)
         {
             return Err(JobError::Failed {
@@ -2841,7 +2841,7 @@ impl ResourceManager {
         job_id: &str,
         resource_id: Option<String>,
     ) -> Result<Vec<String>, JobError> {
-        let sources = voice_desktop_common::native_ui::choose_resource(resource_id.as_deref())
+        let sources = asonai_desktop_common::native_ui::choose_resource(resource_id.as_deref())
             .map_err(|message| JobError::Failed {
                 message,
                 installed: vec![],
@@ -2901,7 +2901,7 @@ impl ResourceManager {
                 .map_err(|message| {
                     self.update_job(job_id, |row| {
                         row.failure_resource_id =
-                            Some(voice_desktop_common::runtime::CPU_RESOURCE.into())
+                            Some(asonai_desktop_common::runtime::CPU_RESOURCE.into())
                     });
                     JobError::Failed {
                         message,
@@ -2941,7 +2941,7 @@ impl ResourceManager {
             return Ok(installed);
         }
         for source in sources {
-            let result = voice_desktop_common::resources::import_review_with_activation(
+            let result = asonai_desktop_common::resources::import_review_with_activation(
                 &self.context,
                 &source,
                 resource_id.as_deref(),
@@ -3039,7 +3039,7 @@ impl ResourceManager {
                 cancelled: false,
             });
         }
-        let mut command = voice_desktop_common::process_host::python_command(&self.context.python);
+        let mut command = asonai_desktop_common::process_host::python_command(&self.context.python);
         // -I（隔离模式）忽略 PYTHON* 环境变量；编码与缓存必须通过解释器参数明确指定。
         command
             .arg("-I")
@@ -3245,7 +3245,7 @@ impl ResourceManager {
     fn rollback_failed_activation(
         &self,
         lease: &mut ServiceLease<'_>,
-        transaction: &mut voice_desktop_common::resources::PendingActivation,
+        transaction: &mut asonai_desktop_common::resources::PendingActivation,
         reason: &str,
     ) -> String {
         if let Err(error) = lease.stop_partial() {
@@ -3253,7 +3253,7 @@ impl ResourceManager {
             return format!("{reason}；无法确认新服务已停止，资源回滚留待下次启动恢复：{error}");
         }
         if let Err(error) =
-            voice_desktop_common::resources::rollback_activation(&self.context, transaction)
+            asonai_desktop_common::resources::rollback_activation(&self.context, transaction)
         {
             lease.keep_stopped();
             return format!("{reason}；恢复原组件失败：{error}");
@@ -3289,18 +3289,18 @@ impl ResourceManager {
             Ok(value) => value,
             Err(_) => return Err(self.settle_before_activation(&mut lease, "资源任务已丢失")),
         };
-        if let Err(error) = voice_desktop_common::resources::check_cancel(&cancel) {
+        if let Err(error) = asonai_desktop_common::resources::check_cancel(&cancel) {
             return Err(self.settle_before_activation(&mut lease, &error));
         }
         let mut transaction =
-            match voice_desktop_common::resources::begin_activation(&self.context, stage, relative)
+            match asonai_desktop_common::resources::begin_activation(&self.context, stage, relative)
             {
                 Ok(value) => value,
                 Err(error) => return Err(self.settle_before_activation(&mut lease, &error)),
             };
         if relative == "runtimes/dsh" {
             if let Err(error) =
-                voice_desktop_common::resources::validate_dsh_activation(&self.context)
+                asonai_desktop_common::resources::validate_dsh_activation(&self.context)
             {
                 return Err(self.rollback_failed_activation(&mut lease, &mut transaction, &error));
             }
@@ -3326,7 +3326,7 @@ impl ResourceManager {
             lease.keep_stopped();
             false
         };
-        match voice_desktop_common::resources::commit_activation(&self.context, &mut transaction) {
+        match asonai_desktop_common::resources::commit_activation(&self.context, &mut transaction) {
             Ok(()) => {
                 clear_resume_intent_if_resumed(&self.resume_pending, resumed);
                 self.publish_installed(job_id, relative);
@@ -3349,7 +3349,7 @@ impl ResourceManager {
         } else if relative == "runtimes/dsh" {
             Some("dsh".to_string())
         } else {
-            voice_desktop_common::resources::specs(&self.context)
+            asonai_desktop_common::resources::specs(&self.context)
                 .ok()
                 .into_iter()
                 .flatten()
@@ -3363,22 +3363,22 @@ impl ResourceManager {
         if let Some(id) = resource_id {
             let mut resolved = vec![id.clone()];
             if id == "voice-server" {
-                resolved.push(voice_desktop_common::runtime::CPU_RESOURCE.into());
-                if voice_desktop_common::runtime::status(&self.context).is_ok_and(|state| {
+                resolved.push(asonai_desktop_common::runtime::CPU_RESOURCE.into());
+                if asonai_desktop_common::runtime::status(&self.context).is_ok_and(|state| {
                     state["components"]
                         .as_array()
                         .into_iter()
                         .flatten()
                         .any(|row| {
-                            row["resource_id"] == voice_desktop_common::runtime::GPU_RESOURCE
+                            row["resource_id"] == asonai_desktop_common::runtime::GPU_RESOURCE
                                 && row["can_start"] == true
                         })
                 }) {
-                    resolved.push(voice_desktop_common::runtime::GPU_RESOURCE.into());
+                    resolved.push(asonai_desktop_common::runtime::GPU_RESOURCE.into());
                 }
             }
             if let Err(error) =
-                voice_desktop_common::component_maintenance::resolved(&self.context, &resolved)
+                asonai_desktop_common::component_maintenance::resolved(&self.context, &resolved)
             {
                 eprintln!("组件校验交接收尾失败：{error}");
             }
@@ -3398,9 +3398,9 @@ impl ResourceManager {
         job_id: &str,
         group: &str,
         cancel: Arc<AtomicBool>,
-        progress: &mut voice_desktop_common::resources::Progress<'_>,
+        progress: &mut asonai_desktop_common::resources::Progress<'_>,
     ) -> Result<Vec<String>, String> {
-        voice_desktop_common::resources::check_cancel(&cancel)?;
+        asonai_desktop_common::resources::check_cancel(&cancel)?;
         // 共享环境统一由运行依赖入口按登记和已知故障判断复用，不为进程内缓存遍历文件树。
         let repairing = self
             .jobs
@@ -3417,7 +3417,7 @@ impl ResourceManager {
             });
         let outcome = (|| {
             let result = if repairing {
-                voice_desktop_common::runtime::repair_with_activation(
+                asonai_desktop_common::runtime::repair_with_activation(
                     &self.context,
                     group,
                     cancel.clone(),
@@ -3425,7 +3425,7 @@ impl ResourceManager {
                     &mut |stage, relative| self.activate_resource(job_id, stage, relative),
                 )
             } else {
-                voice_desktop_common::runtime::configure_with_activation(
+                asonai_desktop_common::runtime::configure_with_activation(
                     &self.context,
                     group,
                     cancel.clone(),
@@ -3433,15 +3433,15 @@ impl ResourceManager {
                     &mut |stage, relative| self.activate_resource(job_id, stage, relative),
                 )
             }?;
-            voice_desktop_common::compatibility::finish_deferred_settings(&self.context, &cancel)?;
-            voice_desktop_common::resources::check_cancel(&cancel)?;
+            asonai_desktop_common::compatibility::finish_deferred_settings(&self.context, &cancel)?;
+            asonai_desktop_common::resources::check_cancel(&cancel)?;
             Ok::<Vec<String>, String>(result)
         })();
         let report_path = self
             .context
             .install
             .join("cache/reports/runtime-update-latest.json");
-        if let Ok(mut report) = voice_desktop_common::resources::load(&report_path) {
+        if let Ok(mut report) = asonai_desktop_common::resources::load(&report_path) {
             report["job_id"] = json!(job_id);
             report["fields"]["job_id"] = json!("创建本轮运行环境操作的资源任务编号");
             report["fields"]["phase"] = json!("任务最后到达的阶段");
@@ -3461,7 +3461,7 @@ impl ResourceManager {
                 });
                 report["error"] = json!(error);
             }
-            if let Err(error) = voice_desktop_common::workspace::atomic_json(&report_path, &report)
+            if let Err(error) = asonai_desktop_common::workspace::atomic_json(&report_path, &report)
             {
                 eprintln!("运行环境任务报告写入失败：{error}");
             }
@@ -3500,7 +3500,7 @@ impl ResourceManager {
             return Err("请先在清理页面完成上次模型维护。".into());
         }
         if !job_id.starts_with("reset-")
-            && voice_desktop_common::component_reset::pending(&self.context)?.is_some()
+            && asonai_desktop_common::component_reset::pending(&self.context)?.is_some()
         {
             return Err("已确认的组件重置尚未完成，请先继续重置。".into());
         }
@@ -3698,7 +3698,7 @@ impl ResourceManager {
         }
         if !installed.is_empty() {
             if let Err(error) =
-                voice_desktop_common::component_maintenance::resolved(&self.context, &installed)
+                asonai_desktop_common::component_maintenance::resolved(&self.context, &installed)
             {
                 eprintln!("组件校验交接收尾失败：{error}");
             }
@@ -3714,7 +3714,7 @@ impl ResourceManager {
             }) {
                 if let Some(reason) = error.as_deref() {
                     if let Err(e) =
-                        voice_desktop_common::component_reset::fault(&self.context, &id, reason)
+                        asonai_desktop_common::component_reset::fault(&self.context, &id, reason)
                     {
                         eprintln!("重置资格保存失败：{e}");
                     }
@@ -3722,7 +3722,7 @@ impl ResourceManager {
             }
         }
         if !installed.is_empty() {
-            if let Err(e) = voice_desktop_common::component_reset::clear(&self.context, &installed)
+            if let Err(e) = asonai_desktop_common::component_reset::clear(&self.context, &installed)
             {
                 eprintln!("重置资格清除失败：{e}");
             }
@@ -3733,8 +3733,8 @@ impl ResourceManager {
             None
         } else {
             error.as_deref().map(|message| {
-                voice_desktop_common::component_recovery::guidance(
-                    voice_desktop_common::component_recovery::classify(message),
+                asonai_desktop_common::component_recovery::guidance(
+                    asonai_desktop_common::component_recovery::classify(message),
                     false,
                 )
             })
@@ -3786,7 +3786,7 @@ impl ResourceManager {
         if maintenance_completed
             && !self.has_active_jobs()
             && self.accepting_jobs.load(Ordering::Acquire)
-            && !voice_desktop_common::component_maintenance::pending_repairs(&self.context)
+            && !asonai_desktop_common::component_maintenance::pending_repairs(&self.context)
                 .unwrap_or(true)
         {
             if let Some(state) = self.app.try_state::<Arc<super::Desktop>>() {
@@ -3863,7 +3863,7 @@ impl ResourceManager {
             snapshot.phase = phase.into();
             snapshot.can_cancel = can_cancel;
             snapshot.progress_kind = progress_kind(phase).into();
-            if phase.starts_with(voice_desktop_common::download::BATCH_DOWNLOAD_PROGRESS_PREFIX) {
+            if phase.starts_with(asonai_desktop_common::download::BATCH_DOWNLOAD_PROGRESS_PREFIX) {
                 snapshot.download_completed_bytes = Some(done);
                 snapshot.download_total_bytes = total;
                 if snapshot.verification_total_bytes.is_none() {
@@ -3871,7 +3871,7 @@ impl ResourceManager {
                     snapshot.verification_total_bytes = total;
                 }
             } else if phase
-                .starts_with(voice_desktop_common::download::BATCH_VERIFY_PROGRESS_PREFIX)
+                .starts_with(asonai_desktop_common::download::BATCH_VERIFY_PROGRESS_PREFIX)
             {
                 snapshot.verification_completed_bytes = Some(done);
                 snapshot.verification_total_bytes = total;
@@ -3988,7 +3988,7 @@ impl ResourceManager {
         }
         let value =
             json!({ "schema": 1, "jobs": snapshots.iter().map(event_value).collect::<Vec<_>>() });
-        voice_desktop_common::workspace::atomic_json(&self.jobs_path, &value)
+        asonai_desktop_common::workspace::atomic_json(&self.jobs_path, &value)
     }
 
     fn load_jobs(path: &Path) -> Result<HashMap<String, JobControl>, String> {
@@ -4028,13 +4028,13 @@ impl ResourceManager {
                 } else {
                     phase = "应用退出时任务中断，可使用相同下载任务重试".into();
                     error = Some("上次运行期间任务中断；固定下载任务可重试。".into());
-                    recovery = Some(voice_desktop_common::component_recovery::interrupted());
+                    recovery = Some(asonai_desktop_common::component_recovery::interrupted());
                 }
             }
             if !system_feature_job && recovery.is_none() && state == "failed" {
                 if let Some(message) = error.as_deref() {
-                    recovery = Some(voice_desktop_common::component_recovery::guidance(
-                        voice_desktop_common::component_recovery::classify(message),
+                    recovery = Some(asonai_desktop_common::component_recovery::guidance(
+                        asonai_desktop_common::component_recovery::classify(message),
                         false,
                     ));
                 }
@@ -4132,9 +4132,9 @@ impl ResourceManager {
         job_id: &str,
         resource_id: &str,
         cancel: Arc<AtomicBool>,
-        progress: &mut voice_desktop_common::resources::Progress<'_>,
+        progress: &mut asonai_desktop_common::resources::Progress<'_>,
     ) -> Result<Vec<String>, String> {
-        let spec = voice_desktop_common::resources::spec(&self.context, resource_id)?;
+        let spec = asonai_desktop_common::resources::spec(&self.context, resource_id)?;
         if spec["preparation"]
             .as_str()
             .is_some_and(|value| value.starts_with("aniflive_"))
@@ -4194,11 +4194,11 @@ fn resume_service_if_ready(
 fn acquire_environment_lock<'a>(
     environment: &'a Mutex<()>,
     cancel: &AtomicBool,
-    progress: &mut voice_desktop_common::resources::Progress<'_>,
+    progress: &mut asonai_desktop_common::resources::Progress<'_>,
 ) -> Result<MutexGuard<'a, ()>, String> {
     let mut reported_wait = false;
     loop {
-        voice_desktop_common::resources::check_cancel(cancel)?;
+        asonai_desktop_common::resources::check_cancel(cancel)?;
         match environment.try_lock() {
             Ok(guard) => return Ok(guard),
             Err(std::sync::TryLockError::Poisoned(_)) => {
@@ -4413,9 +4413,9 @@ fn progress_kind(phase: &str) -> &'static str {
     // progress_kind（阶段投影）：字节只属于当前阶段。
     if phase.starts_with("构建模型：") || phase.starts_with("构建推理引擎：") {
         "build"
-    } else if phase.starts_with(voice_desktop_common::download::BATCH_DOWNLOAD_PROGRESS_PREFIX) {
+    } else if phase.starts_with(asonai_desktop_common::download::BATCH_DOWNLOAD_PROGRESS_PREFIX) {
         "download"
-    } else if phase.starts_with(voice_desktop_common::download::BATCH_VERIFY_PROGRESS_PREFIX) {
+    } else if phase.starts_with(asonai_desktop_common::download::BATCH_VERIFY_PROGRESS_PREFIX) {
         "verify"
     } else if phase.contains("下载固定资源") || phase.contains("正在下载") {
         "download"
@@ -4501,7 +4501,7 @@ fn new_remote_source_id() -> String {
     let mut value = String::with_capacity(32);
     while value.len() < 32 {
         value.extend(
-            voice_desktop_common::workspace::new_id()
+            asonai_desktop_common::workspace::new_id()
                 .bytes()
                 .filter(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(byte))
                 .map(char::from),
@@ -4544,7 +4544,7 @@ fn write_remote_import_owner_marker(
         .file_name()
         .and_then(|value| value.to_str())
         .ok_or("远程导入所有权标记名称无效。")?;
-    let marker = voice_desktop_common::workspace::safe_path(root, marker_name)?;
+    let marker = asonai_desktop_common::workspace::safe_path(root, marker_name)?;
     let mut file = fs::OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -4572,7 +4572,7 @@ fn read_remote_import_owner_marker(root: &Path, source_id: &str) -> Result<u64, 
         .file_name()
         .and_then(|value| value.to_str())
         .ok_or("远程导入所有权标记名称无效。")?;
-    let marker = voice_desktop_common::workspace::safe_path(root, marker_name)?;
+    let marker = asonai_desktop_common::workspace::safe_path(root, marker_name)?;
     let metadata = fs::symlink_metadata(&marker).map_err(|_| "远程导入所有权标记不存在。")?;
     if remote_import_is_reparse(&metadata) || !metadata.is_file() || metadata.len() > 4096 {
         return Err("远程导入所有权标记无效。".into());
@@ -4594,7 +4594,7 @@ fn remove_remote_import_marker(root: &Path, source_id: &str) -> Result<(), Strin
         .file_name()
         .and_then(|value| value.to_str())
         .ok_or("远程导入所有权标记名称无效。")?;
-    let marker = voice_desktop_common::workspace::safe_path(root, marker_name)?;
+    let marker = asonai_desktop_common::workspace::safe_path(root, marker_name)?;
     match fs::symlink_metadata(&marker) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
         Err(_) => Err("无法复核远程导入所有权标记。".into()),
@@ -4713,7 +4713,7 @@ fn verify_remote_import_tree(
                     path.push(part);
                     path
                 });
-        let safe = voice_desktop_common::workspace::safe_path(staging_dir, &entry.relative_path)?;
+        let safe = asonai_desktop_common::workspace::safe_path(staging_dir, &entry.relative_path)?;
         if safe != path {
             return Err("远程导入相对路径解析结果不一致。".into());
         }
@@ -4724,9 +4724,9 @@ fn verify_remote_import_tree(
         {
             return Err("远程导入文件类型或长度与清单不匹配。".into());
         }
-        let actual_hash = voice_desktop_common::workspace::file_hash(&safe)
+        let actual_hash = asonai_desktop_common::workspace::file_hash(&safe)
             .map_err(|_| "远程导入文件读取或摘要核验失败。".to_owned())?;
-        if voice_desktop_common::workspace::safe_path(staging_dir, &entry.relative_path)? != safe {
+        if asonai_desktop_common::workspace::safe_path(staging_dir, &entry.relative_path)? != safe {
             return Err("远程导入文件路径在校验期间发生变化。".into());
         }
         let after = fs::symlink_metadata(&safe).map_err(|_| "远程导入文件在校验期间发生变化。")?;
@@ -4760,7 +4760,7 @@ fn collect_remote_import_files(
             })
             .collect::<Result<Vec<_>, _>>()?
             .join("/");
-        let safe = voice_desktop_common::workspace::safe_path(root, &relative)?;
+        let safe = asonai_desktop_common::workspace::safe_path(root, &relative)?;
         if safe != path {
             return Err("远程导入暂存路径解析结果不一致。".into());
         }
@@ -4815,7 +4815,7 @@ pub async fn resource_system_feature_status(
     desktop: State<'_, Arc<super::Desktop>>,
     manager: State<'_, Arc<ResourceManager>>,
     refresh: Option<bool>, // refresh（是否绕过同进程短时快照）。
-) -> Result<voice_desktop_common::system_feature::OpenSshServerStatus, String> {
+) -> Result<asonai_desktop_common::system_feature::OpenSshServerStatus, String> {
     command_allowed(&window, &desktop)?;
     let manager = manager.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
@@ -4849,7 +4849,7 @@ pub async fn resource_system_feature_access(
     desktop: State<'_, Arc<super::Desktop>>,
     manager: State<'_, Arc<ResourceManager>>,
     enabled: bool,
-) -> Result<voice_desktop_common::system_feature::OpenSshServerStatus, String> {
+) -> Result<asonai_desktop_common::system_feature::OpenSshServerStatus, String> {
     command_allowed(&window, &desktop)?;
     let manager = manager.inner().clone();
     tauri::async_runtime::spawn_blocking(move || manager.set_open_ssh_project_access(enabled))
@@ -4864,7 +4864,7 @@ pub async fn aniflive_import_choose_folder(
 ) -> Result<Option<String>, String> {
     command_allowed(&window, &desktop)?;
     tauri::async_runtime::spawn_blocking(|| {
-        voice_desktop_common::native_ui::choose_folder("选择 GPT-SoVITS 模型包所在文件夹")
+        asonai_desktop_common::native_ui::choose_folder("选择 GPT-SoVITS 模型包所在文件夹")
     })
     .await
     .map_err(|_| "模型文件夹选择器无法启动。".to_string())?
@@ -5010,7 +5010,7 @@ mod remote_import_tests {
     fn temp_root(label: &str) -> PathBuf {
         std::env::temp_dir().join(format!(
             "voice-{label}-{}",
-            voice_desktop_common::workspace::new_id()
+            asonai_desktop_common::workspace::new_id()
         ))
     }
 
@@ -5028,14 +5028,14 @@ mod remote_import_tests {
         let root = temp_root("remote-import-tree");
         fs::create_dir_all(root.join("models")).unwrap();
         fs::write(root.join("models/voice.bin"), b"checked-data").unwrap();
-        let manifest = voice_desktop_common::remote_import_contract::RemoteImportManifest {
+        let manifest = asonai_desktop_common::remote_import_contract::RemoteImportManifest {
             source_id: "0123456789abcdef0123456789abcdef".into(),
             total_bytes: 12,
             files: vec![
-                voice_desktop_common::remote_import_contract::RemoteImportFileEntry {
+                asonai_desktop_common::remote_import_contract::RemoteImportFileEntry {
                     relative_path: "models/voice.bin".into(),
                     byte_length: 12,
-                    sha256: voice_desktop_common::workspace::file_hash(
+                    sha256: asonai_desktop_common::workspace::file_hash(
                         &root.join("models/voice.bin"),
                     )
                     .unwrap(),
@@ -5073,8 +5073,8 @@ mod service_tests {
     #[test]
     fn system_feature_job_uses_separate_type_and_chinese_field_meanings() {
         let snapshot = super::JobSnapshot {
-            job_id: voice_desktop_common::system_feature::OPENSSH_SERVER_JOB_ID.into(),
-            resource_id: voice_desktop_common::system_feature::OPENSSH_SERVER_ID.into(),
+            job_id: asonai_desktop_common::system_feature::OPENSSH_SERVER_JOB_ID.into(),
+            resource_id: asonai_desktop_common::system_feature::OPENSSH_SERVER_ID.into(),
             state: "running".into(),
             phase: "等待 Windows 管理员授权".into(),
             progress_kind: "waiting".into(),
@@ -5144,7 +5144,7 @@ mod service_tests {
     #[test]
     fn fixed_ssh_job_reports_uac_cancel_and_archives_terminal_attempts_for_retry() {
         let cancelled = super::open_ssh_server_job_error(
-            voice_desktop_common::system_feature::OPENSSH_SERVER_UAC_CANCELLED_ERROR.into(),
+            asonai_desktop_common::system_feature::OPENSSH_SERVER_UAC_CANCELLED_ERROR.into(),
         );
         assert!(matches!(cancelled, super::JobError::Cancelled));
         let source_failure = super::open_ssh_server_job_error(
@@ -5155,8 +5155,8 @@ mod service_tests {
         );
 
         let make_snapshot = |state: &str, created_at: u64| super::JobSnapshot {
-            job_id: voice_desktop_common::system_feature::OPENSSH_SERVER_JOB_ID.into(),
-            resource_id: voice_desktop_common::system_feature::OPENSSH_SERVER_ID.into(),
+            job_id: asonai_desktop_common::system_feature::OPENSSH_SERVER_JOB_ID.into(),
+            resource_id: asonai_desktop_common::system_feature::OPENSSH_SERVER_ID.into(),
             state: state.into(),
             phase: "等待 Windows 管理员授权".into(),
             progress_kind: "waiting".into(),
@@ -5183,7 +5183,7 @@ mod service_tests {
             let previous = make_snapshot(state, 17);
             assert!(super::terminal(&previous.state));
             let history = super::terminal_job_history_for_retry(
-                voice_desktop_common::system_feature::OPENSSH_SERVER_JOB_ID,
+                asonai_desktop_common::system_feature::OPENSSH_SERVER_JOB_ID,
                 &previous,
             )
             .expect("terminal fixed OpenSSH task must remain reviewable on retry");
@@ -5191,7 +5191,7 @@ mod service_tests {
                 history.job_id,
                 format!(
                     "history-{}-17",
-                    voice_desktop_common::system_feature::OPENSSH_SERVER_JOB_ID
+                    asonai_desktop_common::system_feature::OPENSSH_SERVER_JOB_ID
                 )
             );
             assert_eq!(history.state, state);
@@ -5201,7 +5201,7 @@ mod service_tests {
         let active = make_snapshot("running", 18);
         assert!(!super::terminal(&active.state));
         assert!(super::terminal_job_history_for_retry(
-            voice_desktop_common::system_feature::OPENSSH_SERVER_JOB_ID,
+            asonai_desktop_common::system_feature::OPENSSH_SERVER_JOB_ID,
             &active,
         )
         .is_none());
@@ -5233,11 +5233,11 @@ mod service_tests {
     fn restored_jobs_preserve_event_classification_and_action_after_restart() {
         let root = std::env::temp_dir().join(format!(
             "voice-recovery-jobs-{}",
-            voice_desktop_common::workspace::new_id()
+            asonai_desktop_common::workspace::new_id()
         ));
         fs::create_dir_all(&root).unwrap();
         let path = root.join("jobs.json");
-        voice_desktop_common::workspace::atomic_json(&path,&json!({"jobs":[
+        asonai_desktop_common::workspace::atomic_json(&path,&json!({"jobs":[
             {"job_id":"network","resource_id":"model-a","state":"failed","phase":"下载失败","error":"下载失败：HTTP 503"},
             {"job_id":"content","resource_id":"model-b","state":"failed","phase":"未完成","error":"增量依赖实际加载失败：httpx"},
             {"job_id":"interrupted","resource_id":"model-c","state":"running","phase":"处理中"}
@@ -5262,7 +5262,7 @@ mod service_tests {
     fn restored_system_feature_jobs_remove_component_recovery_and_preserve_failure_history() {
         let root = std::env::temp_dir().join(format!(
             "voice-system-feature-jobs-{}",
-            voice_desktop_common::workspace::new_id()
+            asonai_desktop_common::workspace::new_id()
         ));
         fs::create_dir_all(&root).unwrap();
         let path = root.join("jobs.json");
@@ -5274,12 +5274,12 @@ mod service_tests {
             for state in ["failed", "running"] {
                 for recovery in [
                     Value::Null,
-                    voice_desktop_common::component_recovery::guidance(
-                        voice_desktop_common::component_recovery::Event::Unknown,
+                    asonai_desktop_common::component_recovery::guidance(
+                        asonai_desktop_common::component_recovery::Event::Unknown,
                         false,
                     ),
                 ] {
-                    voice_desktop_common::workspace::atomic_json(
+                    asonai_desktop_common::workspace::atomic_json(
                         &path,
                         &json!({"jobs":[{
                             "job_id":job_id,"resource_id":"openssh-server",
@@ -5391,11 +5391,11 @@ mod service_tests {
     fn required_batch_reserves_jobs_and_only_admits_its_own_children() {
         let root = std::env::temp_dir().join(format!(
             "voice-job-admission-{}",
-            voice_desktop_common::workspace::new_id()
+            asonai_desktop_common::workspace::new_id()
         ));
         fs::create_dir_all(&root).unwrap();
         let path = root.join("jobs.json");
-        voice_desktop_common::workspace::atomic_json(&path,&json!({"schema":1,"jobs":[{"job_id":"dl-required","resource_id":"required-batch","state":"complete","phase":"已完成","created_at":100}]})).unwrap();
+        asonai_desktop_common::workspace::atomic_json(&path,&json!({"schema":1,"jobs":[{"job_id":"dl-required","resource_id":"required-batch","state":"complete","phase":"已完成","created_at":100}]})).unwrap();
         let mut jobs = ResourceManager::load_jobs(&path).unwrap();
         jobs.get_mut("dl-required").unwrap().snapshot.state = "running".into();
         assert!(validate_batch_admission(&jobs, "model", None).is_err());
@@ -5418,11 +5418,11 @@ mod service_tests {
     fn persisted_jobs_keep_revision_order_and_interrupted_tasks_become_terminal() {
         let root = std::env::temp_dir().join(format!(
             "voice-job-revision-{}",
-            voice_desktop_common::workspace::new_id()
+            asonai_desktop_common::workspace::new_id()
         ));
         fs::create_dir_all(&root).unwrap();
         let path = root.join("jobs.json");
-        voice_desktop_common::workspace::atomic_json(&path,&json!({"schema":1,"jobs":[{
+        asonai_desktop_common::workspace::atomic_json(&path,&json!({"schema":1,"jobs":[{
             "job_id":"dl-model","resource_id":"model","state":"running","phase":"正在下载","created_at":100,"revision":7,"completed_bytes":50,"total_bytes":100
         }]})).unwrap();
         let jobs = ResourceManager::load_jobs(&path).unwrap();
@@ -5604,7 +5604,7 @@ pub fn resource_reset_plan(
     resource_id: String,
 ) -> Result<Value, String> {
     command_allowed(&window, &desktop)?;
-    voice_desktop_common::component_reset::plan(&manager.context, &resource_id)
+    asonai_desktop_common::component_reset::plan(&manager.context, &resource_id)
 }
 /// resource_reset（确认删除组件）：原生任务负责安全收尾。
 #[tauri::command(rename_all = "snake_case")]

@@ -21,7 +21,7 @@ if (-not $SkipInstall) {
   & (Join-Path $PSScriptRoot 'publish-desktop.ps1') -PythonRuntime $Candidate
   & $Context.Python '-B' '-X' 'utf8' (Join-Path $PSScriptRoot 'local-admin.py') 'reclaim-candidates'
 } else {
-  & $Context.Python '-B' '-X' 'utf8' (Join-Path $PSScriptRoot 'backend-entry.py') 'voice_terminal.dependencies'
+  & $Context.Python '-B' '-X' 'utf8' (Join-Path $PSScriptRoot 'backend-entry.py') 'asonai.dependencies'
   if ($LASTEXITCODE) { throw '当前运行组件依赖校验失败。' }
 }
 if (-not $SkipDsh) { & (Join-Path $PSScriptRoot 'setup-dsh.ps1') -SkipInstall -Offline:$Offline }

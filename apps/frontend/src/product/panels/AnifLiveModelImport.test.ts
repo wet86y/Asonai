@@ -19,7 +19,7 @@ vi.mock('../api', async importOriginal => {
 const state = vi.hoisted(() => ({ host: undefined as unknown }))
 vi.mock('../application-host', () => ({ useApplicationHost: () => state.host }))
 beforeEach(() => { vi.useFakeTimers(); vi.restoreAllMocks(); projectDevices({hostId:'server-a',remote:true}) })
-afterEach(() => { vi.useRealTimers(); invalidateRemoteConnection(); delete window.__VOICE_APPLICATION__ })
+afterEach(() => { vi.useRealTimers(); invalidateRemoteConnection(); delete window.__ASONAI_APPLICATION__ })
 
 function remoteResponse(operation: RemoteManagementOperation, body: unknown, status = 200): RemoteManagementResponse {
   return { request_id: 'remote-request', target_host_id: 'server-a', session_kind: 'management',
@@ -375,7 +375,7 @@ it('多份同类权重等待明确选择，每个选单只包含对应角色', a
 
 it('构建暂停业务期间从原生快照恢复实际进度，恢复后才读取参考登记结果', async () => {
   projectDevices({ remote: false })
-  window.__VOICE_APPLICATION__!.business_ready = false
+  window.__ASONAI_APPLICATION__!.business_ready = false
   const recovery = ref({ suspended: true })
   state.host = { recovery }
   const taskId = 'a'.repeat(32)
@@ -396,7 +396,7 @@ it('构建暂停业务期间从原生快照恢复实际进度，恢复后才读�
   await vi.advanceTimersByTimeAsync(2200)
   expect(snapshots.mock.calls.length).toBeGreaterThan(1)
   expect(get).not.toHaveBeenCalled()
-  nativeState = 'complete'; window.__VOICE_APPLICATION__!.business_ready = true; recovery.value.suspended = false
+  nativeState = 'complete'; window.__ASONAI_APPLICATION__!.business_ready = true; recovery.value.suspended = false
   await vi.advanceTimersByTimeAsync(1100)
   await flushPromises()
   expect(wrapper.emitted('completed')?.[0]?.[0]).toMatchObject({ model_id: 'test-model', task_id: taskId })
@@ -444,13 +444,13 @@ it('暂停前的业务结果晚到后继续原生轮询，恢复空列表仍按�
     .mockResolvedValue({task_id:taskId,model_id:'test-model',status:'complete',phase:'已完成'});
   const wrapper=mount(AnifLiveModelImport,{props:{open:true}}); await flushPromises();
   expect(get).toHaveBeenCalledOnce();
-  paused=true; recovery.value.suspended=true; window.__VOICE_APPLICATION__!.business_ready=false;
+  paused=true; recovery.value.suspended=true; window.__ASONAI_APPLICATION__!.business_ready=false;
   await flushPromises();
   release({task_id:taskId,status:'converting',phase:'旧业务回执'}); await flushPromises();
   await vi.advanceTimersByTimeAsync(2200);
   expect(snapshots.mock.calls.length).toBeGreaterThan(2);
-  paused=false; window.__VOICE_APPLICATION__!.business_ready=true;
-  window.__VOICE_APPLICATION__!.voice_endpoint_identity='new-local-core'; recovery.value.suspended=false;
+  paused=false; window.__ASONAI_APPLICATION__!.business_ready=true;
+  window.__ASONAI_APPLICATION__!.voice_endpoint_identity='new-local-core'; recovery.value.suspended=false;
   await vi.advanceTimersByTimeAsync(1100); await flushPromises();
   expect(get.mock.calls.map(call=>call[0])).toEqual([taskId,taskId]);
   expect(wrapper.emitted('completed')?.[0]?.[0]).toMatchObject({task_id:taskId,model_id:'test-model'});

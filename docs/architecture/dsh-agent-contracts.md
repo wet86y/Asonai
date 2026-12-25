@@ -4,7 +4,7 @@ DSH（代理执行宿主）语音树使用项目维护的子代理服务。官�
 
 ## 装配与来源
 
-`host.patch.yml`（宿主组合补丁）关闭官方服务加载行，以 `@voice-terminal/dsh-plugin/subagents`（项目服务入口）一换一替换。严格远程接口清单仍由官方 `@deepseek-ai/dsh-subagent`（子代理包）提供，只登记一次。普通控制台没有语音根绑定，继续使用官方管理器行为。
+`host.patch.yml`（宿主组合补丁）关闭官方服务加载行，以 `@asonai/dsh-plugin/subagents`（项目服务入口）一换一替换。严格远程接口清单仍由官方 `@deepseek-ai/dsh-subagent`（子代理包）提供，只登记一次。普通控制台没有语音根绑定，继续使用官方管理器行为。
 
 派生基线为 `0.3.0-rc.3`，固定源码提交及逐文件 SHA-256（内容摘要）见 [来源锁](../../config/dsh/subagents-upstream.lock.json)。派生代码在项目源码维护，不修改安装包或上游工作区。原始 MIT（宽松开源许可证）随功能包保存为 `dsh-subagent-MIT.txt`（许可证原文）。公开错误、类型和身份工具重新导出官方包，避免同名错误类具有不同运行身份。
 
@@ -89,11 +89,11 @@ DSH（代理执行宿主）语音树使用项目维护的子代理服务。官�
 
 既有可续接会话保留编号，恢复应用当前模板。旧观察、研究的一次性只读会话保留审计历史，经原业务编号映射到新的受管会话，不伪改旧描述。切换服务仅在正常重启边界生效；本次构建不会覆盖正在运行的安装目录。
 
-默认构建入口为 `node integrations/dsh/voice-terminal/build.mjs`（正式功能包构建），产物位于 `.local/build/dsh/bundles/voice-terminal`（本机正式功能包目录）。源码工作台的既有启动准备流程会在下一次正常启动时将产物复制到运行配置档，随后由组合补丁装配唯一子代理服务。构建不调用运行配置档安装或热重载；验收包应使用独立目录，避免把测试依赖链接带入正式产物。
+默认构建入口为 `node integrations/dsh/asonai/build.mjs`（正式功能包构建），产物位于 `.local/build/dsh/bundles/asonai`（本机正式功能包目录）。源码工作台的既有启动准备流程会在下一次正常启动时将产物复制到运行配置档，随后由组合补丁装配唯一子代理服务。构建不调用运行配置档安装或热重载；验收包应使用独立目录，避免把测试依赖链接带入正式产物。
 
-维护时先运行 `node integrations/dsh/voice-terminal/check.mjs`（组件、来源及分类检查）。修改宿主派生实现时，同时更新来源锁中的修改范围，保留原文摘要和许可证；新增工具在注册处声明确切定义对象的能力，再验收目录及最终派发。模型选择、推理强度与角色权限分别配置，不能用调整推理强度代替权限裁决。
+维护时先运行 `node integrations/dsh/asonai/check.mjs`（组件、来源及分类检查）。修改宿主派生实现时，同时更新来源锁中的修改范围，保留原文摘要和许可证；新增工具在注册处声明确切定义对象的能力，再验收目录及最终派发。模型选择、推理强度与角色权限分别配置，不能用调整推理强度代替权限裁决。
 
-定向入口为 `node integrations/dsh/voice-terminal/test-source.mjs`（源码回归）及 `test/loader-composition.test.mjs`（真实宿主组合）。通过 `VOICE_DSH_TEST_RUNTIME`（验收用锁定宿主路径）指定本仓库安装版，通过 `VOICE_DSH_TEST_BUNDLE`（候选功能包）指定 `.local` 构建。完整后端、前端及本地构建沿用仓库入口。验收报告保存在 `.local/cache/reports/dsh-agent-unification-20261210`（本机证据目录）；真实供应商、模拟供应商耗时和远程设备验证应分别报告，不能互相代替。
+定向入口为 `node integrations/dsh/asonai/test-source.mjs`（源码回归）及 `test/loader-composition.test.mjs`（真实宿主组合）。通过 `ASONAI_DSH_TEST_RUNTIME`（验收用锁定宿主路径）指定本仓库安装版，通过 `ASONAI_DSH_TEST_BUNDLE`（候选功能包）指定 `.local` 构建。完整后端、前端及本地构建沿用仓库入口。验收报告保存在 `.local/cache/reports/dsh-agent-unification-20261210`（本机证据目录）；真实供应商、模拟供应商耗时和远程设备验证应分别报告，不能互相代替。
 
 提交时仅保存源码、契约、来源锁及维护说明。本机报告、模型凭据、资料库、日志和功能包继续留在 `.local`（本机资源目录）。源码和模拟设备验收通过不等于物理设备、画面显示或音频播放已完成；全量回归中的既有失败应与新增失败分别记录。
 

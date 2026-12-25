@@ -410,7 +410,7 @@ mod tests {
     fn records_speech_from_a_controlled_playback_process() {
         use crate::wasapi_render::WasapiRenderStream;
 
-        let fixture = std::env::var_os("VOICE_OBSERVATION_AUDIO_TEST_PCM")
+        let fixture = std::env::var_os("ASONAI_OBSERVATION_AUDIO_TEST_PCM")
             .expect("提供 16 千赫兹单声道合成 PCM 夹具路径");
         let pcm = std::fs::read(fixture).unwrap();
         assert!(pcm.len() >= 2 * TARGET_RATE as usize && pcm.len() % 2 == 0);

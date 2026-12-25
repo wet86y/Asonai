@@ -32,11 +32,11 @@
 # 后端：选择相关文件，还可用 -k 或用例节点进一步筛选。
 .\.local\runtimes\python\python.exe -B -X utf8 scripts/test-backend.py -q tests/test_product_api.py
 # 前端：-- 后的路径相对 apps/frontend，只运行指定 Vitest 测试。
-npm run test --workspace @voice-terminal/frontend -- src/interface/UiDialog.test.ts
+npm run test --workspace @asonai/frontend -- src/interface/UiDialog.test.ts
 # DSH：默认执行插件源码，-- 后可传文件和 Node 用例筛选参数。
-npm --prefix integrations/dsh/voice-terminal test -- test/bridge/session-settings.test.mjs
+npm --prefix integrations/dsh/asonai test -- test/bridge/session-settings.test.mjs
 # 原生：选择包、库及名称；复用正式特性与现有增量缓存。
-npm run desktop:test:native -- -Package voice-desktop-common -Lib -Filter device_config
+npm run desktop:test:native -- -Package asonai-desktop-common -Lib -Filter device_config
 ```
 
 真实弹窗布局检查 `npm run frontend:check-layout` 同样从正式组件源码按需加载，不生成夹具发布包。Rust 源码测试仍需按变更增量编译测试目标；原生行为、真实插件安装包、加载器组合及发布内容的验收按实际影响单独选择，不能用源码用例通过替代。`npm run dev` 使用源码前端和 Python，但真实 DSH 宿主仍消费已有插件包；修改 DSH TypeScript 后，不能仅凭启动开发模式就认定新插件代码已生效。
@@ -45,9 +45,9 @@ npm run desktop:test:native -- -Package voice-desktop-common -Lib -Filter device
 
 运行 `npm run frontend:check-layout -- --scene=progress`（后台任务进展布局检查），默认在 1200×680 和 960×540 两种窗口下分别检查执行中与答复后的工作台。核对两张卡片的高度比例、正文横向溢出、并列的控制台入口与完全权限开关，以及子代理分组。宽度小于 960 像素时后台协作栏隐藏，不能用该尺寸代替默认检查。
 
-网页端在 `integrations/dsh/voice-terminal`（后台代理插件目录）运行 `npm run test:package`（插件安装包验收）。其中的浏览器组件测试使用构建后的插件和模拟插槽，覆盖空清单、摘要、等待、受阻及提交失败。真实会话联调时还需确认宿主已加载本次插件包。
+网页端在 `integrations/dsh/asonai`（后台代理插件目录）运行 `npm run test:package`（插件安装包验收）。其中的浏览器组件测试使用构建后的插件和模拟插槽，覆盖空清单、摘要、等待、受阻及提交失败。真实会话联调时还需确认宿主已加载本次插件包。
 
-主流式快速模式的组件页布局使用 `npm run frontend:check-layout -- --scene=components --viewport=1200x900 --viewport=390x600`，复用正式控件及内存中的样例设置，检查开关状态、说明和窄屏折行，不连接真实模型或修改产品设置。并行验收已有浏览器占用时，可通过 `VOICE_TERMINAL_LAYOUT_PROFILE`（本轮独立渲染缓存目录）指定另一任务目录；只回收本轮已结束的隔离缓存，保留截图及报告。
+主流式快速模式的组件页布局使用 `npm run frontend:check-layout -- --scene=components --viewport=1200x900 --viewport=390x600`，复用正式控件及内存中的样例设置，检查开关状态、说明和窄屏折行，不连接真实模型或修改产品设置。并行验收已有浏览器占用时，可通过 `ASONAI_LAYOUT_PROFILE`（本轮独立渲染缓存目录）指定另一任务目录；只回收本轮已结束的隔离缓存，保留截图及报告。
 
 仅修改观察核心的代表帧选择、拼图内容或冻结租约时，可先运行 `node --test modules/screen-observation/core.test.mjs`。它直接加载 JavaScript 源码，不启动浏览器或原生宿主；采集、宿主适配及真实像素变化再选择相应专项。
 
@@ -73,8 +73,8 @@ npm run desktop:test:native -- -Filter capture_indicator_product_routes -Ignored
 | `npm run build` / `npm run desktop:build` | 桌面产品构建，包含按输入状态复用或构建前端与原生产物；不作为普通 UI 修订的默认验证。 |
 | `scripts/test-backend.py -q` | 未指定文件或用例时执行后端全量；优先指定文件/节点，单独 `-k` 仍需要全仓收集。默认终端摘要，完整输出、失败及耗时一起保存。 |
 | `npm run desktop:test:native` | 缺省保留工作区及正式音频、SSH 特性；`-Package` 选包，`-Lib` 或 `-Example` 选目标，`-Filter` 选名称，`-NoRun` 只编译。不跳过 Cargo 的当前源码判定。 |
-| `npm --prefix integrations/dsh/voice-terminal test` / `run test:source` | 直接加载插件 `src` 的行为与观察测试，复用现有依赖，不构建插件、浏览器或桌面；可传具体文件及 `--test-name-pattern=...`。默认摘要，`--full-output` 显示过程。不包含读取/安装功能包的加载器及唤醒任务共存验收。 |
-| `npm --prefix integrations/dsh/voice-terminal run test:package` | 原完整入口：插件测试包构建、类型与依赖检查及全部插件组合测试。用于安装包、预设、加载器或宿主组合受影响的修订。 |
+| `npm --prefix integrations/dsh/asonai test` / `run test:source` | 直接加载插件 `src` 的行为与观察测试，复用现有依赖，不构建插件、浏览器或桌面；可传具体文件及 `--test-name-pattern=...`。默认摘要，`--full-output` 显示过程。不包含读取/安装功能包的加载器及唤醒任务共存验收。 |
+| `npm --prefix integrations/dsh/asonai run test:package` | 原完整入口：插件测试包构建、类型与依赖检查及全部插件组合测试。用于安装包、预设、加载器或宿主组合受影响的修订。 |
 
 更新或验收正式程序包时，固定文件校验使用 `.local/Verify-Package.ps1`（正式包逐文件校验）。自动化检查不替代麦克风、真实供应商或干净设备验收；仅在相应行为或交付范围受影响时安排这些现场检查。
 
@@ -86,11 +86,11 @@ npm run desktop:test:native -- -Filter capture_indicator_product_routes -Ignored
 
 后端 `--full-output` 同时显示原始输出，`--report-file <工作区内JSON路径>` 为并行任务选择独立报告，缺少路径会在启动测试前退出。终端显示最多三条有界失败原因，结果保留阶段、文件及行号；慢节点拆分 setup（准备）、call（执行）、teardown（收尾）耗时，避免将夹具关闭误归为业务计算。`--rerun-failed` 只复查该报告的失败节点；若上一轮收集失败，先显示对应文件和原因，再由调用者显式选择文件复跑。无失败时不启动、不回落全量；失败复查不能当作原范围完整通过。pytest 缓存、数据库和事件循环仍每轮隔离。
 
-DSH 并行任务可用 `VOICE_TEST_REPORT` 指定各自结果文件，建议使用绝对路径；显式 `--test-reporter=...` 可使用 Node 原生报告方式，此时不生成默认摘要。`node scripts/test-dsh-observation.mjs` 复用同一源码执行器，默认仅选择四个观察测试文件，宿主依赖与普通源码测试都使用锁定的已安装包；该专项不构建插件或宿主。
+DSH 并行任务可用 `ASONAI_TEST_REPORT` 指定各自结果文件，建议使用绝对路径；显式 `--test-reporter=...` 可使用 Node 原生报告方式，此时不生成默认摘要。`node scripts/test-dsh-observation.mjs` 复用同一源码执行器，默认仅选择四个观察测试文件，宿主依赖与普通源码测试都使用锁定的已安装包；该专项不构建插件或宿主。
 
 `scripts/test-native-observation.ps1` 默认仅执行常规原生及运行时契约；`-Reference`、`-Stress`、`-LegacyCapture` 和 `-RealCapture` 分别选择 JavaScript 对照、压力、旧采集和实屏。`-Ffmpeg` 也会显式选择旧采集；压力不再随普通契约默认执行。测试沿现有正式 Cargo 源配置和唯一目标缓存运行，所选范围写入本轮报告。
 
-`npm --prefix integrations/dsh/voice-terminal run test:computer:local -- --scenario table` 可选择真实本机夹具场景，`--list` 列出稳定编号；`--benchmark` 显式执行七轮取帧采样以及逐步和批次对照。默认完整功能范围仍保留全部工具覆盖断言，定向范围只报告实际执行项。插件直接加载源码，原生夹具仍由 Cargo 按变更构建；准备、模块加载、夹具启动与业务耗时分别记录，不将构建时间算成业务延迟。
+`npm --prefix integrations/dsh/asonai run test:computer:local -- --scenario table` 可选择真实本机夹具场景，`--list` 列出稳定编号；`--benchmark` 显式执行七轮取帧采样以及逐步和批次对照。默认完整功能范围仍保留全部工具覆盖断言，定向范围只报告实际执行项。插件直接加载源码，原生夹具仍由 Cargo 按变更构建；准备、模块加载、夹具启动与业务耗时分别记录，不将构建时间算成业务延迟。
 
 ### 工作台图片查看器验收
 
@@ -98,7 +98,7 @@ DSH 并行任务可用 `VOICE_TEST_REPORT` 指定各自结果文件，建议使�
 
 ```powershell
 # 图片手势、气泡接入、弹窗焦点、产品页面与演示页回归。
-npm run test --workspace @voice-terminal/frontend -- src/interface/CaptureImages.test.ts src/interface/CaptureImageViewer.test.ts src/product/ProductConversation.test.ts src/interface/ConversationMessage.test.ts src/interface/UiDialog.test.ts src/product/ProductApp.test.ts src/ui-demo/preview.test.ts
+npm run test --workspace @asonai/frontend -- src/interface/CaptureImages.test.ts src/interface/CaptureImageViewer.test.ts src/product/ProductConversation.test.ts src/interface/ConversationMessage.test.ts src/interface/UiDialog.test.ts src/product/ProductApp.test.ts src/ui-demo/preview.test.ts
 # 使用正式组件及内置图片，检查桌面、窄屏和矮窗口，不连接真实语音业务。
 npm run frontend:check-layout -- --scene=image --viewport=1200x900 --viewport=390x600 --viewport=800x360
 ```
@@ -115,9 +115,9 @@ npm run frontend:check-layout -- --scene=image --viewport=1200x900 --viewport=39
 
 ```powershell
 # 录制、恢复注册、启动补读与工作台图片展示
-npm --workspace @voice-terminal/frontend run test -- src/product/panels/ShortcutSettings.test.ts src/product/selection-binding.test.ts src/product/application-host-startup.test.ts src/product/ProductApp.test.ts src/product/ProductConversation.test.ts
+npm --workspace @asonai/frontend run test -- src/product/panels/ShortcutSettings.test.ts src/product/selection-binding.test.ts src/product/application-host-startup.test.ts src/product/ProductApp.test.ts src/product/ProductConversation.test.ts
 # 原生按键匹配、系统注册及选区手势
-npm run desktop:test:native -- -Package voice-terminal-desktop -Filter region_selection
+npm run desktop:test:native -- -Package asonai-desktop -Filter region_selection
 # 主动输入的松手边界、连续短按、停听重开、已有发言关联与迟到精修
 .\.local\runtimes\python\python.exe -B -X utf8 scripts/test-backend.py tests/test_active_shortcut.py tests/test_text_selection.py
 # 本机与认证远端的选图、截图双图、窗口上下文及历史图片读取
@@ -125,7 +125,7 @@ npm run desktop:test:native -- -Package voice-terminal-desktop -Filter region_se
 # 按需截屏或持续采集传输有变动时另选对应回归
 .\.local\runtimes\python\python.exe -B -X utf8 scripts/test-backend.py tests/test_screen_capture.py tests/test_observation_transport.py
 # 后台公开说明与模型专用窗口文字、请求重试及恢复
-npm --prefix integrations/dsh/voice-terminal run test:source -- test/bridge/images.test.mjs test/bridge/root-materials.test.mjs test/bridge/context-merge.test.mjs test/bridge/read-context.test.mjs
+npm --prefix integrations/dsh/asonai run test:source -- test/bridge/images.test.mjs test/bridge/root-materials.test.mjs test/bridge/context-merge.test.mjs test/bridge/read-context.test.mjs
 ```
 
 直接选中图片应只交付一张原图。核对无损压缩、共享内存、认证文件传输和兼容分片路径。长正文及图片分片在末片前无需逐片查询持久历史，来源信息随末片提交。按住期间的语音与材料应按手势合并，具体验收见[松手边界与异常恢复](desktop-acceptance.md#松手边界与异常恢复)。
@@ -142,10 +142,10 @@ $selectionTestThreads = $env:RUST_TEST_THREADS
 $env:RUST_TEST_THREADS = '1'
 try {
   # 验证实时遮罩、鼠标点击拖选和跨进程图片交付
-  npm run desktop:test:native -- -Package voice-terminal-desktop -Filter region_selection -Ignored
+  npm run desktop:test:native -- -Package asonai-desktop -Filter region_selection -Ignored
   if ($LASTEXITCODE) { throw '框选输入及材料交付回归失败' }
   # 用优化构建验证双图、窗口文字、选区位置与遮挡排除
-  npm run desktop:test:native -- -Package voice-desktop-common -Lib -Release -Filter region_selection_real_window_and_exact_crop -Ignored
+  npm run desktop:test:native -- -Package asonai-desktop-common -Lib -Release -Filter region_selection_real_window_and_exact_crop -Ignored
   if ($LASTEXITCODE) { throw '框选双图及窗口文字回归失败' }
 } finally { $env:RUST_TEST_THREADS = $selectionTestThreads }
 # 验证整屏桌面复制和 GDI（图形设备接口）回退
@@ -168,9 +168,9 @@ try {
 
 ## 手动隔离验收
 
-DSH（代理宿主）安装、取消与恢复专项只允许使用本仓库 `.local/tmp/`（隔离临时目录）的直属子目录。通过 `VOICE_DSH_TEST_ROOT`（宿主验收工作区）指定独立的 `dsh-npm-*`（安装测试）或 `dsh-npm-retry-*`（中断重试测试）目录。原生工作区定位器另用 `VOICE_QUALIFICATION_ROOT`（验收根目录）指定仓库内隔离位置。
+DSH（代理宿主）安装、取消与恢复专项只允许使用本仓库 `.local/tmp/`（隔离临时目录）的直属子目录。通过 `ASONAI_DSH_TEST_ROOT`（宿主验收工作区）指定独立的 `dsh-npm-*`（安装测试）或 `dsh-npm-retry-*`（中断重试测试）目录。原生工作区定位器另用 `ASONAI_QUALIFICATION_ROOT`（验收根目录）指定仓库内隔离位置。
 
-产品 SSH 验收辅助程序在编译时读取 `VOICE_ACCEPTANCE_HOST`、`VOICE_ACCEPTANCE_USER`、`VOICE_ACCEPTANCE_FINGERPRINT` 和 `VOICE_ACCEPTANCE_CLEANUP_ROOT`。在本机 Git 忽略的配置（如 `.local/config/device-ssh-acceptance.ps1`）中登记这四项，构建 `device-product-ssh-check` 示例前加载。固定目标相关命令在缺少配置时退出；配置过的验收辅助程序含本机目标信息，仅用于获准的验收环境。
+产品 SSH 验收辅助程序在编译时读取 `ASONAI_ACCEPTANCE_HOST`、`ASONAI_ACCEPTANCE_USER`、`ASONAI_ACCEPTANCE_FINGERPRINT` 和 `ASONAI_ACCEPTANCE_CLEANUP_ROOT`。在本机 Git 忽略的配置（如 `.local/config/device-ssh-acceptance.ps1`）中登记这四项，构建 `device-product-ssh-check` 示例前加载。固定目标相关命令在缺少配置时退出；配置过的验收辅助程序含本机目标信息，仅用于获准的验收环境。
 
 ## 文档检查
 
@@ -192,7 +192,7 @@ git diff --check
 | 能力就绪分档、探测去抖与能力级恢复 | `tests/test_state.py`、`tests/test_application_host.py`、`tests/test_capability_recovery.py`、`tests/test_listening_capability_gate.py`、`apps/frontend/src/product/application-host.test.ts`、`apps/frontend/src/product/ProductApp.test.ts` |
 | 便携路径、旧数据导入、组件校验与安全归档 | `tests/test_portable_paths.py`、`tests/test_desktop_packaging.py` |
 | 设备设置、名称、入站连接与缺组件本机管理 | `apps/frontend/src/management/DeviceSettings.test.ts`、`apps/frontend/src/product/device-display-name.test.ts`、`apps/frontend/src/product/remote-client-runtime.test.ts`；原生 `device_config`（设备配置）、`device_trust`（设备信任）、`device_management_contract`（管理契约）、`connection_control`（连接通知）测试；后端 `tests/test_product_api.py`（入站控制）及 `tests/test_startup_resource_readiness.py`（广播准入）。操作与状态定义见[设备连接指南](../guides/device-connection.md)。 |
-| 设备资料与桌面执行 | [快照刷新、分页与语音心跳](../../tests/test_device_materials.py)、[配对设备资料通道](../../tests/test_device_business_channels.py)、[DSH 正式工具注册与窗口引用](../../integrations/dsh/voice-terminal/test/bridge/computer-tools.test.mjs)。真实取屏和无窗口合成图的验收入口见[桌面验证指南](../guides/device-window-control.md#验证)。 |
+| 设备资料与桌面执行 | [快照刷新、分页与语音心跳](../../tests/test_device_materials.py)、[配对设备资料通道](../../tests/test_device_business_channels.py)、[DSH 正式工具注册与窗口引用](../../integrations/dsh/asonai/test/bridge/computer-tools.test.mjs)。真实取屏和无窗口合成图的验收入口见[桌面验证指南](../guides/device-window-control.md#验证)。 |
 | 构建内容复用、同包交付、安装失败与进度 | `tests/test_desktop_pipeline.py`、`scripts/test-start-desktop-build-arguments.ps1`；执行规范见[同包交付流程](../development/desktop-pipeline.md) |
 | 桌面原生路径与启用组合 | `scripts/test-native.ps1`（原生测试入口），按测试名称使用 `-Filter` 筛选，复用受管工具链、特性与缓存 |
 | 资源下载、复制、摘要与首次安装启动 | `apps/frontend/src/management/ManagementApp.test.ts`（管理页状态回归）；原生资源与宿主测试按实际修改选择。隔离下载验收的 `qualification`（隔离验收特性）及构建组合见[同包交付流程](../development/desktop-pipeline.md) |
@@ -201,19 +201,19 @@ git diff --check
 | 独立采集、远端媒体与输入连续性 | `tests/test_audio_input_process.py`、`tests/test_remote_media_process.py`、`tests/test_realtime_input_concurrency.py`；按影响补原设备媒体、声纹、程序音及 KWS 用例 |
 | 屏幕抓取、图片预处理与多模态上下文 | `tests/test_screen_capture.py`、`tests/test_multimodal_context.py`；需要 Pillow（Python 图片处理库），已列入 `apps/server/requirements.txt`（服务依赖清单）并固定在运行锁中 |
 | Bridge 2.0（第二版桥接协议）、二等信箱与 DSH（代理执行宿主）事件 | `tests/test_dsh_bridge.py`、`tests/test_bridge_v2_information.py`、`tests/test_secondary_mailbox.py`、`tests/test_scheduler_staircase.py`、`tests/test_durable_shadow_mailbox.py` |
-| 根信箱、双向投递与材料省略 | [可控时钟与交流降级](../../tests/test_root_scheduler.py)、[提醒、引导、重置与模拟设备变化](../../tests/test_root_delivery.py)、[实际模型请求的材料投影](../../integrations/dsh/voice-terminal/test/bridge/root-materials.test.mjs)；[根运行验收口径](../architecture/root-agent-runtime.md#验证入口) |
-| 后台代理、上下文与台账 | `tests/test_shadow_agent.py`、`tests/test_session_ledger.py`、`tests/test_conversation_runtime.py`。真实 DSH 加载器使用 `integrations/dsh/voice-terminal/test/loader-composition.test.mjs` 验证根会话工具作业，以及根和卡片按各自预算压缩。辅助模型传输使用 `tests/test_auxiliary_responses.py` |
+| 根信箱、双向投递与材料省略 | [可控时钟与交流降级](../../tests/test_root_scheduler.py)、[提醒、引导、重置与模拟设备变化](../../tests/test_root_delivery.py)、[实际模型请求的材料投影](../../integrations/dsh/asonai/test/bridge/root-materials.test.mjs)；[根运行验收口径](../architecture/root-agent-runtime.md#验证入口) |
+| 后台代理、上下文与台账 | `tests/test_shadow_agent.py`、`tests/test_session_ledger.py`、`tests/test_conversation_runtime.py`。真实 DSH 加载器使用 `integrations/dsh/asonai/test/loader-composition.test.mjs` 验证根会话工具作业，以及根和卡片按各自预算压缩。辅助模型传输使用 `tests/test_auxiliary_responses.py` |
 | TTS（语音合成）、语音准入与分段发送 | `tests/test_minimax_tts.py`、`tests/test_speech_admission.py`、`tests/test_sentence_scheduling.py` |
 | 声纹身份识别 | `tests/test_speaker.py`、`tests/test_speaker_backend_selection.py`、`tests/test_campplus_engine.py` |
 | 转写唤醒、对话准入与续办 | `tests/test_assistant_dialogue.py`、`tests/test_transcript_wake.py`、`tests/test_transcript_store.py`、`tests/test_continuous_input.py` |
 | 静默调度与旧版唤醒兼容 | `tests/test_scheduler_staircase.py`、`tests/test_kws_always_on.py`、`tests/test_kws_wake_window.py` |
 | Product UI（产品界面）与空输入展示 | `apps/frontend/src/product/useProductAdapter.test.ts`、`apps/frontend/src/conversation-log.test.ts`，按受影响组件选择；界面检查见[UI 验收与维护](../development/ui-standards.md#验收与后续维护) |
 | 组件内存、进程显存与设备环境 | `tests/test_gpu_environment.py`、`tests/test_runtime_resources.py`、`tests/test_application_host.py`、`tests/test_product_api.py`、`apps/frontend/src/product/ProductApp.test.ts` |
-| 唤醒任务归档删除与旧任务迁移 | `tests/test_wake_task_api.py`、`integrations/dsh/voice-terminal/test/wake-tasks/task-service.test.mjs`、`apps/frontend/src/product/ProductApp.test.ts` |
+| 唤醒任务归档删除与旧任务迁移 | `tests/test_wake_task_api.py`、`integrations/dsh/asonai/test/wake-tasks/task-service.test.mjs`、`apps/frontend/src/product/ProductApp.test.ts` |
 | [根与子代理统一调度](../architecture/agent-dispatch.md) | 在插件目录运行 `node test-source.mjs test/dispatch.test.mjs test/dispatch-delegate.test.mjs test/dispatch-observer.test.mjs test/dispatch-research.test.mjs test/bridge/job-continuation.test.mjs`（目录、三类适配和真实宿主交互回归）。检查短编号归属、共享代理单停、重送去重、撤销隔离、提交期追加、同卡续研、正文和配置分项回执。再用完整包验收核对实际模型请求中的四个入口、旧提示退役和子角色通信。 |
-| 根代理委派屏幕观察 | 运行 `.\.local\runtimes\python\python.exe -B -X utf8 scripts/test-backend.py tests/test_observation_delegation.py tests/test_observation_api.py tests/test_screen_companion_action.py`（委派、接口与主语音职责回归），检查剧变唤醒、积压消费、时间回看、改派和停止后的旧结果隔离。插件侧运行 `npm --prefix integrations/dsh/voice-terminal run test:package`（完整包验收），检查真实宿主中的父子关系、只读权限、低推理强度、模型跟随和检查点。现场连续采集与真实模型推理另行验收。[委派回归用例](../../tests/test_observation_delegation.py) |
-| DSH 统一插件、组件依赖与加载生命周期 | `npm --prefix integrations/dsh/voice-terminal run test:package`、`tests/test_dsh_profile.py`、`tests/test_dsh_setup_backup.py`；维护要求见[DSH 插件维护手册](../guides/dsh-plugin-maintenance.md) |
-| 快速／深度模式与策略归档 | `tests/test_reasoning_modes.py`、`tests/test_reasoning_policy.py`、`apps/frontend/src/composables/useVoiceTerminal.test.ts`、`apps/frontend/src/ui-demo/UiDemoApp.test.ts` |
+| 根代理委派屏幕观察 | 运行 `.\.local\runtimes\python\python.exe -B -X utf8 scripts/test-backend.py tests/test_observation_delegation.py tests/test_observation_api.py tests/test_screen_companion_action.py`（委派、接口与主语音职责回归），检查剧变唤醒、积压消费、时间回看、改派和停止后的旧结果隔离。插件侧运行 `npm --prefix integrations/dsh/asonai run test:package`（完整包验收），检查真实宿主中的父子关系、只读权限、低推理强度、模型跟随和检查点。现场连续采集与真实模型推理另行验收。[委派回归用例](../../tests/test_observation_delegation.py) |
+| DSH 统一插件、组件依赖与加载生命周期 | `npm --prefix integrations/dsh/asonai run test:package`、`tests/test_dsh_profile.py`、`tests/test_dsh_setup_backup.py`；维护要求见[DSH 插件维护手册](../guides/dsh-plugin-maintenance.md) |
+| 快速／深度模式与策略归档 | `tests/test_reasoning_modes.py`、`tests/test_reasoning_policy.py`、`apps/frontend/src/composables/useAsonai.test.ts`、`apps/frontend/src/ui-demo/UiDemoApp.test.ts` |
 
 ## DSH 插件专项回归
 
@@ -223,7 +223,7 @@ git diff --check
 
 | 变更 | 验收重点 |
 | --- | --- |
-| 清单、工具名、配置继承 | 运行 `npm --prefix integrations/dsh/voice-terminal run test:source -- test/compatibility.test.mjs`（规则与装配源码测试）。验证显式设置优先、原配置保留、相近社区包名不被误判。 |
+| 清单、工具名、配置继承 | 运行 `npm --prefix integrations/dsh/asonai run test:source -- test/compatibility.test.mjs`（规则与装配源码测试）。验证显式设置优先、原配置保留、相近社区包名不被误判。 |
 | 预设默认值、配置保存、启动准备 | 运行 `.\.local\runtimes\python\python.exe -B -X utf8 scripts/test-backend.py tests/test_dsh_preset.py tests/test_dsh_profile.py tests/test_dsh_runtime.py`（后端预设、配置档和运行时测试）。确认修改普通默认预设后语音仍显式选择影子预设。 |
 | 共享服务、工具或后台入口 | 用下方真实宿主验收对照绑定语音、普通预设和未绑定影子预设。检查实际调用、提示词、任务触发、取消、恢复及交付次数。部分冲突须能保存设置且不影响普通预设。 |
 | 隐藏、替换或全局禁用 | 同时检查插件列表、详情、市场和推荐、代理直接操作、手写补丁和嵌套配置。验证启动及热重载都保持隔离，拒绝操作不改写用户选择。界面改动另做实际页面验收。 |
@@ -232,31 +232,31 @@ git diff --check
 涉及安装版宿主时，在独立的 PowerShell（命令行环境）会话中指定本仓库已安装的固定版本。未指定时，源码宿主测试不能证明安装版加载适配已生效。
 
 ```powershell
-$env:VOICE_DSH_TEST_RUNTIME = (Resolve-Path -LiteralPath '.local/runtimes/dsh').Path
-npm --prefix integrations/dsh/voice-terminal run test:package
+$env:ASONAI_DSH_TEST_RUNTIME = (Resolve-Path -LiteralPath '.local/runtimes/dsh').Path
+npm --prefix integrations/dsh/asonai run test:package
 ```
 
-`VOICE_DSH_TEST_RUNTIME`（验收宿主目录）只用于本次测试进程。上述命令构建独立插件测试包。电脑控制用例只验证注册、技能和配置热切换，真实设备操作仍按对应现场验收执行。
+`ASONAI_DSH_TEST_RUNTIME`（验收宿主目录）只用于本次测试进程。上述命令构建独立插件测试包。电脑控制用例只验证注册、技能和配置热切换，真实设备操作仍按对应现场验收执行。
 
 ### 按组件选择回归
 
 修改插件时，按受影响的桥接、预设、调研卡片或唤醒任务选择相关源码测试。默认入口沿用既有断言，将原测试包的模块导入解析到当前 `src`，提示与版本直接读取当前配置及包清单，不读取旧插件编译模块或执行构建；正式构建入口保持原有检查。下列命令是各子域的候选入口，不因同属插件而全部执行；涉及宿主加载或插件组合时使用完整包测试：
 
 ```powershell
-npm --prefix integrations/dsh/voice-terminal test -- test/bridge/session-settings.test.mjs
-npm --prefix integrations/dsh/voice-terminal run test:package
+npm --prefix integrations/dsh/asonai test -- test/bridge/session-settings.test.mjs
+npm --prefix integrations/dsh/asonai run test:package
 .local/runtimes/python/python.exe -B -X utf8 scripts/test-backend.py -q tests/test_dsh_profile.py tests/test_dsh_preset.py tests/test_dsh_runtime.py tests/test_dsh_setup_backup.py
 .local/runtimes/python/python.exe -B -X utf8 scripts/test-backend.py -q tests/test_presearch.py tests/test_dsh_bridge.py tests/test_wake_task_api.py
 ```
 
-完整包测试覆盖宿主和浏览器类型检查、组件与依赖检查、官方浏览器构建、桥接及任务回归，以及真实官方加载器的隔离组合测试。组合测试使用独占临时数据目录、随机回环端口和本地模型替身，不访问真实模型供应方，也不读写生产任务；测试产物位于 `.local/build/dsh/bundles/voice-terminal-test`（隔离测试包），正式构建不包含测试专用依赖链接。回归需验证行为边界，不能只用字符串匹配代替执行测试，也不能用手工上下文组合替代真实加载器测试。加载器测试应覆盖唯一安装包、完整预设、浏览器模块唯一注册和组件卸载清理。
+完整包测试覆盖宿主和浏览器类型检查、组件与依赖检查、官方浏览器构建、桥接及任务回归，以及真实官方加载器的隔离组合测试。组合测试使用独占临时数据目录、随机回环端口和本地模型替身，不访问真实模型供应方，也不读写生产任务；测试产物位于 `.local/build/dsh/bundles/asonai-test`（隔离测试包），正式构建不包含测试专用依赖链接。回归需验证行为边界，不能只用字符串匹配代替执行测试，也不能用手工上下文组合替代真实加载器测试。加载器测试应覆盖唯一安装包、完整预设、浏览器模块唯一注册和组件卸载清理。
 
 修改执行审批时，覆盖[执行审批验收](#执行审批验收)中受改动影响的路径。
 
 修改 PowerShell（脚本引擎）版本提醒时，运行以下专项源码测试，覆盖首次声明、版本及程序路径变化、恢复去重、未知状态、代理工具可见性、并发取消和卸载清理。测试包含真实宿主会话及持久上下文追加，版本探测使用独立夹具；真实解释器查询及远端设备执行仍按实际影响单独验收。运行机制见[版本提醒说明](../guides/dsh-plugin-maintenance.md#powershell脚本引擎版本提醒)。
 
 ```powershell
-npm --prefix integrations/dsh/voice-terminal test -- test/bridge/powershell-context.test.mjs
+npm --prefix integrations/dsh/asonai test -- test/bridge/powershell-context.test.mjs
 ```
 
 修改研究服务时，按改动覆盖旧监控关闭配置的升级、已有卡片及旧父会话迁移、研究成功后根自主开题、五项并发与同卡执行器释放、固定低强度、同卡继续／升级／重试、回收后会话恢复、已有卡片操作权限、合并提交与来源归档或搜索到期后断网收尾。修改后端契约时验证权威快照、语音读取入口和业务拒绝状态码传递。真实官方检索与语音现场按实际影响分别验收，记录使用的供应方及环境。
@@ -271,7 +271,7 @@ npm --prefix integrations/dsh/voice-terminal test -- test/bridge/powershell-cont
 
 `tests/test_dsh_profile.py` 的本地功能包安装回归复用已安装的锁定宿主，在独占 profile 中经官方插件入口离线添加一个本地测试包，覆盖旧版本依赖迁移、正常与冻结重装、丢失链接后的强制重建、安装失败及搬迁后的重新接入。用户配置和其他插件选择必须保留，不允许回到注册表下载项目私有包；宿主尚未安装时跳过该项实际安装回归，不把跳过记为通过。
 
-需要单独验证已安装 DSH 与项目插件的组合时，可为 `test:package`（完整包测试）设置 `VOICE_DSH_TEST_RUNTIME`，指向本仓库 `.local/runtimes/dsh`；同一测试仍创建独立数据目录、使用本地模型替身并检查锁定版本，不启动语音服务，也不需要完整桌面构建。启动就绪耗时、本机接口响应耗时和模型耗时应分开记录；该隔离结果不代表正式程序已经更新。运行记录与耗时留在 Git 外，按[写入与保留](../development/documentation.md#写入与保留)管理。
+需要单独验证已安装 DSH 与项目插件的组合时，可为 `test:package`（完整包测试）设置 `ASONAI_DSH_TEST_RUNTIME`，指向本仓库 `.local/runtimes/dsh`；同一测试仍创建独立数据目录、使用本地模型替身并检查锁定版本，不启动语音服务，也不需要完整桌面构建。启动就绪耗时、本机接口响应耗时和模型耗时应分开记录；该隔离结果不代表正式程序已经更新。运行记录与耗时留在 Git 外，按[写入与保留](../development/documentation.md#写入与保留)管理。
 
 ## 统一设备执行验收
 
@@ -297,7 +297,7 @@ npm --prefix integrations/dsh/voice-terminal test -- test/bridge/powershell-cont
 
 ### 统一设备执行回归入口
 
-按[统一设备执行合同](../architecture/device-execution.md)选择执行上下文、原生后端、手动权限和文档路由的定向测试。插件源码入口覆盖 `execution-context.test.mjs`、`category-authorization.test.mjs` 和受影响工具测试；后端覆盖 `test_device_remote_session.py`、`test_device_router.py`、`test_product_api.py`、`test_dsh_approvals.py`；原生使用 `scripts/test-native.ps1 -Package voice-desktop-common -Lib -Filter execution_`。共享布局变化同时编译受影响的桌面与安装器验收目标，复用原增量目录。
+按[统一设备执行合同](../architecture/device-execution.md)选择执行上下文、原生后端、手动权限和文档路由的定向测试。插件源码入口覆盖 `execution-context.test.mjs`、`category-authorization.test.mjs` 和受影响工具测试；后端覆盖 `test_device_remote_session.py`、`test_device_router.py`、`test_product_api.py`、`test_dsh_approvals.py`；原生使用 `scripts/test-native.ps1 -Package asonai-desktop-common -Lib -Filter execution_`。共享布局变化同时编译受影响的桌面与安装器验收目标，复用原增量目录。
 
 先用以下本地入口复核候选组合。设备被占用时只使用回环地址、临时凭据、独立管道和自有测试窗口。不要读取个人连接配置或向已登记的实际主机发出探测。
 
@@ -308,7 +308,7 @@ npm --prefix integrations/dsh/voice-terminal test -- test/bridge/powershell-cont
 | 输入与观察 | 按[本机桌面夹具入口](../guides/device-window-control.md#验证)检查完整及增量观察、独立读回、待批继续观察、拒绝时零派发和原任务查询。系统粘贴缺少任一必要授权时，剪贴板和目标窗口均不得改变。首次冷启动、预热和连续采样分别记录。 |
 | 现场复核 | 真实输入法提交、抢占焦点、持键中断释放、跨机媒体、独立主机的实际部署和受限进程沙箱分别验收。模拟回执或本机管道不能代替现场结果。 |
 
-真实双机使用 `device-execution-check` 无界面辅助程序及 `device-execution-probe.mjs`，复用正式认证、任务、文件通道、原生分发器和 DSH Loader。现场主机、临时凭据及路径留在 Git 外；可通过 `VOICE_EXECUTION_ACCEPTANCE` 指定隔离现场配置，`VOICE_EXECUTION_DOCUMENTS` 指定由 `execution-documents.py` 生成的测试材料。远程正在使用时，不启动桌面交互、通知、真实输入或音频，不替换正式程序。辅助程序采用普通交互账户令牌与有界专用线程栈，结束后回收自建任务、隧道、临时凭据和材料。
+真实双机使用 `device-execution-check` 无界面辅助程序及 `device-execution-probe.mjs`，复用正式认证、任务、文件通道、原生分发器和 DSH Loader。现场主机、临时凭据及路径留在 Git 外；可通过 `ASONAI_EXECUTION_ACCEPTANCE` 指定隔离现场配置，`ASONAI_EXECUTION_DOCUMENTS` 指定由 `execution-documents.py` 生成的测试材料。远程正在使用时，不启动桌面交互、通知、真实输入或音频，不替换正式程序。辅助程序采用普通交互账户令牌与有界专用线程栈，结束后回收自建任务、隧道、临时凭据和材料。
 
 桌面兼容专项复用同一验收程序。只在独立工作区使用一次性主机指纹和客户端凭据，验证完毕回收测试连接资料。测试辅助程序必须在已登录的普通用户交互会话中运行。针对远端桌面的两种模式都只登记桌面合同，不能用来运行通用命令或操作真实应用。
 
@@ -343,7 +343,7 @@ npm --prefix integrations/dsh/voice-terminal test -- test/bridge/powershell-cont
 
 ## 根代理混合运行与电脑程序验收
 
-根预设使用原生业务工具与电脑程序共存的装配，接口和生命周期见[根代理混合运行](../architecture/root-agent-hybrid-runtime.md)。源码入口为 `npm --prefix integrations/dsh/voice-terminal test`（插件源码回归），功能包入口为 `npm --prefix integrations/dsh/voice-terminal run test:package`（独立插件包和真实加载器组合验收）。变更私有派发、审批或清理时，重点覆盖 `hybrid.test.mjs`（持续运行和真实宿主）、`computer-program.test.mjs`（官方方法适配）、`official-computer-api.test.mjs`（官方对象、失效代次及根入口隔离）、`test_device_cua.py`（设备接口）和 `test_device_task_journal.py`（任务受理、持久取消及原任务对账）。
+根预设使用原生业务工具与电脑程序共存的装配，接口和生命周期见[根代理混合运行](../architecture/root-agent-hybrid-runtime.md)。源码入口为 `npm --prefix integrations/dsh/asonai test`（插件源码回归），功能包入口为 `npm --prefix integrations/dsh/asonai run test:package`（独立插件包和真实加载器组合验收）。变更私有派发、审批或清理时，重点覆盖 `hybrid.test.mjs`（持续运行和真实宿主）、`computer-program.test.mjs`（官方方法适配）、`official-computer-api.test.mjs`（官方对象、失效代次及根入口隔离）、`test_device_cua.py`（设备接口）和 `test_device_task_journal.py`（任务受理、持久取消及原任务对账）。
 
 现行电脑能力为 `desktop_cua_v8`（第八版原生电脑控制能力），预览为 `window_preview_v2`（第二版窗口预览协议）。验收须核对根程序没有旧整套观察／读取／控制／应用入口及 `tools`（低阶工具空间），所有新动作统一走 `desktop.execute`（统一桌面执行）。`test_desktop_result.py`（大结果还原）及 `test_device_business_channels.py`（签名业务通道）覆盖大正文、实际执行证明、单次消费和原任务对账；材料失败不得丢失已执行前缀或阻断持有输入释放。旧协议只允许读取历史回执，不能为历史夹具重新开放执行。
 
@@ -359,7 +359,7 @@ npm --prefix integrations/dsh/voice-terminal test -- test/bridge/powershell-cont
 
 ```powershell
 # 解析、计时、真实宿主装配和模型收到的操作指南
-npm --prefix integrations/dsh/voice-terminal test -- --test-concurrency=1 test/bridge/adaptive-parser.test.mjs test/bridge/adaptive-waits.test.mjs test/bridge/hybrid.test.mjs test/bridge/official-computer-api.test.mjs
+npm --prefix integrations/dsh/asonai test -- --test-concurrency=1 test/bridge/adaptive-parser.test.mjs test/bridge/adaptive-waits.test.mjs test/bridge/hybrid.test.mjs test/bridge/official-computer-api.test.mjs
 # 隐藏窗口、设备协议、注销清理与远端会话
 .\.local\runtimes\python\python.exe -B -X utf8 scripts/test-backend.py tests/test_program_readiness.py tests/test_device_cua.py tests/test_dsh_archive_fault.py tests/test_device_remote_session.py -q
 ```
@@ -370,15 +370,15 @@ npm --prefix integrations/dsh/voice-terminal test -- --test-concurrency=1 test/b
 - **原生登记隔离。** 在独立桌面向探测管道只写半帧，普通输入完成后再补齐，核对旧票失效、新票可用、进程和代次保持不变。桌面公共库的 `readiness`（就绪专项）还应覆盖登记无回执、迟到帧、错误编号、代次不符和损坏帧。远端验证探测队列占满仍可领取普通操作，探测反馈信道占满仍可交付动作回执。
 - **回执与成本。** 核对模型请求次数、截图次数、内部就绪查询次数和父作业结算时间。首回执可能只表示作业进入后台，不能用它代替最终耗时。
 
-在交互会话中，可用 `VOICE_WAIT_LIVE`（独立窗体实测开关）验证实际刷新、控件出现、从只读转为可写、输入及读回。窗体和控制组件均在新建的私有桌面上运行，不切换用户桌面。分别通过批次查找和控件树定位输入框，核对每轮输入一次，并独立检查可用状态与完整值。计时区分两段就绪等待、定位耗时和最终读回耗时。先按当前组件锁构建本地原生组件，再在仓库根目录运行以下命令。
+在交互会话中，可用 `ASONAI_WAIT_LIVE`（独立窗体实测开关）验证实际刷新、控件出现、从只读转为可写、输入及读回。窗体和控制组件均在新建的私有桌面上运行，不切换用户桌面。分别通过批次查找和控件树定位输入框，核对每轮输入一次，并独立检查可用状态与完整值。计时区分两段就绪等待、定位耗时和最终读回耗时。先按当前组件锁构建本地原生组件，再在仓库根目录运行以下命令。
 
 ```powershell
-$before = $env:VOICE_WAIT_LIVE
+$before = $env:ASONAI_WAIT_LIVE
 try {
-    $env:VOICE_WAIT_LIVE = '1'
+    $env:ASONAI_WAIT_LIVE = '1'
     & .local/runtimes/python/python.exe -I -B -X utf8 scripts/test-backend.py tests/test_program_live_input.py -q -s --full-output
 } finally {
-    $env:VOICE_WAIT_LIVE = $before
+    $env:ASONAI_WAIT_LIVE = $before
 }
 ```
 
@@ -396,15 +396,15 @@ try {
 
 #### 合成导航计时
 
-可选的五组配对计时使用 `VOICE_WAIT_BENCH`（等待基准测试开关）。以下命令只对本次测试开启该选项，退出时恢复原值。
+可选的五组配对计时使用 `ASONAI_WAIT_BENCH`（等待基准测试开关）。以下命令只对本次测试开启该选项，退出时恢复原值。
 
 ```powershell
-$previousWaitBench = $env:VOICE_WAIT_BENCH
+$previousWaitBench = $env:ASONAI_WAIT_BENCH
 try {
-    $env:VOICE_WAIT_BENCH = '1'
-    npm --prefix integrations/dsh/voice-terminal test -- test/bridge/adaptive-waits.test.mjs
+    $env:ASONAI_WAIT_BENCH = '1'
+    npm --prefix integrations/dsh/asonai test -- test/bridge/adaptive-waits.test.mjs
 } finally {
-    $env:VOICE_WAIT_BENCH = $previousWaitBench
+    $env:ASONAI_WAIT_BENCH = $previousWaitBench
 }
 ```
 
@@ -448,18 +448,18 @@ try {
 
 ```powershell
 # 规则、权限事件投影、会话写入与保存失败重试。
-npm --prefix integrations/dsh/voice-terminal test -- test/compatibility.test.mjs test/bridge/root-permissions.test.mjs test/bridge/request-lifecycle.test.mjs
+npm --prefix integrations/dsh/asonai test -- test/compatibility.test.mjs test/bridge/root-permissions.test.mjs test/bridge/request-lifecycle.test.mjs
 # 后端快照采纳、本机／配对认证及固定操作清单一致性。
 .\.local\runtimes\python\python.exe -B -X utf8 scripts/test-backend.py -q tests/test_dsh_bridge.py tests/test_product_api.py tests/test_product_sidecar.py tests/test_remote_operation_contract_parity.py
 # 开关、远程参数、实时修订、换根期间迟到响应与演示隔离。
-npm run test --workspace @voice-terminal/frontend -- src/root-permissions.test.ts src/product/ProductApp.test.ts src/product/api.test.ts src/composables/useVoiceTerminal.test.ts src/ui-demo/UiDemoApp.test.ts
+npm run test --workspace @asonai/frontend -- src/root-permissions.test.ts src/product/ProductApp.test.ts src/product/api.test.ts src/composables/useAsonai.test.ts src/ui-demo/UiDemoApp.test.ts
 # 权限状态切换前后的真实渲染位置及尺寸，不连接业务权限接口。
 npm run frontend:check-layout -- --scene=permissions
 ```
 
 `permissions`（权限开关稳定布局）场景复用正式工作台及共享样式，以隔离状态和点击回调模拟同步过程，默认检查 1440×900、1200×680、960×540 三种窗口，并逐项比较控件边界。文案固定占位规则见[按钮反馈契约](../development/ui-standards.md#按钮反馈契约)。可通过 `--viewport=840x540` 等参数补测窄窗口；小于 960 像素时只核对后台协作栏保持隐藏，不能代替可见状态下的尺寸检查。后台内容布局仍使用 `progress`（后台进展）场景，联合检查可传入 `--scene=permissions,progress`。
 
-渲染缓存被占用时，通过 `VOICE_TERMINAL_LAYOUT_PROFILE`（独立渲染缓存目录）指定本仓库内目录。报告和截图保存在 `.local/cache/reports/`，按[文档写入与保留](../development/documentation.md#写入与保留)记录实际范围。布局夹具不写入真实根权限；认证处理器及隔离加载组合的自动化通过，也不等于实际双机连通、真实语音或生产会话端到端验收。
+渲染缓存被占用时，通过 `ASONAI_LAYOUT_PROFILE`（独立渲染缓存目录）指定本仓库内目录。报告和截图保存在 `.local/cache/reports/`，按[文档写入与保留](../development/documentation.md#写入与保留)记录实际范围。布局夹具不写入真实根权限；认证处理器及隔离加载组合的自动化通过，也不等于实际双机连通、真实语音或生产会话端到端验收。
 
 ## Bridge 2.0 协议回归
 
@@ -501,12 +501,12 @@ FunASR 收到显式结束标记时，若整段录音不足一个特征帧（当�
 
 | 入口 | 中文说明 |
 | --- | --- |
-| `.local/VoiceTerminal.exe` | 当前工作区正式程序入口 |
+| `.local/Asonai.exe` | 当前工作区正式程序入口 |
 | `npm run desktop:start` | 与双击相同的正式启动流程 |
 | `npm run dev` | 使用业务源码与界面热更新的开发入口 |
-| `.local/VoiceTerminalUIDemo.exe` | 隔离缓存的界面演示入口，不启动业务服务 |
+| `.local/AsonaiUIDemo.exe` | 隔离缓存的界面演示入口，不启动业务服务 |
 | `npm run dev:ui` | 构建并启动界面演示入口 |
-| `.local/releases/installer/VoiceTerminalSetup.exe` | 普通分发安装器，内嵌正式程序包 |
+| `.local/releases/installer/AsonaiSetup.exe` | 普通分发安装器，内嵌正式程序包 |
 | `.local/build/program-package/program.zip` | 本地发布、安装器及后续正式更新共用的程序包 |
 
 同一工作区只允许一个业务实例。切换普通启动与源码调试前，先从应用内退出当前业务实例。另一工作区的正式程序、界面演示和安装器可以同时运行。
@@ -589,11 +589,11 @@ npm run desktop:start
 修改宿主启动、能力恢复或退出时，按受影响职责从[区域与测试入口](#区域与测试入口)选择后端、前端或原生回归。例如仅改启动状态展示时：
 
 ```powershell
-npm run test --workspace @voice-terminal/frontend -- src/product/application-host.test.ts
+npm run test --workspace @asonai/frontend -- src/product/application-host.test.ts
 npm run typecheck
 ```
 
-需要成品生命周期验收时，通过 `npm run desktop:publish`（覆盖发布）换入当前正式程序，直接双击 `.local/VoiceTerminal.exe`（桌面启动程序），脱离 harness（运行支架）检查受影响场景；独立交付包使用解压根目录同名入口。构建命令见[桌面应用说明](../guides/desktop-application.md)。使用真实业务运行环境和启用组件，故障注入只针对本次实例拥有的进程。
+需要成品生命周期验收时，通过 `npm run desktop:publish`（覆盖发布）换入当前正式程序，直接双击 `.local/Asonai.exe`（桌面启动程序），脱离 harness（运行支架）检查受影响场景；独立交付包使用解压根目录同名入口。构建命令见[桌面应用说明](../guides/desktop-application.md)。使用真实业务运行环境和启用组件，故障注入只针对本次实例拥有的进程。
 
 | 场景 | 验收条件 |
 | --- | --- |
@@ -617,7 +617,7 @@ npm run typecheck
 
 ```powershell
 .\.local\runtimes\python\python.exe -B -X utf8 scripts/test-backend.py -q tests/test_caption_alignment.py tests/test_tts_caption.py tests/test_interruption_delivery.py tests/test_client_tts_v2.py tests/test_hotwords.py
-npm run test --workspace @voice-terminal/frontend -- src/product/useFloatingWindowProjection.test.ts src/product/floating-window.test.ts
+npm run test --workspace @asonai/frontend -- src/product/useFloatingWindowProjection.test.ts src/product/floating-window.test.ts
 npm run typecheck
 npm run frontend:check-layout -- --scene=caption --screenshots=all
 ```
@@ -632,7 +632,7 @@ ASR 检查已修订前缀、尾部保留、合法回退及准入边界。TTS 检
 
 ```powershell
 .\.local\runtimes\python\python.exe -B -X utf8 scripts/test-backend.py -q tests/test_asr_worker.py tests/test_asr_worker_protocol.py
-npm run test --workspace @voice-terminal/frontend -- src/product/useProductAdapter.test.ts src/conversation-log.test.ts
+npm run test --workspace @asonai/frontend -- src/product/useProductAdapter.test.ts src/conversation-log.test.ts
 ```
 
 真实模型验证使用同一段 16kHz（16 千赫兹）单声道录音，分别取一个完整分块、多个完整分块、完整分块边界截断及含剩余音频的长度。以“最后一个含音频块设置 `is_final=True`（最终刷新）”为参考，与“音频块先传入、最后单独传空结束包”的工作进程结果比较；检查末尾文字、重复输出和跨轮缓存清理。记录实际 FunASR（语音识别工具包）版本与模型来源，结果保存在本地诊断产物中。该检查只验证识别工作进程，不等同于麦克风到播报的端到端验收；模型参数调优应另外使用固定录音对照评估。
@@ -699,9 +699,9 @@ npm run test --workspace @voice-terminal/frontend -- src/product/useProductAdapt
 - 现行宿主活动只更新界面与按需资料。兼容旧 `progress`（影子进度）时登记二等信箱，原 `information`（影子信息）保留单槽兼容行为；新根投递按 `delivery`（用途）分流。用户提醒按事件分别受理，停止监听后恢复交付；模型引导只进入二等信箱，同主题旧消费不能清除新版本。检查重放、并发和重置时一次动作只执行一次、一次提醒只接纳一次，因果回传不反复触发两个模型。所有调度复用唯一心跳；
 - 停止监听后仍保留根会话。重置时在同一持久会话切换上下文代次，关闭语音服务时结算当前执行并保留恢复映射。
 - 挂起一个慢工具，同批独立调用可以先完成。同一调用编号重试只执行一次。分别从模型和会话请求取消，核对原作业的最终状态和激活归属。
-- 用量低于阈值时保留原上下文，达到阈值并有闭合历史时启动后台摘要。摘要生成期间送入新消息，确认换入摘要后仍保留原文尾段和新消息，原始历史可导出。模拟摘要失败后继续处理下一轮。[真实 DSH 宿主夹具](../../integrations/dsh/voice-terminal/test/fixtures/managed-root.mjs)
-- 根与冷恢复后的卡片分别达到各自预算的80%时，独立发布检查点。核对卡片摘要请求关闭工具，当前研究输入和托管签名可继续回放，失败回滚能区分本轮和既有历史。[研究会话夹具](../../integrations/dsh/voice-terminal/test/fixtures/research-compaction.mjs) · [研究合同用例](../../integrations/dsh/voice-terminal/test/presearch.test.mjs)
-- 卡片首次研究和同卡续研时，本轮研究问题位于必需运行提醒之后，已提交前缀及工具调用／回执配对保持不变。来源检查失败时区分未报告检索与有调用记录但无有效来源；请求失败保留供应商错误，格式不合法单独说明。核对正式任务和工作代理撤下草稿后的通知携带同一失败回执，旧卡片保留、失败新卡不发布占位，失败交接不追加模型调用。[研究合同用例](../../integrations/dsh/voice-terminal/test/presearch.test.mjs) · [研究思考模式与成果交付](../architecture/presearch-cards.md#研究思考模式与成果交付)
+- 用量低于阈值时保留原上下文，达到阈值并有闭合历史时启动后台摘要。摘要生成期间送入新消息，确认换入摘要后仍保留原文尾段和新消息，原始历史可导出。模拟摘要失败后继续处理下一轮。[真实 DSH 宿主夹具](../../integrations/dsh/asonai/test/fixtures/managed-root.mjs)
+- 根与冷恢复后的卡片分别达到各自预算的80%时，独立发布检查点。核对卡片摘要请求关闭工具，当前研究输入和托管签名可继续回放，失败回滚能区分本轮和既有历史。[研究会话夹具](../../integrations/dsh/asonai/test/fixtures/research-compaction.mjs) · [研究合同用例](../../integrations/dsh/asonai/test/presearch.test.mjs)
+- 卡片首次研究和同卡续研时，本轮研究问题位于必需运行提醒之后，已提交前缀及工具调用／回执配对保持不变。来源检查失败时区分未报告检索与有调用记录但无有效来源；请求失败保留供应商错误，格式不合法单独说明。核对正式任务和工作代理撤下草稿后的通知携带同一失败回执，旧卡片保留、失败新卡不发布占位，失败交接不追加模型调用。[研究合同用例](../../integrations/dsh/asonai/test/presearch.test.mjs) · [研究思考模式与成果交付](../architecture/presearch-cards.md#研究思考模式与成果交付)
 
 真实 provider（模型供应商）验收应从 `SessionRuntime.start_listening()` 进入，可以替换 ASR/TTS 的边界输入，但不得直接调用私有方法冒充端到端结果。按改动选择查询中改口、补充筛选、clarification（澄清）、长期多步工具循环、stop（停止）后事件缓存和 reset（重置）隔离。
 
@@ -728,7 +728,7 @@ Product UI 的会话排序只信任服务端 `conversation.append` / `conversati
 - 相邻 Responses 请求的 `cached_tokens` 随稳定前缀增长；没有 usage 时标记不可观测；
 - thinking+tools 暂停/恢复不会产生孤立 `function_call_output`。
 
-修改根上下文时，复用[研究合同用例](../../integrations/dsh/voice-terminal/test/presearch.test.mjs)、[根代理上下文合并用例](../../integrations/dsh/voice-terminal/test/bridge/context-merge.test.mjs)及受影响的 Loader（加载器）组合验收。核对根会话和语音代次首次建立水位时提供完整事实，已有水位后的步骤只追加增量；压缩和冷恢复仍沿持久身份投影去重，拒绝的钩子不提前消费，新代次不借用旧水位。卡片目录与任务状态在请求尾部提供最新版本。修改材料省略时比较模型实际收到的连续请求：本批 `omit_next`（下次省略）只影响已展示的可省略版本，稳定历史和工具配对保留，新版本再次可见，同一逻辑请求重试使用原冻结输入。[材料投影用例](../../integrations/dsh/voice-terminal/test/bridge/root-materials.test.mjs)
+修改根上下文时，复用[研究合同用例](../../integrations/dsh/asonai/test/presearch.test.mjs)、[根代理上下文合并用例](../../integrations/dsh/asonai/test/bridge/context-merge.test.mjs)及受影响的 Loader（加载器）组合验收。核对根会话和语音代次首次建立水位时提供完整事实，已有水位后的步骤只追加增量；压缩和冷恢复仍沿持久身份投影去重，拒绝的钩子不提前消费，新代次不借用旧水位。卡片目录与任务状态在请求尾部提供最新版本。修改材料省略时比较模型实际收到的连续请求：本批 `omit_next`（下次省略）只影响已展示的可省略版本，稳定历史和工具配对保留，新版本再次可见，同一逻辑请求重试使用原冻结输入。[材料投影用例](../../integrations/dsh/asonai/test/bridge/root-materials.test.mjs)
 
 修改主语音历史排列时，复用 `tests/test_context_generation.py` 和 `tests/test_context_cache_contract.py`，按影响补充压缩、存储及图片用例。检查交流、播报、回执与观察交替新增时的完整前缀，以及正式装配后的供应商请求正文；保留迟到事实的真实时间、观察排序、图片副本隔离和最终输出约束。已有就绪观察不因普通交流追加重新排序，不为验证增加运行时检查或请求等待。
 
@@ -827,9 +827,9 @@ Product UI 的会话排序只信任服务端 `conversation.append` / `conversati
 
 ```powershell
 # 连接绑定、异步回执、应用消费及监督准入。
-npm run test --workspace @voice-terminal/frontend -- src/product/connection-lifecycle.test.ts src/product/application-session.test.ts src/product/remote-client-runtime.test.ts
+npm run test --workspace @asonai/frontend -- src/product/connection-lifecycle.test.ts src/product/application-session.test.ts src/product/remote-client-runtime.test.ts
 # 音色固定接口与本机模型转换暂停恢复。
-npm run test --workspace @voice-terminal/frontend -- src/product/tts-connection-lifecycle.test.ts src/product/panels/AnifLiveModelImport.test.ts
+npm run test --workspace @asonai/frontend -- src/product/tts-connection-lifecycle.test.ts src/product/panels/AnifLiveModelImport.test.ts
 ```
 
 当前修复验收记录位于 `.local/cache/reports/connection-lifecycle-repair-20261209/summary.json`（本机修复验收记录），原始诊断和分轮结果继续留在本机证据目录。隔离回执模拟通过不代表真实网络、实体双机或音频设备已验收；成品仍需在同构建两端复测断链、接管、重连、保存与任务恢复。
@@ -842,7 +842,7 @@ tests/test_speech_continuation.py（真实播放器边界）、tests/test_speech
 tests/test_speech_continuation_window.py（续写窗口、截图与后台回传）、
 tests/test_v06_contracts.py（完整与流式契约）、tests/test_context_cache_contract.py（缓存分区），
 tests/test_json_schema_shadow.py（模型提示与结构契约），
-以及 apps/frontend/src/composables/useVoiceTerminal.test.ts（展示文本同步）。
+以及 apps/frontend/src/composables/useAsonai.test.ts（展示文本同步）。
 
 以下是语音控制的行为边界，按修改涉及的准入、修订、替换或推理准备选取用例；共享事务边界变化时再组合验证，单纯 UI 展示修改不执行整组后端回归。有效事务排队、播放期间拒绝新 speak（新播报）；已撤销旧事务的设备尾音及后台结算不阻止后继模型请求或新播报受理；忙碌请求在推理期间等到空闲也不能补执行；
 revision（尾巴修订）只能修改快照仍匹配的未提交尾巴，用户换轮不构成拒绝理由；发送中、会话或输出代次失效、版本过期及窗口关闭全部拒绝且不追加；
@@ -865,7 +865,7 @@ cancel（取消）带文本会立即撤销旧输出代次并拒绝迟到 PCM（�
 以下命令分别检查宿主侧结构化提交和后端应用回执。
 
 ```powershell
-node integrations/dsh/voice-terminal/test-source.mjs test/subagents.test.mjs test/screen-worker.test.mjs test/presearch.test.mjs test/bridge/device-execution.test.mjs
+node integrations/dsh/asonai/test-source.mjs test/subagents.test.mjs test/screen-worker.test.mjs test/presearch.test.mjs test/bridge/device-execution.test.mjs
 .local\runtimes\python\python.exe -I -B -X utf8 scripts/test-backend.py tests/test_observation_contract_repair.py tests/test_observation_api.py tests/test_observation_delegation.py tests/test_observation_transport.py tests/test_dsh_bridge.py tests/test_session_resume.py -q
 ```
 
@@ -899,7 +899,7 @@ node integrations/dsh/voice-terminal/test-source.mjs test/subagents.test.mjs tes
 
 - [请求与纠正](../../tests/test_inference_backends.py)核对最终模型请求。无参数委派只发动作名，纠正提示不能要求补空参数。
 - [澄清生命周期](../../tests/test_user_clarification.py)对照主语音、根代理和界面的待答状态。未关闭时可以工作和休眠，关闭只刷新界面，纠正仍保留原请求标记。
-- [研究任务](../../integrations/dsh/voice-terminal/test/presearch.test.mjs)验证当前卡片直接归属根，历史树按原父级恢复。工具和内部转发对执行中的同一任务均立即返回订阅回执。
+- [研究任务](../../integrations/dsh/asonai/test/presearch.test.mjs)验证当前卡片直接归属根，历史树按原父级恢复。工具和内部转发对执行中的同一任务均立即返回订阅回执。
 
 自动化入口为 `tests/test_continue_listening.py`（通用来源及倾听状态测试）。覆盖来源开放、作用域隔离、版本竞争、普通消费、余额封顶4、单条已投递标记、重复决策与重试、审计失败、输入停止恢复及最终静默结算。
 真实语音还需检查话题停顿、明确等待、明确结束、连续反馈和后台混合更新：模型可选择等待或自然回应，不要求固定调用或固定发问。确认倾听标记本身不会导致重复回答、改写活动播报或延长静默期限。有新信息需要补充时，按[语音队列规则](../architecture/语音队列决策与后台问答策略.md)核对尾部修订和接播。自动化使用模型替身回放，不代表已完成现场语音验收。

@@ -2,8 +2,8 @@
 use crate::Desktop;
 use std::sync::{Arc, atomic::{AtomicBool, AtomicU64, Ordering}};
 use std::time::Duration;
-use voice_desktop_common::device_worker::{CaptureEvent, WorkerClient};
-use voice_desktop_common::ssh_device::{RemoteDeviceTask, RemoteDeviceTaskResult};
+use asonai_desktop_common::device_worker::{CaptureEvent, WorkerClient};
+use asonai_desktop_common::ssh_device::{RemoteDeviceTask, RemoteDeviceTaskResult};
 
 pub struct Intent {
     expires: std::time::Instant, // expires（本机录制意图有效期）。
@@ -211,7 +211,7 @@ async fn record(state: Arc<Desktop>, task: &RemoteDeviceTask) -> Result<RemoteDe
     let release = owned_release;
     let target_samples = (seconds * 50.0).floor() as u64 * 320;
     let result = async {
-        let mut segment = voice_desktop_common::speaker_recording::SpeakerSegment::new(generation);
+        let mut segment = asonai_desktop_common::speaker_recording::SpeakerSegment::new(generation);
         loop {
             if session.cancel.load(Ordering::Acquire) { return Err("本次录音已取消".to_owned()); }
             if session.stop.load(Ordering::Acquire) || segment.samples() >= target_samples { break; }

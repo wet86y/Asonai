@@ -11,25 +11,25 @@ import time
 import psutil
 import pytest
 
-from voice_terminal.process_host import interpreter_command
+from asonai.process_host import interpreter_command
 
 
 def test_unmanaged_interpreter_command_is_unchanged(monkeypatch):
-    monkeypatch.delenv("VOICE_PROCESS_HOST", raising=False)
+    monkeypatch.delenv("ASONAI_PROCESS_HOST", raising=False)
     assert interpreter_command("external-python", "-I", "-c", "print('中文')") == [
         "external-python", "-I", "-c", "print('中文')"]
 
 
 @pytest.mark.skipif(os.name != "nt", reason="仅验证 Windows（操作系统）产品宿主")
 def test_managed_command_preserves_selected_runtime_and_all_arguments(monkeypatch, tmp_path):
-    host = tmp_path / "程序 空格" / "VoiceTerminalDesktop.exe"
+    host = tmp_path / "程序 空格" / "AsonaiDesktop.exe"
     host.parent.mkdir()
     host.touch()
     python = tmp_path / "显卡 运行库" / "python.exe"
     python.parent.mkdir()
     python.touch()
     python.with_name("python312.dll").touch()
-    monkeypatch.setenv("VOICE_PROCESS_HOST", str(host))
+    monkeypatch.setenv("ASONAI_PROCESS_HOST", str(host))
     arguments = ("-I", "-X", "utf8", "entry.py", "带空格的参数", '含"引号')
     assert interpreter_command(str(python), *arguments) == [
         str(host), "--worker-host", str(python), *arguments]
@@ -40,7 +40,7 @@ def test_managed_command_preserves_selected_runtime_and_all_arguments(monkeypatc
 
 @pytest.mark.skipif(os.name != "nt", reason="仅验证 Windows（操作系统）产品宿主")
 def test_invalid_managed_host_does_not_start_an_unrelated_program(monkeypatch, tmp_path):
-    monkeypatch.setenv("VOICE_PROCESS_HOST", str(tmp_path / "other.exe"))
+    monkeypatch.setenv("ASONAI_PROCESS_HOST", str(tmp_path / "other.exe"))
     with pytest.raises(RuntimeError, match="宿主路径无效"):
         interpreter_command(sys.executable, "-c", "pass")
 
@@ -48,9 +48,9 @@ def test_invalid_managed_host_does_not_start_an_unrelated_program(monkeypatch, t
 @pytest.fixture
 def native_host():
     # 必须显式指定本轮成功构建的程序，防止旧二进制把工作参数误当成界面启动请求。
-    value = os.environ.get("VOICE_TEST_PROCESS_HOST")
+    value = os.environ.get("ASONAI_TEST_PROCESS_HOST")
     if os.name != "nt" or not value:
-        pytest.skip("需要 VOICE_TEST_PROCESS_HOST（本轮已构建宿主）进行原生集成验证")
+        pytest.skip("需要 ASONAI_TEST_PROCESS_HOST（本轮已构建宿主）进行原生集成验证")
     host = Path(value)
     assert host.is_absolute() and host.is_file()
     assert Path(sys.executable).with_name("python312.dll").is_file()
@@ -82,7 +82,7 @@ def test_native_host_retains_runtime_paths_and_native_extensions(native_host):
     assert Path(value["image"]).resolve() == native_host.resolve()
     assert Path(value["python"]).resolve() == Path(sys.executable).resolve()
     assert Path(value["prefix"]).resolve() == Path(sys.prefix).resolve()
-    assert value["appid"] == "com.voiceterminal.desktop"
+    assert value["appid"] == "com.asonai.desktop"
     assert value["isolated"] == 1
 
 
@@ -115,7 +115,7 @@ def test_background_policy_hides_console_and_preserves_process_protocol(native_h
     source = f'''
 import sys, subprocess, json
 sys.path.insert(0, {str(root)!r})
-from voice_terminal.process_host import configure_background_subprocesses
+from asonai.process_host import configure_background_subprocesses
 configure_background_subprocesses()
 initialize = subprocess.Popen.__init__
 configure_background_subprocesses()
@@ -150,7 +150,7 @@ seen = []
 def initialize(self, args, creationflags=0):
     seen.append(creationflags)
 subprocess.Popen.__init__ = initialize
-from voice_terminal.process_host import configure_background_subprocesses
+from asonai.process_host import configure_background_subprocesses
 configure_background_subprocesses()
 for flags in (subprocess.CREATE_NEW_CONSOLE, subprocess.DETACHED_PROCESS,
               subprocess.CREATE_NEW_PROCESS_GROUP, subprocess.CREATE_NO_WINDOW):
@@ -175,9 +175,9 @@ def test_backend_entry_hides_dependency_subprocess_without_caller_flags(native_h
     source = f'''
 import sys, runpy
 sys.path.insert(0, {str(root)!r})
-import voice_terminal
-voice_terminal.__path__.append({str(tmp_path)!r})
-sys.argv = [{str(root / 'scripts/backend-entry.py')!r}, 'voice_terminal.background_console_probe']
+import asonai
+asonai.__path__.append({str(tmp_path)!r})
+sys.argv = [{str(root / 'scripts/backend-entry.py')!r}, 'asonai.background_console_probe']
 runpy.run_path(sys.argv[0], run_name='__main__')
 '''
     result = subprocess.run([str(native_host), "--worker-host", sys.executable,
@@ -195,11 +195,11 @@ def test_native_host_failure_returns_without_opening_a_window(native_host, tmp_p
 
 
 def test_managed_module_entry_runs_in_product_host_without_loading_a_model(native_host, monkeypatch):
-    from voice_terminal.paths import python_command
+    from asonai.paths import python_command
 
-    monkeypatch.setenv("VOICE_PROCESS_HOST", str(native_host))
+    monkeypatch.setenv("ASONAI_PROCESS_HOST", str(native_host))
     root = Path(__file__).resolve().parents[1]
-    command = python_command(sys.executable, "voice_terminal.model_process", "--help", root=root)
+    command = python_command(sys.executable, "asonai.model_process", "--help", root=root)
     assert Path(command[0]).resolve() == native_host.resolve()
     result = subprocess.run(command, capture_output=True, text=True, encoding="utf-8", timeout=15)
     assert result.returncode == 0, result.stderr
@@ -207,12 +207,12 @@ def test_managed_module_entry_runs_in_product_host_without_loading_a_model(nativ
 
 
 def test_device_gateway_starts_from_desktop_entry_without_a_console(native_host, monkeypatch, tmp_path):
-    from voice_terminal.application.supervisor import ApplicationHost
-    from voice_terminal.application.web import HostWeb
+    from asonai.application.supervisor import ApplicationHost
+    from asonai.application.web import HostWeb
 
     root = Path(__file__).resolve().parents[1]
-    monkeypatch.setenv("VOICE_PROCESS_HOST", str(native_host))
-    monkeypatch.setenv("VOICE_PROGRAM_ROOT", str(root))
+    monkeypatch.setenv("ASONAI_PROCESS_HOST", str(native_host))
+    monkeypatch.setenv("ASONAI_PROGRAM_ROOT", str(root))
     # Run the real entry with the voice server's argv. Substitute only the model service.
     probe = '''
 import asyncio, ctypes, os, runpy, sys
@@ -221,15 +221,15 @@ from types import SimpleNamespace
 
 async def check():
     import psutil
-    from voice_terminal.server.device_gateway import DeviceGateway
+    from asonai.server.device_gateway import DeviceGateway
     gateway = DeviceGateway(None, SimpleNamespace(_device_gateway_enabled=False, _device_gateway_bind_error=None))
     try:
         status = await gateway.set_enabled(True)
         assert status["ready"], status
         child = psutil.Process(gateway._process.pid)
         assert child.ppid() == os.getpid()
-        assert Path(child.exe()).samefile(os.environ["VOICE_PROCESS_HOST"])
-        assert "voice_terminal.server.gateway_process" in child.cmdline()
+        assert Path(child.exe()).samefile(os.environ["ASONAI_PROCESS_HOST"])
+        assert "asonai.server.gateway_process" in child.cmdline()
         assert gateway._bridge_token.decode() not in " ".join(child.cmdline())
         print(child.pid, gateway.runtime._device_gateway_port, flush=True)
         kernel = ctypes.WinDLL("kernel32", use_last_error=True)
@@ -256,8 +256,8 @@ runpy.run_path(sys.argv[0], run_name="__main__")
     host = ApplicationHost(root)
     web = HostWeb(host, tmp_path)
     host.generations["voice"] = "test-gateway"
-    env = {**os.environ, "VOICE_APP_ORIGIN": web.origin, "VOICE_APP_INTERNAL_TOKEN": host.internal_token,
-           "VOICE_APP_SERVICE_GENERATION": host.generations["voice"]}
+    env = {**os.environ, "ASONAI_APP_ORIGIN": web.origin, "ASONAI_APP_INTERNAL_TOKEN": host.internal_token,
+           "ASONAI_APP_SERVICE_GENERATION": host.generations["voice"]}
     web.start()
     try:
         with subprocess.Popen(
@@ -281,18 +281,18 @@ runpy.run_path(sys.argv[0], run_name="__main__")
 
 
 def test_managed_host_descendants_exit_with_their_owner(native_host, tmp_path):
-    from voice_terminal.application.windows import Job, ManagedProcess
+    from asonai.application.windows import Job, ManagedProcess
 
     root = Path(__file__).resolve().parents[1]
     record = tmp_path / "子进程身份.json"
     child_code = "import time;time.sleep(60)"
     source = (f"import sys;sys.path.insert(0,{str(root)!r});"
               "import json,subprocess,time;from pathlib import Path;"
-              "from voice_terminal.process_host import interpreter_command;"
+              "from asonai.process_host import interpreter_command;"
               f"child=subprocess.Popen(interpreter_command(sys.executable,'-I','-B','-c',{child_code!r}));"
               f"Path({str(record)!r}).write_text(json.dumps({{'pid':child.pid}}),encoding='utf-8');"
               "time.sleep(60)")
-    environment = {**os.environ, "VOICE_PROCESS_HOST": str(native_host)}
+    environment = {**os.environ, "ASONAI_PROCESS_HOST": str(native_host)}
     command = [str(native_host), "--worker-host", sys.executable, "-I", "-B", "-X", "utf8", "-c", source]
     outer = Job()
     process = None
@@ -330,12 +330,12 @@ def test_host_cannot_execute_python_before_start_gate_is_released(native_host, t
     gate = kernel.CreateEventW(None, True, False, name)
     assert gate
     marker = tmp_path / "已执行.json"
-    source = ("import os;assert 'VOICE_PROCESS_START_GATE' not in os.environ;"
+    source = ("import os;assert 'ASONAI_PROCESS_START_GATE' not in os.environ;"
               f"from pathlib import Path;Path({str(marker)!r}).write_text('ready')")
     process = None
     try:
         process = subprocess.Popen([str(native_host), "--worker-host", sys.executable, "-I", "-B", "-c", source],
-            env={**os.environ, "VOICE_PROCESS_START_GATE": name}, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            env={**os.environ, "ASONAI_PROCESS_START_GATE": name}, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         time.sleep(0.5)
         assert process.poll() is None and not marker.exists()
         assert kernel.SetEvent(gate)
@@ -425,8 +425,8 @@ for attempt in range(2):
         while time.monotonic() < deadline:
             stream.write(bytes(rate // 50 * channels * 2))
             rows = sessions()
-            if rows and all(row["name"] == "Voice Terminal · 语音终端" and
-                    row["icon"].lower().endswith("voiceterminaldesktop.exe") and
+            if rows and all(row["name"] == "Asonai · 呼应" and
+                    row["icon"].lower().endswith("asonaidesktop.exe") and
                     row["group"] == "6f0c6411-e33d-4e4d-b606-077f92c33cc9" for row in rows):
                 results.append(rows)
                 break
@@ -441,7 +441,7 @@ ole.CoUninitialize()
 def test_audio_sessions_use_project_identity_after_stream_recreation(native_host):
     result = subprocess.run([str(native_host), "--worker-host", sys.executable,
         "-I", "-B", "-X", "utf8", "-c", AUDIO_CODE],
-        env={**os.environ, "VOICE_RESOURCE_ROLE": "voice"},
+        env={**os.environ, "ASONAI_RESOURCE_ROLE": "voice"},
         capture_output=True, text=True, encoding="utf-8", timeout=25)
     if result.returncode == 77:
         pytest.skip("本机没有可用输出设备，无法建立静音音频会话")
@@ -455,7 +455,7 @@ def test_host_keeps_selected_tensor_runtime_and_can_compute(native_host, device)
     source = f'''
 import json, sys
 sys.path.insert(0, {str(root)!r})
-from voice_terminal.tensor_runtime import activate_tensor_runtime
+from asonai.tensor_runtime import activate_tensor_runtime
 activate_tensor_runtime({device!r})
 import torch, onnxruntime
 if {device!r} == "cuda" and not torch.version.cuda:

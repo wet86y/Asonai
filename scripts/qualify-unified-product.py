@@ -45,10 +45,10 @@ def wait_bundled_migrations(root):
     until(completed, 90)
 def stop(root, pid):
     process = psutil.Process(pid)
-    expected = root / 'app/VoiceTerminalDesktop.exe'
+    expected = root / 'app/AsonaiDesktop.exe'
     if Path(process.exe()).resolve() != expected.resolve(): raise ValueError('退出目标不属于本轮正式宿主')
     owned = [(p.pid, p.create_time()) for p in process.children(recursive=True)]
-    subprocess.run([str(root / 'VoiceTerminal.exe'), '--exit'], cwd=os.environ['SYSTEMROOT'], check=True, timeout=25)
+    subprocess.run([str(root / 'Asonai.exe'), '--exit'], cwd=os.environ['SYSTEMROOT'], check=True, timeout=25)
     process.wait(30)
     for child_pid, created in owned:
         try:
@@ -72,10 +72,10 @@ def native_task(source, target, kind, environment, *, committed=False, expect_fa
     write(journal, record)
     write(source/'data/state/workspace-task.json', record)
     helper = target/'tmp/workspace-helper.exe'
-    shutil.copy2(source/'VoiceTerminal.exe', helper)
+    shutil.copy2(source/'Asonai.exe', helper)
     if committed:
         # 从原根入口恢复，必须委托目标辅助程序后退出，避免清理时占用自身。
-        subprocess.run([str(source/'VoiceTerminal.exe')], cwd=os.environ['SYSTEMROOT'], env=environment, check=True, timeout=25)
+        subprocess.run([str(source/'Asonai.exe')], cwd=os.environ['SYSTEMROOT'], env=environment, check=True, timeout=25)
         process = None
     else:
         process = subprocess.Popen([str(helper),'--workspace-task',str(journal)], cwd=os.environ['SYSTEMROOT'], env=environment)
@@ -97,7 +97,7 @@ def native_task(source, target, kind, environment, *, committed=False, expect_fa
 
 def cleanup_test_shortcuts(roots):
     """仅清理本轮独立工作区的受管快捷方式，核对目标与程序标记。"""
-    commands = "$shell=New-Object -ComObject WScript.Shell; $desktop=[Environment]::GetFolderPath('Desktop'); $targets=@(" + ','.join("'"+str(root/'VoiceTerminal.exe').replace("'","''")+"'" for root in roots) + "); Get-ChildItem -LiteralPath $desktop -Filter '*.lnk' -File | ForEach-Object { $link=$shell.CreateShortcut($_.FullName); if ($link.Description -eq 'Voice Terminal · 受管工作区正式入口' -and $link.Arguments -eq '' -and $targets -contains $link.TargetPath) { Remove-Item -LiteralPath $_.FullName } }"
+    commands = "$shell=New-Object -ComObject WScript.Shell; $desktop=[Environment]::GetFolderPath('Desktop'); $targets=@(" + ','.join("'"+str(root/'Asonai.exe').replace("'","''")+"'" for root in roots) + "); Get-ChildItem -LiteralPath $desktop -Filter '*.lnk' -File | ForEach-Object { $link=$shell.CreateShortcut($_.FullName); if ($link.Description -eq 'Asonai · 受管工作区正式入口' -and $link.Arguments -eq '' -and $targets -contains $link.TargetPath) { Remove-Item -LiteralPath $_.FullName } }"
     subprocess.run(['powershell','-NoProfile','-NonInteractive','-Command',commands], check=True, capture_output=True)
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -110,7 +110,7 @@ def main():
     config = sandbox / 'qualification.json'
     report = sandbox / 'acceptance.json'
     write(config, {'target_root': str(root), 'shortcut': False, 'fields': {'target_root': '自动验收独立工作区', 'shortcut': '不改变真实桌面快捷方式'}})
-    environment = {k: v for k, v in os.environ.items() if not k.upper().startswith('VOICE_') and k.upper() not in {'PYTHONPATH','PYTHONHOME','WEBVIEW2_BROWSER_EXECUTABLE_FOLDER'}}
+    environment = {k: v for k, v in os.environ.items() if not k.upper().startswith('ASONAI_') and k.upper() not in {'PYTHONPATH','PYTHONHOME','WEBVIEW2_BROWSER_EXECUTABLE_FOLDER'}}
     results = {'build': build, 'workspace': str(root), 'checks': [], 'fields': {'build': '同一正式包构建编号', 'workspace': '无源码与运行环境的隔离工作区', 'checks': '实际运行验收项目', 'ok':'全部隔离验收通过'}}
     def install():
         result_path = sandbox / 'installer-result.json'
@@ -124,12 +124,12 @@ def main():
         page = until(lambda: ready(root, pid))
         assert page['management_ready']
         assert psutil.pid_exists(pid)
-        assert Path(psutil.Process(pid).exe()).resolve() == (root / 'app/VoiceTerminalDesktop.exe').resolve()
+        assert Path(psutil.Process(pid).exe()).resolve() == (root / 'app/AsonaiDesktop.exe').resolve()
         wait_bundled_migrations(root)
         return pid
     pid = install()
     results['checks'].append('安装器退出后正式宿主独立存活；没有后端环境，真实组件管理页已挂载')
-    occupied = subprocess.run([str(ROOT/'.local/build/desktop/product/release/VoiceTerminal.exe'), '--install-package', str(ROOT/'.local/build/program-package/program.zip'), '--target-root', str(root)], cwd=os.environ['SYSTEMROOT'], env=environment, capture_output=True, timeout=25)
+    occupied = subprocess.run([str(ROOT/'.local/build/desktop/product/release/Asonai.exe'), '--install-package', str(ROOT/'.local/build/program-package/program.zip'), '--target-root', str(root)], cwd=os.environ['SYSTEMROOT'], env=environment, capture_output=True, timeout=25)
     assert occupied.returncode != 0 and '正在运行' in occupied.stderr.decode('utf-8', errors='replace')
     assert psutil.pid_exists(pid)
     results['checks'].append('目标真实正式程序运行时拒绝重装，原实例保持运行')
@@ -187,7 +187,7 @@ def main():
     stop(root, pid)
     # 从另一个启动工作目录再次启动正式入口。
     (root / 'data/state/workspace-ready.json').unlink(missing_ok=True)
-    subprocess.run([str(root / 'VoiceTerminal.exe')], cwd=os.environ['SYSTEMROOT'], env=environment, check=True, timeout=25)
+    subprocess.run([str(root / 'Asonai.exe')], cwd=os.environ['SYSTEMROOT'], env=environment, check=True, timeout=25)
     page = until(lambda: load(root / 'data/state/workspace-ready.json') if (root / 'data/state/workspace-ready.json').exists() else None)
     assert page['management_ready'] and page['workspace_id'] == workspace_id
     stop(root, page['pid'])
@@ -215,7 +215,7 @@ def main():
     # 目录直接搬迁后，入口不依赖旧位置或源码祖先。
     relocated = sandbox/'直接搬迁 中文目录'
     shutil.move(moved, relocated)
-    subprocess.run([str(relocated/'VoiceTerminal.exe')], cwd=os.environ['SYSTEMROOT'], env=environment, check=True, timeout=25)
+    subprocess.run([str(relocated/'Asonai.exe')], cwd=os.environ['SYSTEMROOT'], env=environment, check=True, timeout=25)
     page = until(lambda: load(relocated/'data/state/workspace-ready.json') if (relocated/'data/state/workspace-ready.json').exists() else None)
     assert page['workspace_id']==workspace_id and page['management_ready'];stop(relocated,page['pid'])
     results['checks'].append('整体目录手工搬迁后，无参数正式入口直接启动成功')
@@ -223,7 +223,7 @@ def main():
     recovery_source = sandbox/'恢复 原工作区';recovery_target = sandbox/'恢复 目标工作区'
     package = ROOT/'.local/build/program-package/program.zip'
     for candidate in (recovery_source,recovery_target):
-        subprocess.run([str(relocated/'VoiceTerminal.exe'),'--install-package',str(package),'--target-root',str(candidate)],check=True,timeout=45,capture_output=True)
+        subprocess.run([str(relocated/'Asonai.exe'),'--install-package',str(package),'--target-root',str(candidate)],check=True,timeout=45,capture_output=True)
     shared = load(recovery_source/'portable.json')['workspace_id'];layout=load(recovery_target/'portable.json');layout['workspace_id']=shared;write(recovery_target/'portable.json',layout)
     for candidate in (recovery_source,recovery_target):write(candidate/'data/config/恢复设置.json',{'value':'原数据'})
     pid = native_task(recovery_source,recovery_target,'migrate',environment,committed=True)

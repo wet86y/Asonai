@@ -11,7 +11,7 @@ use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     sync::{mpsc, watch},
 };
-use voice_desktop_common::{
+use asonai_desktop_common::{
     device_helper::preview_events, device_privilege::Owner, ssh_device::SshMediaMessage,
     app_cast,
 };
@@ -53,7 +53,7 @@ impl View {
         {
             let _ = self.app.emit_to(
                 "main",
-                "voice-terminal:window-preview",
+                "asonai:window-preview",
                 json!({"id":self.id,"closed":true}),
             );
         }
@@ -66,11 +66,11 @@ impl View {
         output().send_replace((self.id, 0, Default::default()));
         let _ = self.app.emit_to(
             "main",
-            "voice-terminal:window-preview",
+            "asonai:window-preview",
             json!({"id":self.id,"device":source}),
         );
     }
-    fn failure(&self,code:&Value){let _=self.app.emit_to("main","voice-terminal:window-preview",json!({"id":self.id,"device":self.device,"failure":code}));}
+    fn failure(&self,code:&Value){let _=self.app.emit_to("main","asonai:window-preview",json!({"id":self.id,"device":self.device,"failure":code}));}
     fn frame(&self, seq: u64, data: Vec<u8>) {
         output().send_if_modified(|frame| {
             if frame.0 != self.id || frame.1 >= seq || self.id == 0 {

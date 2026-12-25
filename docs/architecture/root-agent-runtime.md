@@ -6,20 +6,20 @@
 
 ## 根模型实际收到的引导
 
-[构建入口](../../integrations/dsh/voice-terminal/managed-prompts.mjs)读取预设前缀，将[根决策规则](../../config/shadow_agent/instructions.md)与[桥接附加规则](../../config/dsh/shadow-agent.rules.md)合为一条受管消息。完整人设模式下宿主舍弃并列提示段。核对 LLM（大语言模型）实际请求时，要同时检查系统正文、消息和本步工具描述。
+[构建入口](../../integrations/dsh/asonai/managed-prompts.mjs)读取预设前缀，将[根决策规则](../../config/shadow_agent/instructions.md)与[桥接附加规则](../../config/dsh/shadow-agent.rules.md)合为一条受管消息。完整人设模式下宿主舍弃并列提示段。核对 LLM（大语言模型）实际请求时，要同时检查系统正文、消息和本步工具描述。
 
 | 问题 | 说明的维护位置 | 模型据此采取的行动 |
 | --- | --- | --- |
-| 只剩后台任务时怎么办 | [预设前缀](../../integrations/dsh/voice-terminal/preset/shadow-agent/agent.cordis.yml)说明等待策略，根决策规则解释受理与终态 | 有独立工作就继续，否则自然结束。正常运行无需查作业，异常且结果不明时先核查原作业 |
-| 何时补查 | [当步工具引导](../../integrations/dsh/voice-terminal/src/shared/tool-guidance.ts)按实际工具提供入口，工具定义说明参数 | 缺失历史证据才回顾观察，需要完整分项才查清单。电脑程序原件补读见[操作指南](../../integrations/dsh/voice-terminal/computer-use.md) |
-| 谁维护进度 | [任务状态工具](../../integrations/dsh/voice-terminal/src/bridge/checklists.ts)引用[共用汇报规则](../../integrations/dsh/voice-terminal/src/shared/checklist-policy.ts) | 只维护自己的进度。代理目录有匹配的详细调研清单才附带 `progress`（进度摘要），无摘要不能推断任务失败或完成 |
+| 只剩后台任务时怎么办 | [预设前缀](../../integrations/dsh/asonai/preset/shadow-agent/agent.cordis.yml)说明等待策略，根决策规则解释受理与终态 | 有独立工作就继续，否则自然结束。正常运行无需查作业，异常且结果不明时先核查原作业 |
+| 何时补查 | [当步工具引导](../../integrations/dsh/asonai/src/shared/tool-guidance.ts)按实际工具提供入口，工具定义说明参数 | 缺失历史证据才回顾观察，需要完整分项才查清单。电脑程序原件补读见[操作指南](../../integrations/dsh/asonai/computer-use.md) |
+| 谁维护进度 | [任务状态工具](../../integrations/dsh/asonai/src/bridge/checklists.ts)引用[共用汇报规则](../../integrations/dsh/asonai/src/shared/checklist-policy.ts) | 只维护自己的进度。代理目录有匹配的详细调研清单才附带 `progress`（进度摘要），无摘要不能推断任务失败或完成 |
 | 如何判断观察状态 | 根决策规则区分通知、当步日记和结算 | 启动提示只说明触发来源。日记可跳过中间记录，展示状态不证明任务完成 |
 
-同一请求中的桥接受管规则只展示一份。升级时优先选当前版本，单独压缩仅含旧规则的片段时保留其中最后一份。重置说明随有效规则保留，原日志、用户引文和工具记录保持原样。验证见[请求与压缩投影](../../integrations/dsh/voice-terminal/test/bridge/managed-context.test.mjs)、[工具组合](../../integrations/dsh/voice-terminal/test/bridge/tool-guidance.test.mjs)和[加载器最终请求](../../integrations/dsh/voice-terminal/test/fixtures/loader-run.mjs)。
+同一请求中的桥接受管规则只展示一份。升级时优先选当前版本，单独压缩仅含旧规则的片段时保留其中最后一份。重置说明随有效规则保留，原日志、用户引文和工具记录保持原样。验证见[请求与压缩投影](../../integrations/dsh/asonai/test/bridge/managed-context.test.mjs)、[工具组合](../../integrations/dsh/asonai/test/bridge/tool-guidance.test.mjs)和[加载器最终请求](../../integrations/dsh/asonai/test/fixtures/loader-run.mjs)。
 
 ## 稳定交流的交付边界
 
-[根交流模块](../../voice_terminal/session/root_exchange.py)统一生成主语音交流记录。账本保留原有修订号，完整同步与随步读取使用同一份记录。双方分别结算，不必等到问答成对。
+[根交流模块](../../asonai/session/root_exchange.py)统一生成主语音交流记录。账本保留原有修订号，完整同步与随步读取使用同一份记录。双方分别结算，不必等到问答成对。
 
 - 主语音决定输入何时正式入账，携带已有精修和说话人参考。只投递有效的识别变化。`turn_id`（原发言编号）仅用于溯源，不参与确认、配对或调度。临时转写、取消输入及其精修留在本地。
 - 模型完成生成、修改计划或等待均不证明已播报。实际播放沿用 `speech_id`（播报编号）结算。打断、替换、明确停止以及异常部分交付只发一条 `delivery_interruption`（播报中断），保留原因、已听及听达不确定内容。根引起的播报不单独唤醒根。
@@ -70,7 +70,7 @@
 
 首次推理之前，模型交互面可能尚无系统头。此时重置将受管指令及语音边界一起写入同一个 `agent/inbox/spliced`（持久收件箱变更）事件，不直接向空交互面追加用户消息，也不唤醒模型。观察委派与批次材料及研究阶段切换同样被动入箱，由官方模型循环先创建系统头，再消费用户材料。已有系统头时保留系统头并替换其后的业务消息，原始记录继续保留。
 
-边界投影、界面与清单共用边界读取规则，兼容持久收件箱、已有用户型边界和 `plugin:voice-terminal/session-boundary`（旧独立语音边界记录）。`voice_session_id`（语音会话编号）、`epoch`（会话代次）及 `request_id`（边界请求编号）共同标识一次切换；同一边界从入箱到正式消费只清空一次清单，保留本代次新进度。上下文读取按 `record_start`（当前历史起始水位）过滤，并依据正式用户消息的直接来源字段排除内部受管说明。
+边界投影、界面与清单共用边界读取规则，兼容持久收件箱、已有用户型边界和 `plugin:asonai/session-boundary`（旧独立语音边界记录）。`voice_session_id`（语音会话编号）、`epoch`（会话代次）及 `request_id`（边界请求编号）共同标识一次切换；同一边界从入箱到正式消费只清空一次清单，保留本代次新进度。上下文读取按 `record_start`（当前历史起始水位）过滤，并依据正式用户消息的直接来源字段排除内部受管说明。
 
 冷恢复替换已有待领受管指令，保留消息身份、来源及语音边界；拒绝旧代次恢复时释放新取得的执行句柄。重置和退役在异步关闭观察代理与上下文端口之前先关闭准入，避免旧绑定继续创建工作。
 
@@ -127,11 +127,11 @@
 
 每个新根模型请求在稳定历史之后附加最新临时材料。首版接入 `research_state`（研究状态材料），在步骤边界更新研究目录和任务状态；其他临时来源可复用同一投影接口。模型可在同次最终 JSON（结构化输出）中声明 `omit_next`（下次省略），值为包含 `id`（本批材料编号）和 `version`（本批版本）的数组，不增加模型调用。
 
-程序只接受本次实际展示的编号及版本，下一份新逻辑请求在可变材料区移除命中的版本。原请求的传输重试保留冻结材料，后来到达的新版本照常可见。普通自然语言输出不含声明时继续按现有材料构建请求。投影只修改模型请求副本，稳定历史、原始事件、系统指令、用户约束、审批及完整工具交互保持原有保留规则。[临时材料实现](../../integrations/dsh/voice-terminal/src/bridge/root-materials.ts)
+程序只接受本次实际展示的编号及版本，下一份新逻辑请求在可变材料区移除命中的版本。原请求的传输重试保留冻结材料，后来到达的新版本照常可见。普通自然语言输出不含声明时继续按现有材料构建请求。投影只修改模型请求副本，稳定历史、原始事件、系统指令、用户约束、审批及完整工具交互保持原有保留规则。[临时材料实现](../../integrations/dsh/asonai/src/bridge/root-materials.ts)
 
 ## 受管规则与主动读取复用
 
-根恢复时核对当前有效历史、`nextStep`（下一步待领队列）及 `nextTurn`（下一轮待领队列）；普通激活在步骤准入时还核对已认领但尚未提交的消息。规则正文与当前版本一致时不再注入；带有上下文重置说明的同版规则也视为已存在。旧版待领或已认领规则沿用消息身份与会话边界更新，规则已离开有效工作面时在下一有效步骤重新载入，空结束检查不因此增加模型调用。原始日志里存在旧副本不代表本次上下文仍有规则。[规则准入](../../integrations/dsh/voice-terminal/src/bridge/managed-instructions.ts)
+根恢复时核对当前有效历史、`nextStep`（下一步待领队列）及 `nextTurn`（下一轮待领队列）；普通激活在步骤准入时还核对已认领但尚未提交的消息。规则正文与当前版本一致时不再注入；带有上下文重置说明的同版规则也视为已存在。旧版待领或已认领规则沿用消息身份与会话边界更新，规则已离开有效工作面时在下一有效步骤重新载入，空结束检查不因此增加模型调用。原始日志里存在旧副本不代表本次上下文仍有规则。[规则准入](../../integrations/dsh/asonai/src/bridge/managed-instructions.ts)
 
 图文复用由[统一上下文增量去重模块](context-reuse.md)负责，覆盖主语音、根及监控的生产者与装配入口。成功读取通过 `presentationMeta`（结果展示元数据）保存 `voice_read_context`（可信来源及读取范围）；后台工作线程计算新正文摘要、逐字核验并准备有界编码片段。装配不重新散列历史，不等待准备。首次选择全文的位置以后保持全文，准备迟到只能帮助后续新增资料。
 
@@ -143,7 +143,7 @@
 
 存量处理与后续防重复分开。统一升级使用产品成对归档和宿主原生归档，再通过正常绑定创建全新的实际语音与根会话；新会话只加载当前设置及固定规则。旧日志不直接删除或回填，归档、摘要与工具配对仍按原合同执行。
 
-回归覆盖恢复、激活、有效原件退出、代理隔离、强制载入、工具配对、原生推理签名及官方适配器的本地发送体。[主动读取回归](../../integrations/dsh/voice-terminal/test/bridge/read-context.test.mjs) · [持久会话回归](../../integrations/dsh/voice-terminal/test/bridge/persistent-session.test.mjs)
+回归覆盖恢复、激活、有效原件退出、代理隔离、强制载入、工具配对、原生推理签名及官方适配器的本地发送体。[主动读取回归](../../integrations/dsh/asonai/test/bridge/read-context.test.mjs) · [持久会话回归](../../integrations/dsh/asonai/test/bridge/persistent-session.test.mjs)
 
 ## 桌面感知接口
 
@@ -152,14 +152,14 @@
 ## 验证入口
 
 - [动作询问回归](../../tests/test_root_proposals.py)覆盖根评估结束后点击、界面与语音竞争、修改标记关联原话、重连与会话重置。
-- [自然语言澄清回归](../../tests/test_user_clarification.py)覆盖休眠、新发言、追问、显式关闭和撤销。[宿主续接回归](../../integrations/dsh/voice-terminal/test/bridge/job-continuation.test.mjs)核对真实模型请求中的待答提示和后台投递回执。
+- [自然语言澄清回归](../../tests/test_user_clarification.py)覆盖休眠、新发言、追问、显式关闭和撤销。[宿主续接回归](../../integrations/dsh/asonai/test/bridge/job-continuation.test.mjs)核对真实模型请求中的待答提示和后台投递回执。
 
 - [根调度测试](../../tests/test_root_scheduler.py)：可控时钟、空箱、同窗设置与清除降级、连续续标、跨窗有效返回、忙碌顺延、长暂停、显式触发、版本认领和逻辑请求重试。
 - [根投递测试](../../tests/test_root_delivery.py)：提醒分别保留、停止监听后恢复、引导版本竞争、旧代次回调和模拟设备变化。
-- [研究合同测试](../../integrations/dsh/voice-terminal/test/presearch.test.mjs)及[加载器组合测试](../../integrations/dsh/voice-terminal/test/loader-composition.test.mjs)：旧开关升级、旧卡片及父会话迁移、根自主研究、并发上限、同卡释放和失败恢复。
-- [材料投影测试](../../integrations/dsh/voice-terminal/test/bridge/root-materials.test.mjs)：比较实际模型请求，确认省略版本消失、稳定前缀保留、新版本可见及重试输入一致。
+- [研究合同测试](../../integrations/dsh/asonai/test/presearch.test.mjs)及[加载器组合测试](../../integrations/dsh/asonai/test/loader-composition.test.mjs)：旧开关升级、旧卡片及父会话迁移、根自主研究、并发上限、同卡释放和失败恢复。
+- [材料投影测试](../../integrations/dsh/asonai/test/bridge/root-materials.test.mjs)：比较实际模型请求，确认省略版本消失、稳定前缀保留、新版本可见及重试输入一致。
 
-按受影响范围使用 `.\.local\runtimes\python\python.exe -B -X utf8 scripts/test-backend.py`（后端测试）和 `npm --prefix integrations/dsh/voice-terminal run test:package`（插件完整包验收）。测试资料与输出使用隔离目录；真实供应商和设备连续运行的现场结论另行记录。执行方法与验证边界见[测试入口](../testing/operations-and-quality.md#按改动选择验证范围)。
+按受影响范围使用 `.\.local\runtimes\python\python.exe -B -X utf8 scripts/test-backend.py`（后端测试）和 `npm --prefix integrations/dsh/asonai run test:package`（插件完整包验收）。测试资料与输出使用隔离目录；真实供应商和设备连续运行的现场结论另行记录。执行方法与验证边界见[测试入口](../testing/operations-and-quality.md#按改动选择验证范围)。
 
 ## 委派交付核对
 

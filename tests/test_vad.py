@@ -4,8 +4,8 @@ from unittest.mock import patch
 
 import numpy as np
 
-from voice_terminal.vad.detector import FsmnVadDetector, VadActivity, VadBoundary
-from voice_terminal.resources import ResourcePolicy
+from asonai.vad.detector import FsmnVadDetector, VadActivity, VadBoundary
+from asonai.resources import ResourcePolicy
 
 
 class _FakeVadModel:
@@ -175,9 +175,9 @@ class VadTests(unittest.TestCase):
         self.assertEqual(activity.speech_start_sample, 160)
 
     def test_auto_uses_onnx_when_cpu_asset_and_backend_are_available(self) -> None:
-        with patch("voice_terminal.resources.ResourcePolicy.load",
+        with patch("asonai.resources.ResourcePolicy.load",
                    return_value=ResourcePolicy({}, vad_backend="auto")), \
-             patch("voice_terminal.vad.onnx_backend.OnnxStreamingModel", return_value=_FakeVadModel()) as onnx:
+             patch("asonai.vad.onnx_backend.OnnxStreamingModel", return_value=_FakeVadModel()) as onnx:
             detector = FsmnVadDetector(model_dir=Path("unused"), device="cpu")
 
         self.assertEqual(detector.backend, "onnx")
@@ -185,11 +185,11 @@ class VadTests(unittest.TestCase):
 
     def test_auto_falls_back_to_funasr_when_onnx_dependency_is_missing(self) -> None:
         fallback_factory = lambda **_kwargs: _FakeVadModel()
-        with patch("voice_terminal.resources.ResourcePolicy.load",
+        with patch("asonai.resources.ResourcePolicy.load",
                    return_value=ResourcePolicy({}, vad_backend="auto")), \
-             patch("voice_terminal.vad.onnx_backend.OnnxStreamingModel", side_effect=ImportError("not installed")), \
-             patch("voice_terminal.asr.model_loader.auto_model_class", return_value=fallback_factory), \
-             patch("voice_terminal.compute.device_candidates", return_value=["cpu"]):
+             patch("asonai.vad.onnx_backend.OnnxStreamingModel", side_effect=ImportError("not installed")), \
+             patch("asonai.asr.model_loader.auto_model_class", return_value=fallback_factory), \
+             patch("asonai.compute.device_candidates", return_value=["cpu"]):
             detector = FsmnVadDetector(model_dir=Path("unused"), device="cpu")
 
         self.assertEqual(detector.backend, "funasr")
@@ -197,12 +197,12 @@ class VadTests(unittest.TestCase):
 
     def test_auto_keeps_gpu_request_on_funasr(self) -> None:
         fallback_factory = lambda **_kwargs: _FakeVadModel()
-        with patch("voice_terminal.resources.ResourcePolicy.load",
+        with patch("asonai.resources.ResourcePolicy.load",
                    return_value=ResourcePolicy({}, vad_backend="auto")), \
-             patch("voice_terminal.vad.onnx_backend.OnnxStreamingModel") as onnx, \
-             patch("voice_terminal.asr.model_loader.auto_model_class", return_value=fallback_factory), \
-             patch("voice_terminal.compute.device_candidates", return_value=["cuda"]), \
-             patch("voice_terminal.tensor_runtime.activate_tensor_runtime") as tensor_runtime:
+             patch("asonai.vad.onnx_backend.OnnxStreamingModel") as onnx, \
+             patch("asonai.asr.model_loader.auto_model_class", return_value=fallback_factory), \
+             patch("asonai.compute.device_candidates", return_value=["cuda"]), \
+             patch("asonai.tensor_runtime.activate_tensor_runtime") as tensor_runtime:
             detector = FsmnVadDetector(model_dir=Path("unused"), device="cuda")
 
         self.assertEqual(detector.backend, "funasr")
@@ -212,11 +212,11 @@ class VadTests(unittest.TestCase):
 
     def test_explicit_funasr_policy_skips_onnx_even_on_cpu(self) -> None:
         fallback_factory = lambda **_kwargs: _FakeVadModel()
-        with patch("voice_terminal.resources.ResourcePolicy.load",
+        with patch("asonai.resources.ResourcePolicy.load",
                    return_value=ResourcePolicy({}, vad_backend="funasr")), \
-             patch("voice_terminal.vad.onnx_backend.OnnxStreamingModel") as onnx, \
-             patch("voice_terminal.asr.model_loader.auto_model_class", return_value=fallback_factory), \
-             patch("voice_terminal.compute.device_candidates", return_value=["cpu"]):
+             patch("asonai.vad.onnx_backend.OnnxStreamingModel") as onnx, \
+             patch("asonai.asr.model_loader.auto_model_class", return_value=fallback_factory), \
+             patch("asonai.compute.device_candidates", return_value=["cpu"]):
             detector = FsmnVadDetector(model_dir=Path("unused"), device="cpu")
 
         self.assertEqual(detector.backend, "funasr")

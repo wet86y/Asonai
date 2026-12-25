@@ -63,7 +63,7 @@
 - 子代理继续维护原来的结论、清单、日记、卡片或结构化结果。普通委派在结果可领时通知，异步工具结果直接续接。详细调研的清单按来源会话和任务编号匹配，最新摘要随根请求中的代理目录提供，不单独触发推理。正常结算后只续接明确未交付的部分，失败、取消及未知结果不自动重放。
 - 受管根的旧创建、列表、消息、中断、观察管理与调研管理工具仅供内部适配。保留 `research_cards`（卡片）、`recall_observation`（观察资料）、`agent_checklists`（清单）及原有工作流、模型列表与等待工具。
 
-实现见[调度目录](../../integrations/dsh/voice-terminal/src/subagents/dispatch.ts)和[根工具注册](../../integrations/dsh/voice-terminal/src/subagents/dispatch-tools.ts)。验收覆盖[宿主交互](../../integrations/dsh/voice-terminal/test/bridge/job-continuation.test.mjs)、[目录恢复](../../integrations/dsh/voice-terminal/test/dispatch.test.mjs)和[真实加载器](../../integrations/dsh/voice-terminal/test/fixtures/loader-run.mjs)。
+实现见[调度目录](../../integrations/dsh/asonai/src/subagents/dispatch.ts)和[根工具注册](../../integrations/dsh/asonai/src/subagents/dispatch-tools.ts)。验收覆盖[宿主交互](../../integrations/dsh/asonai/test/bridge/job-continuation.test.mjs)、[目录恢复](../../integrations/dsh/asonai/test/dispatch.test.mjs)和[真实加载器](../../integrations/dsh/asonai/test/fixtures/loader-run.mjs)。
 
 ### 受托屏幕观察
 
@@ -75,4 +75,4 @@
 
 已派发的前半句由同一发言编号关联后续要求。按住期间的识别分段保留在本次输入内，松手后的新发言单独处理。迟到精修按手势和原发言补入识别证据，已冻结请求保持原样，精修本身不重新交办任务。入箱、正式写入、执行结果分别按相应回执判断。
 
-电脑程序增加了 `cua.project.inputWindow`（复核来源窗口）与 `cua.project.inputAt`（按当步控件引用写入完整值）。这些辅助方法沿用原电脑控制工具、设备路由和权限。部分修改时应保留其余原文，详见[用户主动指定的位置](../../integrations/dsh/voice-terminal/computer-use.md#用户主动指定的位置)。补读与实时投递共用正文渲染，图片的窗口资料仅在实际模型请求中补入。
+电脑程序增加了 `cua.project.inputWindow`（复核来源窗口）与 `cua.project.inputAt`（按当步控件引用写入完整值）。这些辅助方法沿用原电脑控制工具、设备路由和权限。部分修改时应保留其余原文，详见[用户主动指定的位置](../../integrations/dsh/asonai/computer-use.md#用户主动指定的位置)。补读与实时投递共用正文渲染，图片的窗口资料仅在实际模型请求中补入。

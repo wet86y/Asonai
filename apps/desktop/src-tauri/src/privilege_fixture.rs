@@ -2,7 +2,7 @@
 use super::*;
 use serde_json::{json, Value};
 use std::path::Path;
-use voice_desktop_common::{device_privilege::Owner, ssh_device::SshDeviceTarget};
+use asonai_desktop_common::{device_privilege::Owner, ssh_device::SshDeviceTarget};
 
 fn target(root: &Path) -> Result<(u32, u64), String> {
     let pid = fs::read_to_string(root.join("ready"))
@@ -10,7 +10,7 @@ fn target(root: &Path) -> Result<(u32, u64), String> {
         .trim()
         .parse::<u32>()
         .map_err(|_| "窗口进程编号无效")?;
-    let title = format!("VoxLock form {pid}")
+    let title = format!("Asonai form {pid}")
         .encode_utf16()
         .chain(Some(0))
         .collect::<Vec<_>>();
@@ -28,7 +28,7 @@ fn batch(tree: &Value, pid: u32, window: u64) -> Result<Value, String> {
     let mut target = tree["snapshot"].clone();
     if target["processId"] != pid
         || target["windowId"] != window
-        || target["title"] != format!("VoxLock form {pid}")
+        || target["title"] != format!("Asonai form {pid}")
     {
         return Err("观察目标不属于本轮夹具".into());
     }
@@ -43,7 +43,7 @@ fn batch(tree: &Value, pid: u32, window: u64) -> Result<Value, String> {
             .ok_or("夹具缺少指定控件")
     };
     Ok(json!({"steps":[
-        {"kind":"type","window":target,"input":{"elementId":element("Fixture note")?,"text":"VoxLock QA 731"}},
+        {"kind":"type","window":target,"input":{"elementId":element("Fixture note")?,"text":"Asonai QA 731"}},
         {"kind":"invoke","window":target,"input":{"elementId":element("Fixture submit")?,"pattern":"invoke"}}
     ],"feedback":"structure"}))
 }
@@ -143,13 +143,13 @@ async fn paired(state: Arc<Desktop>, root: PathBuf, config: Value) -> Result<Val
         return Err("原生健康检查失败".into());
     }
     let journal =
-        voice_desktop_common::device_receipts::DeviceTaskReceiptJournal::new(root.clone());
+        asonai_desktop_common::device_receipts::DeviceTaskReceiptJournal::new(root.clone());
     for round in 0..2 {
         let lease = client
             .open_remote_device_session_with_workspaces(
                 vec![
                     "desktop_control".into(),
-                    voice_desktop_common::desktop_contract::CUA_CAPABILITY.into(),
+                    asonai_desktop_common::desktop_contract::CUA_CAPABILITY.into(),
                     "desktop_identity_v1".into(),
                 ],
                 vec![],

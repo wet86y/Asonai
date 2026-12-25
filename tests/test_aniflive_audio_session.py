@@ -4,8 +4,8 @@ from types import SimpleNamespace
 
 import numpy as np
 
-from voice_terminal.tts.aniflive_audio_session import AnifLiveAudioSession
-from voice_terminal.tts.controls import SpeechControls
+from asonai.tts.aniflive_audio_session import AnifLiveAudioSession
+from asonai.tts.controls import SpeechControls
 
 
 def test_audio_control_rollover_preserves_output_order_and_network_count():

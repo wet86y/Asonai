@@ -3,7 +3,7 @@ import hashlib
 import json
 from pathlib import Path
 import pytest
-from voice_terminal.tts import aniflive_layout as layout
+from asonai.tts import aniflive_layout as layout
 
 BUILDERS = ('ptx','sm100','sm120','sm75','sm80','sm86','sm89','sm90')  # 历史现场的八个转换构建器资源。
 

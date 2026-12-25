@@ -43,7 +43,7 @@ def guarded(root: Path, relative: str) -> Path:
 
 
 def write_record(root: Path, relative: str, value: dict) -> None:
-    from voice_terminal.paths import atomic_json
+    from asonai.paths import atomic_json
     path = guarded(root, relative)
     path.parent.mkdir(parents=True, exist_ok=True)
     atomic_json(path, value)
@@ -108,7 +108,7 @@ def owner_alive(pid: int) -> bool:
 
 def sweep_tasks(root: Path = ROOT, *, apply: bool = False, now: float | None = None, kind: str | None = None) -> dict:
     """sweep_tasks（登记现场回收）：未知、存活、路径异常的现场始终保留。"""
-    from voice_terminal.local_files import remove_tree
+    from asonai.local_files import remove_tree
     now = time.time() if now is None else now
     limits = policy(root)['tasks']
     base = guarded(root, '.local/tmp/tasks')
@@ -133,7 +133,7 @@ def sweep_tasks(root: Path = ROOT, *, apply: bool = False, now: float | None = N
                         raise ValueError('未知任务目录')
                     record_path = guarded(root, relative + '/asset-run.json')
                     record = json.loads(record_path.read_text(encoding='utf-8'))
-                    if (record.get('schema') != 1 or record.get('owner') != 'voice-terminal-development'
+                    if (record.get('schema') != 1 or record.get('owner') != 'asonai-development'
                             or kind.name not in {record.get('kind'), task_folder(record.get('kind', ''))}
                             or record.get('id') != run.name
                             or record.get('state') not in {'running', 'failed', 'succeeded'}):
@@ -197,7 +197,7 @@ class ManagedRun:
                 continue
         else:
             raise OSError('无法分配独立的短路径任务目录')
-        self.record = {'schema': 1, 'owner': 'voice-terminal-development', 'kind': kind,
+        self.record = {'schema': 1, 'owner': 'asonai-development', 'kind': kind,
                        'id': self.path.name, 'pid': os.getpid(), 'started_at': time.time(), 'state': 'running',
                        'keep_success': keep_success,
                        'fields': {'schema': '任务登记版本', 'owner': '资产管理所有者', 'kind': '任务类型',
@@ -215,7 +215,7 @@ class ManagedRun:
         write_record(self.root, self.relative + '/asset-run.json', self.record)
 
     def finish(self, exit_code: int = 0):
-        from voice_terminal.local_files import remove_tree
+        from asonai.local_files import remove_tree
         if not self.registered:
             maintenance_warning('未登记现场保留供复核：' + self.relative)
             return

@@ -9,11 +9,11 @@ from types import SimpleNamespace
 import httpx
 import pytest
 
-from voice_terminal.audio.player import PcmPlayer
-from voice_terminal.gpu_performance import GpuSnapshot
-from voice_terminal.tts.capabilities import TtsCapabilities, capabilities_of
-from voice_terminal.controller.speech_admission import AdmissionState
-from voice_terminal.controller.speech_pipeline import (
+from asonai.audio.player import PcmPlayer
+from asonai.gpu_performance import GpuSnapshot
+from asonai.tts.capabilities import TtsCapabilities, capabilities_of
+from asonai.controller.speech_admission import AdmissionState
+from asonai.controller.speech_pipeline import (
     safe_stream_reserve_ms,
     stream_reserve_clamp_reason,
 )
@@ -210,9 +210,9 @@ def test_remote_retry_creates_fresh_session_instead_of_returning_failed_one():
 
 def test_formal_local_retry_freezes_voice_revision_and_transaction_lease(tmp_path):
     async def scenario():
-        from voice_terminal.tts.voices import ModelVoiceLibraries
+        from asonai.tts.voices import ModelVoiceLibraries
         from tests.test_tts_voices import _wav_bytes, _create_voice
-        from voice_terminal.providers.aniflive_tts import AnifLiveTtsClient
+        from asonai.providers.aniflive_tts import AnifLiveTtsClient
         output, old, _, _ = _sentence_output_harness()
         libraries = ModelVoiceLibraries(tmp_path)
         library = libraries.for_model("test-model")
@@ -309,7 +309,7 @@ def test_streaming_segments_do_not_create_continuation_context():
 
 def test_noncontinuation_failure_is_not_retried():
     from tests.test_aniflive_tts import SpeechService
-    from voice_terminal.providers.aniflive_tts import AnifLiveTtsError
+    from asonai.providers.aniflive_tts import AnifLiveTtsError
     async def scenario():
         service, calls = SpeechService(), []
         original = service.handle
@@ -335,7 +335,7 @@ def test_noncontinuation_failure_is_not_retried():
 
 def test_partial_audio_failure_never_replays_the_segment():
     from tests.test_aniflive_tts import SpeechService
-    from voice_terminal.providers.aniflive_tts import AnifLiveTtsError
+    from asonai.providers.aniflive_tts import AnifLiveTtsError
     async def scenario():
         service = SpeechService(fail=True)
         client = service.client()
@@ -357,8 +357,8 @@ def test_partial_audio_failure_never_replays_the_segment():
 
 
 def test_legacy_optimization_cannot_disable_generic_synthesis(tmp_path):
-    from voice_terminal.config import AppConfig
-    from voice_terminal.server.product import ProductSettingsStore
+    from asonai.config import AppConfig
+    from asonai.server.product import ProductSettingsStore
     store = ProductSettingsStore(path=tmp_path/"settings.json", config=AppConfig())
     backend = store.effective_config().tts.backend
     store.save_tts_local_model({"local_optimization": False})
@@ -608,7 +608,7 @@ def test_adaptive_resume_only_raises_after_measured_rtf_or_underrun(caplog) -> N
 
     for startup_ms, rtf, expected_resume in ((0, 1.40, 1800), (0, 0.62, 400), (100, 1.40, 1800), (100, 0.62, 400)):
         caplog.clear()
-        with caplog.at_level(logging.WARNING, logger="voice_terminal.controller.speech_pipeline"):
+        with caplog.at_level(logging.WARNING, logger="asonai.controller.speech_pipeline"):
             asyncio.run(scenario(startup_ms, rtf, expected_resume))
         degraded = [r.getMessage() for r in caplog.records
                     if "controller.tts_playback_degraded" in r.getMessage()]
@@ -642,7 +642,7 @@ def test_degraded_turn_emits_single_warning_with_gpu_snapshot(caplog) -> None:
                     "clock_mhz": 2767, "sm_clock_mhz": 2745,
                     "power_w": 36.4, "utilization_percent": 41,
                     "external_processes": [{"pid": 4242, "name": "game.exe", "kind": "graphics"}],
-                    "own_processes": [{"pid": 4243, "name": "VoiceTerminalDesktop.exe", "kind": "compute"}],
+                    "own_processes": [{"pid": 4243, "name": "AsonaiDesktop.exe", "kind": "compute"}],
                     "scheduling": {"hwschmode": 2, "enabled": True, "note": "2=hardware-scheduling"},
                     "reason": None,
                 }
@@ -686,7 +686,7 @@ def test_degraded_turn_emits_single_warning_with_gpu_snapshot(caplog) -> None:
             await asyncio.gather(running, return_exceptions=True)
 
     events: list[tuple[str, dict]] = []
-    with caplog.at_level(logging.WARNING, logger="voice_terminal.controller.speech_pipeline"):
+    with caplog.at_level(logging.WARNING, logger="asonai.controller.speech_pipeline"):
         asyncio.run(scenario(events))
 
     lines = [r.getMessage() for r in caplog.records

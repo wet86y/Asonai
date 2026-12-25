@@ -6,9 +6,9 @@ from unittest.mock import AsyncMock
 import pytest
 
 from tests.test_device_remote_session import _runtime
-from voice_terminal.devices.desktop_cua import CUA_CAPABILITY, observation_cua, valid_cua_action
-from voice_terminal.devices.desktop_transport import LocalDesktopHelperTransport
-from voice_terminal.devices.router import DeviceOutcomeUnknown, DeviceTargetChanged, DeviceUnavailable
+from asonai.devices.desktop_cua import CUA_CAPABILITY, observation_cua, valid_cua_action
+from asonai.devices.desktop_transport import LocalDesktopHelperTransport
+from asonai.devices.router import DeviceOutcomeUnknown, DeviceTargetChanged, DeviceUnavailable
 
 WINDOW = dict(windowId=12, processId=42, executablePath=r"C:\fixture\demo.exe", title="示例", className="Demo",
               rect=dict(x=-100, y=20, width=100, height=60))
@@ -85,7 +85,7 @@ async def test_system_release_does_not_require_a_new_live_foreground_target(brid
 @pytest.mark.asyncio
 async def test_probe_shared_cached_and_generation_scoped(monkeypatch):
     clock = [0]
-    monkeypatch.setattr("voice_terminal.devices.desktop_transport.monotonic", lambda: clock[0])
+    monkeypatch.setattr("asonai.devices.desktop_transport.monotonic", lambda: clock[0])
     gate = asyncio.Event()
     calls = []
 
@@ -121,7 +121,7 @@ async def test_probe_shared_cached_and_generation_scoped(monkeypatch):
 ])
 async def test_invalid_health_does_not_publish_capability(monkeypatch, invalid):
     clock = [0]
-    monkeypatch.setattr("voice_terminal.devices.desktop_transport.monotonic", lambda: clock[0])
+    monkeypatch.setattr("asonai.devices.desktop_transport.monotonic", lambda: clock[0])
 
     async def send(request_id, *_):
         if clock[0] >= 5:
@@ -212,7 +212,7 @@ def bridge():
 
 @pytest.mark.asyncio
 async def test_actual_shared_mouse_admission_and_release(bridge, monkeypatch):
-    from voice_terminal.session.pointer_intents import PointerIntents
+    from asonai.session.pointer_intents import PointerIntents
     runtime, session, post = bridge
     conn = runtime.devices.connect("client", capabilities=("desktop_control", CUA_CAPABILITY))
     await runtime.device_router.attach_transport("client", SimpleNamespace(execute=AsyncMock()))
@@ -354,7 +354,7 @@ async def test_program_without_material_skips_cleanup_and_preserves_ticket_rollo
 @pytest.mark.asyncio
 async def test_remote_material_cleanup_failure_keeps_original_result(bridge, monkeypatch, caplog):
     runtime, _, post = bridge
-    from voice_terminal.devices.file_transfer import device_file_transfer_id
+    from asonai.devices.file_transfer import device_file_transfer_id
     conn = runtime.devices.connect("client", capabilities=("desktop_control", CUA_CAPABILITY))
     await runtime.device_router.attach_transport("client", SimpleNamespace(execute=AsyncMock()))
     transfer = device_file_transfer_id(conn, "fixture-call")
@@ -489,7 +489,7 @@ async def test_unnegotiated_operation_is_rejected_before_journal_acceptance(tmp_
 @pytest.mark.asyncio
 async def test_probe_refresh_preserves_only_unexpired_same_generation_evidence(monkeypatch):
     now = [0.0]
-    monkeypatch.setattr("voice_terminal.devices.desktop_transport.monotonic", lambda: now[0])
+    monkeypatch.setattr("asonai.devices.desktop_transport.monotonic", lambda: now[0])
     unblock = asyncio.Event()
 
     async def send(request_id, *_):
@@ -602,8 +602,8 @@ async def test_activation_change_during_execution_does_not_replay_original_batch
 @pytest.mark.asyncio
 @pytest.mark.parametrize("reconnect", [False, True])
 async def test_late_unknown_batch_keeps_confirmed_evidence_only_for_original_identity(tmp_path, reconnect):
-    from voice_terminal.server.websocket import SessionRuntime
-    from voice_terminal.devices.router import DeviceUnavailable
+    from asonai.server.websocket import SessionRuntime
+    from asonai.devices.router import DeviceUnavailable
     registry, journal, router, hub = _runtime(tmp_path)
     conn = await hub.open("fixture", ["desktop_control", CUA_CAPABILITY])
     args = dict(request_id="late-partial", device_id="fixture", operation="desktop.execute",
@@ -704,7 +704,7 @@ async def test_batch_revoke_after_claim_waits_for_original_receipt(tmp_path, loc
 @pytest.mark.asyncio
 async def test_unclaimed_batch_removed_when_activation_ends(tmp_path):
     from tests.legacy_approvals import DshApprovalPolicy
-    from voice_terminal.dsh.bridge import DshShadowAgentSession
+    from asonai.dsh.bridge import DshShadowAgentSession
     _, _, router, hub = _runtime(tmp_path)
     session = object.__new__(DshShadowAgentSession)
     session._activation_id = "original"
@@ -1110,7 +1110,7 @@ async def test_program_release_ticket_pins_original_owner_after_lifecycle_change
 def test_unadmitted_program_cancellation_is_durable_and_atomic_with_admission(tmp_path):
     from concurrent.futures import ThreadPoolExecutor
     from threading import Barrier
-    from voice_terminal.devices.task_journal import DeviceTaskJournal, ProgramRequestCancelled, TaskConflict
+    from asonai.devices.task_journal import DeviceTaskJournal, ProgramRequestCancelled, TaskConflict
     path = tmp_path / "program-tasks.sqlite"
     journal = DeviceTaskJournal(path)
     identity = dict(voice_session_id="voice", dsh_session_id="root", epoch=1, activation_id="old")
@@ -1278,7 +1278,7 @@ async def test_inflight_remote_command_cancel_preserves_original_execution_ident
 @pytest.mark.asyncio
 @pytest.mark.parametrize("change_epoch", [False, True])
 async def test_repeated_remote_command_preserves_original_cancel_and_output(bridge, change_epoch):
-    from voice_terminal.devices.router import DeviceResponse
+    from asonai.devices.router import DeviceResponse
 
     runtime, session, post = bridge
     session.execution_id = "original-root"

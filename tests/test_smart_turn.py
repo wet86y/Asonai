@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from voice_terminal.analysis.smart_turn import SmartTurn
+from asonai.analysis.smart_turn import SmartTurn
 
 
 def backend(monkeypatch, tmp_path, *, available=True, silent_fallback=False, warmup_failure=False, gpu_file=True):
@@ -60,9 +60,9 @@ def backend(monkeypatch, tmp_path, *, available=True, silent_fallback=False, war
         preload_dlls=lambda:preloads.append(True), RunOptions=lambda:SimpleNamespace(terminate=False),
     ))
     monkeypatch.setitem(sys.modules, "transformers", SimpleNamespace(WhisperFeatureExtractor=Extractor))
-    monkeypatch.setattr("voice_terminal.compute.device_candidates", lambda *args:["cuda", "cpu"])
+    monkeypatch.setattr("asonai.compute.device_candidates", lambda *args:["cuda", "cpu"])
     selections = []
-    monkeypatch.setattr("voice_terminal.tensor_runtime.activate_tensor_runtime", selections.append)
+    monkeypatch.setattr("asonai.tensor_runtime.activate_tensor_runtime", selections.append)
     model = SmartTurn(tmp_path, device="cuda")
     assert selections == ["cuda"]
     return model, sessions, extracted, preloads
@@ -116,7 +116,7 @@ def test_cancelled_request_never_enters_native_inference(monkeypatch, tmp_path):
 def test_optional_gpu_model_manifest_preserves_cpu_install_and_checks_gpu_checksum(tmp_path):
     import hashlib
     import json
-    from voice_terminal.analysis.model_setup import MODELS, SMART_TURN_GPU, validate
+    from asonai.analysis.model_setup import MODELS, SMART_TURN_GPU, validate
     for name, (_, revision, filenames) in MODELS.items():
         folder = tmp_path / "analysis" / name
         folder.mkdir(parents=True)
@@ -140,7 +140,7 @@ def test_optional_gpu_model_manifest_preserves_cpu_install_and_checks_gpu_checks
 
 
 def test_lane_load_warmup_and_calls_share_one_thread_and_keep_request_timings():
-    from voice_terminal.analysis.worker import AnalysisLane
+    from asonai.analysis.worker import AnalysisLane
     threads = []
 
     class Model:

@@ -17,7 +17,7 @@ sys.path.insert(0, str(ROOT))
 from packaging.requirements import Requirement
 from packaging.tags import sys_tags
 from packaging.utils import canonicalize_name, parse_wheel_filename
-from voice_terminal.tts.aniflive_environment import EXPORT_VERSIONS
+from asonai.tts.aniflive_environment import EXPORT_VERSIONS
 
 
 def read_url(url):

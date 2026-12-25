@@ -13,11 +13,11 @@ def async_test(function):
         return asyncio.run(function())
     return run
 
-from voice_terminal.audio_enhancements import AcousticMailbox, AudioEnhancements
-from voice_terminal.controller.enhancements import AudioEnhancementsMixin
-from voice_terminal.controller.turn_workspace import AudioFrame, TurnWorkspace
-from voice_terminal.asr.worker import AsrWorkerEngine
-from voice_terminal.config import AppConfig
+from asonai.audio_enhancements import AcousticMailbox, AudioEnhancements
+from asonai.controller.enhancements import AudioEnhancementsMixin
+from asonai.controller.turn_workspace import AudioFrame, TurnWorkspace
+from asonai.asr.worker import AsrWorkerEngine
+from asonai.config import AppConfig
 from unittest.mock import patch
 
 
@@ -36,7 +36,7 @@ def test_migration_and_independent_flags():
 
 
 def test_fast_mode_persists_and_selects_streaming_window_without_changing_other_flags(tmp_path):
-    from voice_terminal.server.product import ProductSettingsStore
+    from asonai.server.product import ProductSettingsStore
 
     path = tmp_path / "product-settings.json"
     store = ProductSettingsStore(path=path, config=AppConfig())
@@ -52,10 +52,10 @@ def test_fast_mode_persists_and_selects_streaming_window_without_changing_other_
 @pytest.mark.asyncio
 @pytest.mark.parametrize("failure", [None, "load", "save", "rollback"])
 async def test_fast_mode_switch_restores_listening_and_rolls_back_failed_save(tmp_path, monkeypatch, failure):
-    from voice_terminal.server.settings_runtime import ProductSettingsRuntimeMixin
-    from voice_terminal.audio_enhancements import asr_chunk_size
+    from asonai.server.settings_runtime import ProductSettingsRuntimeMixin
+    from asonai.audio_enhancements import asr_chunk_size
 
-    monkeypatch.setattr("voice_terminal.application.resource_readiness.inspect_model_resources", lambda *_: {})
+    monkeypatch.setattr("asonai.application.resource_readiness.inspect_model_resources", lambda *_: {})
     calls = []
 
     class Runtime(ProductSettingsRuntimeMixin):
@@ -206,7 +206,7 @@ async def test_vad_segment_closure_is_separate_from_business_final():
 @async_test
 async def test_streaming_cache_is_retained_until_business_final():
     engine = AsrWorkerEngine(model_dir=Path("."), device="cpu")
-    from voice_terminal.asr.streaming_model import StreamingParaformer
+    from asonai.asr.streaming_model import StreamingParaformer
     import numpy as np
     model = object.__new__(StreamingParaformer)
     model._np = np
@@ -265,13 +265,13 @@ async def test_acoustic_mailbox_is_consumed_without_shadow_and_emotion_never_wak
 async def test_acoustic_audit_failure_and_retry_snapshot_preserve_new_observations(audit_writer):
     from tests.test_scheduler_staircase import _speaking_runtime, _BlockingProvider
     from tests.test_secondary_mailbox import wait_for_calls
-    from voice_terminal.logging_setup import flush_audit_logs
+    from asonai.logging_setup import flush_audit_logs
     provider = _BlockingProvider()
     runtime = _speaking_runtime(provider)
     mailbox = AcousticMailbox()
     runtime.perception = {"voice_emotion": None, "acoustic": mailbox, "scope": 0}
     mailbox.append(["Dog"], 0, 15600)
-    with patch("voice_terminal.agent.context_audit.capture_context_snapshot", side_effect=RuntimeError("audit failed")):
+    with patch("asonai.agent.context_audit.capture_context_snapshot", side_effect=RuntimeError("audit failed")):
         task = asyncio.create_task(runtime._step((runtime.episode_id, "request"), {"USER_INPUT_FINALIZED"}))
         try:
             await wait_for_calls(provider, 1)
@@ -294,8 +294,8 @@ async def test_acoustic_audit_failure_and_retry_snapshot_preserve_new_observatio
 @pytest.mark.parametrize("failure", [None, "load", "save", "rollback"])
 async def test_dual_switch_keeps_primary_running_and_saves_only_verified_state(tmp_path, monkeypatch, failure):
     from dataclasses import replace
-    from voice_terminal.server.settings_runtime import ProductSettingsRuntimeMixin
-    monkeypatch.setattr("voice_terminal.application.resource_readiness.inspect_model_resources", lambda *_: {})
+    from asonai.server.settings_runtime import ProductSettingsRuntimeMixin
+    monkeypatch.setattr("asonai.application.resource_readiness.inspect_model_resources", lambda *_: {})
     calls = []
     class Runtime(ProductSettingsRuntimeMixin):
         async def start_listening(self):
@@ -343,8 +343,8 @@ async def test_dual_switch_keeps_primary_running_and_saves_only_verified_state(t
 @pytest.mark.asyncio
 async def test_user_stop_during_switch_revokes_resume(tmp_path, monkeypatch):
     from dataclasses import replace
-    from voice_terminal.server.settings_runtime import ProductSettingsRuntimeMixin
-    monkeypatch.setattr("voice_terminal.application.resource_readiness.inspect_model_resources", lambda *_: {})
+    from asonai.server.settings_runtime import ProductSettingsRuntimeMixin
+    monkeypatch.setattr("asonai.application.resource_readiness.inspect_model_resources", lambda *_: {})
     class Runtime(ProductSettingsRuntimeMixin):
         start_listening = AsyncMock()
         def snapshot(self):
@@ -376,7 +376,7 @@ def test_retirement_removes_only_verified_managed_files(tmp_path, monkeypatch):
     import hashlib
     import json
     from scripts import retire_sensevoice as migration
-    from voice_terminal.distribution import manifest
+    from asonai.distribution import manifest
     models = tmp_path / "models"
     old = models / "analysis/sensevoice"
     old.mkdir(parents=True)
@@ -509,7 +509,7 @@ async def test_stale_segment_revision_cannot_replace_or_fail_current_segment():
 
 @pytest.mark.asyncio
 async def test_business_commit_keeps_previously_admitted_refinement():
-    from voice_terminal.controller.episode_controller import EpisodeController
+    from asonai.controller.episode_controller import EpisodeController
     controller = object.__new__(EpisodeController)
     ws = controller.workspace = TurnWorkspace("voice", speaker_mode="filter")
     ws.final_text, ws.refined_text, ws.refinement_available = "甲乙", "一", True

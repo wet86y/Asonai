@@ -64,7 +64,7 @@ impl Material {
             .iter()
             .map(|byte| format!("{byte:02x}"))
             .collect();
-        let prefix = format!(r"Local\VoxLock.Region.{key}");
+        let prefix = format!(r"Local\Asonai.Region.{key}");
         let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<_>>();
         let consumed = new_handle(unsafe {
             CreateEventW(null(), 1, 0, wide(&format!("{prefix}.read")).as_ptr())
@@ -123,7 +123,7 @@ mod tests {
             "crop_rect":[0,0,2,2],"captured_at":1730000000.0,"windows":[],"attachments":[image("global"),image("local")]})).unwrap();
         let payload = json!({"stage":"images","generation":2,"id":"aff-1","conversation_id":"fixture","material":material.ticket});
         let reader=std::process::Command::new(root.join(".local/runtimes/python/python.exe"))
-            .args(["-I","-B","-c", "import sys,json;sys.path.insert(0,sys.argv[1]);from voice_terminal.server.region_selection import read_material;p=read_material(json.loads(sys.argv[2]));assert p['capture_id']=='aff-1' and len(p['attachments'])==2"])
+            .args(["-I","-B","-c", "import sys,json;sys.path.insert(0,sys.argv[1]);from asonai.server.region_selection import read_material;p=read_material(json.loads(sys.argv[2]));assert p['capture_id']=='aff-1' and len(p['attachments'])==2"])
             .arg(&root).arg(payload.to_string()).creation_flags(0x08000000).output().unwrap();
         assert!(
             reader.status.success(),
@@ -135,7 +135,7 @@ mod tests {
             WAIT_OBJECT_0
         );
         let name: Vec<u16> = format!(
-            r"Local\VoxLock.Region.{}",
+            r"Local\Asonai.Region.{}",
             material.ticket["key"].as_str().unwrap()
         )
         .encode_utf16()

@@ -3,9 +3,9 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "voice-terminal-backend"
+name = "asonai-backend"
 version = "1.1.1"
-description = "Windows native modular real-time voice terminal backend"
+description = "Windows native modular real-time asonai backend"
 requires-python = ">=3.12,<3.13"
 
 [tool.pytest.ini_options]

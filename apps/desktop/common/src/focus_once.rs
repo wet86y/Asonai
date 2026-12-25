@@ -66,7 +66,7 @@ pub(crate) fn request(
         return Ok("已在前台");
     }
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    if exe.file_name() != Some(OsStr::new("VoiceTerminalDesktop.exe")) {
+    if exe.file_name() != Some(OsStr::new("AsonaiDesktop.exe")) {
         return Ok("执行端不支持");
     }
     let deadline = now() + timeout.as_millis().min(60000) as u64;

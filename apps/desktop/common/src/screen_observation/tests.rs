@@ -448,7 +448,7 @@ fn reference_javascript_scores_and_decisions_match_native() {
     let script = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../../scripts/compare-observation-core.mjs");
     let node =
-        std::env::var_os("VOXLOCK_OBSERVATION_REFERENCE_NODE").unwrap_or_else(|| "node.exe".into());
+        std::env::var_os("ASONAI_OBSERVATION_REFERENCE_NODE").unwrap_or_else(|| "node.exe".into());
     let output = std::process::Command::new(node)
         .arg(script)
         .output()

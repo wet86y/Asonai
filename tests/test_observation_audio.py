@@ -10,14 +10,14 @@ from types import SimpleNamespace
 
 import pytest
 
-from voice_terminal.asr.client import AsrWorkerClient, AsrWorkerError
-from voice_terminal.asr.protocol import AudioChunk, AudioSegment
-from voice_terminal.asr.worker import AsrWorkerEngine, handle_asr_connection
-from voice_terminal.controller.realtime_controller import RealtimeController
-from voice_terminal.screen_observation.coordinator import ObservationCycle
-from voice_terminal.screen_observation.stream import MaterialDecoder
+from asonai.asr.client import AsrWorkerClient, AsrWorkerError
+from asonai.asr.protocol import AudioChunk, AudioSegment
+from asonai.asr.worker import AsrWorkerEngine, handle_asr_connection
+from asonai.controller.realtime_controller import RealtimeController
+from asonai.screen_observation.coordinator import ObservationCycle
+from asonai.screen_observation.stream import MaterialDecoder
 from tests.test_observation_coordinator import Transport
-from voice_terminal.session.secondary_mailbox import SecondaryMailbox
+from asonai.session.secondary_mailbox import SecondaryMailbox
 
 
 def audio_metadata(sequence=1):
@@ -278,7 +278,7 @@ async def test_observation_recalls_text_without_publishing_secondary_items(tmp_p
         async def close(self):
             pass
 
-    monkeypatch.setattr("voice_terminal.screen_observation.audio.AsrWorkerClient", ProgramRecognizer)
+    monkeypatch.setattr("asonai.screen_observation.audio.AsrWorkerClient", ProgramRecognizer)
     clock = SimpleNamespace(due=lambda: False, project_span=lambda *_: (1.0, 1.02, 0.001))
     permit = None
     mailbox = SecondaryMailbox()

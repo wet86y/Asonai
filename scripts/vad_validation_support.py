@@ -31,8 +31,8 @@ def build_vad_detector(
     from unittest.mock import patch
 
     if detector_factory is None or resource_policy_class is None:
-        from voice_terminal.resources import ResourcePolicy
-        from voice_terminal.vad.detector import FsmnVadDetector
+        from asonai.resources import ResourcePolicy
+        from asonai.vad.detector import FsmnVadDetector
         detector_factory = detector_factory or FsmnVadDetector
         resource_policy_class = resource_policy_class or ResourcePolicy
 
@@ -46,7 +46,7 @@ def build_vad_detector(
             # Do not let a failed ONNX candidate load the heavyweight FunASR fallback.
             stack.enter_context(
                 patch(
-                    "voice_terminal.asr.model_loader.auto_model_class",
+                    "asonai.asr.model_loader.auto_model_class",
                     side_effect=RuntimeError(
                         "FunASR fallback disabled（ONNX 验证/基准不加载原后端）"
                     ),

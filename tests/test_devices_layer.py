@@ -7,11 +7,11 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from voice_terminal.devices.manager import Devices
-from voice_terminal.devices.file_transfer import DeviceFileTransferStore
-from voice_terminal.server.websocket import SessionRuntime
-from voice_terminal.server.speaker_runtime import SpeakerRuntimeMixin
-from voice_terminal.speaker.enrollment_capture import CaptureControl
+from asonai.devices.manager import Devices
+from asonai.devices.file_transfer import DeviceFileTransferStore
+from asonai.server.websocket import SessionRuntime
+from asonai.server.speaker_runtime import SpeakerRuntimeMixin
+from asonai.speaker.enrollment_capture import CaptureControl
 
 
 def devices():
@@ -146,7 +146,7 @@ async def test_double_cancel_keeps_recording_until_release(confirmed):
 
 @pytest.mark.asyncio
 async def test_standby_capture_survives_other_switch_and_blocks_own_microphone():
-    from voice_terminal.controller.turn_controller import InputController
+    from asonai.controller.turn_controller import InputController
     runtime = object.__new__(SessionRuntime)
     runtime.devices, state = devices()
     runtime.device_state_waiters = set()
@@ -240,8 +240,8 @@ async def test_cancel_revokes_material_acceptance_before_waiting_for_remote_stop
 
 @pytest.mark.asyncio
 async def test_passive_hold_restarts_with_new_scope_and_rejects_old_sample(monkeypatch):
-    from voice_terminal.devices import materials
-    from voice_terminal.session.reference_materials import ReferenceMaterials
+    from asonai.devices import materials
+    from asonai.session.reference_materials import ReferenceMaterials
     table, state = devices()
     state.listening = True
     runtime = SimpleNamespace(devices=table, _local_desktop_transport=object(),
@@ -283,8 +283,8 @@ async def test_passive_hold_restarts_with_new_scope_and_rejects_old_sample(monke
 
 @pytest.mark.asyncio
 async def test_explicit_read_cannot_share_an_undispatched_retired_passive_sample(monkeypatch):
-    from voice_terminal.devices import materials
-    from voice_terminal.session.reference_materials import ReferenceMaterials
+    from asonai.devices import materials
+    from asonai.session.reference_materials import ReferenceMaterials
     table, state = devices(); state.listening = True
     runtime = SimpleNamespace(devices=table, _local_desktop_transport=object(),
         history=SimpleNamespace(screen_capture=SimpleNamespace(config=SimpleNamespace(enabled=False), available_for=lambda _:False)))
@@ -311,7 +311,7 @@ async def test_explicit_read_cannot_share_an_undispatched_retired_passive_sample
 
 @pytest.mark.asyncio
 async def test_reclaimed_remote_playback_key_cannot_enter_a_successor_media_stream():
-    from voice_terminal.devices.remote_playback import RemotePlaybackOutbox
+    from asonai.devices.remote_playback import RemotePlaybackOutbox
     runtime = object.__new__(SessionRuntime)
     runtime.devices, state = devices(); state.listening = True
     runtime.devices.commit_switch(runtime.devices.select("program-client",runtime.devices.generation))
@@ -346,8 +346,8 @@ async def test_reclaimed_remote_playback_key_cannot_enter_a_successor_media_stre
 
 @pytest.mark.asyncio
 async def test_display_send_rechecks_original_device_window_and_conversation():
-    from voice_terminal.server.floating_display import FloatingDisplaySession
-    from voice_terminal.agent.display_decision import DisplayDecision
+    from asonai.server.floating_display import FloatingDisplaySession
+    from asonai.agent.display_decision import DisplayDecision
     table, _ = devices()
     published = []
     async def publish(value): published.append(value)
@@ -369,11 +369,11 @@ async def test_display_send_rechecks_original_device_window_and_conversation():
 
 @pytest.mark.asyncio
 async def test_display_revoked_while_waiting_for_socket_lock_never_reaches_wire():
-    from voice_terminal.agent.display_decision import DisplayDecision
-    from voice_terminal.server.floating_display import FloatingDisplaySession
-    from voice_terminal.server.http_api import _VoiceSocketWriter, _forward_events
-    from voice_terminal.server.snapshot import ProtocolSequencer
-    from voice_terminal.core.event_bus import EventBus
+    from asonai.agent.display_decision import DisplayDecision
+    from asonai.server.floating_display import FloatingDisplaySession
+    from asonai.server.http_api import _VoiceSocketWriter, _forward_events
+    from asonai.server.snapshot import ProtocolSequencer
+    from asonai.core.event_bus import EventBus
     table, _ = devices()
     runtime = SimpleNamespace(devices=table, conversation=SimpleNamespace(conversation_id="conversation-a"), bus=EventBus())
     display = FloatingDisplaySession(runtime)
@@ -402,7 +402,7 @@ async def test_display_revoked_while_waiting_for_socket_lock_never_reaches_wire(
 
 
 def test_same_window_generation_can_renew_a_changed_server_executor_binding():
-    from voice_terminal.server.floating_display import FloatingDisplaySession
+    from asonai.server.floating_display import FloatingDisplaySession
     table, _ = devices()
     display = FloatingDisplaySession(SimpleNamespace(devices=table))
     assert display.set_mode("window-a", {"enabled":True,"generation":2})

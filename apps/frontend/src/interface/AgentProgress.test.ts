@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { mount } from '@vue/test-utils'
 import { describe, expect, it } from 'vitest'
-import { readShadowProduct } from '../composables/voiceTerminalProjection'
+import { readShadowProduct } from '../composables/asonaiProjection'
 import AgentProgress from './AgentProgress.vue'
 
 const shadow = { trace: [], context: '', cache: '', status: '' }

@@ -3,5 +3,5 @@
 version = 4
 
 [[package]]
-name = "voxlock-overlay-filter"
+name = "asonai-overlay-filter"
 version = "0.1.0"

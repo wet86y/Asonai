@@ -20,7 +20,7 @@ use windows_sys::Win32::{
 };
 
 const FRAME_MESSAGE: u32 = WM_APP + 1;
-const CLASS: &str = "VoiceTerminalCaptureCornersProbe";
+const CLASS: &str = "AsonaiCaptureCornersProbe";
 pub const BACKGROUND: [u8; 3] = [30, 46, 62];
 pub const COVER: [u8; 3] = [32, 104, 80];
 const TEXT: [u8; 3] = [237, 240, 247];
@@ -30,7 +30,7 @@ const REGION: u32 = b'3' as u32;
 const SHOT: u32 = 0x20;
 const WATCH: u32 = b'O' as u32;
 
-pub use super::voice_desktop_common::capture_indicator::render::*;
+pub use super::asonai_desktop_common::capture_indicator::render::*;
 
 fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain([0]).collect()

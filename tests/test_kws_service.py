@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import time
 
-from voice_terminal.kws.service import KwsAudioFrame, KwsWorker
+from asonai.kws.service import KwsAudioFrame, KwsWorker
 
 
 class _Detector:

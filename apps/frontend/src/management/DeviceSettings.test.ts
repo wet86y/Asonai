@@ -8,7 +8,7 @@ import { productApi } from '../product/api'
 import { refreshRemoteConnection } from '../product/remote-client-runtime'
 
 const foundHost: DiscoveredDevice = {
-  host_id: 'server-a', display_name: '服务端 A', hostname: 'voice-terminal-server-a.local.',
+  host_id: 'server-a', display_name: '服务端 A', hostname: 'asonai-server-a.local.',
   addresses: ['192.168.1.20'], pairing_port: 18766, ssh_port: 22, protocol_version: 1,
   compatible: true, state: 'ready', capabilities: ['remote_management', 'device_tasks', 'audio'], fields: {},
 }
@@ -104,7 +104,7 @@ describe('DeviceSettings（设备设置）', () => {
       host_id: foundHost.host_id, display_name: foundHost.display_name, addresses: foundHost.addresses,
       address: foundHost.addresses[0], port: foundHost.ssh_port, username: 'tester',
       host_key_sha256: 'SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',
-      credential_ref: 'VoiceTerminal/device/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+      credential_ref: 'Asonai/device/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
     }
     sshConnected = true
   }
@@ -137,7 +137,7 @@ describe('DeviceSettings（设备设置）', () => {
         host_id: hostId, display_name: foundHost.display_name, addresses: foundHost.addresses,
         address: foundHost.addresses[0], port: foundHost.ssh_port, username: 'tester',
         host_key_sha256: 'SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',
-        credential_ref: 'VoiceTerminal/device/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+        credential_ref: 'Asonai/device/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
       }
       currentStatus = makeConfig('remote', false)
       currentStatus.device_config = { ...saved, mode: 'remote', desired_role: 'remote_client', paired_host: paired,
@@ -244,7 +244,7 @@ describe('DeviceSettings（设备设置）', () => {
     wrapper = mount(DeviceSettings)
     await flushPromises()
     await wrapper.get('input[aria-label="广播并接受配对"]').setValue(true)
-    expect(wrapper.get('.server-name-display').text()).toContain('Voice Terminal')
+    expect(wrapper.get('.server-name-display').text()).toContain('Asonai')
     expect(wrapper.find('#device-server-name').exists()).toBe(false)
     await wrapper.findAll('button').find(button => button.text() === '重命名')!.trigger('click')
     await wrapper.get('#device-server-name').setValue('  书房语音服务端  ')
@@ -365,10 +365,10 @@ describe('DeviceSettings（设备设置）', () => {
     expect(wrapper!.get('.server-connection-row .connection-state').text()).toBe(connected ? '已连接' : '可连接')
 
     vi.mocked(nativeDeviceApi.searchDevices).mockResolvedValue({ protocol_version: 1, fields: {}, devices: [
-      { ...foundHost, display_name: 'Voice Terminal rver-a' },
+      { ...foundHost, display_name: 'Asonai rver-a' },
     ] })
     await vi.advanceTimersByTimeAsync(10000)
-    expect(name()).toBe('Voice Terminal rver-a')
+    expect(name()).toBe('Asonai rver-a')
     expect(currentStatus.device_config).toEqual(savedConfig)
     expect(nativeDeviceApi.saveDeviceConfig).not.toHaveBeenCalled()
     expect(nativeDeviceApi.connectSshHost).not.toHaveBeenCalled()
@@ -1024,7 +1024,7 @@ describe('DeviceSettings（设备设置）', () => {
       host_id: 'server-a', display_name: '服务端 A', addresses: foundHost.addresses,
       address: foundHost.addresses[0], port: foundHost.ssh_port, username: 'tester',
       host_key_sha256: 'SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',
-      credential_ref: 'VoiceTerminal/device/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+      credential_ref: 'Asonai/device/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
     }
     sshConnected = true
     taskRunning = true

@@ -2,8 +2,8 @@ from __future__ import annotations
 
 import pytest
 
-from voice_terminal.devices.desktop_transport import LocalDesktopHelperTransport
-from voice_terminal.devices.router import DeviceOutcomeUnknown, DeviceRequest, DeviceUnavailable
+from asonai.devices.desktop_transport import LocalDesktopHelperTransport
+from asonai.devices.router import DeviceOutcomeUnknown, DeviceRequest, DeviceUnavailable
 
 
 def request(device_id: str = "host-a") -> DeviceRequest:

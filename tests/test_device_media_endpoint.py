@@ -17,24 +17,24 @@ import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-from voice_terminal.config import AppConfig, PersonaConfig
-from voice_terminal.audio.player import PcmPlayer
-from voice_terminal.devices.capture_router import SelectableCapturePort
-from voice_terminal.devices.client_tts import RemoteClientTtsSession
-from voice_terminal.devices.media_protocol import (
+from asonai.config import AppConfig, PersonaConfig
+from asonai.audio.player import PcmPlayer
+from asonai.devices.capture_router import SelectableCapturePort
+from asonai.devices.client_tts import RemoteClientTtsSession
+from asonai.devices.media_protocol import (
     PROTOCOL_VERSION, MediaFrame, MediaProtocolError, create_tts_control, encode_frame,
 )
-from voice_terminal.devices.opus_codec import OpusDecoder, OpusEncoder, find_opus_library
-from voice_terminal.devices.remote_playback import RemotePlaybackOutbox, decode_playback_frame
-from voice_terminal.devices.trust import (
+from asonai.devices.opus_codec import OpusDecoder, OpusEncoder, find_opus_library
+from asonai.devices.remote_playback import RemotePlaybackOutbox, decode_playback_frame
+from asonai.devices.trust import (
     DeviceRequestAuthenticator,
     DeviceTrustStore,
     device_request_proof_message,
 )
-from voice_terminal.model_registry.service import ModelRegistryService
-from voice_terminal.server.product import ProductSettingsStore
-from voice_terminal.server.http_api import _device_media_playback_acceptance
-from voice_terminal.server.websocket import SessionRuntime, create_app
+from asonai.model_registry.service import ModelRegistryService
+from asonai.server.product import ProductSettingsStore
+from asonai.server.http_api import _device_media_playback_acceptance
+from asonai.server.websocket import SessionRuntime, create_app
 
 
 class _Vault:
@@ -143,11 +143,11 @@ async def _signed_gateway_post(app, private_key, device_id: str, path: str, payl
             timestamp_ms=timestamp_ms, payload=payload,
         )
         headers = {
-            "x-voice-terminal-device-id": device_id,
-            "x-voice-terminal-core-session-id": challenge["core_session_id"],
-            "x-voice-terminal-challenge": challenge["challenge"],
-            "x-voice-terminal-timestamp-ms": str(timestamp_ms),
-            "x-voice-terminal-signature": base64.b64encode(private_key.sign(proof)).decode("ascii"),
+            "x-asonai-device-id": device_id,
+            "x-asonai-core-session-id": challenge["core_session_id"],
+            "x-asonai-challenge": challenge["challenge"],
+            "x-asonai-timestamp-ms": str(timestamp_ms),
+            "x-asonai-signature": base64.b64encode(private_key.sign(proof)).decode("ascii"),
         }
         response = await client.post(path, json=payload, headers=headers)
         return response
@@ -159,9 +159,9 @@ def test_signed_media_websocket_maps_device_clock_and_output_eof(
     tmp_path: Path, caplog, monkeypatch, downlink_codec: str, client_tts_direct: bool,
 ) -> None:
     async def scenario() -> None:
-        from voice_terminal.server import http_api as server_http_api
+        from asonai.server import http_api as server_http_api
 
-        caplog.set_level(logging.INFO, logger="voice_terminal.server.http_api")
+        caplog.set_level(logging.INFO, logger="asonai.server.http_api")
         host_clock = [100.0]
 
         def monotonic_clock() -> float:
@@ -197,7 +197,7 @@ def test_signed_media_websocket_maps_device_clock_and_output_eof(
         model_registry = ModelRegistryService(
             config=config, registry_path=tmp_path / "config" / "model-registry.json", vault=_Vault(),
         )
-        with patch.dict(os.environ, {"VOICE_WEB_ORIGINS": "http://127.0.0.1:9123"}):
+        with patch.dict(os.environ, {"ASONAI_WEB_ORIGINS": "http://127.0.0.1:9123"}):
             app = create_app(runtime, model_registry=model_registry, product_settings=settings)
             app.state.test_gateway_origin = f"http://127.0.0.1:{gateway_port}"
 
@@ -302,11 +302,11 @@ def test_signed_media_websocket_maps_device_clock_and_output_eof(
         )
         headers = [
             (b"host", f"127.0.0.1:{gateway_port}".encode()),
-            (b"x-voice-terminal-device-id", b"client-media"),
-            (b"x-voice-terminal-core-session-id", challenge["core_session_id"].encode("ascii")),
-            (b"x-voice-terminal-challenge", challenge["challenge"].encode("ascii")),
-            (b"x-voice-terminal-timestamp-ms", str(timestamp_ms).encode("ascii")),
-            (b"x-voice-terminal-signature", base64.b64encode(private_key.sign(proof))),
+            (b"x-asonai-device-id", b"client-media"),
+            (b"x-asonai-core-session-id", challenge["core_session_id"].encode("ascii")),
+            (b"x-asonai-challenge", challenge["challenge"].encode("ascii")),
+            (b"x-asonai-timestamp-ms", str(timestamp_ms).encode("ascii")),
+            (b"x-asonai-signature", base64.b64encode(private_key.sign(proof))),
         ]
         query = (
             f"protocol_version={PROTOCOL_VERSION}&stream_id=stream-media-1"
@@ -651,7 +651,7 @@ def test_signed_media_websocket_maps_device_clock_and_output_eof(
 
 def test_unfinished_interaction_switch_expires_without_restoring_old_lease(tmp_path: Path, monkeypatch) -> None:
     async def scenario() -> None:
-        import voice_terminal.server.websocket as server_websocket
+        import asonai.server.websocket as server_websocket
 
         monkeypatch.setattr(server_websocket, "INTERACTION_SWITCH_TIMEOUT_SECONDS", 0.01)
         config = AppConfig(
@@ -683,8 +683,8 @@ def test_unfinished_interaction_switch_expires_without_restoring_old_lease(tmp_p
 def test_runtime_switches_between_remote_devices_without_reusing_the_old_stream(tmp_path: Path) -> None:
     """跨远端设备切换时先撤销旧流，只授予一个新租约，并拒绝并发切换。"""
     async def scenario() -> None:
-        from voice_terminal.devices.pcm_stream import PcmInputStream
-        from voice_terminal.devices.remote_capture import RemoteAudioCapture, RemoteAudioCaptureError
+        from asonai.devices.pcm_stream import PcmInputStream
+        from asonai.devices.remote_capture import RemoteAudioCapture, RemoteAudioCaptureError
 
         config = AppConfig(
             model_dir=tmp_path / "models",
@@ -782,8 +782,8 @@ def test_runtime_switches_between_remote_devices_without_reusing_the_old_stream(
 
 def test_remote_session_disconnect_recovers_local_and_rejects_old_lease_frames(tmp_path: Path) -> None:
     async def scenario() -> None:
-        from voice_terminal.devices.pcm_stream import PcmInputStream
-        from voice_terminal.devices.remote_capture import RemoteAudioCapture, RemoteAudioCaptureError
+        from asonai.devices.pcm_stream import PcmInputStream
+        from asonai.devices.remote_capture import RemoteAudioCapture, RemoteAudioCaptureError
 
         config = AppConfig(
             model_dir=tmp_path / "models",

@@ -1,5 +1,5 @@
-from voice_terminal.providers.deepseek import DeepSeekClient
-from voice_terminal.session.context_frames import ContextFrame, ContextLane
+from asonai.providers.deepseek import DeepSeekClient
+from asonai.session.context_frames import ContextFrame, ContextLane
 
 
 def test_summary_profile_has_no_speech_contract_and_preserves_summary_lane():

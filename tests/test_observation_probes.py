@@ -5,11 +5,11 @@ import pytest
 
 from tests.test_observation_coordinator import Transport, material
 from tests.test_observation_delegation import GUIDE, image, setup
-from voice_terminal.screen_observation.archive import ObservationExpired
-from voice_terminal.screen_observation.coordinator import ObservationCycle
-from voice_terminal.screen_observation.queries import validate_watch_asset
-from voice_terminal.screen_observation.worker import ObservationWorker
-from voice_terminal.session.ledger import SessionLedger
+from asonai.screen_observation.archive import ObservationExpired
+from asonai.screen_observation.coordinator import ObservationCycle
+from asonai.screen_observation.queries import validate_watch_asset
+from asonai.screen_observation.worker import ObservationWorker
+from asonai.session.ledger import SessionLedger
 
 
 def region(method="ink"):

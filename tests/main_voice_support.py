@@ -5,12 +5,12 @@ from types import SimpleNamespace
 
 import httpx
 
-from voice_terminal.agent.episode import AgentEpisodeRuntime
-from voice_terminal.providers.deepseek import DeepSeekClient
-from voice_terminal.screen_observation.coordinator import ObservationCycle
-from voice_terminal.screen_observation.service import ScreenObservationService
-from voice_terminal.session.ledger import SessionLedger
-from voice_terminal.session.runtime import ConversationRuntime
+from asonai.agent.episode import AgentEpisodeRuntime
+from asonai.providers.deepseek import DeepSeekClient
+from asonai.screen_observation.coordinator import ObservationCycle
+from asonai.screen_observation.service import ScreenObservationService
+from asonai.session.ledger import SessionLedger
+from asonai.session.runtime import ConversationRuntime
 from tests.test_observation_coordinator import Transport
 
 
@@ -57,14 +57,14 @@ async def ready_images_followup(tmp_path, *, failed_reference_upload=False, incl
     client.begin_observation_cycle(cycle.cycle_id)
     runtime, events = main_voice(client, ledger)
     # 此场景验收主语音可将历史取证交给根代理，使用真实无参委派定义。
-    from voice_terminal.shadow_agent.contracts import request_shadow_action_definition
+    from asonai.shadow_agent.contracts import request_shadow_action_definition
     runtime.registry.action_definitions = lambda: [request_shadow_action_definition()]
     displayed = []
     display_enabled = False
     if include_display:
-        from voice_terminal.core.event_bus import EventBus
-        from voice_terminal.server.floating_display import FloatingDisplaySession
-        from voice_terminal.devices.manager import Devices
+        from asonai.core.event_bus import EventBus
+        from asonai.server.floating_display import FloatingDisplaySession
+        from asonai.devices.manager import Devices
         target = SimpleNamespace(conversation=runtime.conversation, bus=EventBus(displayed.append),
                                  devices=Devices())
         target.devices.connect("server")

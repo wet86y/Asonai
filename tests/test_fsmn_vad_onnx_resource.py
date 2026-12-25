@@ -6,7 +6,7 @@ import hashlib
 import json
 from pathlib import Path
 
-from voice_terminal.resource_distribution import ResourceCatalog, ResourceManager
+from asonai.resource_distribution import ResourceCatalog, ResourceManager
 
 
 ROOT = Path(__file__).resolve().parents[1]

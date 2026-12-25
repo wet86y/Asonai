@@ -28,7 +28,7 @@ def outputs():
     capability = f"desktop_cua_v{VERSION}"
     def array(names):
         return json.dumps(names)
-    yield "voice_terminal/devices/desktop_contract.py", f"""# {header}
+    yield "asonai/devices/desktop_contract.py", f"""# {header}
 CUA_VERSION = {VERSION}  # 电脑操控协议版本
 CUA_CAPABILITY = "{capability}"  # 租约能力
 CUA_OPERATIONS = frozenset({array(APPS)})  # 应用操作
@@ -43,7 +43,7 @@ pub(crate) const REMOTE_DEVICE_OPERATIONS: &[&str] = &{array(REMOTE + SHARED + N
 #[cfg(feature = "ssh-device")]
 pub(crate) const NATIVE_LEASE: &[&str] = &{array(NATIVE + SIGNALS)}; // 需要原生租约
 """
-    yield "integrations/dsh/voice-terminal/src/shared/desktop-contract.ts", f"""// {header}
+    yield "integrations/dsh/asonai/src/shared/desktop-contract.ts", f"""// {header}
 export const nativeCapability = '{capability}' // 租约能力
 export const rootDeviceTools = {array(ROOT_ONLY + HISTORY)} as const // 根业务入口
 export const deviceQueries: ReadonlySet<string> = new Set({array(QUERIES)}) // 委派只读查询

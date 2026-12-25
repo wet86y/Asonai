@@ -39,7 +39,7 @@ try {
   $BuildInfo=[Diagnostics.ProcessStartInfo]::new()
   $BuildInfo.FileName=$Cargo;$BuildInfo.WorkingDirectory=$TaskRoot
   # 与正式原生入口复用同一软件源配置及 target（编译缓存），不另建源或环境。
-  $BuildInfo.Arguments='--config "'+(Join-Path $TaskLocal 'cache/cargo/source.toml')+'" test --release --manifest-path apps/desktop/Cargo.toml -p voice-desktop-common --features ssh-device,native-audio --offline --locked --lib --no-run --message-format=json'
+  $BuildInfo.Arguments='--config "'+(Join-Path $TaskLocal 'cache/cargo/source.toml')+'" test --release --manifest-path apps/desktop/Cargo.toml -p asonai-desktop-common --features ssh-device,native-audio --offline --locked --lib --no-run --message-format=json'
   $BuildInfo.UseShellExecute=$false;$BuildInfo.CreateNoWindow=$true;$BuildInfo.RedirectStandardOutput=$true;$BuildInfo.RedirectStandardError=$true
   $BuildProcess=[Diagnostics.Process]::new();$BuildProcess.StartInfo=$BuildInfo
   if (-not $BuildProcess.Start()) {throw '没有启动验收编译'}
@@ -53,7 +53,7 @@ try {
   $BuildExit=$BuildProcess.ExitCode;$BuildProcess.Dispose()
   if ($BuildExit) {Get-Content -LiteralPath $BuildErrors -Tail 35;throw '原生观察验收编译失败；软件源配置由 scripts/test-native.ps1 维护，缺少时请通过正式原生入口准备。'}
   $Executable=Get-Content -LiteralPath $BuildMessages -Encoding UTF8 | ForEach-Object {
-    try {$Message=$_ | ConvertFrom-Json;if ($Message.reason -eq 'compiler-artifact' -and $Message.target.name -eq 'voice_desktop_common' -and $Message.executable) {$Message.executable}} catch {}
+    try {$Message=$_ | ConvertFrom-Json;if ($Message.reason -eq 'compiler-artifact' -and $Message.target.name -eq 'asonai_desktop_common' -and $Message.executable) {$Message.executable}} catch {}
   } | Select-Object -Last 1
   if (-not $Executable) {throw '编译没有提供测试程序路径'}
   $Results=[Collections.Generic.List[object]]::new()
@@ -89,14 +89,14 @@ try {
   # 常规观察测试刻意移除 Node.js（脚本运行时）搜索路径，验证产品运行不依赖它。
   Invoke-ObservationCase 'native-contract' @('observation','--test-threads=1') @{'PATH'=(Join-Path $env:SystemRoot 'System32')}
   Invoke-ObservationCase 'runtime-contract' @('ffmpeg','--test-threads=1')
-  if ($Reference) {Invoke-ObservationCase 'reference-parity' @('reference_javascript','--ignored','--nocapture') @{'VOXLOCK_OBSERVATION_REFERENCE_NODE'=$ReferenceNode}}
+  if ($Reference) {Invoke-ObservationCase 'reference-parity' @('reference_javascript','--ignored','--nocapture') @{'ASONAI_OBSERVATION_REFERENCE_NODE'=$ReferenceNode}}
   if ($RealCapture) {Invoke-ObservationCase 'native-desktop' @('real_native_desktop_capture','--ignored','--nocapture')}
   if ($Stress) {Invoke-ObservationCase 'stress-four-cycles' @('stress_four_native','--ignored','--nocapture')}
   if ($Ffmpeg) {
-    Invoke-ObservationCase 'capture-synthetic' @('synthetic_ffmpeg_stream','--ignored','--nocapture') @{'VOXLOCK_TEST_FFMPEG'=$Ffmpeg}
-    Invoke-ObservationCase 'capture-hard-exit' @('hard_exit_reaps_ffmpeg','--ignored','--nocapture') @{'VOXLOCK_TEST_FFMPEG'=$Ffmpeg}
-    if ($RealCapture) {Invoke-ObservationCase 'capture-desktop' @('real_desktop_capture','--ignored','--nocapture') @{'VOXLOCK_TEST_FFMPEG'=$Ffmpeg}}
-    if ($Stress) {Invoke-ObservationCase 'stress-capture-pipeline' @('stress_ffmpeg_native_pipeline','--ignored','--nocapture') @{'VOXLOCK_TEST_FFMPEG'=$Ffmpeg}}
+    Invoke-ObservationCase 'capture-synthetic' @('synthetic_ffmpeg_stream','--ignored','--nocapture') @{'ASONAI_TEST_FFMPEG'=$Ffmpeg}
+    Invoke-ObservationCase 'capture-hard-exit' @('hard_exit_reaps_ffmpeg','--ignored','--nocapture') @{'ASONAI_TEST_FFMPEG'=$Ffmpeg}
+    if ($RealCapture) {Invoke-ObservationCase 'capture-desktop' @('real_desktop_capture','--ignored','--nocapture') @{'ASONAI_TEST_FFMPEG'=$Ffmpeg}}
+    if ($Stress) {Invoke-ObservationCase 'stress-capture-pipeline' @('stress_ffmpeg_native_pipeline','--ignored','--nocapture') @{'ASONAI_TEST_FFMPEG'=$Ffmpeg}}
   }
   Write-Host ('原生观察所选范围验收通过（'+($SelectedScope -join '、')+'）；报告：'+$ReportRoot)
 } finally {

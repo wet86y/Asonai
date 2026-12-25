@@ -42,13 +42,13 @@ export interface FloatingWindowModel extends FloatingWindowProjection {
 }
 
 /** FLOATING_WINDOW_MODEL_EVENT（悬浮窗状态事件）：携带只读动效快照。 */
-export const FLOATING_WINDOW_MODEL_EVENT = 'voice-terminal:floating-model'
+export const FLOATING_WINDOW_MODEL_EVENT = 'asonai:floating-model'
 /** FLOATING_WINDOW_ERROR_EVENT（悬浮窗错误事件）：通知主工作台入口切换失败。 */
-export const FLOATING_WINDOW_ERROR_EVENT = 'voice-terminal:floating-error'
+export const FLOATING_WINDOW_ERROR_EVENT = 'asonai:floating-error'
 /** FLOATING_WINDOW_CONTROL_EVENT（悬浮窗语音操作）：由原生窗口转交主工作台。 */
-export const FLOATING_WINDOW_CONTROL_EVENT = 'voice-terminal:floating-control'
+export const FLOATING_WINDOW_CONTROL_EVENT = 'asonai:floating-control'
 /** FLOATING_WINDOW_WORKBENCH_EVENT（返回工作台事件）：恢复主页而非停留在设置页。 */
-export const FLOATING_WINDOW_WORKBENCH_EVENT = 'voice-terminal:floating-workbench'
+export const FLOATING_WINDOW_WORKBENCH_EVENT = 'asonai:floating-workbench'
 /** FloatingSessionAction（语音输入操作）：使用明确目标，避免迟到点击反向切换。 */
 export type FloatingSessionAction = 'silence' | 'start'
 

@@ -38,8 +38,8 @@ fn raw_packet(payload: Vec<u8>) -> Vec<u8> {
 }
 
 pub const ARGUMENT: &str = "--device-worker"; // ARGUMENT（设备工作进程参数）。
-const TOKEN_ENV: &str = "VOICE_DEVICE_WORKER_TOKEN"; // TOKEN_ENV（单次启动凭据环境变量）。
-pub const HELPER_PATH_ENV: &str = "VOICE_DEVICE_HELPER_PATH"; // HELPER_PATH_ENV（受管 DSH 辅助脚本路径）。
+const TOKEN_ENV: &str = "ASONAI_DEVICE_WORKER_TOKEN"; // TOKEN_ENV（单次启动凭据环境变量）。
+pub const HELPER_PATH_ENV: &str = "ASONAI_DEVICE_HELPER_PATH"; // HELPER_PATH_ENV（受管 DSH 辅助脚本路径）。
 const MAX_FRAME: usize = 512 * 1024; // MAX_FRAME（控制消息最大字节数）。
 const MAX_PLAYBACK_PCM_BYTES: usize = 8 * 1024; // MAX_PLAYBACK_PCM_BYTES（单次 IPC 播放采样上限）。
 

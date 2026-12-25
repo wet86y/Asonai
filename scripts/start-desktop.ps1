@@ -9,12 +9,12 @@ if ($UiPreview) {
   if ($LASTEXITCODE) {throw '演示宿主构建失败。'}
   & (Join-Path $PSScriptRoot 'build-desktop.ps1') -BuildTarget product -OptimizationLevel debug -DemoLauncherOnly -SkipFrontend
   if ($LASTEXITCODE) {throw '演示启动器构建失败。'}
-  Copy-Item -LiteralPath (Join-Path $DesktopRepo '.local/build/desktop/product/debug/VoiceTerminalUIDemo.exe') -Destination (Join-Path $DesktopRepo '.local/VoiceTerminalUIDemo.exe') -Force
-  & (Join-Path $DesktopRepo '.local/build/desktop/product/debug/VoiceTerminalDesktop.exe') '--root' $DesktopRepo '--ui-preview'
+  Copy-Item -LiteralPath (Join-Path $DesktopRepo '.local/build/desktop/product/debug/AsonaiUIDemo.exe') -Destination (Join-Path $DesktopRepo '.local/AsonaiUIDemo.exe') -Force
+  & (Join-Path $DesktopRepo '.local/build/desktop/product/debug/AsonaiDesktop.exe') '--root' $DesktopRepo '--ui-preview'
   exit $LASTEXITCODE
 }
 if (-not $InstallRoot) {$InstallRoot=Join-Path $DesktopRepo '.local'}
-$Executable=Join-Path $InstallRoot 'VoiceTerminal.exe'
+$Executable=Join-Path $InstallRoot 'Asonai.exe'
 if (-not (Test-Path -LiteralPath $Executable -PathType Leaf)) {throw '缺少正式入口，请先执行 npm run desktop:publish（本地发布）。'}
 $Arguments=@()
 if ($Dev) {$Arguments+=@('--dev','--source-root',$DesktopRepo)}

@@ -13,8 +13,8 @@ test('简要结果保留跳过、失败退出码和完整输出，同一结果�
   await mkdir(temporaryRoot, { recursive: true })
   const directory = await mkdtemp(join(temporaryRoot, 'test-feedback-'))
   const fixture = join(directory, 'feedback.test.mjs'), report = join(directory, 'result.json')
-  const env = { ...process.env, VOICE_TEST_REPORT: report, VOICE_TEST_KIND: 'feedback-fixture',
-    VOICE_TEST_SELECTION: JSON.stringify(['isolated-fixture']), VOICE_TEST_FULL_OUTPUT: '0' }
+  const env = { ...process.env, ASONAI_TEST_REPORT: report, ASONAI_TEST_KIND: 'feedback-fixture',
+    ASONAI_TEST_SELECTION: JSON.stringify(['isolated-fixture']), ASONAI_TEST_FULL_OUTPUT: '0' }
   delete env.NODE_TEST_CONTEXT
   const run = () => spawnSync(process.execPath, ['--test',
     `--test-reporter=${new URL('../scripts/test-summary-reporter.mjs', import.meta.url).href}`, fixture],
@@ -45,7 +45,7 @@ test('简要结果保留跳过、失败退出码和完整输出，同一结果�
     // 报告目录不可写时保留原始证据，不能把通过改成失败或声称旧报告已更新。
     await writeFile(fixture, `import test from 'node:test'; test('pass',()=>console.log('UNSAVED_EVIDENCE'));`)
     await writeFile(join(directory, 'blocked'), 'not a directory')
-    env.VOICE_TEST_REPORT = join(directory, 'blocked/result.json')
+    env.ASONAI_TEST_REPORT = join(directory, 'blocked/result.json')
     const unsaved = run()
     assert.equal(unsaved.status, 0, unsaved.stderr)
     assert.match(unsaved.stdout, /报告未更新/u)
@@ -55,7 +55,7 @@ test('简要结果保留跳过、失败退出码和完整输出，同一结果�
 })
 
 test('DSH 源码入口拒绝目录、通配符及绝对包测试路径，不误跑全量或加载器', () => {
-  const cwd = join(root, 'integrations/dsh/voice-terminal')
+  const cwd = join(root, 'integrations/dsh/asonai')
   for (const selection of ['test/bridge', 'test/*.test.mjs', join(cwd, 'test/loader-composition.test.mjs')]) {
     const result = spawnSync(process.execPath, ['test-source.mjs', selection],
       { cwd, encoding: 'utf8', windowsHide: true, timeout: 5000 })

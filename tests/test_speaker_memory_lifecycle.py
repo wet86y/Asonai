@@ -11,9 +11,9 @@ import weakref
 
 import pytest
 
-from voice_terminal.core.state import RuntimeState
-from voice_terminal.server.websocket import SessionRuntime
-from voice_terminal.speaker.client import SpeakerWorkerClient
+from asonai.core.state import RuntimeState
+from asonai.server.websocket import SessionRuntime
+from asonai.speaker.client import SpeakerWorkerClient
 
 
 def runtime_stub():
@@ -86,7 +86,7 @@ def test_cache_release_keeps_inflight_native_call_alive_until_completion():
             assert engine.session is not None
             return (1.0, 0.0)
 
-        with patch("voice_terminal.server.speaker_runtime.create_speaker_engine",
+        with patch("asonai.server.speaker_runtime.create_speaker_engine",
                    side_effect=lambda _model_id, model_path, **kwargs: Engine(model_path, **kwargs)):
             task = asyncio.create_task(asyncio.to_thread(native_call))
             try:

@@ -6,9 +6,9 @@ import time
 
 import pytest
 
-from voice_terminal.agent.decision_envelope import DecisionEnvelope, SpeechDecision
-from voice_terminal.agent.episode import AgentEpisodeRuntime
-from voice_terminal.tts.router import TtsBackendRouter
+from asonai.agent.decision_envelope import DecisionEnvelope, SpeechDecision
+from asonai.agent.episode import AgentEpisodeRuntime
+from asonai.tts.router import TtsBackendRouter
 from tests.test_speech_continuation import (
     ContinuationHarness, FIRST_TEXT, SUFFIX_TEXT, HANDOFF_TIMEOUT_SECONDS, _agent,
 )
@@ -95,7 +95,7 @@ def test_closed_sender_accepts_empty_tail_and_plays_only_suffix_after_settlement
 ])
 def test_background_return_revises_previous_turn_without_reviving_stale_progress(event_kind, stale_progress):
     """后台各入口均走真实接播；二等进度在推理中遇到新讲话仍须过期。"""
-    from voice_terminal.shadow_agent.contracts import DurableVoiceEvent, ShadowEvent
+    from asonai.shadow_agent.contracts import DurableVoiceEvent, ShadowEvent
 
     async def scenario():
         harness = ContinuationHarness()

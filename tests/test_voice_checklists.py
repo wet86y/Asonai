@@ -4,14 +4,14 @@ from unittest.mock import AsyncMock
 import httpx
 import pytest
 
-from voice_terminal.agent.shadow_registry import VoiceShadowRegistry
-from voice_terminal.config import AppConfig
-from voice_terminal.dsh.bridge import DshMappingStore, DshShadowAgentSession
-from voice_terminal.dsh.checklists import VoiceChecklists
-from voice_terminal.server.product import ShadowProductProjection
-from voice_terminal.server.websocket import SessionRuntime, create_app
-from voice_terminal.session.secondary_mailbox import SecondaryMailbox
-from voice_terminal.shadow_agent.contracts import ShadowEvent
+from asonai.agent.shadow_registry import VoiceShadowRegistry
+from asonai.config import AppConfig
+from asonai.dsh.bridge import DshMappingStore, DshShadowAgentSession
+from asonai.dsh.checklists import VoiceChecklists
+from asonai.server.product import ShadowProductProjection
+from asonai.server.websocket import SessionRuntime, create_app
+from asonai.session.secondary_mailbox import SecondaryMailbox
+from asonai.shadow_agent.contracts import ShadowEvent
 
 
 def row(identity, text, revision=1, role="root", state="reported"):
@@ -127,7 +127,7 @@ async def test_authenticated_checklist_updates_idle_voice_and_existing_reader(tm
 
 @pytest.mark.asyncio
 async def test_child_progress_consumption_does_not_republish_or_wake_root_for_own_rows(tmp_path):
-    from voice_terminal.agent.root_scheduler import RootMailbox
+    from asonai.agent.root_scheduler import RootMailbox
     runtime = SessionRuntime(AppConfig(), runtime_data_dir=tmp_path / "runtime")
     session = DshShadowAgentSession(client=SimpleNamespace(call=AsyncMock()),
         mapping_store=DshMappingStore(tmp_path / "map.json"),

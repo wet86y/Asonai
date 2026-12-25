@@ -3,7 +3,7 @@ import hashlib
 import io
 from pathlib import Path
 import pytest
-from voice_terminal.tts import aniflive_install as install
+from asonai.tts import aniflive_install as install
 
 
 class Response(io.BytesIO):

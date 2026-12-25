@@ -9,15 +9,15 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
-from voice_terminal.application.resource_readiness import (
+from asonai.application.resource_readiness import (
     inspect_asr_runtime,
     inspect_analysis_runtime,
     inspect_dsh_runtime,
     inspect_model_resources,
     required_model_resources,
 )
-from voice_terminal.application.state import ApplicationState
-from voice_terminal.application.supervisor import ApplicationHost
+from asonai.application.state import ApplicationState
+from asonai.application.supervisor import ApplicationHost
 
 
 class BroadcastRuntimeReadinessTests(unittest.TestCase):
@@ -61,8 +61,8 @@ class BroadcastRuntimeReadinessTests(unittest.TestCase):
 
 class StartupResourceReadinessTests(unittest.TestCase):
     def setUp(self) -> None:
-        # VOICE_STARTUP_RESOURCE_TEST_ROOT（启动资源单测根目录）由验收命令限制在 Dtest。
-        test_root = os.environ.get("VOICE_STARTUP_RESOURCE_TEST_ROOT")
+        # ASONAI_STARTUP_RESOURCE_TEST_ROOT（启动资源单测根目录）由验收命令限制在 Dtest。
+        test_root = os.environ.get("ASONAI_STARTUP_RESOURCE_TEST_ROOT")
         self.temporary = tempfile.TemporaryDirectory(
             prefix="startup-resource-readiness-",
             dir=test_root or None,

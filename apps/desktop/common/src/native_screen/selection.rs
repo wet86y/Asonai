@@ -71,7 +71,7 @@ fn visible_windows(region: Rect, exclude: &[usize]) -> Vec<Value> {
                 let size = GetClassNameW(current, class.as_mut_ptr(), 64).max(0) as usize;
                 if matches!(
                     String::from_utf16_lossy(&class[..size]).as_str(),
-                    "VoiceTerminalRegionSelection" | "VoiceTerminalCaptureCorner"
+                    "AsonaiRegionSelection" | "AsonaiCaptureCorner"
                 ) {
                     continue;
                 }

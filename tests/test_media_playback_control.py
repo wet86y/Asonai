@@ -4,10 +4,10 @@ import threading
 
 import pytest
 
-from voice_terminal.devices.media_protocol import PROTOCOL_VERSION, MediaProtocolError
-from voice_terminal.devices.remote_playback import RemotePlaybackOutbox
-from voice_terminal.devices.task_journal import DeviceTaskJournal
-from voice_terminal.devices.contracts import PlaybackOutcomeUnknown
+from asonai.devices.media_protocol import PROTOCOL_VERSION, MediaProtocolError
+from asonai.devices.remote_playback import RemotePlaybackOutbox
+from asonai.devices.task_journal import DeviceTaskJournal
+from asonai.devices.contracts import PlaybackOutcomeUnknown
 
 
 def outbox():
@@ -230,7 +230,7 @@ def test_orphan_historical_six_result_is_not_acknowledged_or_replayed(tmp_path):
 
 def test_result_is_converted_once_and_invalid_precise_samples_cannot_settle(monkeypatch):
     async def scenario():
-        import voice_terminal.devices.media_playback as controls
+        import asonai.devices.media_playback as controls
         output = outbox()
         task = output.controls.request_stop_and_snapshot("old")
         command = output.controls.queue.get_nowait()
@@ -383,7 +383,7 @@ def test_failed_terminal_archive_is_retried_by_same_receipt_before_ack(tmp_path,
 def test_retired_unknown_owner_is_not_stopped_via_the_successor_stream():
     async def scenario():
         from types import SimpleNamespace
-        from voice_terminal.controller.episode_output import EpisodeSpeechOutput
+        from asonai.controller.episode_output import EpisodeSpeechOutput
         old, current = outbox(), outbox()
         task = old.controls.request_stop_and_snapshot("old", fade_ms=120)
         old.controls.queue.get_nowait()
@@ -406,7 +406,7 @@ def test_retired_unknown_owner_is_not_stopped_via_the_successor_stream():
 
 def test_control_audit_captures_queue_write_and_receipt_without_front_path_logging(monkeypatch):
     async def scenario():
-        from voice_terminal import request_audit
+        from asonai import request_audit
         records = []
         monkeypatch.setattr(request_audit,"write_record",lambda kind,**fields:records.append((kind,fields)))
         output = outbox()

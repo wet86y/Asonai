@@ -138,8 +138,8 @@ def test_subtitle_overflow_recovers_from_archive_without_stopping_other_channels
 
 
 def test_observer_can_query_by_copied_material_time_without_date_guessing():
-    from voice_terminal.screen_observation.queries import observer_time_parameters
-    from voice_terminal.screen_observation.archive import timestamp
+    from asonai.screen_observation.queries import observer_time_parameters
+    from asonai.screen_observation.archive import timestamp
     query = observer_time_parameters({"at": "", "start": "1797516183.3230925", "end": "1797516320"})
     assert abs(timestamp(query["start"]) - 1797516183.3230925) < 1e-6
     assert timestamp(query["end"]) == 1797516320

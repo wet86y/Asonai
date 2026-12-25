@@ -5,9 +5,9 @@ from dataclasses import replace
 
 import pytest
 
-from voice_terminal.devices.manager import Devices
-from voice_terminal.devices.router import DeviceOutcomeUnknown, DeviceResponse, DeviceRouter, DeviceTargetChanged, DeviceUnavailable
-from voice_terminal.devices.task_journal import DeviceTaskJournal, TaskConflict
+from asonai.devices.manager import Devices
+from asonai.devices.router import DeviceOutcomeUnknown, DeviceResponse, DeviceRouter, DeviceTargetChanged, DeviceUnavailable
+from asonai.devices.task_journal import DeviceTaskJournal, TaskConflict
 
 
 def _response(request, **changes):

@@ -5,7 +5,7 @@ from pathlib import Path
 import psutil
 import pytest
 
-from voice_terminal.model_process import ModelProcess
+from asonai.model_process import ModelProcess
 
 
 @pytest.fixture
@@ -15,7 +15,7 @@ def child_command(monkeypatch, tmp_path):
 import sys
 from pathlib import Path
 sys.path.insert(0, {str(Path(__file__).parents[1])!r})
-from voice_terminal import model_process
+from asonai import model_process
 class Model:
     device = "cpu"
     requested_device = "cpu"
@@ -42,7 +42,7 @@ model_process._create_model = lambda *args: Model()
 sys.argv = ["model_process", {kind!r}, {str(tmp_path)!r}]
 model_process.main()
 '''
-        monkeypatch.setattr("voice_terminal.paths.python_command", lambda *args, **kwargs:
+        monkeypatch.setattr("asonai.paths.python_command", lambda *args, **kwargs:
                             [sys.executable, "-B", "-X", "utf8", "-c", source])
     return configure
 
@@ -76,7 +76,7 @@ def test_failed_model_start_leaves_no_child_process(child_command, tmp_path):
 
 def test_host_cpu_fallback_is_not_bypassed_by_optional_gpu_model(child_command, tmp_path, monkeypatch):
     child_command()
-    monkeypatch.setenv("VOICE_GPU_FALLBACK", "1")
+    monkeypatch.setenv("ASONAI_GPU_FALLBACK", "1")
     model = ModelProcess("emotion", tmp_path, device="cuda")
     try:
         assert model.device == "cpu" and model.requested_device == "cuda"
@@ -105,7 +105,7 @@ def test_streaming_model_child_keeps_turn_caches_separate_and_clears_final_turn(
 
 def test_cpu_parent_can_route_streaming_child_to_registered_gpu_interpreter(child_command, tmp_path, monkeypatch):
     """父进程选择处理器依赖后，识别子进程仍按自身设备选择显卡解释器。"""
-    from voice_terminal import paths
+    from asonai import paths
     child_command(kind="streaming")
     selected = []
     original_command = paths.python_command
@@ -119,11 +119,11 @@ def test_cpu_parent_can_route_streaming_child_to_registered_gpu_interpreter(chil
         assert cpu_python == "cpu-python"
         return "gpu-python"
 
-    monkeypatch.setenv("VOICE_CPU_PYTHON", "cpu-python")
-    monkeypatch.setenv("VOICE_TENSOR_DEVICE", "cpu")
-    monkeypatch.delenv("VOICE_GPU_FALLBACK", raising=False)
+    monkeypatch.setenv("ASONAI_CPU_PYTHON", "cpu-python")
+    monkeypatch.setenv("ASONAI_TENSOR_DEVICE", "cpu")
+    monkeypatch.delenv("ASONAI_GPU_FALLBACK", raising=False)
     monkeypatch.setattr(paths, "python_command", command)
-    monkeypatch.setattr("voice_terminal.gpu_environment.worker_python", choose)
+    monkeypatch.setattr("asonai.gpu_environment.worker_python", choose)
     model = ModelProcess("streaming", tmp_path, device="cuda")
     process = psutil.Process(model.pid)
     try:
@@ -136,7 +136,7 @@ def test_cpu_parent_can_route_streaming_child_to_registered_gpu_interpreter(chil
 
 def test_analysis_toggle_exits_model_process_and_resets_footprint(child_command, tmp_path):
     from starlette.testclient import TestClient
-    from voice_terminal.analysis.worker import AnalysisLane, create_analysis_app
+    from asonai.analysis.worker import AnalysisLane, create_analysis_app
 
     child_command()
     lane = AnalysisLane(error="disabled")
@@ -173,7 +173,7 @@ def test_analysis_toggle_exits_model_process_and_resets_footprint(child_command,
 
 @pytest.mark.asyncio
 async def test_dual_pass_disable_waits_for_process_exit_and_can_reload(child_command, tmp_path):
-    from voice_terminal.asr.dual_pass import DualPassLane
+    from asonai.asr.dual_pass import DualPassLane
 
     child_command()
     lane = DualPassLane(tmp_path)
@@ -194,7 +194,7 @@ async def test_dual_pass_disable_waits_for_process_exit_and_can_reload(child_com
 
 def test_analysis_child_crash_is_degraded_and_can_be_reloaded(child_command, tmp_path):
     from starlette.testclient import TestClient
-    from voice_terminal.analysis.worker import AnalysisLane, create_analysis_app
+    from asonai.analysis.worker import AnalysisLane, create_analysis_app
 
     child_command()
     lane = AnalysisLane(error="disabled")
@@ -219,7 +219,7 @@ def test_analysis_child_crash_is_degraded_and_can_be_reloaded(child_command, tmp
 
 @pytest.mark.asyncio
 async def test_dual_pass_child_crash_is_degraded_and_can_be_reloaded(child_command, tmp_path):
-    from voice_terminal.asr.dual_pass import DualPassLane
+    from asonai.asr.dual_pass import DualPassLane
 
     child_command()
     lane = DualPassLane(tmp_path)

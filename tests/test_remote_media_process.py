@@ -16,15 +16,15 @@ import websockets
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from tests.test_device_media_endpoint import _LocalCapture, _simulate_native_trust_write, _ssh_public_key
-from voice_terminal.asr.source_stream import connect_direct
-from voice_terminal.config import AppConfig, PersonaConfig
-from voice_terminal.devices.capture_router import SelectableCapturePort
-from voice_terminal.devices.media_protocol import PROTOCOL_VERSION, MediaFrame, encode_frame
-from voice_terminal.devices.remote_playback import decode_playback_frame
-from voice_terminal.devices.trust import device_request_proof_message
-from voice_terminal.server.device_gateway import DeviceGateway
-from voice_terminal.server.product import ProductSettingsStore
-from voice_terminal.server.websocket import SessionRuntime, create_app
+from asonai.asr.source_stream import connect_direct
+from asonai.config import AppConfig, PersonaConfig
+from asonai.devices.capture_router import SelectableCapturePort
+from asonai.devices.media_protocol import PROTOCOL_VERSION, MediaFrame, encode_frame
+from asonai.devices.remote_playback import decode_playback_frame
+from asonai.devices.trust import device_request_proof_message
+from asonai.server.device_gateway import DeviceGateway
+from asonai.server.product import ProductSettingsStore
+from asonai.server.websocket import SessionRuntime, create_app
 
 DEVICE_ID = "client-media-source"
 MEDIA_STREAM = "device-capture-stream"
@@ -112,16 +112,16 @@ async def _signed_headers(port, key, payload):
         challenge=challenge["challenge"], timestamp_ms=timestamp, payload=payload,
     )
     return challenge["core_session_id"], {
-        "x-voice-terminal-device-id": DEVICE_ID,
-        "x-voice-terminal-core-session-id": challenge["core_session_id"],
-        "x-voice-terminal-challenge": challenge["challenge"],
-        "x-voice-terminal-timestamp-ms": str(timestamp),
-        "x-voice-terminal-signature": base64.b64encode(key.sign(proof)).decode(),
+        "x-asonai-device-id": DEVICE_ID,
+        "x-asonai-core-session-id": challenge["core_session_id"],
+        "x-asonai-challenge": challenge["challenge"],
+        "x-asonai-timestamp-ms": str(timestamp),
+        "x-asonai-signature": base64.b64encode(key.sign(proof)).decode(),
     }
 
 
 def test_remote_media_reaches_source_worker_during_complete_core_pause(tmp_path, monkeypatch):
-    monkeypatch.delenv("VOICE_APP_ORIGIN", raising=False)
+    monkeypatch.delenv("ASONAI_APP_ORIGIN", raising=False)
 
     async def scenario() -> None:
         records = asyncio.Queue()

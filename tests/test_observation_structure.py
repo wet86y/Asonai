@@ -4,11 +4,11 @@ from types import SimpleNamespace
 
 import pytest
 
-from voice_terminal.devices.manager import Devices
-from voice_terminal.devices.router import DeviceRouter, DeviceTargetChanged, DeviceUnavailable
-from voice_terminal.devices.task_journal import DeviceTaskJournal
-from voice_terminal.screen_observation.archive import ObservationArchive
-from voice_terminal.screen_observation.structure import StructureChannel
+from asonai.devices.manager import Devices
+from asonai.devices.router import DeviceRouter, DeviceTargetChanged, DeviceUnavailable
+from asonai.devices.task_journal import DeviceTaskJournal
+from asonai.screen_observation.archive import ObservationArchive
+from asonai.screen_observation.structure import StructureChannel
 from tests.test_device_router import _response
 
 
@@ -152,7 +152,7 @@ def test_scoped_watch_exposes_only_requested_property(tmp_path, field, value, ex
 
 
 def test_invalid_scope_never_falls_back_to_window():
-    from voice_terminal.screen_observation.structure import validate_scope
+    from asonai.screen_observation.structure import validate_scope
     subtree = {"elementId": "4.1.2", "generation": "a" * 32}
     assert validate_scope(subtree) == subtree
     for patch in ({"elementId": ""}, {"generation": "old"}, {"elementId": "arbitrary"}, {"property": None},
@@ -252,7 +252,7 @@ def test_structure_extended_conditions_and_unverified_signals(tmp_path, monkeypa
             await sample()
             events = [r["event"] for r in channel.pending_rows() if r.get("subscription_id") == appearance]
             assert events[-1]["kind"] == "invalidated" and len(events[-1]["candidates"]) == 2
-            from voice_terminal.screen_observation import structure_conditions
+            from asonai.screen_observation import structure_conditions
             clock = [100.]
             monkeypatch.setattr(structure_conditions, "monotonic", lambda: clock[0])
             checked_at = 1700000000100

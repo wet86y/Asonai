@@ -12,15 +12,15 @@ import httpx
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from tests.device_gateway_support import configure_test_gateway
 from tests.test_device_media_endpoint import _LocalCapture,_Vault,_simulate_native_trust_write,_ssh_public_key,_signed_gateway_post
-from voice_terminal.config import AppConfig,PersonaConfig
-from voice_terminal.devices.capture_router import SelectableCapturePort
-from voice_terminal.devices.media_protocol import PROTOCOL_VERSION,MediaFrame,AudioProcessingStatus,encode_frame
-from voice_terminal.devices.remote_playback import decode_playback_frame
-from voice_terminal.devices.trust import device_request_proof_message
-from voice_terminal.model_registry.service import ModelRegistryService
-from voice_terminal.server.media_source import _CoreMediaMessages
-from voice_terminal.server.product import ProductSettingsStore
-from voice_terminal.server.websocket import SessionRuntime,create_app
+from asonai.config import AppConfig,PersonaConfig
+from asonai.devices.capture_router import SelectableCapturePort
+from asonai.devices.media_protocol import PROTOCOL_VERSION,MediaFrame,AudioProcessingStatus,encode_frame
+from asonai.devices.remote_playback import decode_playback_frame
+from asonai.devices.trust import device_request_proof_message
+from asonai.model_registry.service import ModelRegistryService
+from asonai.server.media_source import _CoreMediaMessages
+from asonai.server.product import ProductSettingsStore
+from asonai.server.websocket import SessionRuntime,create_app
 
 
 def test_media_controller_backlog_tracks_exact_dropped_samples_and_retains_controls():
@@ -47,7 +47,7 @@ async def _media_scenario(delay, data, mode):
     async def no_provider_probe(): return True
     runtime.refresh_client_tts_service=no_provider_probe
     model_registry=ModelRegistryService(config=config,registry_path=data/'model-registry.json',vault=_Vault())
-    with patch.dict(os.environ,{'VOICE_WEB_ORIGINS':'http://127.0.0.1:9123'}):
+    with patch.dict(os.environ,{'ASONAI_WEB_ORIGINS':'http://127.0.0.1:9123'}):
         app=create_app(runtime,model_registry=model_registry,product_settings=settings)
     app.state.test_gateway_origin=f'http://127.0.0.1:{gateway_port}'
     capture_route=SelectableCapturePort(_LocalCapture())
@@ -81,11 +81,11 @@ async def _media_scenario(delay, data, mode):
     timestamp=time.time_ns()//1_000_000
     proof=device_request_proof_message(method='GET',path='/v1/media',device_id='media-audit',
         core_session_id=challenge['core_session_id'],challenge=challenge['challenge'],timestamp_ms=timestamp,payload=handshake)
-    headers=[(b'host',f'127.0.0.1:{gateway_port}'.encode()),(b'x-voice-terminal-device-id',b'media-audit'),
-        (b'x-voice-terminal-core-session-id',challenge['core_session_id'].encode()),
-        (b'x-voice-terminal-challenge',challenge['challenge'].encode()),
-        (b'x-voice-terminal-timestamp-ms',str(timestamp).encode()),
-        (b'x-voice-terminal-signature',base64.b64encode(private_key.sign(proof)))]
+    headers=[(b'host',f'127.0.0.1:{gateway_port}'.encode()),(b'x-asonai-device-id',b'media-audit'),
+        (b'x-asonai-core-session-id',challenge['core_session_id'].encode()),
+        (b'x-asonai-challenge',challenge['challenge'].encode()),
+        (b'x-asonai-timestamp-ms',str(timestamp).encode()),
+        (b'x-asonai-signature',base64.b64encode(private_key.sign(proof)))]
     query='&'.join(f'{key}={value}' for key,value in handshake.items()).encode()
     incoming=asyncio.Queue()
     await incoming.put({'type':'websocket.connect'})

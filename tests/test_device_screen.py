@@ -7,10 +7,10 @@ from types import SimpleNamespace
 
 import pytest
 
-from voice_terminal.devices.file_transfer import DeviceFileTransferStore
-from voice_terminal.devices.manager import Devices
-from voice_terminal.devices.screen import ScreenCaptureRouter
-from voice_terminal.screen_capture import ScreenCaptureConfig, ScreenCaptureService
+from asonai.devices.file_transfer import DeviceFileTransferStore
+from asonai.devices.manager import Devices
+from asonai.devices.screen import ScreenCaptureRouter
+from asonai.screen_capture import ScreenCaptureConfig, ScreenCaptureService
 
 
 class LocalScreen:
@@ -197,7 +197,7 @@ def test_switch_during_capture_invalidates_old_result():
     asyncio.run(run())
 
 def test_cursor_detail_keeps_original_global_and_local_bytes():
-    from voice_terminal.devices.screen import _capture_packet
+    from asonai.devices.screen import _capture_packet
     full, detail = _images()
     facts = dict(monitor_width=1280, monitor_height=720, center_x=930, center_y=650,
                  center_source="cursor", executable="fixture.exe", crop_left=320, crop_top=80,
@@ -209,7 +209,7 @@ def test_cursor_detail_keeps_original_global_and_local_bytes():
 
 def test_codec_preparation_is_shared_and_does_not_wait_for_or_capture_a_screen(monkeypatch):
     import threading
-    from voice_terminal.devices import screen
+    from asonai.devices import screen
 
     entered, release = threading.Event(), threading.Event()
     calls = []
@@ -242,7 +242,7 @@ def test_codec_preparation_is_shared_and_does_not_wait_for_or_capture_a_screen(m
 
 
 def test_prepared_codecs_keep_the_existing_real_dual_image_contract():
-    from voice_terminal.devices.screen import prepare_screen_codecs, _capture_packet
+    from asonai.devices.screen import prepare_screen_codecs, _capture_packet
     prepare_screen_codecs()
     full, detail = _images()
     facts = dict(monitor_width=1280, monitor_height=720, center_x=640, center_y=360,

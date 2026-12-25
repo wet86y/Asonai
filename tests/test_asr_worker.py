@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from voice_terminal.asr.worker import AsrWorkerEngine, handle_asr_connection
+from asonai.asr.worker import AsrWorkerEngine, handle_asr_connection
 
 
 class AsrWorkerTests(unittest.IsolatedAsyncioTestCase):
@@ -149,7 +149,7 @@ class AsrWorkerTests(unittest.IsolatedAsyncioTestCase):
 
 @pytest.mark.asyncio
 async def test_fast_mode_clears_old_audio_and_changes_both_window_clocks_without_reloading_weights(tmp_path):
-    from voice_terminal.audio_enhancements import asr_chunk_size
+    from asonai.audio_enhancements import asr_chunk_size
 
     calls = []
     def configure(enabled):
@@ -176,7 +176,7 @@ async def test_fast_mode_clears_old_audio_and_changes_both_window_clocks_without
 
 
 def test_streaming_model_fast_mode_rebuilds_acoustic_caches_and_warms_new_window():
-    from voice_terminal.asr.streaming_model import StreamingParaformer
+    from asonai.asr.streaming_model import StreamingParaformer
 
     model = object.__new__(StreamingParaformer)
     model._cache_by_turn = {"old": {"encoder": {}}}
@@ -226,7 +226,7 @@ async def test_compute_device_rebuild_exits_old_model_child_before_spawning_targ
         events.append(f"start:{requested}")
         return Child(requested, requested, actual)
 
-    monkeypatch.setattr("voice_terminal.model_process.ModelProcess", process)
+    monkeypatch.setattr("asonai.model_process.ModelProcess", process)
     try:
         status = await engine.configure_device("cuda")
         assert events == ["exit:old", "start:cuda"]
@@ -287,7 +287,7 @@ async def test_paraformer_device_rebuild_switches_enabled_offline_lane_to_same_d
         events.append(f"start:{options['device']}")
         return Child(options["device"], "cuda")
 
-    monkeypatch.setattr("voice_terminal.model_process.ModelProcess", process)
+    monkeypatch.setattr("asonai.model_process.ModelProcess", process)
     try:
         status = await engine.configure_device("cuda")
         assert status["device"] == "cuda"
@@ -330,7 +330,7 @@ async def test_paraformer_device_rebuild_does_not_start_disabled_offline_lane(tm
         events.append(f"start:{options['device']}")
         return Child(options["device"], "cpu")
 
-    monkeypatch.setattr("voice_terminal.model_process.ModelProcess", process)
+    monkeypatch.setattr("asonai.model_process.ModelProcess", process)
     try:
         status = await engine.configure_device("cpu")
         assert status["offline"]["status"] == "DISABLED"
@@ -389,7 +389,7 @@ async def test_health_during_device_switch_is_nonblocking_and_does_not_start_a_s
         assert release.wait(3), "test did not release the target model load"
         return Child(options["device"])
 
-    monkeypatch.setattr("voice_terminal.model_process.ModelProcess", create_process)
+    monkeypatch.setattr("asonai.model_process.ModelProcess", create_process)
     switch = asyncio.create_task(engine.configure_device("cuda"))
     try:
         for _ in range(200):
@@ -429,7 +429,7 @@ async def test_device_rollback_restores_cpu_fallback_and_enabled_offline_lane(tm
         options.append(kwargs)
         return child
 
-    monkeypatch.setattr("voice_terminal.model_process.ModelProcess", create)
+    monkeypatch.setattr("asonai.model_process.ModelProcess", create)
     try:
         status = await engine.configure_device("cuda", allow_cuda_fallback=True)
         assert status["device"] == "cpu" and status["model_warmed"]

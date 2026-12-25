@@ -20,7 +20,7 @@
 
 ## 文件与控制 SSH 逻辑信道池（2026-11-29，源码状态）
 
-运行期文件和指令分别使用长期 SSH 连接；文件侧只建立一次独立 SSH 承载，控制侧复用当前已认证连接。每条承载内部维护可复用的 SSH 逻辑信道池，逻辑信道通过固定 CONTROL 桥接升级为 `/v2/files` 或 `/v2/control` WebSocket（双向通信）。每条逻辑信道只在建立时申请签名挑战，不为每份文件或每条指令重新建立 SSH、重复签名或关闭连接。第 2 版业务信道需要两端同步更新，不回退重放有副作用的旧请求。实现见[业务信道池](../../apps/desktop/common/src/business_channel.rs)、[设备连接管理](../../apps/desktop/common/src/ssh_device.rs)和[服务端业务信道](../../voice_terminal/devices/business_channels.py)。
+运行期文件和指令分别使用长期 SSH 连接；文件侧只建立一次独立 SSH 承载，控制侧复用当前已认证连接。每条承载内部维护可复用的 SSH 逻辑信道池，逻辑信道通过固定 CONTROL 桥接升级为 `/v2/files` 或 `/v2/control` WebSocket（双向通信）。每条逻辑信道只在建立时申请签名挑战，不为每份文件或每条指令重新建立 SSH、重复签名或关闭连接。第 2 版业务信道需要两端同步更新，不回退重放有副作用的旧请求。实现见[业务信道池](../../apps/desktop/common/src/business_channel.rs)、[设备连接管理](../../apps/desktop/common/src/ssh_device.rs)和[服务端业务信道](../../asonai/devices/business_channels.py)。
 
 | 池与预算 | 用途及隔离 |
 | --- | --- |
@@ -174,7 +174,7 @@ SSH 成品验收分别记录正式组件安装与启动、回环身份查询、�
 
 受限公钥命令从 Windows（操作系统）接口定位系统 Windows PowerShell 5.1（脚本运行环境）的绝对路径并验证签名，不搜索当前目录或 PATH（程序搜索路径）。登记时只读系统 SSH（安全外壳协议）默认解释器配置，按 cmd.exe（默认命令行）或 PowerShell（脚本运行环境）语义生成固定调用及编码脚本；未支持的自定义解释器明确拒绝，不修改系统配置。脚本用原生进程继承标准输入、输出和错误句柄，传递固定身份参数及退出码，避免中文、空格或特殊字符路径触发命令解析错误，也避免文本管道改写媒体及文件字节。此启动包装固定使用系统 Windows PowerShell 5.1（脚本运行环境）；普通系统维护仍按下文选择解释器。已登记的旧命令不会因覆盖程序自动改变，服务端更新后需重新配对一次，通过正式受限公钥登记入口刷新授权行；之后更改 SSH 默认解释器时也需重新登记。
 
-PowerShell（脚本运行环境）按任务能力选择，优先用户通过 VOICE_POWERSHELL_PATH（解释器绝对路径）明确指定的版本；自动模式发现已安装的稳定 7 系列及系统 5.1，并在执行前验证签名、位数和所需模块。模块路径包含所选解释器自身及 Windows（操作系统）模块，不加载个人启动脚本。提权维护只使用标准受保护安装目录中的解释器，并在宿主中重新校验；执行失败后不切换版本重放写操作。
+PowerShell（脚本运行环境）按任务能力选择，优先用户通过 ASONAI_POWERSHELL_PATH（解释器绝对路径）明确指定的版本；自动模式发现已安装的稳定 7 系列及系统 5.1，并在执行前验证签名、位数和所需模块。模块路径包含所选解释器自身及 Windows（操作系统）模块，不加载个人启动脚本。提权维护只使用标准受保护安装目录中的解释器，并在宿主中重新校验；执行失败后不切换版本重放写操作。
 
 ## 已确认的产品边界
 
@@ -205,14 +205,14 @@ PowerShell（脚本运行环境）按任务能力选择，优先用户通过 VOI
 
 | 职责 | 正式入口 |
 | --- | --- |
-| 会话组装与设备选择 | [会话运行核心](../../voice_terminal/server/websocket.py)、[设备会话](../../voice_terminal/devices/remote_session.py) |
-| 输入、媒体及播放控制 | [输入所有权](../../voice_terminal/controller/input_ownership.py)、[设备媒体协议](../../voice_terminal/devices/media_protocol.py)、[原生媒体](../../apps/desktop/src-tauri/src/native_media.rs)、[原生设备进程](../../apps/desktop/common/src/device_worker.rs)、[语音结算](../../voice_terminal/controller/episode_output.py) |
-| SSH 连接、任务与文件 | [原生 SSH 设备](../../apps/desktop/common/src/ssh_device.rs)、[原生业务信道池](../../apps/desktop/common/src/business_channel.rs)、[核心业务信道](../../voice_terminal/devices/business_channels.py) |
-| 按需截图与持续观察 | [截图路由](../../voice_terminal/devices/screen.py)、[原生观察通道](../../apps/desktop/src-tauri/src/observation_channel.rs)、[核心观察通道](../../voice_terminal/screen_observation/gateway.py) |
+| 会话组装与设备选择 | [会话运行核心](../../asonai/server/websocket.py)、[设备会话](../../asonai/devices/remote_session.py) |
+| 输入、媒体及播放控制 | [输入所有权](../../asonai/controller/input_ownership.py)、[设备媒体协议](../../asonai/devices/media_protocol.py)、[原生媒体](../../apps/desktop/src-tauri/src/native_media.rs)、[原生设备进程](../../apps/desktop/common/src/device_worker.rs)、[语音结算](../../asonai/controller/episode_output.py) |
+| SSH 连接、任务与文件 | [原生 SSH 设备](../../apps/desktop/common/src/ssh_device.rs)、[原生业务信道池](../../apps/desktop/common/src/business_channel.rs)、[核心业务信道](../../asonai/devices/business_channels.py) |
+| 按需截图与持续观察 | [截图路由](../../asonai/devices/screen.py)、[原生观察通道](../../apps/desktop/src-tauri/src/observation_channel.rs)、[核心观察通道](../../asonai/screen_observation/gateway.py) |
 
 ## 接口与身份约定
 
-[设备能力与路由模块](../../voice_terminal/devices/)维护设备接口、清单、本地及远端适配和任务路由。下表说明设备身份与连接的职责，具体持久字段以相应记录格式为准。
+[设备能力与路由模块](../../asonai/devices/)维护设备接口、清单、本地及远端适配和任务路由。下表说明设备身份与连接的职责，具体持久字段以相应记录格式为准。
 
 | 建议字段 | 中文说明与约束 |
 | --- | --- |
@@ -283,7 +283,7 @@ PowerShell（脚本运行环境）按任务能力选择，优先用户通过 VOI
 
 登记了 `desktop_materials` 能力的已配对设备，经原控制信道接收只读采集任务，经已认证的文件信道交付光标单图或进程等快照。核心按设备编号、连接代次和执行器代次接收结果，旧连接的迟到回执无法写入新连接的资料。目录、分页版本与两种读取时序由[设备资料与被动采集](../guides/device-window-control.md#设备资料与被动采集)维护。
 
-核心向 DSH（代理执行宿主）返回按需截图时，回环响应依次携带四字节大端清单长度、JSON 清单、全局图和局部图。已登记会话图片的响应直接发送单张图片字节。DSH 核对摘要后按内容复用附件引用，工具结果保留视图信息与附件引用。已暂存的设备文件通过一次 `read_stream` 打开原始字节流，按原 DSH 激活及设备连接代次绑定。服务端在完成、取消或断线时释放句柄和票据，DSH 入库前核对完整长度及 SHA-256。实现见[服务端附件传输](../../voice_terminal/server/dsh_attachment_transport.py)与[DSH 附件读取](../../integrations/dsh/voice-terminal/src/shared/attachment-transport.ts)。
+核心向 DSH（代理执行宿主）返回按需截图时，回环响应依次携带四字节大端清单长度、JSON 清单、全局图和局部图。已登记会话图片的响应直接发送单张图片字节。DSH 核对摘要后按内容复用附件引用，工具结果保留视图信息与附件引用。已暂存的设备文件通过一次 `read_stream` 打开原始字节流，按原 DSH 激活及设备连接代次绑定。服务端在完成、取消或断线时释放句柄和票据，DSH 入库前核对完整长度及 SHA-256。实现见[服务端附件传输](../../asonai/server/dsh_attachment_transport.py)与[DSH 附件读取](../../integrations/dsh/asonai/src/shared/attachment-transport.ts)。
 
 ### 远端桌面执行器
 

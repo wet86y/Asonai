@@ -6,8 +6,8 @@ import pytest
 
 from tests import test_product_api as product_support
 from tests.test_observation_coordinator import material, Transport
-from voice_terminal.screen_observation.coordinator import ObservationCycle
-from voice_terminal.agent.decision_envelope import Action
+from asonai.screen_observation.coordinator import ObservationCycle
+from asonai.agent.decision_envelope import Action
 from tests.test_observation_main_voice_requests import main_voice
 
 
@@ -38,7 +38,7 @@ def test_observation_diary_api_reads_current_session_with_pagination(harness):
 
 
 def test_observation_receipt_recovery_persists_before_wake_and_accepts_passive_late_display(harness):
-    from voice_terminal.agent.root_scheduler import RootMailbox
+    from asonai.agent.root_scheduler import RootMailbox
     async def run():
         runtime = harness.runtime
         session = SimpleNamespace(voice_session_id=runtime.conversation.conversation_id, dsh_session_id="receipt-root", epoch=1,
@@ -84,7 +84,7 @@ def test_observation_receipt_recovery_persists_before_wake_and_accepts_passive_l
 
 def test_cold_terminal_http_accepts_original_result_without_restoring_device_authority(harness):
     from tests.test_dsh_bridge import FakeClient, FakeContext
-    from voice_terminal.dsh.bridge import DshMappingStore, DshShadowAgentSession
+    from asonai.dsh.bridge import DshMappingStore, DshShadowAgentSession
     async def run():
         store = DshMappingStore(harness.root / "terminal-callback.json")
         client, events = FakeClient(), []
@@ -177,7 +177,7 @@ def test_dsh_queries_share_archive_and_originals_then_reject_retired_cycle(harne
             duplicate = await harness._request("POST", "/api/internal/dsh-bridge/observation.pin", json=pin_body)
             assert duplicate.json()["lease_id"] == token
             import threading
-            from voice_terminal.screen_observation.archive import ObservationReadLease
+            from asonai.screen_observation.archive import ObservationReadLease
             entered, resume = threading.Event(), threading.Event()
             read = ObservationReadLease.read
             def slow(lease, asset):
@@ -313,7 +313,7 @@ def test_capture_controls_reject_invalid_operations_without_server_error(harness
 @pytest.mark.parametrize("source", ["research_completed", "research_stage"])
 def test_research_trigger_requires_live_mailbox_and_durable_receipt(harness, source):
     async def run():
-        from voice_terminal.agent.root_scheduler import RootMailbox
+        from asonai.agent.root_scheduler import RootMailbox
         runtime = harness.runtime
         identity = runtime.conversation.conversation_id
         session = SimpleNamespace(voice_session_id=identity, dsh_session_id="dsh-trigger", epoch=1,
@@ -351,8 +351,8 @@ def test_research_trigger_requires_live_mailbox_and_durable_receipt(harness, sou
 
 
 def test_observation_settings_are_fixed_and_legacy_write_api_is_removed(harness):
-    from voice_terminal.server.product import ProductSettingsStore, apply_settings_to_config
-    from voice_terminal.config import AppConfig
+    from asonai.server.product import ProductSettingsStore, apply_settings_to_config
+    from asonai.config import AppConfig
     import json
 
     fixed = {'enabled': True, 'max_targets': 4, 'model_strategy':'inherit', 'model_candidates':(), 'reasoning_effort':'auto', 'memory_window_seconds': 600,

@@ -15,4 +15,4 @@
 
 交接内容作为独立证据消息随原委派首步领取。重复装配使用同一版本，保留既有模型入口、结果结构和工具权限。受管根后续通过 `agent_guide`（引导代理）向原任务追加要求或资料，程序沿用原身份、时序和受理规则。子代理仍可使用 `send_message`（代理间消息）向父代理报告或与同伴通信。
 
-实现见 [委派工具包装](../../integrations/dsh/voice-terminal/src/subagents/delegation.ts)及[资料交接](../../integrations/dsh/voice-terminal/src/subagents/material-handoff.ts)。回归见[委派资料测试](../../integrations/dsh/voice-terminal/test/bridge/delegation-materials.test.mjs)。
+实现见 [委派工具包装](../../integrations/dsh/asonai/src/subagents/delegation.ts)及[资料交接](../../integrations/dsh/asonai/src/subagents/material-handoff.ts)。回归见[委派资料测试](../../integrations/dsh/asonai/test/bridge/delegation-materials.test.mjs)。

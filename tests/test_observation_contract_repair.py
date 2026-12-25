@@ -5,9 +5,9 @@ from types import SimpleNamespace
 import pytest
 
 from tests.test_observation_delegation import GUIDE, image, setup
-from voice_terminal.agent.display_decision import DisplayDecision
-from voice_terminal.screen_observation.transport import RemoteObservationTransport
-from voice_terminal.server.floating_display import FloatingDisplaySession
+from asonai.agent.display_decision import DisplayDecision
+from asonai.screen_observation.transport import RemoteObservationTransport
+from asonai.server.floating_display import FloatingDisplaySession
 
 
 async def evaluate(service, episode, gate, sequence=1):
@@ -254,7 +254,7 @@ def test_real_display_ack_can_arrive_before_submit_returns_and_old_ack_cannot_re
 @pytest.mark.asyncio
 async def test_observation_restores_latest_card_without_extending_original_deadline(monkeypatch):
     now = 100.0
-    monkeypatch.setattr("voice_terminal.server.floating_display.monotonic", lambda: now)
+    monkeypatch.setattr("asonai.server.floating_display.monotonic", lambda: now)
     target = SimpleNamespace(connection_id="desktop", generation=7, binding=SimpleNamespace(device_id="server"))
     packets, old_rows, new_rows = [], [], []
     async def publish(packet):
@@ -293,7 +293,7 @@ async def test_observation_restores_latest_card_without_extending_original_deadl
 @pytest.mark.parametrize("invalid", ["expired", "revoked", "clear", "target", "completed"])
 async def test_hidden_observation_card_is_never_restored_after_invalidation(monkeypatch, invalid):
     now = 100.0
-    monkeypatch.setattr("voice_terminal.server.floating_display.monotonic", lambda: now)
+    monkeypatch.setattr("asonai.server.floating_display.monotonic", lambda: now)
     target = SimpleNamespace(connection_id="desktop", generation=7, binding=SimpleNamespace(device_id="server"))
     packets = []
     async def publish(packet):

@@ -105,7 +105,7 @@ if (existsSync(SESSION_MAPPINGS)) {
 }
 
 if (apply) {
-  console.log('\ndone. Restart the Voice Terminal stack so the DSH host drops them from memory:')
+  console.log('\ndone. Restart the Asonai stack so the DSH host drops them from memory:')
   console.log('  scripts\\start.ps1')
 } else {
   console.log('\ndry run only — nothing was written')

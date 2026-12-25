@@ -10,13 +10,13 @@
     "DeviceMaterials.cs": "7fe3458a16c3f0e8c4b4e6ad1e70a2186a38e1d8d299ededccb31dede30c49cb",
     "DeviceProgram.cs": "d5f62293f8b43873bc20c2e87b3bdfa5eaf58903d287b972c8f04f81da2a8479",
     "MaterialClipboard.cs": "066602143d29f97ac2419b266a7aa3c74f7f5dafbaca9ccc01c5c563285d2cd1",
-    "PrivateEntry.cs": "8eb1fc03f85a0f764b4d6164025a4385f411ad3668fc9fd1a53c6c9272a1e5d1",
+    "PrivateEntry.cs": "4c2acd41a99d215466557c298fed81f737b47dd471e2089cc55d90bf32619b37",
     "ProgramAnimator.cs": "ce236c31a08e277540b80b1f1f3b26c4260a3ef8158e36348a289f1aeca31ca1",
     "ProgramBusiness.cs": "758e2e0c08f2cb4ec2bcd7be1de473ba0ae422809eb9f2fa600a236d03969363",
     "ProgramCooperation.cs": "6db807ef0fffc9e104fb82f3307787913d4a550af5f785f45e84b858a8876681",
     "ProgramDelivery.cs": "ea7113b6dd3a0c5f981e2c668c903d2f62d43ed8d03f476b7f2e0ab69558be91",
     "ProgramExtensions.cs": "f19aa657626b691ee135a1c421b24ec0982105d30d397cff050954c967b752b2",
-    "ProgramReadiness.cs": "c1b042856b5be5a3f1ae599bdcccc17e90a786993a7d9e03b71c85c8631c6116",
+    "ProgramReadiness.cs": "939559ffa6a06aef1d6d61eb144aaf4114a0d4be3084b677ec542e16c93bdae6",
     "RetirementArchive.cs": "cbc4a79eca281fa72e1d42a68fa4bf3db159bf43c069b1f83c4240df3bf00775",
     "StructureWatch.cs": "bd5008eff13d561cd24cc246e10deb804586de1e3268f091c160387a8638eee9",
     "adapt.py": "387ce813bbaf25569d7c2613c353e30d0c86f2bb5b0ab09c8a0a692ca3e966a2"
@@ -147,7 +147,7 @@
     "version": "版本"
   },
   "framework": "net48",
-  "manifest_sha256": "5499aca6d8e07a6a952988b9d627bfbc1bfc3dce31cb13d570d2c169029d710f",
+  "manifest_sha256": "447075bcd7a4b02f782ff27ff4b70d6f5d073baa4f3d8b3da6d12c41f44caa9c",
   "platform": "win-x64",
   "published_libraries": {
     "Humanizer.dll": "545f7dbe75f4c8a99ac308454831f54a584aa7eedb4b9b663a700ea50eec3981",

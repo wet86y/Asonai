@@ -10,8 +10,8 @@ from types import SimpleNamespace
 from typing import Any
 from unittest.mock import patch
 
-from voice_terminal.dsh.bridge import DshBridgeClient, DshBridgeError, DshMappingStore, DshShadowAgentSession
-from voice_terminal.shadow_agent.contracts import (
+from asonai.dsh.bridge import DshBridgeClient, DshBridgeError, DshMappingStore, DshShadowAgentSession
+from asonai.shadow_agent.contracts import (
     ShadowContextFrame,
     ShadowContextSnapshot,
     ShadowContextUpdate,
@@ -30,9 +30,9 @@ def test_task_api_keeps_configured_timeout_and_long_observation_uses_its_own_rou
         assert asyncio.run(client.task_api("PATCH", "tasks/example", {"text": "稍后再检查"}))["result"] == "accepted"
         asyncio.run(client.call("observation.step", {}))
         asyncio.run(client.health())
-    assert calls == [(client.origin + "/api/voice-terminal-wake/v1/tasks/example", 2.5),
-                     (client.origin + "/api/voice-terminal-shadow/v1/observation.step", 120),
-                     (client.origin + "/api/voice-terminal-shadow/v1/health", 2.5)]
+    assert calls == [(client.origin + "/api/asonai-wake/v1/tasks/example", 2.5),
+                     (client.origin + "/api/asonai-shadow/v1/observation.step", 120),
+                     (client.origin + "/api/asonai-shadow/v1/health", 2.5)]
 
 
 def test_large_context_keeps_complete_escaped_unicode_payload():
@@ -401,7 +401,7 @@ class DshBridgeSessionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(unread, [3])
 
     async def test_background_result_checkpoint_waits_for_real_cold_binding_identity(self) -> None:
-        from voice_terminal.agent.root_scheduler import RootMailbox
+        from asonai.agent.root_scheduler import RootMailbox
 
         await self.session.request_wake()
         original_execution = self.session.execution_id
@@ -647,9 +647,9 @@ class DshBridgeSessionTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("frames", body)
 
     async def test_passive_promotion_and_increment_do_not_resend_large_history(self):
-        from voice_terminal.session.ledger import SessionLedger
-        from voice_terminal.shadow_agent.context import ShadowContextProjector
-        from voice_terminal.session.contracts import DeliveryReport
+        from asonai.session.ledger import SessionLedger
+        from asonai.shadow_agent.context import ShadowContextProjector
+        from asonai.session.contracts import DeliveryReport
         ledger = SessionLedger()
         self.session.context_source = ShadowContextProjector(ledger)
         full = DeliveryReport(status="full", termination="completed", heard_text="测试")

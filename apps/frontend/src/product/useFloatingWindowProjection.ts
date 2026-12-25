@@ -1,5 +1,5 @@
 import { computed, ref, watch, type Ref } from 'vue'
-import type { useVoiceTerminal } from '../composables/useVoiceTerminal'
+import type { useAsonai } from '../composables/useAsonai'
 import type { WorkbenchModel } from '../interface/workbench'
 import { isRecord } from '../record'
 import { readCaptionPlayback, type FloatingCaption, type FloatingWindowProjection } from '../interface/floating/floating-window'
@@ -65,7 +65,7 @@ export function playbackCaption(key: string, value: unknown, receivedAt = perfor
 }
 
 /** useFloatingWindowProjection（悬浮窗投影）：只读取语音输入与播放队列，截图聊天列表不参与。 */
-export function useFloatingWindowProjection(voice: ReturnType<typeof useVoiceTerminal>, workbench: Readonly<Ref<FloatingWorkbench>>) {
+export function useFloatingWindowProjection(voice: ReturnType<typeof useAsonai>, workbench: Readonly<Ref<FloatingWorkbench>>) {
   const user = ref<FloatingCaption | null>(null)
   const output = ref<FloatingCaption | null>(null)
   const lastRole = ref<'user' | 'assistant'>('user')

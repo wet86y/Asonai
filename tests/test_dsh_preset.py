@@ -11,7 +11,7 @@ import yaml
 class DshPresetTests(unittest.TestCase):
     def setUp(self) -> None:
         self.root = Path(__file__).resolve().parents[1]
-        self.preset_dir = self.root / "integrations/dsh/voice-terminal/preset/shadow-agent"
+        self.preset_dir = self.root / "integrations/dsh/asonai/preset/shadow-agent"
 
     def test_preset_disables_bash_and_keeps_other_default_tools_and_subagents(self) -> None:
         class Loader(yaml.SafeLoader):
@@ -43,7 +43,7 @@ class DshPresetTests(unittest.TestCase):
         self.assertNotIn("restrict", (self.preset_dir / "agent.cordis.yml").read_text(encoding="utf-8").lower())
 
     def test_root_progress_is_bound_to_existing_receipts(self) -> None:
-        plugin = self.root / "integrations/dsh/voice-terminal/src"
+        plugin = self.root / "integrations/dsh/asonai/src"
         instructions = (plugin / "shared/checklist-policy.ts").read_text(encoding="utf-8")
         self.assertIn("+ taskStatusGuidance", (plugin / "bridge/checklists.ts").read_text(encoding="utf-8"))
         self.assertIn("同批发起的操作标为进行中，不计入已完成数量", instructions)
@@ -52,10 +52,10 @@ class DshPresetTests(unittest.TestCase):
 
     def test_bridge_bundle_and_managed_prompt_rules_exist(self) -> None:
         import json
-        bundle = self.root / "integrations/dsh/voice-terminal"
+        bundle = self.root / "integrations/dsh/asonai"
         manifest = json.loads((bundle / "package.json").read_text(encoding="utf-8"))
         declaration = json.loads((bundle / "components.json").read_text(encoding="utf-8"))
-        self.assertEqual(manifest["name"], "@voice-terminal/dsh-plugin")
+        self.assertEqual(manifest["name"], "@asonai/dsh-plugin")
         self.assertEqual(manifest["exports"]["."], "./lib/bridge/plugin.js")
         self.assertEqual(manifest["exports"]["./wake-tasks"], "./lib/wake-tasks/plugin.js")
         self.assertEqual(manifest["dsh"]["client"]["platform"], "web")
@@ -69,9 +69,9 @@ class DshPresetTests(unittest.TestCase):
 
     def test_built_desktop_profile_contains_the_packaged_native_helper(self) -> None:
         import json
-        from voice_terminal.dsh.profile import build_profile
+        from asonai.dsh.profile import build_profile
 
-        bundle = self.root / "integrations/dsh/voice-terminal"
+        bundle = self.root / "integrations/dsh/asonai"
         manifest = json.loads((bundle / "package.json").read_text(encoding="utf-8"))
         self.assertNotIn("native/win32/device-helper.ps1", manifest["files"])
         self.assertFalse((bundle / "native/win32/device-helper.ps1").exists())
@@ -79,7 +79,7 @@ class DshPresetTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="dsh-profile-helper-") as temporary:
             root = Path(temporary)
             program = root / "program"
-            source_bundle = root / "bundles/voice-terminal"
+            source_bundle = root / "bundles/asonai"
             destination = program / "config/dsh/profile"
             source_bundle.mkdir(parents=True)
             (program / "config/dsh").mkdir(parents=True)
@@ -91,16 +91,16 @@ class DshPresetTests(unittest.TestCase):
 
             build_profile(program, root / "bundles", destination)
 
-            installed_helper = destination / "bundles/voice-terminal/native/win32/device-helper.ps1"
+            installed_helper = destination / "bundles/asonai/native/win32/device-helper.ps1"
             self.assertFalse(installed_helper.exists())
 
     def test_retired_desktop_script_is_removed_or_preserved_without_execution(self) -> None:
         import hashlib
         import json
-        from voice_terminal.dsh.profile import retire_desktop_script
+        from asonai.dsh.profile import retire_desktop_script
         with tempfile.TemporaryDirectory(prefix="retired-desktop-") as temporary:
             root=Path(temporary)
-            legacy=root/"bundles/voice-terminal/native/win32/device-helper.ps1"
+            legacy=root/"bundles/asonai/native/win32/device-helper.ps1"
             legacy.parent.mkdir(parents=True)
             known=b"managed previous desktop helper\n"
             lock=root/"retirement.json"

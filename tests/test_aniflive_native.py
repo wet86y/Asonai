@@ -9,12 +9,12 @@ import zipfile
 
 import pytest
 
-from voice_terminal.tts import aniflive_native as native
+from asonai.tts import aniflive_native as native
 
 
 def archive_fixture(tmp_path, monkeypatch):
     # 此夹具只验证归档事务；阶段拆分另用完整固定源码执行验证。
-    from voice_terminal.tts import aniflive_export
+    from asonai.tts import aniflive_export
     monkeypatch.setattr(aniflive_export, 'stage_export_source', lambda text: text)
     archive = tmp_path / "source.zip"
     files = {
@@ -24,7 +24,7 @@ def archive_fixture(tmp_path, monkeypatch):
         "src/aniflive_tts/backend/trt_builder.py": "if not parser.parse_from_file(str(source)):\n    pass\n",
         "scripts/setup_shared_assets.py": 'sorted(item for item in path.rglob("*") if item.is_file())\n',
     }
-    from voice_terminal.tts.aniflive_units import source_replacements
+    from asonai.tts.aniflive_units import source_replacements
     for name, replacements in source_replacements().items():
         files[name] = files.get(name, '') + '\n'.join(old for old, _ in replacements)
     with zipfile.ZipFile(archive, "w") as bundle:
@@ -204,7 +204,7 @@ def test_unpatched_source_corruption_is_not_hidden_by_patch_receipt(tmp_path, mo
 
 @pytest.mark.skipif(os.name != "nt", reason="Windows（操作系统）盘符映射验证")
 def test_real_windows_alias_is_same_file_and_is_removed_on_exception(tmp_path, monkeypatch):
-    monkeypatch.setenv('VOICE_INSTALL_ROOT', str(tmp_path))
+    monkeypatch.setenv('ASONAI_INSTALL_ROOT', str(tmp_path))
     folder = tmp_path / "中文计算图"
     folder.mkdir()
     source = folder / "test.onnx"

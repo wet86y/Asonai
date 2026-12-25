@@ -6,11 +6,11 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
-from voice_terminal.devices.media_protocol import (
+from asonai.devices.media_protocol import (
     MAX_HEADER_BYTES, MAX_PAYLOAD_BYTES, MediaFrame, MediaProtocolError, decode_frame, encode_frame,
 )
-from voice_terminal.devices.manager import Devices
-from voice_terminal.devices.pcm_stream import PcmInputStream
+from asonai.devices.manager import Devices
+from asonai.devices.pcm_stream import PcmInputStream
 
 
 def _message(header: bytes, payload: bytes = b"\0\0") -> bytes:

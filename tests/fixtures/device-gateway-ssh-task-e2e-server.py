@@ -83,7 +83,7 @@ class SessionPollCounter:
 def load_product_api_tests():
     """Load the existing product API fixture without making tests a package."""
     path = ROOT / "tests" / "test_product_api.py"
-    spec = importlib.util.spec_from_file_location("voice_terminal_product_api_fixture", path)
+    spec = importlib.util.spec_from_file_location("asonai_product_api_fixture", path)
     if spec is None or spec.loader is None:
         raise RuntimeError("无法加载产品 API 测试夹具。")
     module = importlib.util.module_from_spec(spec)
@@ -92,31 +92,31 @@ def load_product_api_tests():
 
 
 async def main() -> None:
-    device_id = os.environ["VOICE_DEVICE_E2E_ID"]
-    public_key = os.environ["VOICE_DEVICE_E2E_PUBLIC_KEY"]
-    gateway_port = int(os.environ.get("VOICE_DEVICE_E2E_GATEWAY_PORT", "18765"))
-    control_port = int(os.environ.get("VOICE_DEVICE_E2E_CONTROL_PORT", "18766"))
+    device_id = os.environ["ASONAI_DEVICE_E2E_ID"]
+    public_key = os.environ["ASONAI_DEVICE_E2E_PUBLIC_KEY"]
+    gateway_port = int(os.environ.get("ASONAI_DEVICE_E2E_GATEWAY_PORT", "18765"))
+    control_port = int(os.environ.get("ASONAI_DEVICE_E2E_CONTROL_PORT", "18766"))
     test_case = load_product_api_tests()("test_device_gateway_status_is_versioned_and_contains_no_private_snapshot")
     test_case.setUp()
     # 该回环测试只使用 ProductApiTests 自建的临时目录；此处模拟桌面原生信任写入，以覆盖旧版网关兼容接口。
     # 正式服务仍以只读 DeviceTrustStore（设备信任存储）视图运行，真实配对由 Rust（原生层）写入。
     assert test_case.runtime.device_trust_store is not None
     test_case.runtime.device_trust_store._read_only = False
-    test_case.runtime.device_host_id = os.environ.get("VOICE_TERMINAL_HOST_ID")
+    test_case.runtime.device_host_id = os.environ.get("ASONAI_HOST_ID")
     # 复用正式端口门禁，不替换路由鉴权或白名单实现。
     test_case.runtime._device_gateway_port = gateway_port
     control_app = FastAPI()
     state: dict[str, object] = {}
-    from voice_terminal.audio.player import PcmPlayer
-    from voice_terminal.devices.capture_router import SelectableCapturePort
+    from asonai.audio.player import PcmPlayer
+    from asonai.devices.capture_router import SelectableCapturePort
 
     latency_close = None
     try:
         test_case.runtime.device_trust_store.approve(device_id, public_key, trusted_at_ms=1_000)
         # 可选双机执行验收仍用正式鉴权、绑定解析和业务处理器；仅资料与模型隔离。
-        execution_token = os.environ.get("VOICE_DEVICE_E2E_BRIDGE_TOKEN")
+        execution_token = os.environ.get("ASONAI_DEVICE_E2E_BRIDGE_TOKEN")
         if execution_token:
-            from voice_terminal.dsh.bridge import DshBridgeHub, DshMappingStore, DshShadowAgentSession
+            from asonai.dsh.bridge import DshBridgeHub, DshMappingStore, DshShadowAgentSession
             test_case.runtime.dsh.bridge_hub = DshBridgeHub(execution_token)
 
             async def execution_binding(request: Request):
@@ -332,7 +332,7 @@ async def main() -> None:
                                  "fields": {"count": "隔离测试服务收到的设备任务轮询请求数"}})
 
         async def prepare_stream_files() -> JSONResponse:
-            from voice_terminal.devices.file_transfer import MAX_CHUNK_BYTES, device_file_transfer_id
+            from asonai.devices.file_transfer import MAX_CHUNK_BYTES, device_file_transfer_id
 
             connection = test_case.runtime.devices.connection(device_id)
             if connection is None or not connection.connected:

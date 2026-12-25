@@ -46,7 +46,7 @@ def install_candidate_for_probe(directory):
 
 def dsp_probe(directory):
     import numpy as np
-    from voice_terminal.audio.speech_controls import PcmControlProcessor
+    from asonai.audio.speech_controls import PcmControlProcessor
     rows = []
     for rate in (16000, 32000, 48000):
         samples = np.rint(np.sin(np.arange(rate * 2) * 2 * np.pi * 220 / rate) * 8000).astype("<i2")
@@ -75,7 +75,7 @@ def dsp_probe(directory):
             assert processor.buffered_input_frames == 0
             assert elapsed < len(out) / rate
             # 经过真实播放器回调验证：进度和打断快照用实际输出时钟，AEC（回声消除）取最终输出。
-            from voice_terminal.audio.player import PcmPlayer
+            from asonai.audio.player import PcmPlayer
             reference = []
             player = PcmPlayer(sample_rate=rate, channels=1, output_device=None, on_audio_rendered=reference.append)
             player.allow("dsp-probe")
@@ -132,8 +132,8 @@ async def collect(session, text):
 
 
 async def cases(client, directory, model, *, online=False):
-    from voice_terminal.tts.controls import SpeechControls
-    from voice_terminal.tts.controlled_session import ControlledTtsSession
+    from asonai.tts.controls import SpeechControls
+    from asonai.tts.controlled_session import ControlledTtsSession
     settings = [SpeechControls(), SpeechControls(speed=.8), SpeechControls(speed=1.2),
                 SpeechControls(volume=.6), SpeechControls(volume=1.4)]
     if online:
@@ -163,8 +163,8 @@ async def cases(client, directory, model, *, online=False):
 
 async def rollover_case(client, directory, model):
     """在线真实任务滚动：前后两段使用不同参数，检查累计回执与音频不丢失。"""
-    from voice_terminal.tts.controls import SpeechControls
-    from voice_terminal.tts.controlled_session import ControlledTtsSession
+    from asonai.tts.controls import SpeechControls
+    from asonai.tts.controlled_session import ControlledTtsSession
     current = [SpeechControls()]
     await client.prepare_speech_controls(current[0])
     session = ControlledTtsSession(client, client.session(fresh=True, controls=current[0]), lambda: current[0],
@@ -198,10 +198,10 @@ async def rollover_case(client, directory, model):
 
 
 async def online_cases(directory):
-    from voice_terminal.config import load_config
-    from voice_terminal.model_registry.vault import WindowsCredentialVault
-    from voice_terminal.model_registry.service import ModelRegistryService
-    from voice_terminal.providers.minimax_tts import MiniMaxTtsClient
+    from asonai.config import load_config
+    from asonai.model_registry.vault import WindowsCredentialVault
+    from asonai.model_registry.service import ModelRegistryService
+    from asonai.providers.minimax_tts import MiniMaxTtsClient
     config = load_config(ROOT / "config/default.yaml", ROOT / ".local/data/config/local.yaml")
     registry_path = ROOT / ".local/data/config/model-registry.json"
     service = ModelRegistryService(config=config, registry_path=registry_path, vault=WindowsCredentialVault())

@@ -8,13 +8,13 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from voice_terminal.agent.episode import AgentEpisodeRuntime
-from voice_terminal.controller.episode_output import EpisodeSpeechOutput, SpeechHandle
-from voice_terminal.controller.speech_pipeline import AdmissionState
-from voice_terminal.config import TtsConfig, load_config
-from voice_terminal.providers.minimax_tts import MiniMaxTtsClient, MiniMaxTtsSession
-from voice_terminal.tts.scheduling import TtsSegmentReceipt
-from voice_terminal.tts.sentence_segmenter import (
+from asonai.agent.episode import AgentEpisodeRuntime
+from asonai.controller.episode_output import EpisodeSpeechOutput, SpeechHandle
+from asonai.controller.speech_pipeline import AdmissionState
+from asonai.config import TtsConfig, load_config
+from asonai.providers.minimax_tts import MiniMaxTtsClient, MiniMaxTtsSession
+from asonai.tts.scheduling import TtsSegmentReceipt
+from asonai.tts.sentence_segmenter import (
     PunctuationSentenceSegmenter,
     split_complete_text,
 )

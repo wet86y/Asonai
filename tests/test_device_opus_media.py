@@ -11,12 +11,12 @@ from types import SimpleNamespace
 import pytest
 from fastapi import HTTPException
 
-from voice_terminal.devices.media_protocol import PROTOCOL_VERSION, MediaFrame, MediaProtocolError, decode_frame, encode_frame
-from voice_terminal.devices.opus_codec import OpusEncoder, find_opus_library
-from voice_terminal.devices.pcm_stream import PcmInputStream
-from voice_terminal.devices.manager import Devices
-from voice_terminal.audio.processing_status import AudioProcessingStatus
-from voice_terminal.server.http_api import _device_media_open_payload
+from asonai.devices.media_protocol import PROTOCOL_VERSION, MediaFrame, MediaProtocolError, decode_frame, encode_frame
+from asonai.devices.opus_codec import OpusEncoder, find_opus_library
+from asonai.devices.pcm_stream import PcmInputStream
+from asonai.devices.manager import Devices
+from asonai.audio.processing_status import AudioProcessingStatus
+from asonai.server.http_api import _device_media_open_payload
 
 
 def _active_lease() -> tuple[Devices, object]:
@@ -206,7 +206,7 @@ def test_pre_skip_consumes_original_source_facts_instead_of_packet_output_count(
             Decoder.calls += 1
             return bytes([packet[0], 0]) * 320
         def close(self): pass
-    monkeypatch.setattr("voice_terminal.devices.pcm_stream.OpusDecoder", Decoder)
+    monkeypatch.setattr("asonai.devices.pcm_stream.OpusDecoder", Decoder)
     stream = _stream(pre_skip=pre_skip)
     old = AudioProcessingStatus("ready", False, True, 4, None)
     new = AudioProcessingStatus("ready", True, True, 5, None)
@@ -232,7 +232,7 @@ def test_opus_recovery_reuses_pre_skip_and_keeps_gap_until_first_real_output(mon
         def __init__(self, _rate): Decoder.instances += 1
         def decode(self, packet): return bytes([packet[0], 0]) * 320
         def close(self): pass
-    monkeypatch.setattr("voice_terminal.devices.pcm_stream.OpusDecoder", Decoder)
+    monkeypatch.setattr("asonai.devices.pcm_stream.OpusDecoder", Decoder)
     stream = _stream(pre_skip=104)
     stream.accept(_opus_frame(0, b"\x11"))
     assert stream.accept(_opus_frame(1, b"\x22")).start_sample == 0

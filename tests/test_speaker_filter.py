@@ -10,15 +10,15 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
-from voice_terminal.agent.episode import AgentEpisodeRuntime
-from voice_terminal.controller.episode_controller import EpisodeController
-from voice_terminal.controller.turn_workspace import TurnWorkspace
-from voice_terminal.core.state import RuntimeState
-from voice_terminal.speaker.contracts import SpeakerObservation, SpeakerState
-from voice_terminal.speaker.router import SpeakerRouter
-from voice_terminal.config import SpeakerConfig
-from voice_terminal.speaker.session import SessionSpeakerPolicy
-from voice_terminal.speaker.rolling import RollingSpeakerIdentity, RollingSpeakerSnapshot
+from asonai.agent.episode import AgentEpisodeRuntime
+from asonai.controller.episode_controller import EpisodeController
+from asonai.controller.turn_workspace import TurnWorkspace
+from asonai.core.state import RuntimeState
+from asonai.speaker.contracts import SpeakerObservation, SpeakerState
+from asonai.speaker.router import SpeakerRouter
+from asonai.config import SpeakerConfig
+from asonai.speaker.session import SessionSpeakerPolicy
+from asonai.speaker.rolling import RollingSpeakerIdentity, RollingSpeakerSnapshot
 
 
 TEXT = "这段输入只有身份确认后才能提交。"  # TEXT（测试转写正文）。
@@ -153,8 +153,8 @@ def test_pending_identity_keeps_agent_input_without_dispatch_or_veto():
     async def scenario():
         agent = object.__new__(AgentEpisodeRuntime)
         agent.heartbeat_recovery_queue = deque()  # 心跳恢复队列，与正式构造函数的初始状态一致。
-        from voice_terminal.agent.listening import ListeningRequests
-        from voice_terminal.session.ledger import SessionLedger
+        from asonai.agent.listening import ListeningRequests
+        from asonai.session.ledger import SessionLedger
         agent.ledger = SessionLedger()
         agent.listening = ListeningRequests(agent.ledger.secondary_mailbox)
         agent.scheduler = SimpleNamespace(
@@ -210,7 +210,7 @@ def test_late_pending_embedding_is_consumed_next_tick_without_reinference():
         c.speaker_client.embed_pcm=AsyncMock(side_effect=embed)
         c._speaker_pending_audio[(ws.turn_id,ws.generation)]=(b'\x00\x10'*6400,0,6400,1.,'')
         c._detail=AsyncMock()
-        with patch('voice_terminal.controller.episode_controller.time.monotonic',side_effect=lambda:clock[0]):
+        with patch('asonai.controller.episode_controller.time.monotonic',side_effect=lambda:clock[0]):
             await c._analyze_pending_speaker_audio(1)
             assert c.speaker_policy.admitted_text(ws.turn_id)==''
             await c._analyze_pending_speaker_audio(2)

@@ -3,8 +3,8 @@ import asyncio
 
 import pytest
 
-from voice_terminal.controller.turn_workspace import AudioFrame
-from voice_terminal.devices.capture_router import CaptureRouteUnavailable, SelectableCapturePort
+from asonai.controller.turn_workspace import AudioFrame
+from asonai.devices.capture_router import CaptureRouteUnavailable, SelectableCapturePort
 
 
 class _CapturePort:

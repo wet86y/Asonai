@@ -9,12 +9,12 @@ import unittest
 import json
 from pathlib import Path
 from unittest.mock import patch, AsyncMock, Mock
-from voice_terminal.distribution import manifest
-from voice_terminal.paths import atomic_json
-from voice_terminal.paths import AppPaths
+from asonai.distribution import manifest
+from asonai.paths import atomic_json
+from asonai.paths import AppPaths
 
-from voice_terminal.config import AppConfig, DshConfig
-from voice_terminal.dsh.runtime import DshRuntimeManager
+from asonai.config import AppConfig, DshConfig
+from asonai.dsh.runtime import DshRuntimeManager
 
 
 class DshConfigTests(unittest.TestCase):
@@ -138,7 +138,7 @@ class DshRuntimeTests(unittest.TestCase):
             env = {"PATH": os.pathsep.join([str(root / "global-python"), str(root / "system-tools")])}
             manager._prepare_official_environment(env)
             self.assertEqual(Path(env["PATH"].split(os.pathsep)[0]), python.parent.resolve())
-            self.assertEqual(Path(env["VOICE_PYTHON_EXECUTABLE"]), python.resolve())
+            self.assertEqual(Path(env["ASONAI_PYTHON_EXECUTABLE"]), python.resolve())
             self.assertEqual(env["PYTHONUTF8"], "1")
             self.assertEqual(env["PYTHONNOUSERSITE"], "1")
             python.unlink()
@@ -183,7 +183,7 @@ class DshRuntimeTests(unittest.TestCase):
             )
             managed.write_text(
                 source.read_text(encoding="utf-8")
-                + "\n- id: voice-terminal-shadow-bridge\n  config:\n    workspaceId: saved-workspace\n",
+                + "\n- id: asonai-shadow-bridge\n  config:\n    workspaceId: saved-workspace\n",
                 encoding="utf-8",
             )
             self.assertTrue(DshRuntimeManager._profile_patch_preserves_managed_defaults(source, managed))
@@ -236,17 +236,17 @@ class DshRuntimeAsyncTests(unittest.IsolatedAsyncioTestCase):
             root = Path(directory)
             template = root / "config/dsh/profile"
             profile = root / "home/profiles/web"
-            plugin = Path("bundles/voice-terminal")
+            plugin = Path("bundles/asonai")
             (template / plugin).mkdir(parents=True)
             (profile / plugin).mkdir(parents=True)
-            atomic_json(template / plugin / "package.json", {"name": "@voice-terminal/dsh-plugin", "version": "0.2.4"})
-            atomic_json(template / "package.json", {"dependencies": {"@voice-terminal/dsh-plugin": "link:./bundles/voice-terminal"}})
+            atomic_json(template / plugin / "package.json", {"name": "@asonai/dsh-plugin", "version": "0.2.4"})
+            atomic_json(template / "package.json", {"dependencies": {"@asonai/dsh-plugin": "link:./bundles/asonai"}})
             defaults = "- id: agent-preset-registry\n  config:\n    default: shadow-agent\n- id: session-log-deepseek\n  disabled: true\n"
             (template / "cordis.patch.yml").write_text(defaults, encoding="utf-8")
             user_patch = (defaults + "# 用户自己的模型与工作区设置\n").encode("utf-8")
             (profile / "cordis.patch.yml").write_bytes(user_patch)
-            old_loader = "- insert:\n    - id: voice-terminal-shadow-bridge\n"
-            new_loader = "- insert:\n    - id: voice-terminal-device-control\n      name: '@voice-terminal/dsh-plugin/device-control'\n    - id: voice-terminal-shadow-bridge\n"
+            old_loader = "- insert:\n    - id: asonai-shadow-bridge\n"
+            new_loader = "- insert:\n    - id: asonai-device-control\n      name: '@asonai/dsh-plugin/device-control'\n    - id: asonai-shadow-bridge\n"
             (profile / plugin / "cordis.patch.yml").write_text(old_loader, encoding="utf-8")
             (template / plugin / "cordis.patch.yml").write_text(new_loader, encoding="utf-8")
             config = DshConfig(home_dir=root / "home", profile_patch=template / "cordis.patch.yml")
@@ -256,7 +256,7 @@ class DshRuntimeAsyncTests(unittest.IsolatedAsyncioTestCase):
                 await manager._prepare_profile(modules_target=None)
                 await manager._prepare_profile(modules_target=None)
             self.assertEqual((profile / plugin / "cordis.patch.yml").read_text(encoding="utf-8"), new_loader)
-            self.assertEqual((profile / "node_modules/@voice-terminal/dsh-plugin").resolve(), (profile / plugin).resolve())
+            self.assertEqual((profile / "node_modules/@asonai/dsh-plugin").resolve(), (profile / plugin).resolve())
             preserved = (profile / "cordis.patch.yml").read_bytes()
             self.assertTrue(preserved.startswith(user_patch))
             self.assertEqual(preserved.count(b"- id: plugin-manager"), 1)
@@ -332,7 +332,7 @@ class DshRuntimeAsyncTests(unittest.IsolatedAsyncioTestCase):
             manager.release_runtime = runtime
             with patch.object(manager, '_remove_legacy_modules_link'), \
                  patch.object(manager, '_profile_patch_preserves_managed_defaults', return_value=True), \
-                 patch('voice_terminal.dsh.runtime.shutil.which', side_effect=AssertionError('发行端不得寻找开发工具')):
+                 patch('asonai.dsh.runtime.shutil.which', side_effect=AssertionError('发行端不得寻找开发工具')):
                 node, entry = await manager._validate_release()
                 self.assertEqual(Path(node), runtime / 'node.exe')
                 self.assertEqual(entry, runtime / 'runtime-bootstrap.mjs')
@@ -344,7 +344,7 @@ class DshRuntimeAsyncTests(unittest.IsolatedAsyncioTestCase):
     async def test_managed_node_pipe_invokes_graceful_cleanup_without_console(self) -> None:
         manager = DshRuntimeManager(DshConfig())
         root = Path(__file__).resolve().parents[1]
-        with patch.dict(os.environ, {"VOICE_APP_ORIGIN": "http://127.0.0.1:5173"}):
+        with patch.dict(os.environ, {"ASONAI_APP_ORIGIN": "http://127.0.0.1:5173"}):
             process = await asyncio.create_subprocess_exec(
                 shutil.which("node"), "--require", str(root / "scripts/managed-node.cjs"), "-e",
                 "const timer=setInterval(()=>{},1000);process.on('SIGTERM',()=>{console.log('gracefully closed');clearInterval(timer)})",
@@ -398,7 +398,7 @@ class DshRuntimeAsyncTests(unittest.IsolatedAsyncioTestCase):
         manager._process = process
         manager._reader_tasks = []
         manager.bridge = Mock()
-        with patch.dict(os.environ, {"VOICE_APP_ORIGIN": ""}), patch("voice_terminal.dsh.runtime.asyncio.create_subprocess_exec", AsyncMock(return_value=killer)) as spawn:
+        with patch.dict(os.environ, {"ASONAI_APP_ORIGIN": ""}), patch("asonai.dsh.runtime.asyncio.create_subprocess_exec", AsyncMock(return_value=killer)) as spawn:
             await manager._stop_child(force=False)
         manager.console.close_all.assert_called_once()
         self.assertEqual(process.wait.await_count, 2)

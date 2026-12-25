@@ -6,9 +6,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from voice_terminal.dsh import distribution as adapter
-from voice_terminal.distribution import digest, manifest
-from voice_terminal.paths import atomic_json
+from asonai.dsh import distribution as adapter
+from asonai.distribution import digest, manifest
+from asonai.paths import atomic_json
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -99,8 +99,8 @@ def test_legacy_install_keeps_discovery_and_does_not_write_configuration(workspa
 
 @pytest.mark.parametrize('damage', [None, 'missing', 'binding', 'registration'])
 def test_release_verification_keeps_private_node_and_dsh_consistent(workspace, damage):
-    from voice_terminal.distribution import verify_install
-    from voice_terminal.local_layout import default_portable
+    from asonai.distribution import verify_install
+    from asonai.local_layout import default_portable
     root, program, _, lock, _ = workspace
     node, selected = private_runtime(root, lock)
     atomic_json(root / 'portable.json', default_portable())

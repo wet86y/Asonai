@@ -3,7 +3,7 @@ use super::{Desktop, ResourceManager};
 use serde_json::{json, Value};
 use std::{path::PathBuf, sync::Arc};
 use tauri::{State, WebviewWindow};
-use voice_desktop_common::{
+use asonai_desktop_common::{
     resources, runtime,
     workspace::{atomic_json, safe_path},
 };
@@ -13,7 +13,7 @@ fn allowed(window: &WebviewWindow, desktop: &Desktop) -> Result<(), String> {
     super::require_local_device_target(desktop)
 }
 fn dependency_plan(
-    context: &voice_desktop_common::LaunchContext,
+    context: &asonai_desktop_common::LaunchContext,
     group: &str,
 ) -> Result<Value, String> {
     runtime::plan(context, group)
@@ -45,9 +45,9 @@ pub async fn resource_install_plan(
         let sources=if matches!(source_id.as_str(),"voice-server"|runtime::CPU_RESOURCE|runtime::GPU_RESOURCE){
             let mut hosts=vec![];
             for url in std::iter::once(&plan["environment"]["python"]["url"]).chain(plan["environment"]["wheels"].as_array().into_iter().flatten().map(|row|&row["url"])){
-                if let Some(url)=url.as_str().filter(|url|!url.is_empty()){for candidate in voice_desktop_common::download_sources::candidates(url){let host=voice_desktop_common::download_sources::host(&candidate).to_owned();if !hosts.contains(&host){hosts.push(host);}}}
+                if let Some(url)=url.as_str().filter(|url|!url.is_empty()){for candidate in asonai_desktop_common::download_sources::candidates(url){let host=asonai_desktop_common::download_sources::host(&candidate).to_owned();if !hosts.contains(&host){hosts.push(host);}}}
             }hosts
-        }else{resources::spec(&manager.context(),&source_id).map(|spec|voice_desktop_common::download_sources::plan_sources(&spec)).unwrap_or_default()};
+        }else{resources::spec(&manager.context(),&source_id).map(|spec|asonai_desktop_common::download_sources::plan_sources(&spec)).unwrap_or_default()};
         plan["download_sources"]=json!(sources);
         plan["fields"]["download_sources"]=json!("各类资源使用的镜像和原站域名，下载失败时按资源切换备用来源");plan
     }))
@@ -129,9 +129,9 @@ pub async fn gpu_environment_register(
     allowed(&window, &desktop)?;
     let context = manager.context();
     tauri::async_runtime::spawn_blocking(move||{
-        let selected=voice_desktop_common::native_ui::choose_folder("登记当前工作区 runtimes/python-gpu（显卡环境）文件夹")?.ok_or("已取消登记")?;
-        let selected=voice_desktop_common::canonical_path(&selected)?;
-        let root=voice_desktop_common::canonical_path(&context.install)?;
+        let selected=asonai_desktop_common::native_ui::choose_folder("登记当前工作区 runtimes/python-gpu（显卡环境）文件夹")?.ok_or("已取消登记")?;
+        let selected=asonai_desktop_common::canonical_path(&selected)?;
+        let root=asonai_desktop_common::canonical_path(&context.install)?;
         let relative=selected.strip_prefix(&root).map_err(|_|"显卡环境必须保存在当前工作区内部")?.to_string_lossy().replace('\\',"/");
         if !["runtimes/python-gpu","runtimes/python"].contains(&relative.as_str()){return Err("登记目录必须是 runtimes/python-gpu（显卡环境）或现用兼容环境。".into());}
         safe_path(&root,&format!("{relative}/python.exe"))?;
@@ -163,5 +163,5 @@ pub fn environment_guide(
         std::fs::copy(context.program.join("docs/模型运行环境配置指南.md"), &path)
             .map_err(|e| e.to_string())?;
     }
-    voice_desktop_common::windows::open(&PathBuf::from(path))
+    asonai_desktop_common::windows::open(&PathBuf::from(path))
 }

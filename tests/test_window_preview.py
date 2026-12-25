@@ -5,9 +5,9 @@ from types import SimpleNamespace
 import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from tests.test_device_business_channels import Socket, context
-from voice_terminal.devices.window_preview import PreviewHub, Peer
-from voice_terminal.devices.manager import Devices
-from voice_terminal.server.floating_display import FloatingDisplaySession
+from asonai.devices.window_preview import PreviewHub, Peer
+from asonai.devices.manager import Devices
+from asonai.server.floating_display import FloatingDisplaySession
 
 
 class ControlFixture:

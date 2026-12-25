@@ -16,8 +16,8 @@ def audit_writer(monkeypatch):
     import logging
     import queue
     from logging.handlers import QueueHandler
-    from voice_terminal import logging_setup
-    from voice_terminal.agent import context_audit
+    from asonai import logging_setup
+    from asonai.agent import context_audit
     rows = []
 
     class Records(logging.Handler):
@@ -77,7 +77,7 @@ def embedded_subprocess_imports(monkeypatch):
     async def spawn_async(*command, **kwargs):
         return await asynchronous(*bootstrap(command), **kwargs)
     monkeypatch.setattr(asyncio, 'create_subprocess_exec', spawn_async)
-    from voice_terminal.application.windows import ManagedProcess
+    from asonai.application.windows import ManagedProcess
     managed = ManagedProcess.__init__
     def spawn_managed(self, command, *args, **kwargs):
         managed(self, bootstrap(command), *args, **kwargs)

@@ -5,14 +5,14 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
-from voice_terminal.controller.episode_controller import EpisodeController
-from voice_terminal.controller.realtime_controller import RealtimeController
-from voice_terminal.controller.turn_controller import InputController
-from voice_terminal.controller.turn_workspace import AudioFrame
-from voice_terminal.config import load_config
-from voice_terminal.core.event_bus import EventBus
-from voice_terminal.core.state import RuntimeState, TerminalState
-from voice_terminal.agent.scheduler import AgentDecisionScheduler
+from asonai.controller.episode_controller import EpisodeController
+from asonai.controller.realtime_controller import RealtimeController
+from asonai.controller.turn_controller import InputController
+from asonai.controller.turn_workspace import AudioFrame
+from asonai.config import load_config
+from asonai.core.event_bus import EventBus
+from asonai.core.state import RuntimeState, TerminalState
+from asonai.agent.scheduler import AgentDecisionScheduler
 
 
 class _IdleKws:
@@ -43,8 +43,8 @@ def test_wake_phrases_and_detector_knobs_come_from_config(tmp_path):
     assert config.wake.keywords_score == 1.5
     assert config.wake.num_trailing_blanks == 3
     assert config.wake.max_active_paths == 8
-    assert config.wake.keywords == ("hei claw",)
-    assert config.wake.keyword_labels == ("HEI_CLAW",)
+    assert config.wake.keywords == ("呼应",)
+    assert config.wake.keyword_labels == ("呼应",)
 
     override = tmp_path / "local.yaml"
     override.write_text(
@@ -72,9 +72,9 @@ def test_enabling_wake_always_enters_standby(monkeypatch):
     default_path = Path(__file__).parents[1] / "config" / "default.yaml"
     # load_config intentionally loads .env.local, so make the two cases
     # explicit instead of depending on the developer machine's environment.
-    monkeypatch.setenv("VOICE_WAKE_ENABLED", "false")
+    monkeypatch.setenv("ASONAI_WAKE_ENABLED", "false")
     assert load_config(default_path).wake.always_on is False
-    monkeypatch.setenv("VOICE_WAKE_ENABLED", "true")
+    monkeypatch.setenv("ASONAI_WAKE_ENABLED", "true")
     config = load_config(default_path)
     assert config.wake.enabled is True
     assert config.wake.always_on is True

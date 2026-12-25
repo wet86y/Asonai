@@ -16,8 +16,8 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from voice_terminal.distribution import digest, files, verify  # noqa: E402
-from voice_terminal.local_files import remove_tree  # noqa: E402
+from asonai.distribution import digest, files, verify  # noqa: E402
+from asonai.local_files import remove_tree  # noqa: E402
 
 _assembler_spec = importlib.util.spec_from_file_location("desktop_assembler", ROOT / "scripts/assemble-desktop.py")
 if _assembler_spec is None or _assembler_spec.loader is None:
@@ -199,7 +199,7 @@ def assemble() -> dict:
             for record in (component_records[path],)
         },
         "component_bindings": component_bindings,
-        "included_paths": ["app", "VoiceTerminal.exe", "Verify-Package.ps1", "使用与环境说明.md",
+        "included_paths": ["app", "Asonai.exe", "Verify-Package.ps1", "使用与环境说明.md",
                            "program-package.json", "portable.json", *components.keys()],
         "workspace_release_sha256": hashlib.sha256(encoded_release).hexdigest(),
         "excluded": "用户数据、凭据、构建工具链、源码检出、其他工作区与缓存",
@@ -231,7 +231,7 @@ def assemble() -> dict:
             raise ValueError(f"验收归档目标必须是普通文件：{OUTPUT_PATH}")
     entries = []
     entries.extend(file_entries(app, "app"))
-    for name in ("VoiceTerminal.exe", "Verify-Package.ps1", "使用与环境说明.md", "program-package.json"):
+    for name in ("Asonai.exe", "Verify-Package.ps1", "使用与环境说明.md", "program-package.json"):
         entries.extend(file_entries(payload / name, name))
     for relative, (source, _kind) in components.items():
         entries.extend(file_entries(source, relative))
@@ -281,7 +281,7 @@ def assemble() -> dict:
             raise RuntimeError(f"本机验收归档失败，7-Zip 退出码为 {completed.returncode}。")
         with zipfile.ZipFile(temporary, "r") as archive:
             top_level = {name.replace("\\", "/").split("/", 1)[0] for name in archive.namelist() if name}
-            required_top = {"app", "runtimes", "models", "VoiceTerminal.exe", "portable.json", "acceptance-bundle.json"}
+            required_top = {"app", "runtimes", "models", "Asonai.exe", "portable.json", "acceptance-bundle.json"}
             if not required_top.issubset(top_level):
                 raise ValueError("7-Zip 归档缺少验收工作区必要入口或组件目录。")
         os.replace(temporary, OUTPUT_PATH)

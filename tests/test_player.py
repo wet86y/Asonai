@@ -5,7 +5,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
-from voice_terminal.audio.player import AudioPlayerError, PcmPlayer
+from asonai.audio.player import AudioPlayerError, PcmPlayer
 
 
 class PcmPlayerTests(unittest.TestCase):
@@ -48,9 +48,9 @@ class PcmPlayerTests(unittest.TestCase):
     def test_output_estimate_never_passes_audio_submitted_to_callback(self) -> None:
         player = PcmPlayer(sample_rate=16_000, channels=1, output_device=None, device_latency_ms=100)
         player.enqueue("speech", bytes(32_000))
-        with patch("voice_terminal.audio.player.time.monotonic", return_value=100):
+        with patch("asonai.audio.player.time.monotonic", return_value=100):
             player._callback(bytearray(640), 320, None, None)
-        with patch("voice_terminal.audio.player.time.monotonic", return_value=102):
+        with patch("asonai.audio.player.time.monotonic", return_value=102):
             snapshot = player.stop_and_snapshot("speech")
         self.assertEqual((snapshot.enqueued_ms, snapshot.played_ms, snapshot.output_estimated_ms), (1000, 20, 20))
 

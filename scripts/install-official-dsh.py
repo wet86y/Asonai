@@ -16,10 +16,10 @@ import threading
 ROOT = next(path for path in Path(__file__).resolve().parents if (path / "pyproject.toml").is_file())
 sys.path.insert(0, str(ROOT))
 
-from voice_terminal.distribution import manifest, safe_path, verify
-from voice_terminal.paths import atomic_json
-from voice_terminal.dsh.bridge import BRIDGE_PROTOCOL_VERSION
-from voice_terminal.dsh.official import (
+from asonai.distribution import manifest, safe_path, verify
+from asonai.paths import atomic_json
+from asonai.dsh.bridge import BRIDGE_PROTOCOL_VERSION
+from asonai.dsh.official import (
     OFFICIAL_ASAR,
     OFFICIAL_ASAR_UNPACKED,
     OFFICIAL_CLI,

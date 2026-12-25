@@ -18,10 +18,10 @@ from fastapi import FastAPI, Request, WebSocket
 from fastapi.responses import Response, StreamingResponse
 
 from scripts.workspace_assets import ManagedRun
-from voice_terminal.devices.trust import DeviceRequestAuthenticator, DeviceTrustStore
-from voice_terminal.dsh.console import DshConsoleProxy, DshConsoleTarget
-from voice_terminal.server.http_api import create_app
-from voice_terminal.application.ports import bind_loopback
+from asonai.devices.trust import DeviceRequestAuthenticator, DeviceTrustStore
+from asonai.dsh.console import DshConsoleProxy, DshConsoleTarget
+from asonai.server.http_api import create_app
+from asonai.application.ports import bind_loopback
 
 
 class FixtureServer(uvicorn.Server):
@@ -44,8 +44,8 @@ async def listen(app):
 
 async def main(directory):
     trust = DeviceTrustStore(directory)
-    device_id = os.environ["VOICE_DEVICE_E2E_ID"]
-    trust.approve(device_id, os.environ["VOICE_DEVICE_E2E_PUBLIC_KEY"])
+    device_id = os.environ["ASONAI_DEVICE_E2E_ID"]
+    trust.approve(device_id, os.environ["ASONAI_DEVICE_E2E_PUBLIC_KEY"])
     core = "a" * 32
     dsh = FastAPI()
     control = FastAPI()
@@ -159,7 +159,7 @@ async def main(directory):
                     line = await real_host.stdout.readline()
                     if not line:
                         raise RuntimeError("隔离真实 DSH 未报告就绪。")
-                    if line.startswith(b"VOICE_DSH_CONSOLE_HOST_READY "):
+                    if line.startswith(b"ASONAI_DSH_CONSOLE_HOST_READY "):
                         metadata = json.loads(line.split(b" ", 1)[1])
                         break
             async def drain_output():
@@ -168,7 +168,7 @@ async def main(directory):
             host_output = asyncio.create_task(drain_output())
             proxy.close_all()
             target = DshConsoleTarget(metadata["origin"], "isolated-real-dsh", metadata["launch_url"])
-            trust.approve(device_id, os.environ["VOICE_DEVICE_E2E_PUBLIC_KEY"])
+            trust.approve(device_id, os.environ["ASONAI_DEVICE_E2E_PUBLIC_KEY"])
             browser_temp = directory / "browser"
             browser_temp.mkdir()
             return {"ready":True,"browser_temp":str(browser_temp)}

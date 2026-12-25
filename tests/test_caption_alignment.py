@@ -1,9 +1,9 @@
 """Shared caption/delivery ranges and final PCM ownership regressions."""
 from types import SimpleNamespace
 
-from voice_terminal.tts.alignment import DeliveryResolver
-from voice_terminal.tts.aniflive_units import UnitTracker
-from voice_terminal.asr.hotwords import HotwordService
+from asonai.tts.alignment import DeliveryResolver
+from asonai.tts.aniflive_units import UnitTracker
+from asonai.asr.hotwords import HotwordService
 
 
 def _add(resolver, key, text, start, end, *, source='local_unit', **extra):

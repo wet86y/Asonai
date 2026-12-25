@@ -399,7 +399,7 @@ mod tests {
     struct Fixture(PathBuf);
     impl Fixture {
         fn new() -> Self {
-            let root = std::env::temp_dir().join(format!("voxlock-ffmpeg-{}", workspace::new_id()));
+            let root = std::env::temp_dir().join(format!("asonai-ffmpeg-{}", workspace::new_id()));
             fs::create_dir(&root).unwrap();
             Self(crate::canonical_path(&root).unwrap())
         }
@@ -407,7 +407,7 @@ mod tests {
     impl Drop for Fixture {
         fn drop(&mut self) {
             // 只回收本测试新建的独立目录；夹具中不建立目录链接。
-            assert!(self.0.file_name().unwrap().to_string_lossy().starts_with("voxlock-ffmpeg-"));
+            assert!(self.0.file_name().unwrap().to_string_lossy().starts_with("asonai-ffmpeg-"));
             let _ = fs::remove_dir_all(&self.0);
         }
     }

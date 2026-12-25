@@ -15,7 +15,7 @@ use std::{
     thread::{self, JoinHandle},
     time::Duration,
 };
-use voice_desktop_common::{
+use asonai_desktop_common::{
     device_file_channel::{
         self, DeviceFileTransferBegin, DeviceFileTransferChunk, DeviceFileTransferSession,
         FileChannelPeer, FileReceiver, FileTransferAuthorization, UploadBegin,
@@ -84,18 +84,18 @@ impl RemoteServices {
         if context.data.as_path() != data_root {
             return Err("远程服务数据根目录与当前资源工作区不匹配。".into());
         }
-        match voice_desktop_common::device_config::load_from_root(data_root) {
-            voice_desktop_common::device_config::LoadResult::Valid(config)
-                if config.mode == voice_desktop_common::device_config::RunMode::Local
+        match asonai_desktop_common::device_config::load_from_root(data_root) {
+            asonai_desktop_common::device_config::LoadResult::Valid(config)
+                if config.mode == asonai_desktop_common::device_config::RunMode::Local
                     && config.broadcast_enabled
                     && config.device_id == host_id => {}
-            voice_desktop_common::device_config::LoadResult::Valid(_) => {
+            asonai_desktop_common::device_config::LoadResult::Valid(_) => {
                 return Err("仅可在已保存的本地广播模式启动远程原生服务。".into());
             }
-            voice_desktop_common::device_config::LoadResult::Missing => {
+            asonai_desktop_common::device_config::LoadResult::Missing => {
                 return Err("本机设备配置尚未保存；未启动远程原生服务。".into());
             }
-            voice_desktop_common::device_config::LoadResult::Invalid(error) => return Err(error),
+            asonai_desktop_common::device_config::LoadResult::Invalid(error) => return Err(error),
         };
         {
             let running = self.running.lock().map_err(|_| "远程服务状态不可用。")?;
@@ -109,7 +109,7 @@ impl RemoteServices {
 
         // Source mode changes the business directory, not the native package
         // identity. Resolve that identity before opening listeners or the pipe.
-        let release = voice_desktop_common::resources::load(&context.installed_program().join("release.json"))?;
+        let release = asonai_desktop_common::resources::load(&context.installed_program().join("release.json"))?;
         let build = release["build"]
             .as_str()
             .filter(|value| !value.is_empty())
@@ -155,7 +155,7 @@ impl RemoteServices {
         )?;
         let endpoint_server = EndpointServer::start(&context.install, self.endpoints.clone())?;
 
-        let current_sid = voice_desktop_common::system_feature::current_user_sid()?;
+        let current_sid = asonai_desktop_common::system_feature::current_user_sid()?;
         let receiver: Arc<dyn FileReceiver> = Arc::new(ValidatingFileReceiver {
             app: self.manager.application_handle(),
             diagnostic_root: context.install.clone(),
@@ -254,9 +254,9 @@ impl ValidatingFileReceiver {
     }
 
     fn validate_active_broadcast(&self) -> Result<(), String> {
-        match voice_desktop_common::device_config::load_from_root(&self.data_root) {
-            voice_desktop_common::device_config::LoadResult::Valid(config)
-                if config.mode == voice_desktop_common::device_config::RunMode::Local
+        match asonai_desktop_common::device_config::load_from_root(&self.data_root) {
+            asonai_desktop_common::device_config::LoadResult::Valid(config)
+                if config.mode == asonai_desktop_common::device_config::RunMode::Local
                     && config.broadcast_enabled => {}
             _ => return Err("服务端已关闭本地广播，拒绝新的文件导入会话。".into()),
         };
@@ -265,13 +265,13 @@ impl ValidatingFileReceiver {
 }
 
 impl FileReceiver for ValidatingFileReceiver {
-    fn application_update(&self, peer: &FileChannelPeer) -> Result<Box<dyn voice_desktop_common::lan_update::Handler>, String> {
+    fn application_update(&self, peer: &FileChannelPeer) -> Result<Box<dyn asonai_desktop_common::lan_update::Handler>, String> {
         self.validate_peer_identity(peer)?;
         self.validate_active_broadcast()?;
         crate::lan_update::ServerHandler::new(self.app.clone(),peer.clone())
     }
     fn connection_error(&self, error: &str) {
-        let _ = voice_desktop_common::logs::record_device_channel_error(
+        let _ = asonai_desktop_common::logs::record_device_channel_error(
             &self.diagnostic_root,
             "file",
             error,
@@ -766,7 +766,7 @@ fn file_gateway_exchange(
     if let Some(authorization) = authorization {
         authorization.validate()?;
         headers = format!(
-            "X-Voice-Terminal-Device-ID: {}\r\nX-Voice-Terminal-Core-Session-ID: {}\r\nX-Voice-Terminal-Challenge: {}\r\nX-Voice-Terminal-Timestamp-Ms: {}\r\nX-Voice-Terminal-Signature: {}\r\n",
+            "X-Asonai-Device-ID: {}\r\nX-Asonai-Core-Session-ID: {}\r\nX-Asonai-Challenge: {}\r\nX-Asonai-Timestamp-Ms: {}\r\nX-Asonai-Signature: {}\r\n",
             authorization.device_id, authorization.core_session_id, authorization.challenge,
             authorization.timestamp_ms, authorization.signature,
         );

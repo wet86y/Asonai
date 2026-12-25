@@ -6,15 +6,15 @@ import subprocess
 import sys
 import time
 import pytest
-from voice_terminal.tts.aniflive_aliases import cleanup_aliases
+from asonai.tts.aniflive_aliases import cleanup_aliases
 
 pytestmark = pytest.mark.skipif(os.name != 'nt', reason='Windows（操作系统）临时盘符验证')
 
 CHILD = r'''
 import ctypes,json,sys,time
 from pathlib import Path
-from voice_terminal.tts.aniflive_aliases import record_alias,_query
-from voice_terminal.tts.aniflive_native import _alias_mutex
+from asonai.tts.aniflive_aliases import record_alias,_query
+from asonai.tts.aniflive_native import _alias_mutex
 root=Path(sys.argv[1]); target=root/'中文计算图'; target.mkdir()
 (target/'model.onnx').write_bytes(b'model')
 kernel=ctypes.WinDLL('kernel32',use_last_error=True)
@@ -83,7 +83,7 @@ def test_mismatched_target_is_never_removed(mapped_process):
 
 
 def test_kill_before_receipt_publication_does_not_block_next_task(tmp_path):
-    hook = '''import voice_terminal.tts.aniflive_aliases as aliases
+    hook = '''import asonai.tts.aniflive_aliases as aliases
 def before_publication(source, destination):
     (root/'ready.json').write_text(json.dumps({'drive':drive,'pending':str(source),'receipt':str(destination)}),encoding='utf-8')
     time.sleep(60)
@@ -104,7 +104,7 @@ aliases.os.rename = before_publication
         process.kill(); process.wait(timeout=10)
         result = cleanup_aliases(tmp_path)
         assert result['removed'] == [] and result['active'] == []
-        from voice_terminal.tts.aniflive_aliases import record_alias
+        from asonai.tts.aniflive_aliases import record_alias
         receipt = record_alias(tmp_path, value['drive'], '\\??\\' + str(tmp_path / '中文计算图'))
         try:
             assert json.loads(receipt.read_text(encoding='utf-8'))['pid'] == os.getpid()

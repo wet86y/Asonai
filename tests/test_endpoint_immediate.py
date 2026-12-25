@@ -5,10 +5,10 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 import pytest
 
-from voice_terminal.controller.options import InputOptions
-from voice_terminal.controller.realtime_controller import RealtimeController
-from voice_terminal.controller.turn_workspace import AudioFrame, TurnWorkspace
-from voice_terminal.vad.barge_in import BargeInGate
+from asonai.controller.options import InputOptions
+from asonai.controller.realtime_controller import RealtimeController
+from asonai.controller.turn_workspace import AudioFrame, TurnWorkspace
+from asonai.vad.barge_in import BargeInGate
 
 
 @pytest.mark.parametrize("reason, speaking, released", [
@@ -96,7 +96,7 @@ def test_vad_end_starts_one_check_without_candidate_wait_and_hard_silence_recove
             SimpleNamespace(speech_started=False, speech_ended=False, speech_end_sample=None,
                             speech_start_sample=None, is_speech=False),
         ]
-        from voice_terminal.controller.episode_controller import EpisodeController
+        from asonai.controller.episode_controller import EpisodeController
         controller = object.__new__(EpisodeController if during_playback else RealtimeController)
         controller.options = InputOptions(smart_turn=smart, candidate_ms=5000)
         controller.barge_in_gate = BargeInGate()

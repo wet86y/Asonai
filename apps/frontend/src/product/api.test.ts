@@ -17,7 +17,7 @@ function project(host = 'server-a') {
 }
 afterEach(() => {
   ;(remoteConnectionSnapshot as ShallowRef<RemoteConnectionSnapshot | null>).value=null
-  Reflect.deleteProperty(window, '__VOICE_APPLICATION__')
+  Reflect.deleteProperty(window, '__ASONAI_APPLICATION__')
   Reflect.deleteProperty(window, '__TAURI_INTERNALS__')
   vi.unstubAllGlobals()
 })
@@ -29,7 +29,7 @@ function expectRemoteRequest(args: Record<string, unknown> | undefined, operatio
 describe('Product API（产品接口）地址', () => {
   it('切换服务端后丢弃旧连接回执，不把旧服务端结果应用到新目标', async () => {
     const application = { managed: true, origin: 'http://127.0.0.1:42123', voice_api_url: 'http://127.0.0.1:43876', voice_ws_url: 'ws://127.0.0.1:43876/ws', endpoint_revision: 1 }
-    window.__VOICE_APPLICATION__ = application
+    window.__ASONAI_APPLICATION__ = application
     let resolve!: (response: Response) => void
     const fetcher = vi.fn().mockReturnValue(new Promise<Response>(done => { resolve = done }))
     vi.stubGlobal('fetch', fetcher)
@@ -52,7 +52,7 @@ describe('Product API（产品接口）地址', () => {
   })
 
   it('只采用 Host 配置并移除末尾斜杠', () => {
-    window.__VOICE_APPLICATION__ = {
+    window.__ASONAI_APPLICATION__ = {
       managed: true,
       origin: 'http://127.0.0.1:42123',
       voice_api_url: 'http://127.0.0.1:43876/',
@@ -165,7 +165,7 @@ describe('Product API（产品接口）地址', () => {
   })
 
   it('远程产品快照绑定已配对服务端并通过原生代次校验', async () => {
-    window.__VOICE_APPLICATION__ = {
+    window.__ASONAI_APPLICATION__ = {
       managed: true, remote_mode: true, origin: 'http://127.0.0.1:42123',
       voice_api_url: 'http://127.0.0.1:43876', voice_ws_url: 'ws://127.0.0.1:43876/ws',
     }
@@ -198,7 +198,7 @@ describe('Product API（产品接口）地址', () => {
   })
 
   it('无法读取远程目标配置时失败关闭，不回退到客户端本机 HTTP', async () => {
-    window.__VOICE_APPLICATION__ = {
+    window.__ASONAI_APPLICATION__ = {
       managed: true, remote_mode: true, origin: 'http://127.0.0.1:42123',
       voice_api_url: 'http://127.0.0.1:43876', voice_ws_url: 'ws://127.0.0.1:43876/ws',
     }
@@ -213,7 +213,7 @@ describe('Product API（产品接口）地址', () => {
   })
 
   it('服务端核心尚未就绪时在客户端边界拒绝业务写入', async () => {
-    window.__VOICE_APPLICATION__ = {
+    window.__ASONAI_APPLICATION__ = {
       managed: true, remote_mode: true, business_ready: false,
       origin: 'http://127.0.0.1:42123',
       voice_api_url: 'http://127.0.0.1:43876', voice_ws_url: 'ws://127.0.0.1:43876/ws',
@@ -231,7 +231,7 @@ describe('Product API（产品接口）地址', () => {
   })
 
   it('远程模式下尚未登记固定操作的 DSH 控制台启动会失败关闭', async () => {
-    window.__VOICE_APPLICATION__ = {
+    window.__ASONAI_APPLICATION__ = {
       managed: true, remote_mode: true, origin: 'http://127.0.0.1:42123',
       voice_api_url: 'http://127.0.0.1:43876', voice_ws_url: 'ws://127.0.0.1:43876/ws',
     }
@@ -254,7 +254,7 @@ describe('Product API（产品接口）地址', () => {
   })
 
   it('远程 DSH 权限答复映射到固定操作，并校验参数与回执主机代次', async () => {
-    window.__VOICE_APPLICATION__ = {
+    window.__ASONAI_APPLICATION__ = {
       managed: true, remote_mode: true, origin: 'http://127.0.0.1:42123',
       voice_api_url: 'http://127.0.0.1:43876', voice_ws_url: 'ws://127.0.0.1:43876/ws',
     }
@@ -322,7 +322,7 @@ describe('Product API（产品接口）地址', () => {
   })
 
   it('远程模式不生成客户端音频 HTTP 地址', () => {
-    window.__VOICE_APPLICATION__ = {
+    window.__ASONAI_APPLICATION__ = {
       managed: true, remote_mode: true, origin: 'http://127.0.0.1:42123',
       voice_api_url: 'http://127.0.0.1:43876', voice_ws_url: 'ws://127.0.0.1:43876/ws',
     }

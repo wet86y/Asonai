@@ -105,11 +105,11 @@ fn protected_host(path: &Path) -> Result<bool, String> {
     }))
 }
 
-/// select（能力选择）：用户指定 VOICE_POWERSHELL_PATH（解释器绝对路径）时先验证；自动模式在执行前探测兼容版本。
+/// select（能力选择）：用户指定 ASONAI_POWERSHELL_PATH（解释器绝对路径）时先验证；自动模式在执行前探测兼容版本。
 pub fn select(purpose: Purpose) -> Result<Host, String> {
     static CACHE: OnceLock<Mutex<HashMap<(Purpose, Option<std::ffi::OsString>), Host>>> =
         OnceLock::new();
-    let preference = std::env::var_os("VOICE_POWERSHELL_PATH");
+    let preference = std::env::var_os("ASONAI_POWERSHELL_PATH");
     let key = (purpose, preference.clone());
     let mut cache = CACHE
         .get_or_init(Default::default)
@@ -219,10 +219,10 @@ $version=$PSVersionTable.PSVersion
 if (($version.Major -ne 5 -or $version.Minor -lt 1) -and $version.Major -ne 7) {{ throw '解释器版本未通过支持范围检查' }}
 if ([string]$version -match '-') {{ throw '预览版本不用于产品系统维护' }}
 {capabilities}
-Write-Output 'VoiceTerminalPowerShellReady'"#
+Write-Output 'AsonaiPowerShellReady'"#
     );
     let (code, output, _) = execute(&host, &script, Duration::from_secs(15), &mut |_| {})?;
-    if code != 0 || output.trim() != "VoiceTerminalPowerShellReady" {
+    if code != 0 || output.trim() != "AsonaiPowerShellReady" {
         return Err(format!(
             "{} 未通过任务能力检查（退出码 {code}）。",
             host.executable.display()

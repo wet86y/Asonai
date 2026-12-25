@@ -3,7 +3,7 @@ from copy import deepcopy
 
 import pytest
 
-from voice_terminal.core.json_values import json_value_key, matches_json_key
+from asonai.core.json_values import json_value_key, matches_json_key
 
 
 @pytest.mark.parametrize("value", [None, False, 0, -0.0, 0.0, "中文 🧭\n", [], (), {},

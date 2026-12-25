@@ -6,7 +6,7 @@ use std::{
     sync::{atomic::Ordering, Arc},
     time::Duration,
 };
-use voice_desktop_common::{
+use asonai_desktop_common::{
     observation_client::ObservationSubscription,
     ssh_device::{
         RemoteDeviceTask, SshMediaMessage, SshMediaReader, SshMediaWriter, SshObservationGuard,

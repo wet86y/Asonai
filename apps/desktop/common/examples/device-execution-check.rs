@@ -15,7 +15,7 @@ use std::{
     },
     time::Duration,
 };
-use voice_desktop_common::{
+use asonai_desktop_common::{
     device_execution::{execute_remote_task, DeviceExecutionManager},
     execution_workspace,
     ssh_device::{SshDeviceManager, SshDeviceTarget},
@@ -71,8 +71,8 @@ impl server::Handler for Tunnel {
         session: &mut server::Session,
     ) -> Result<(), Self::Error> {
         if ![
-            b"voice-terminal-v1-control".as_slice(),
-            b"voice-terminal-v1-file".as_slice(),
+            b"asonai-v1-control".as_slice(),
+            b"asonai-v1-file".as_slice(),
         ]
         .contains(&command)
         {
@@ -302,7 +302,7 @@ async fn run(args: &[String]) -> Result<(), String> {
         #[cfg(windows)]
         let helper = if mode == "desktop" {
             let app = PathBuf::from(args.get(4).ok_or("缺少隔离客户端程序目录。")?);
-            let mut helper = voice_desktop_common::device_helper::DeviceHelper::start(
+            let mut helper = asonai_desktop_common::device_helper::DeviceHelper::start(
                 &app.join("tools/dsh-cua/win-x64/dsh-cua-windows.exe"),
             )?;
             let reply = helper.call("fixture-health", "cua.health", &json!({}), Duration::from_secs(25))?;
@@ -311,7 +311,7 @@ async fn run(args: &[String]) -> Result<(), String> {
             {
                 return Err("交互会话内的原生操控探测未就绪。".into());
             }
-            capabilities.push(voice_desktop_common::desktop_contract::CUA_CAPABILITY.into());
+            capabilities.push(asonai_desktop_common::desktop_contract::CUA_CAPABILITY.into());
             Some(Arc::new(std::sync::Mutex::new(helper)))
         } else {
             None
@@ -331,7 +331,7 @@ async fn run(args: &[String]) -> Result<(), String> {
                 lease.executor_generation,
             )?;
         }
-        let negotiated = lease.capabilities.iter().any(|name| name == voice_desktop_common::desktop_contract::CUA_CAPABILITY);
+        let negotiated = lease.capabilities.iter().any(|name| name == asonai_desktop_common::desktop_contract::CUA_CAPABILITY);
         write(
             &root.join("client-ready.json"),
             &json!({"pid":std::process::id(),"device_id":device_id,"workspaces":workspaces, "capabilities":lease.capabilities,
@@ -346,14 +346,14 @@ async fn run(args: &[String]) -> Result<(), String> {
         let task_client = client.clone();
         let task_executor = executor.clone();
         let metrics = root.join("execution-metrics.jsonl");
-        let execute = move |task: voice_desktop_common::ssh_device::RemoteDeviceTask| {
+        let execute = move |task: asonai_desktop_common::ssh_device::RemoteDeviceTask| {
             #[cfg(windows)]
             let helper = helper.clone();
             let client = task_client.clone(); let executor = task_executor.clone(); let metrics=metrics.clone(); async move {
                 if desktop_only {
                     #[cfg(windows)]
                     if let Some(helper) = helper.filter(|_| negotiated && task.operation == "cua.apps"
-                        && task.arguments == json!({"query":"VoxLock-fixture-missing","limit":1})) {
+                        && task.arguments == json!({"query":"Asonai-fixture-missing","limit":1})) {
                         let reply = tokio::task::spawn_blocking(move || {
                             helper.lock().map_err(|e| e.to_string())?.call(
                                 &task.task_id, &task.operation, &task.arguments, Duration::from_secs(30))
@@ -361,7 +361,7 @@ async fn run(args: &[String]) -> Result<(), String> {
                         if reply["ok"] != true || reply["outcome_unknown"] == true {
                             return Err("验收应用查询没有明确成功回执。".into());
                         }
-                        return Ok(voice_desktop_common::ssh_device::RemoteDeviceTaskResult {
+                        return Ok(asonai_desktop_common::ssh_device::RemoteDeviceTaskResult {
                             material: None, succeeded: true, result: reply["result"].clone(),
                         });
                     }
@@ -379,7 +379,7 @@ async fn run(args: &[String]) -> Result<(), String> {
         };
         // 新版桌面夹具复用本轮隔离目录，断线重启只补交已落盘回执。
         let result = if mode == "desktop" {
-            let journal = voice_desktop_common::device_receipts::DeviceTaskReceiptJournal::new(root.clone());
+            let journal = asonai_desktop_common::device_receipts::DeviceTaskReceiptJournal::new(root.clone());
             client.run_remote_device_task_channel_for_lease_with_receipts(lease, stop, &journal, execute).await
         } else {
             client.run_remote_device_task_channel_for_lease(lease, stop, execute).await

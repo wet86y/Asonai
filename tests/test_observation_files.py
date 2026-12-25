@@ -5,8 +5,8 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from voice_terminal.screen_observation.files import CycleFiles
-from voice_terminal.screen_observation import ObservationExpired
+from asonai.screen_observation.files import CycleFiles
+from asonai.screen_observation import ObservationExpired
 
 
 def test_parallel_requests_share_upload_and_retirement_waits_for_last_lease(tmp_path):
@@ -62,7 +62,7 @@ def test_failed_delete_is_bounded_and_remains_for_restart(tmp_path):
         files.start_cycle("cycle")
         with files.lease("cycle"):
             await files.resolve("cycle", b"pixels", "image/png")
-        with patch('voice_terminal.screen_observation.files.asyncio.sleep', new_callable=AsyncMock):
+        with patch('asonai.screen_observation.files.asyncio.sleep', new_callable=AsyncMock):
             files.retire_cycle("cycle")
             await files.flush()
         assert delete.await_count == 3

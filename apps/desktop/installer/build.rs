@@ -1,7 +1,7 @@
 use std::{env, fs, path::PathBuf};
 fn main() {
-    println!("cargo:rerun-if-env-changed=VOICE_PROGRAM_PACKAGE");
-    let path = env::var_os("VOICE_PROGRAM_PACKAGE").map(PathBuf::from);
+    println!("cargo:rerun-if-env-changed=ASONAI_PROGRAM_PACKAGE");
+    let path = env::var_os("ASONAI_PROGRAM_PACKAGE").map(PathBuf::from);
     let output = PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("program.zip");
     if let Some(path) = path {
         println!("cargo:rerun-if-changed={}", path.display());

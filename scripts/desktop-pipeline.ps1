@@ -8,18 +8,18 @@ function Get-DesktopRustFlags {
 }
 function Enter-DesktopPipeline {
   $Root=Get-ProjectRoot
-  if ($global:VoiceTerminalDesktopPipeline) {
-    if ($global:VoiceTerminalDesktopPipeline.Root -ne $Root) {throw '同一进程不能嵌套构建不同仓库。'}
-    $global:VoiceTerminalDesktopPipeline.Depth++
+  if ($global:AsonaiDesktopPipeline) {
+    if ($global:AsonaiDesktopPipeline.Root -ne $Root) {throw '同一进程不能嵌套构建不同仓库。'}
+    $global:AsonaiDesktopPipeline.Depth++
     return
   }
   $Directory=Join-Path $Root '.local/build/desktop';[IO.Directory]::CreateDirectory($Directory) | Out-Null
   try {$Lock=[IO.File]::Open((Join-Path $Directory 'pipeline.lock'),[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)}
   catch {throw '本仓库已有构建或发布流程正在运行，请等待该流程结束后重试；未修改构建产物。'}
-  $global:VoiceTerminalDesktopPipeline=@{Root=$Root;Depth=1;Lock=$Lock;Started=[DateTime]::UtcNow;Timer=[Diagnostics.Stopwatch]::StartNew();Stages=[Collections.Generic.List[object]]::new()}
+  $global:AsonaiDesktopPipeline=@{Root=$Root;Depth=1;Lock=$Lock;Started=[DateTime]::UtcNow;Timer=[Diagnostics.Stopwatch]::StartNew();Stages=[Collections.Generic.List[object]]::new()}
 }
 function Exit-DesktopPipeline {
-  $Pipeline=$global:VoiceTerminalDesktopPipeline
+  $Pipeline=$global:AsonaiDesktopPipeline
   if (-not $Pipeline) {return}
   $Pipeline.Depth--
   if ($Pipeline.Depth -gt 0) {return}
@@ -28,7 +28,7 @@ function Exit-DesktopPipeline {
     $Directory=Join-Path $Pipeline.Root '.local/cache/reports';[IO.Directory]::CreateDirectory($Directory) | Out-Null
     [IO.File]::WriteAllText((Join-Path $Directory 'desktop-pipeline-latest.json'),($Report | ConvertTo-Json -Depth 8),[Text.UTF8Encoding]::new($false))
     Write-Host ('流水线总用时：{0:N1} 秒；阶段记录：.local/cache/reports/desktop-pipeline-latest.json' -f $Pipeline.Timer.Elapsed.TotalSeconds)
-  } finally {$Pipeline.Lock.Dispose();$global:VoiceTerminalDesktopPipeline=$null}
+  } finally {$Pipeline.Lock.Dispose();$global:AsonaiDesktopPipeline=$null}
 }
 function Invoke-DesktopStage {
   param([string]$Name,[scriptblock]$Action)
@@ -36,7 +36,7 @@ function Invoke-DesktopStage {
   Write-Host ('开始：'+$Name) -ForegroundColor Cyan
   try {& $Action;$Succeeded=$true}
   finally {
-    $global:VoiceTerminalDesktopPipeline.Stages.Add([ordered]@{name=$Name;duration_ms=$Timer.ElapsedMilliseconds;success=$Succeeded;fields=@{name='阶段名称';duration_ms='阶段耗时毫秒';success='阶段是否完成'}})
+    $global:AsonaiDesktopPipeline.Stages.Add([ordered]@{name=$Name;duration_ms=$Timer.ElapsedMilliseconds;success=$Succeeded;fields=@{name='阶段名称';duration_ms='阶段耗时毫秒';success='阶段是否完成'}})
     Write-Host ('阶段结束：{0}；用时 {1:N1} 秒；完成：{2}' -f $Name,$Timer.Elapsed.TotalSeconds,$Succeeded)
   }
 }

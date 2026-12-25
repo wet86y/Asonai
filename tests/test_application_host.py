@@ -20,22 +20,22 @@ import urllib.request
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
-from voice_terminal.application.state import ApplicationState
-from voice_terminal.application.supervisor import ApplicationHost
-from voice_terminal.application.launch import (
+from asonai.application.state import ApplicationState
+from asonai.application.supervisor import ApplicationHost
+from asonai.application.launch import (
     _wait_for_frontend,
     parse_args,
     parse_device_pairing_console_command,
     run_device_pairing_console,
 )
-from voice_terminal.application.web import FALLBACK_HTML, HostWeb
-from voice_terminal.application.windows import Job, ManagedProcess, SingleInstance, external_environment
+from asonai.application.web import FALLBACK_HTML, HostWeb
+from asonai.application.windows import Job, ManagedProcess, SingleInstance, external_environment
 
 
 class ApplicationStateTests(unittest.TestCase):
     def test_access_filter_omits_only_successful_health_gets(self):
         import logging
-        from voice_terminal.application.managed import _HealthAccessFilter
+        from asonai.application.managed import _HealthAccessFilter
         access = _HealthAccessFilter()
         for method, path, status, keep in [
             ("GET", "/health", 200, False), ("GET", "/internal/application/status", 200, False),
@@ -324,7 +324,7 @@ class WebTests(unittest.TestCase):
         self.assertEqual(accepted.count(True), 1)
 
     def test_expired_launch_token_cannot_establish_session(self):
-        with patch("voice_terminal.application.web.time.monotonic", side_effect=[100, 161]):
+        with patch("asonai.application.web.time.monotonic", side_effect=[100, 161]):
             token = self.web.issue_launch_token()
             self.assertFalse(self.web.consume_launch_token(token))
 
@@ -334,7 +334,7 @@ class WebTests(unittest.TestCase):
         self.assertEqual(error.exception.code, 403)
         self.client.open(self.web.origin + "/desktop-entry?token=" + self.web.issue_launch_token()).close()
         with self.client.open(self.web.origin + "/application-config.js") as response:
-            self.assertIn("window.__VOICE_APPLICATION__", response.read().decode())
+            self.assertIn("window.__ASONAI_APPLICATION__", response.read().decode())
             self.assertIsNone(response.headers.get("Set-Cookie"))
 
     def test_feedback_exists_before_any_business_process(self):
@@ -435,7 +435,7 @@ class WebTests(unittest.TestCase):
         request = urllib.request.Request(route, body, {
             "Content-Type": "application/json", "Authorization": "Bearer " + self.app.internal_token,
         })
-        with patch("voice_terminal.application.web.asyncio.run_coroutine_threadsafe",
+        with patch("asonai.application.web.asyncio.run_coroutine_threadsafe",
                    side_effect=lambda coroutine, _loop: Completed(coroutine)):
             with self.client.open(request) as response:
                 self.assertEqual(json.load(response), {"ok": True, "result": helper_response})
@@ -472,8 +472,8 @@ class FrontendReadinessTests(unittest.TestCase):
         owner.net_connections.return_value = []
         with patch("psutil.Process", return_value=owner), \
                 patch("psutil.net_connections", return_value=[]), \
-                patch("voice_terminal.application.launch.time.monotonic", side_effect=[0, 0, 2]), \
-                patch("voice_terminal.application.launch.time.sleep"), \
+                patch("asonai.application.launch.time.monotonic", side_effect=[0, 0, 2]), \
+                patch("asonai.application.launch.time.sleep"), \
                 patch("urllib.request.urlopen") as urlopen:
             with self.assertRaisesRegex(RuntimeError, "开发界面未能就绪"):
                 _wait_for_frontend(self.app, self.process, timeout=1)
@@ -771,9 +771,9 @@ class SupervisorTests(unittest.IsolatedAsyncioTestCase):
         """退出与重试必须能从事后日志区分：停止请求要记录组件与原因。"""
         process = ManagedProcess(["cmd", "/c", "exit"], cwd=Path.cwd(), env={},
             output=Path(tempfile.gettempdir()) / "managed-stop-test.log",
-            outer_job=Job(), event_name="Local\\VoiceTerminal-Test-Stop", key="voice")
+            outer_job=Job(), event_name="Local\\Asonai-Test-Stop", key="voice")
         try:
-            with patch("voice_terminal.application.windows.log.info") as logged:
+            with patch("asonai.application.windows.log.info") as logged:
                 process.request_stop("component-retry:voice")
             self.assertIn("组件", logged.call_args.args[0])
             self.assertEqual(logged.call_args.args[1], "voice")
@@ -820,9 +820,9 @@ class SupervisorTests(unittest.IsolatedAsyncioTestCase):
             app.outer_job.close()
 
     async def test_unowned_worker_is_never_connected(self):
-        from voice_terminal.asr.client import AsrWorkerClient, AsrWorkerError
-        from voice_terminal.analysis.client import AnalysisClient
-        with patch.dict(os.environ, {"VOICE_APP_ASR_AVAILABLE": "0", "VOICE_APP_ANALYSIS_AVAILABLE": "0"}):
+        from asonai.asr.client import AsrWorkerClient, AsrWorkerError
+        from asonai.analysis.client import AnalysisClient
+        with patch.dict(os.environ, {"ASONAI_APP_ASR_AVAILABLE": "0", "ASONAI_APP_ANALYSIS_AVAILABLE": "0"}):
             with self.assertRaises(AsrWorkerError):
                 await AsrWorkerClient("ws://127.0.0.1:1").connect()
             with self.assertRaisesRegex(RuntimeError, "所有权"):
@@ -876,15 +876,15 @@ class SupervisorTests(unittest.IsolatedAsyncioTestCase):
             captured.update(kwargs)
             return SimpleNamespace(pid=123, created_at=456)
         try:
-            with patch("voice_terminal.application.supervisor.ManagedProcess", side_effect=process):
+            with patch("asonai.application.supervisor.ManagedProcess", side_effect=process):
                 app.spawn("dev", ["node", "scripts/frontend-dev.mjs"])
             env = captured["env"]
-            self.assertEqual(env["VOICE_APP_ORIGIN"], app.origin)
-            self.assertEqual(env["VOICE_WEB_ORIGINS"], app.frontend_origin)
-            self.assertEqual(env["VOICE_FRONTEND_COOKIE_NAME"], app.frontend_cookie_name)
-            self.assertEqual(env["VOICE_FRONTEND_SESSION"], app.frontend_session)
-            self.assertEqual(env["VOICE_APP_INSTANCE_ID"], app.state.value["instance_id"])
-            self.assertNotIn("VOICE_APP_INTERNAL_TOKEN", env)
+            self.assertEqual(env["ASONAI_APP_ORIGIN"], app.origin)
+            self.assertEqual(env["ASONAI_WEB_ORIGINS"], app.frontend_origin)
+            self.assertEqual(env["ASONAI_FRONTEND_COOKIE_NAME"], app.frontend_cookie_name)
+            self.assertEqual(env["ASONAI_FRONTEND_SESSION"], app.frontend_session)
+            self.assertEqual(env["ASONAI_APP_INSTANCE_ID"], app.state.value["instance_id"])
+            self.assertNotIn("ASONAI_APP_INTERNAL_TOKEN", env)
         finally:
             app.outer_job.close()
 
@@ -906,7 +906,7 @@ class SupervisorTests(unittest.IsolatedAsyncioTestCase):
                 app.state.component(key, state="ready", pid=pid)
             app.state.component("asr", state="external", pid=50, external=True)
             with (patch("psutil.Process", side_effect=processes.__getitem__),
-                  patch("voice_terminal.gpu_memory.process_vram_snapshot", return_value={pid: pid * 10 for pid in processes})):
+                  patch("asonai.gpu_memory.process_vram_snapshot", return_value={pid: pid * 10 for pid in processes})):
                 app.sample_metrics()
             snapshot = app.state.snapshot()
             rows = {c["id"]: c for c in snapshot["components"]}
@@ -948,7 +948,7 @@ class SupervisorTests(unittest.IsolatedAsyncioTestCase):
                                       (None, {20: 'voice', 30: 'voice', 40: 'voice'})):
                 app.local_tts_created_at = created
                 with (patch('psutil.Process', side_effect=processes.__getitem__),
-                      patch('voice_terminal.gpu_memory.process_vram_snapshot', return_value={20: 200, 30: 300, 40: 400})):
+                      patch('asonai.gpu_memory.process_vram_snapshot', return_value={20: 200, 30: 300, 40: 400})):
                     app.sample_metrics()
                 snapshot = app.state.snapshot()
                 ledger = snapshot['resource_processes']
@@ -1150,8 +1150,8 @@ class LaunchModeTests(unittest.TestCase):
             app = ConsoleApp()
             output = io.StringIO()
             command_input = io.StringIO('{"operation":"status"}\n{"operation":"exit"}\n')
-            with patch("voice_terminal.application.launch.sys.stdin", command_input), \
-                    patch("voice_terminal.application.launch.sys.stdout", output):
+            with patch("asonai.application.launch.sys.stdin", command_input), \
+                    patch("asonai.application.launch.sys.stdout", output):
                 await run_device_pairing_console(app)
             self.assertEqual(app.calls, [{"operation": "status"}])
             rows = [json.loads(line) for line in output.getvalue().splitlines()]
@@ -1175,7 +1175,7 @@ class WindowsProcessTests(unittest.TestCase):
         self.assertNotEqual(clean["Path"], env["Path"])
 
     def test_single_instance_mutex_releases_on_close(self):
-        name = "VoiceTerminal-test-" + str(time.time_ns())
+        name = "Asonai-test-" + str(time.time_ns())
         first, second = SingleInstance(name), SingleInstance(name)
         try:
             self.assertTrue(first.acquired)
@@ -1192,9 +1192,9 @@ class WindowsProcessTests(unittest.TestCase):
             root = Path(directory)
             outer = Job()
             process = ManagedProcess([sys.executable, "-c",
-                "import sys; sys.path.insert(0, " + repr(str(Path(__file__).resolve().parents[1])) + "); import asyncio; from voice_terminal.application.managed import wait_for_shutdown; asyncio.run(wait_for_shutdown()); print('closed')"],
+                "import sys; sys.path.insert(0, " + repr(str(Path(__file__).resolve().parents[1])) + "); import asyncio; from asonai.application.managed import wait_for_shutdown; asyncio.run(wait_for_shutdown()); print('closed')"],
                 cwd=Path.cwd(), env=dict(os.environ), output=root / "日志.log", outer_job=outer,
-                event_name="Local\\VoiceTerminal-test-" + str(time.time_ns()))
+                event_name="Local\\Asonai-test-" + str(time.time_ns()))
             try:
                 process.request_stop()
                 deadline = time.monotonic() + 5
@@ -1215,7 +1215,7 @@ class WindowsProcessTests(unittest.TestCase):
             command = [sys.executable, "-c", "import subprocess,sys,time; from pathlib import Path; p=subprocess.Popen([sys.executable,'-B','-c','import time; time.sleep(60)']); Path(sys.argv[1]).write_text(str(p.pid)); time.sleep(60)", str(pid_path)]
             outer = Job()
             process = ManagedProcess(command, cwd=root, env=dict(os.environ), output=root / "process.log", outer_job=outer,
-                event_name="Local\\VoiceTerminal-test-" + str(time.time_ns()))
+                event_name="Local\\Asonai-test-" + str(time.time_ns()))
             try:
                 deadline = time.monotonic() + 5
                 while not pid_path.exists() and time.monotonic() < deadline:
@@ -1240,9 +1240,9 @@ class WindowsProcessTests(unittest.TestCase):
             pid_path = root / "pid.txt"
             script.write_text("""import os,sys,time
 from pathlib import Path
-from voice_terminal.application.windows import Job,ManagedProcess
+from asonai.application.windows import Job,ManagedProcess
 job=Job()
-child=ManagedProcess([sys.executable,'-B','-c','import time; time.sleep(60)'],cwd=Path.cwd(),env=dict(os.environ),output=Path(sys.argv[1])/'child.log',outer_job=job,event_name='Local\\\\VoiceTerminal-abrupt-'+str(os.getpid()))
+child=ManagedProcess([sys.executable,'-B','-c','import time; time.sleep(60)'],cwd=Path.cwd(),env=dict(os.environ),output=Path(sys.argv[1])/'child.log',outer_job=job,event_name='Local\\\\Asonai-abrupt-'+str(os.getpid()))
 Path(sys.argv[1],'pid.txt').write_text(str(child.pid))
 time.sleep(60)
 """, encoding="utf-8")
@@ -1268,7 +1268,7 @@ time.sleep(60)
 
 
 def test_startup_snapshot_cleanup_only_removes_the_current_instance(tmp_path):
-    from voice_terminal.application.launch import remove_owned_startup_result
+    from asonai.application.launch import remove_owned_startup_result
     import os
     path = tmp_path / "startup-result.json"
     path.write_text(json.dumps({"pid": os.getpid(), "instance_id": "old"}), encoding="utf-8")

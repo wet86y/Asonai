@@ -15,11 +15,11 @@ from packaging.utils import canonicalize_name, parse_wheel_filename
 
 ROOT = next(p for p in Path(__file__).resolve().parents if (p / 'pyproject.toml').is_file())
 sys.path.insert(0, str(ROOT))
-from voice_terminal.distribution import manifest, verify, digest, unpack, collect_vc_runtime
-from voice_terminal.paths import atomic_json
-from voice_terminal.local_files import remove_tree
-from voice_terminal.dependencies import dependency_errors, ONNX_GPU_VERSION
-from voice_terminal.download_sources import download, pip_run
+from asonai.distribution import manifest, verify, digest, unpack, collect_vc_runtime
+from asonai.paths import atomic_json
+from asonai.local_files import remove_tree
+from asonai.dependencies import dependency_errors, ONNX_GPU_VERSION
+from asonai.download_sources import download, pip_run
 
 PROBE = """
 import importlib,json,sys
@@ -38,7 +38,7 @@ value=torch.ones((64,64),device='cuda')
 result=(value @ value).sum().item()
 torch.cuda.synchronize()
 assert result==262144., result
-print('VOICE_CUDA_RESULT='+json.dumps({'verified':True,'torch':torch.__version__,'cuda':torch.version.cuda,
+print('ASONAI_CUDA_RESULT='+json.dumps({'verified':True,'torch':torch.__version__,'cuda':torch.version.cuda,
     'device':torch.cuda.get_device_name(0),'matrix_sum':result}))
 """  # CUDA_PROBE（真实图形处理器矩阵计算检查），包含结果回传与同步。
 
@@ -67,7 +67,7 @@ with tempfile.TemporaryDirectory(prefix='voice-onnx-cuda-') as folder:
     kernels=[item for item in trace if item.get('args',{}).get('provider')=='CUDAExecutionProvider'
         and item.get('args',{}).get('op_name')=='MatMul']
     assert result==262144. and kernels, '没有实际在 CUDA（显卡）执行矩阵计算'
-    print('VOICE_ONNX_CUDA_RESULT='+json.dumps({'verified':True,'version':ort.__version__,
+    print('ASONAI_ONNX_CUDA_RESULT='+json.dumps({'verified':True,'version':ort.__version__,
         'providers':session.get_providers(),'matrix_sum':result,'cuda_matmul_calls':len(kernels)}))
 """  # ONNX_CUDA_PROBE（模型推理运行时的显卡计算及内核追踪验证）。
 
@@ -76,8 +76,8 @@ def verify_cuda(executable: Path, *, env: dict, cwd: Path) -> dict:
     """verify_cuda（验证加速）：失败时停止构建，不生成错误的就绪清单。"""
     result = subprocess.run([str(executable), "-B", "-X", "utf8", "-c", CUDA_PROBE],
                             env=env, cwd=cwd, capture_output=True, text=True, encoding="utf-8", timeout=180)
-    lines = [line.removeprefix("VOICE_CUDA_RESULT=") for line in result.stdout.splitlines()
-             if line.startswith("VOICE_CUDA_RESULT=")]
+    lines = [line.removeprefix("ASONAI_CUDA_RESULT=") for line in result.stdout.splitlines()
+             if line.startswith("ASONAI_CUDA_RESULT=")]
     if result.returncode != 0 or not lines:
         raise RuntimeError("CUDA（图形处理器加速）实际计算验证失败：" + (result.stderr[-3000:] or result.stdout[-3000:]))
     value = json.loads(lines[-1])
@@ -90,8 +90,8 @@ def verify_onnx_cuda(executable: Path, *, env: dict, cwd: Path) -> dict:
     """verify_onnx_cuda（验证模型格式显卡后端）：同时校验输出与实际内核归属。"""
     result = subprocess.run([str(executable), "-B", "-X", "utf8", "-c", ONNX_CUDA_PROBE],
                             env=env, cwd=cwd, capture_output=True, text=True, encoding="utf-8", timeout=180)
-    lines = [line.removeprefix("VOICE_ONNX_CUDA_RESULT=") for line in result.stdout.splitlines()
-             if line.startswith("VOICE_ONNX_CUDA_RESULT=")]
+    lines = [line.removeprefix("ASONAI_ONNX_CUDA_RESULT=") for line in result.stdout.splitlines()
+             if line.startswith("ASONAI_ONNX_CUDA_RESULT=")]
     if result.returncode != 0 or not lines:
         raise RuntimeError("ONNX Runtime（模型推理运行时）实际显卡计算验证失败：" + (result.stderr[-3000:] or result.stdout[-3000:]))
     value = json.loads(lines[-1])

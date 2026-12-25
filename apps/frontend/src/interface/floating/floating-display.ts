@@ -26,7 +26,7 @@ export type FloatingNotificationUpdate = {
   kind: 'set_notifications'; generation: number; notifications: FloatingNotifications
 }
 
-export const FLOATING_APPROVAL_EVENT = 'voice-terminal:floating-approval'
+export const FLOATING_APPROVAL_EVENT = 'asonai:floating-approval'
 
 /** DisplayRun（正文片段）：由固定排版语法生成的纯文本，强调片段使用加粗。 */
 export interface DisplayRun { text: string; bold: boolean }
@@ -108,9 +108,9 @@ export interface FloatingDisplayReceipt {
   reason: string | null // reason（供模型修正的固定原因）。
 }
 
-export const FLOATING_MODE_EVENT = 'voice-terminal:floating-mode' // FLOATING_MODE_EVENT（正式模式事件）。
-export const FLOATING_LAYOUT_EVENT = 'voice-terminal:floating-layout' // FLOATING_LAYOUT_EVENT（子窗口布局事件）。
-export const FLOATING_RESULT_EVENT = 'voice-terminal:floating-display-result' // FLOATING_RESULT_EVENT（图文结果事件）。
+export const FLOATING_MODE_EVENT = 'asonai:floating-mode' // FLOATING_MODE_EVENT（正式模式事件）。
+export const FLOATING_LAYOUT_EVENT = 'asonai:floating-layout' // FLOATING_LAYOUT_EVENT（子窗口布局事件）。
+export const FLOATING_RESULT_EVENT = 'asonai:floating-display-result' // FLOATING_RESULT_EVENT（图文结果事件）。
 
 function textRuns(text: string): DisplayRun[] {
   return text.split(/(\*\*[^*\r\n]+\*\*)/g).filter(Boolean).map(part => part.startsWith('**') && part.endsWith('**') && part.length > 4

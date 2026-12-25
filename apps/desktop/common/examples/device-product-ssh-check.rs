@@ -15,7 +15,7 @@ use russh::{
     ChannelMsg, Disconnect,
 };
 
-use voice_desktop_common::ssh_device::{
+use asonai_desktop_common::ssh_device::{
     create_device_identity, delete_device_identity, delete_transport_identity,
     device_identity_status, import_transport_identity, transport_identity_status, SshDeviceManager,
     SshDeviceTarget, DEFAULT_GATEWAY_PORT,
@@ -402,10 +402,10 @@ impl AcceptanceTarget {
     /// 固定目标从本机编译配置取得，命令参数仅用于匹配。
     fn configured() -> Result<Self, String> {
         let (Some(host), Some(user), Some(fingerprint), Some(cleanup_root)) = (
-            option_env!("VOICE_ACCEPTANCE_HOST"),
-            option_env!("VOICE_ACCEPTANCE_USER"),
-            option_env!("VOICE_ACCEPTANCE_FINGERPRINT"),
-            option_env!("VOICE_ACCEPTANCE_CLEANUP_ROOT"),
+            option_env!("ASONAI_ACCEPTANCE_HOST"),
+            option_env!("ASONAI_ACCEPTANCE_USER"),
+            option_env!("ASONAI_ACCEPTANCE_FINGERPRINT"),
+            option_env!("ASONAI_ACCEPTANCE_CLEANUP_ROOT"),
         ) else {
             return Err("未配置固定 SSH 验收目标；请加载本机配置后重新构建辅助程序。".into());
         };
@@ -444,18 +444,18 @@ fn inspect_isolated_device_config(data_root: &Path) -> Result<serde_json::Value,
         return Err("设备配置检查仅允许读取获准 cleanup 根目录内的现存目录。".into());
     }
     let (config_state, config) =
-        match voice_desktop_common::device_config::load_from_root(&data_root) {
-            voice_desktop_common::device_config::LoadResult::Missing => ("missing", None),
-            voice_desktop_common::device_config::LoadResult::Invalid(_) => ("invalid", None),
-            voice_desktop_common::device_config::LoadResult::Valid(config) => {
+        match asonai_desktop_common::device_config::load_from_root(&data_root) {
+            asonai_desktop_common::device_config::LoadResult::Missing => ("missing", None),
+            asonai_desktop_common::device_config::LoadResult::Invalid(_) => ("invalid", None),
+            asonai_desktop_common::device_config::LoadResult::Valid(config) => {
                 ("valid", Some(config))
             }
         };
     let device_id = config.as_ref().map(|value| value.device_id.clone());
     let role = config.as_ref().map(|value| match value.desired_role {
-        voice_desktop_common::device_config::Role::Standalone => "standalone",
-        voice_desktop_common::device_config::Role::SharedHost => "shared_host",
-        voice_desktop_common::device_config::Role::RemoteClient => "remote_client",
+        asonai_desktop_common::device_config::Role::Standalone => "standalone",
+        asonai_desktop_common::device_config::Role::SharedHost => "shared_host",
+        asonai_desktop_common::device_config::Role::RemoteClient => "remote_client",
     });
     let has_host = config.as_ref().is_some_and(|value| value.host.is_some());
     let acceptance_client_target = config
@@ -526,16 +526,16 @@ fn submit_pairing_request_from_isolated_config(
     if !data_root.starts_with(&cleanup_root) || !data_root.is_dir() {
         return Err("配对申请仅允许使用获准 cleanup 根目录内的现存配置。".into());
     }
-    let config = match voice_desktop_common::device_config::load_from_root(&data_root) {
-        voice_desktop_common::device_config::LoadResult::Valid(config) => config,
-        voice_desktop_common::device_config::LoadResult::Missing => {
+    let config = match asonai_desktop_common::device_config::load_from_root(&data_root) {
+        asonai_desktop_common::device_config::LoadResult::Valid(config) => config,
+        asonai_desktop_common::device_config::LoadResult::Missing => {
             return Err("隔离目录中没有已保存的设备配置；未生成 RemoteClient 配置。".into());
         }
-        voice_desktop_common::device_config::LoadResult::Invalid(error) => {
+        asonai_desktop_common::device_config::LoadResult::Invalid(error) => {
             return Err(format!("隔离设备配置无效且保持原样：{error}"));
         }
     };
-    if config.desired_role != voice_desktop_common::device_config::Role::RemoteClient {
+    if config.desired_role != asonai_desktop_common::device_config::Role::RemoteClient {
         return Err("配对申请要求产品已保存 RemoteClient（远端客户端）角色；未更改角色。".into());
     }
     let host = config
@@ -745,13 +745,13 @@ async fn verify_remote_client_package(
             .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
         || attempt_id.starts_with('-')
         || attempt_id.ends_with('-')
-        || !transport_ref.starts_with("VoiceTerminal/ssh-transport/")
-        || transport_ref.len() != "VoiceTerminal/ssh-transport/".len() + 64
+        || !transport_ref.starts_with("Asonai/ssh-transport/")
+        || transport_ref.len() != "Asonai/ssh-transport/".len() + 64
     {
         return Err("远端轻量客户端候选或验收凭据引用格式无效。".into());
     }
     let suffix = transport_ref
-        .strip_prefix("VoiceTerminal/ssh-transport/")
+        .strip_prefix("Asonai/ssh-transport/")
         .unwrap_or_default();
     if !suffix
         .bytes()
@@ -767,7 +767,7 @@ async fn verify_remote_client_package(
         archive_sha256,
         attempt_id,
     )?;
-    let private_key = voice_desktop_common::credentials::load_device_ssh_key(transport_ref)?;
+    let private_key = asonai_desktop_common::credentials::load_device_ssh_key(transport_ref)?;
     let private_key = PrivateKey::from_openssh(private_key.as_str())
         .map_err(|_| "本机 Windows 凭据库中的 SSH 登录密钥无法解析。".to_string())?;
     if private_key.is_encrypted() {
@@ -952,7 +952,7 @@ try {
     if ($portable.schema -ne 2 -or $portable.data_dir -ne 'data' -or $portable.app -ne 'app' -or $portable.workspace_id -notmatch '^device-client-[0-9a-f]{32}$') { throw '客户端实例配置格式或工作区身份无效。' }
     Expand-Archive -LiteralPath $archive -DestinationPath $stage -ErrorAction Stop
     Copy-Item -LiteralPath $portableSource -Destination (Join-Path $stage 'portable.json') -ErrorAction Stop
-    $executable = Join-Path $stage 'VoiceTerminal.exe'
+    $executable = Join-Path $stage 'Asonai.exe'
     if (!(Test-Path -LiteralPath $executable -PathType Leaf)) { throw '客户端正式入口缺失。' }
     $process = Start-Process -FilePath $executable -ArgumentList '--verify-package' -WorkingDirectory $stage -WindowStyle Hidden -Wait -PassThru -RedirectStandardOutput $stdoutPath -RedirectStandardError $stderrPath -ErrorAction Stop
     $verifyExitCode = [int]$process.ExitCode
@@ -1052,13 +1052,13 @@ async fn read_remote_client_package_report(
             .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
         || attempt_id.starts_with('-')
         || attempt_id.ends_with('-')
-        || !transport_ref.starts_with("VoiceTerminal/ssh-transport/")
-        || transport_ref.len() != "VoiceTerminal/ssh-transport/".len() + 64
+        || !transport_ref.starts_with("Asonai/ssh-transport/")
+        || transport_ref.len() != "Asonai/ssh-transport/".len() + 64
     {
         return Err("客户端构建编号或 SSH 登录凭据引用格式无效。".into());
     }
     let suffix = transport_ref
-        .strip_prefix("VoiceTerminal/ssh-transport/")
+        .strip_prefix("Asonai/ssh-transport/")
         .unwrap_or_default();
     if !suffix
         .bytes()
@@ -1088,7 +1088,7 @@ exit 0
         r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand {encoded}"
     );
 
-    let private_key = voice_desktop_common::credentials::load_device_ssh_key(transport_ref)?;
+    let private_key = asonai_desktop_common::credentials::load_device_ssh_key(transport_ref)?;
     let private_key = PrivateKey::from_openssh(private_key.as_str())
         .map_err(|_| "本机 Windows 凭据库中的 SSH 登录密钥无法解析。".to_string())?;
     if private_key.is_encrypted() {
@@ -1194,10 +1194,10 @@ async fn inspect_remote_client_host(
     {
         return Err("主机预检仅允许访问本计划登记的固定主机、账户及指纹。".into());
     }
-    if !transport_ref.starts_with("VoiceTerminal/ssh-transport/")
-        || transport_ref.len() != "VoiceTerminal/ssh-transport/".len() + 64
+    if !transport_ref.starts_with("Asonai/ssh-transport/")
+        || transport_ref.len() != "Asonai/ssh-transport/".len() + 64
         || !transport_ref
-            .strip_prefix("VoiceTerminal/ssh-transport/")
+            .strip_prefix("Asonai/ssh-transport/")
             .unwrap_or_default()
             .bytes()
             .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
@@ -1212,9 +1212,9 @@ $testRoot = Split-Path -LiteralPath (Split-Path -LiteralPath $cleanupRoot)
 $sshd = Get-Service -Name 'sshd' -ErrorAction SilentlyContinue
 $shells = @(Get-CimInstance -ClassName Win32_Process -Filter "Name='explorer.exe'" -ErrorAction SilentlyContinue |
     Select-Object -ExpandProperty SessionId -Unique | Where-Object { $_ -gt 0 })
-$candidateProcesses = @(Get-CimInstance -ClassName Win32_Process -Filter "Name='VoiceTerminal.exe'" -ErrorAction SilentlyContinue |
+$candidateProcesses = @(Get-CimInstance -ClassName Win32_Process -Filter "Name='Asonai.exe'" -ErrorAction SilentlyContinue |
     Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($cleanupRoot, [StringComparison]::OrdinalIgnoreCase) })
-$candidateDesktopProcesses = @(Get-CimInstance -ClassName Win32_Process -Filter "Name='VoiceTerminalDesktop.exe'" -ErrorAction SilentlyContinue |
+$candidateDesktopProcesses = @(Get-CimInstance -ClassName Win32_Process -Filter "Name='AsonaiDesktop.exe'" -ErrorAction SilentlyContinue |
     Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($cleanupRoot, [StringComparison]::OrdinalIgnoreCase) })
 $serverPayloads = @(Get-ChildItem -LiteralPath (Join-Path $cleanupRoot 'fixtures') -Directory -Filter 'server-payload-*' -ErrorAction SilentlyContinue |
     Sort-Object Name | Select-Object -First 16 | ForEach-Object {
@@ -1222,7 +1222,7 @@ $serverPayloads = @(Get-ChildItem -LiteralPath (Join-Path $cleanupRoot 'fixtures
             Sort-Object Name | Select-Object -First 32 | ForEach-Object {
                 [ordered]@{ name = $_.Name; is_directory = [bool]$_.PSIsContainer }
             })
-        [ordered]@{ name = $_.Name; entrypoint_exists = (Test-Path -LiteralPath (Join-Path $_.FullName 'VoiceTerminal.exe') -PathType Leaf); top_level_entries = $top }
+        [ordered]@{ name = $_.Name; entrypoint_exists = (Test-Path -LiteralPath (Join-Path $_.FullName 'Asonai.exe') -PathType Leaf); top_level_entries = $top }
     })
 $candidateWorkspaces = @(Get-ChildItem -LiteralPath (Join-Path $cleanupRoot 'fixtures') -Directory -ErrorAction SilentlyContinue |
     Where-Object { $_.Name -like 'pre-product-*' -or $_.Name -like 'server-before-*' -or $_.Name -like 'server-app-*' } |
@@ -1380,9 +1380,9 @@ $record = [ordered]@{
         cleanup_nested_entries = 'fixtures 和 temp 子目录的最多 64 个直接子项名称与类型；仅读取名称，不读取内容'
         device_runtime_configs = 'cleanup 内最多 32 个 device-runtime.json 的有限只读扫描结果；输出相对数据目录、角色和是否配置独立 SSH 凭据，不输出编号/地址/凭据引用'
         config_scan_truncated = '有限目录扫描是否达到目录或配置条目上限'
-        candidate_process_count = 'cleanup 目录内 VoiceTerminal.exe 进程数量'
+        candidate_process_count = 'cleanup 目录内 Asonai.exe 进程数量'
         candidate_session_ids = 'cleanup 候选进程所在会话编号'
-        candidate_desktop_process_count = 'cleanup 目录内 VoiceTerminalDesktop.exe 进程数量'
+        candidate_desktop_process_count = 'cleanup 目录内 AsonaiDesktop.exe 进程数量'
         candidate_desktop_session_ids = 'cleanup 桌面宿主进程所在会话编号'
         server_payloads = 'cleanup 内 server-payload-* 隔离解包目录名称、正式入口是否存在及最多 32 个直接子项；不读取文件内容'
         candidate_workspaces = 'cleanup 内旧验收工作区最多 12 个目录的顶层名称及应用管理的 Python 运行组件登记；不读取用户数据'
@@ -1404,7 +1404,7 @@ $json = $record | ConvertTo-Json -Depth 4 -Compress
         r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand {encoded}"
     );
 
-    let private_key = voice_desktop_common::credentials::load_device_ssh_key(transport_ref)?;
+    let private_key = asonai_desktop_common::credentials::load_device_ssh_key(transport_ref)?;
     let private_key = PrivateKey::from_openssh(private_key.as_str())
         .map_err(|_| "本机 Windows 凭据库中的 SSH 登录密钥无法解析。".to_string())?;
     if private_key.is_encrypted() {
@@ -1514,10 +1514,10 @@ async fn inspect_remote_device_config(
     {
         return Err("远端设备配置检查仅允许本计划固定的主机、账户及指纹。".into());
     }
-    if !transport_ref.starts_with("VoiceTerminal/ssh-transport/")
-        || transport_ref.len() != "VoiceTerminal/ssh-transport/".len() + 64
+    if !transport_ref.starts_with("Asonai/ssh-transport/")
+        || transport_ref.len() != "Asonai/ssh-transport/".len() + 64
         || !transport_ref
-            .strip_prefix("VoiceTerminal/ssh-transport/")
+            .strip_prefix("Asonai/ssh-transport/")
             .unwrap_or_default()
             .bytes()
             .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
@@ -1566,7 +1566,7 @@ exit 0
         r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand {encoded}"
     );
 
-    let private_key = voice_desktop_common::credentials::load_device_ssh_key(transport_ref)?;
+    let private_key = asonai_desktop_common::credentials::load_device_ssh_key(transport_ref)?;
     let private_key = PrivateKey::from_openssh(private_key.as_str())
         .map_err(|_| "本机 Windows 凭据库中的 SSH 登录密钥无法解析。".to_string())?;
     if private_key.is_encrypted() {
@@ -1702,10 +1702,10 @@ async fn verify_remote_program_package(
     {
         return Err("正式程序包摘要或验收编号格式无效。".into());
     }
-    if !transport_ref.starts_with("VoiceTerminal/ssh-transport/")
-        || transport_ref.len() != "VoiceTerminal/ssh-transport/".len() + 64
+    if !transport_ref.starts_with("Asonai/ssh-transport/")
+        || transport_ref.len() != "Asonai/ssh-transport/".len() + 64
         || !transport_ref
-            .strip_prefix("VoiceTerminal/ssh-transport/")
+            .strip_prefix("Asonai/ssh-transport/")
             .unwrap_or_default()
             .bytes()
             .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
@@ -1746,15 +1746,15 @@ try {
             throw '程序包包含越界路径；未解包。'
         }
         $expandedBytes += [long]$entry.Length
-        if ($name -eq 'VoiceTerminal.exe') { $hasEntryPoint = $true }
+        if ($name -eq 'Asonai.exe') { $hasEntryPoint = $true }
     }
-    if (!$hasEntryPoint) { throw '程序包根目录缺少正式 VoiceTerminal.exe 入口。' }
+    if (!$hasEntryPoint) { throw '程序包根目录缺少正式 Asonai.exe 入口。' }
 } finally { $zip.Dispose() }
 $drive = Get-PSDrive -Name ([IO.Path]::GetPathRoot($root).Substring(0,1))
 $freeBytes = [long]$drive.Free
 if ($freeBytes -lt ($expandedBytes + 268435456)) { throw 'D 盘剩余空间不足以安全解包并保留 256 MiB 余量。' }
 Expand-Archive -LiteralPath $archive -DestinationPath $destination | Out-Null
-$entryPoint = Join-Path $destination 'VoiceTerminal.exe'
+$entryPoint = Join-Path $destination 'Asonai.exe'
 $verifyExitCode = -1
 $failure = $null
 try {
@@ -1787,7 +1787,7 @@ $record = [ordered]@{
         expanded_bytes = '归档目录表计算的解包总字节数'
         free_bytes_before = '解包前 D 盘剩余空间字节数'
         extraction_path = 'cleanup 内的唯一解包目录'
-        verify_exit_code = 'VoiceTerminal.exe --verify-package 退出码；0 表示通过'
+        verify_exit_code = 'Asonai.exe --verify-package 退出码；0 表示通过'
         stdout_path = 'cleanup 内保留的正式包校验标准输出日志'
         stderr_path = 'cleanup 内保留的正式包校验错误输出日志'
         failure = '校验失败原因；成功时为 null'
@@ -1815,7 +1815,7 @@ exit 0
         r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand {encoded}"
     );
 
-    let private_key = voice_desktop_common::credentials::load_device_ssh_key(transport_ref)?;
+    let private_key = asonai_desktop_common::credentials::load_device_ssh_key(transport_ref)?;
     let private_key = PrivateKey::from_openssh(private_key.as_str())
         .map_err(|_| "本机 Windows 凭据库中的 SSH 登录密钥无法解析。".to_string())?;
     if private_key.is_encrypted() {
@@ -1974,7 +1974,7 @@ async fn launch_remote_client_workspace(
     {
         return Err("轻量客户端构建编号或启动尝试编号格式无效。".into());
     }
-    let Some(transport_suffix) = transport_ref.strip_prefix("VoiceTerminal/ssh-transport/") else {
+    let Some(transport_suffix) = transport_ref.strip_prefix("Asonai/ssh-transport/") else {
         return Err("SSH 登录凭据引用格式无效。".into());
     };
     if transport_suffix.len() != 64
@@ -2006,8 +2006,8 @@ $fields = [ordered]@{
     component_count = '所需、可选及已安装的模型/DSH/Python 组件数'
     python_or_model_or_dsh_present = '工作区是否意外带有重量组件'
     system_webview2_present = '系统已有网页引擎是否可用；本次不安装'
-    launcher_exit_code = '正式 VoiceTerminal.exe 根入口移交退出码'
-    desktop_host_started = 'VoiceTerminalDesktop.exe 是否从该工作区启动'
+    launcher_exit_code = '正式 Asonai.exe 根入口移交退出码'
+    desktop_host_started = 'AsonaiDesktop.exe 是否从该工作区启动'
     desktop_session_id = '原生桌面宿主所在 Windows 会话编号'
     interactive_session = '宿主是否处于非零交互会话'
     main_window_handle_present = '系统是否报告主窗口句柄；不代表可见 UI 已验收'
@@ -2054,7 +2054,7 @@ try {
     }
     $prefix = 'client-payload-' + $clientBuild + '-'
     $workspaces = @(Get-ChildItem -LiteralPath $fixtures -Directory -Filter ($prefix + '*') -ErrorAction SilentlyContinue |
-        Where-Object { (Test-Path -LiteralPath (Join-Path $_.FullName 'VoiceTerminal.exe') -PathType Leaf) -and
+        Where-Object { (Test-Path -LiteralPath (Join-Path $_.FullName 'Asonai.exe') -PathType Leaf) -and
             (Test-Path -LiteralPath (Join-Path $_.FullName 'portable.json') -PathType Leaf) -and
             (Test-Path -LiteralPath (Join-Path $_.FullName 'app\release.json') -PathType Leaf) })
     if ($workspaces.Count -ne 1) { throw '当前客户端构建必须有且仅有一个已展开并带 portable.json 的工作区。' }
@@ -2101,7 +2101,7 @@ try {
     $beforeProcesses = Get-WorkspaceProcesses $workspace
     if ($beforeProcesses.Count -gt 0) { throw '当前客户端工作区已有进程；不并行启动。' }
 
-    $entry = Join-Path $workspace 'VoiceTerminal.exe'
+    $entry = Join-Path $workspace 'Asonai.exe'
     $launcher = Start-Process -FilePath $entry -WorkingDirectory $workspace -WindowStyle Hidden -PassThru `
         -RedirectStandardOutput $launchStdout -RedirectStandardError $launchStderr -ErrorAction Stop
     if (!$launcher.WaitForExit(30000)) { throw '正式客户端根入口未在 30 秒内完成宿主移交。' }
@@ -2110,7 +2110,7 @@ try {
 
     $desktop = @()
     for ($index = 0; $index -lt 40; $index++) {
-        $desktop = @(Get-CimInstance -ClassName Win32_Process -Filter "Name='VoiceTerminalDesktop.exe'" -ErrorAction SilentlyContinue |
+        $desktop = @(Get-CimInstance -ClassName Win32_Process -Filter "Name='AsonaiDesktop.exe'" -ErrorAction SilentlyContinue |
             Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($workspace, [StringComparison]::OrdinalIgnoreCase) })
         if ($desktop.Count -gt 0) { break }
         Start-Sleep -Milliseconds 500
@@ -2216,7 +2216,7 @@ exit 0
         r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand {encoded}"
     );
 
-    let private_key = voice_desktop_common::credentials::load_device_ssh_key(transport_ref)?;
+    let private_key = asonai_desktop_common::credentials::load_device_ssh_key(transport_ref)?;
     let private_key = PrivateKey::from_openssh(private_key.as_str())
         .map_err(|_| "本机 Windows 凭据库中的 SSH 登录密钥无法解析。".to_string())?;
     if private_key.is_encrypted() {

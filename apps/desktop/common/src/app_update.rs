@@ -8,16 +8,16 @@ use std::{
 };
 
 pub const LATEST_MANIFEST_URL: &str =
-    "https://github.com/wet86y/voice-terminal/releases/latest/download/update.json";
-pub const INSTALLER_ASSET: &str = "VoiceTerminalSetup.exe";
+    "https://github.com/wet86y/Asonai/releases/latest/download/update.json";
+pub const INSTALLER_ASSET: &str = "AsonaiSetup.exe";
 const MAX_MANIFEST_BYTES: u64 = 64 * 1024;
-pub const MAINTENANCE_INSTALLER: &str = "maintenance/VoiceTerminalSetup.exe"; // MAINTENANCE_INSTALLER（长期保留的维护分发器）。
+pub const MAINTENANCE_INSTALLER: &str = "maintenance/AsonaiSetup.exe"; // MAINTENANCE_INSTALLER（长期保留的维护分发器）。
 const MAINTENANCE_RECORD: &str = "maintenance/installer.json"; // MAINTENANCE_RECORD（分发器身份记录）。
-pub const UPDATE_INSTALLER: &str = "tmp/app-update/VoiceTerminalSetup.exe"; // UPDATE_INSTALLER（与长期校验器分开的更新暂存分发器）。
+pub const UPDATE_INSTALLER: &str = "tmp/app-update/AsonaiSetup.exe"; // UPDATE_INSTALLER（与长期校验器分开的更新暂存分发器）。
 
 #[cfg(windows)]
 unsafe extern "C" {
-    fn vt_fetch_manifest(
+    fn asonai_fetch_manifest(
         url: *const i8,
         output: *mut u8,
         output_size: usize,
@@ -42,6 +42,9 @@ pub struct AppUpdateManifest {
 
 impl AppUpdateManifest {
     pub fn validate(&self) -> Result<(), String> {
+        self.validate_asset(INSTALLER_ASSET)
+    }
+    fn validate_asset(&self, expected: &str) -> Result<(), String> {
         let version = semver::Version::parse(&self.version).map_err(|_| "更新清单版本无效。")?;
         if !version.pre.is_empty()
             || !version.build.is_empty()
@@ -49,7 +52,7 @@ impl AppUpdateManifest {
         {
             return Err("发行版本与标签不匹配，已拒绝该更新。".into());
         }
-        if self.asset != INSTALLER_ASSET
+        if self.asset != expected
             || self.size < 1024 * 1024
             || self.size > 2 * 1024 * 1024 * 1024
         {
@@ -76,7 +79,7 @@ impl AppUpdateManifest {
 
     pub fn asset_url(&self) -> String {
         format!(
-            "https://github.com/wet86y/voice-terminal/releases/download/{}/{}",
+            "https://github.com/wet86y/Asonai/releases/download/{}/{}",
             self.tag, self.asset
         )
     }
@@ -96,7 +99,7 @@ fn fetch_json(url: &str) -> Result<Vec<u8>, String> {
         let mut output = vec![0u8; MAX_MANIFEST_BYTES as usize + 1];
         let mut error = [0i8; 1024];
         let size = unsafe {
-            vt_fetch_manifest(
+            asonai_fetch_manifest(
                 url.as_ptr(),
                 output.as_mut_ptr(),
                 output.len(),
@@ -133,7 +136,19 @@ fn parse_manifest(bytes: &[u8]) -> Result<AppUpdateManifest, String> {
     Ok(manifest)
 }
 pub fn check_latest(current_version: &str) -> Result<Option<AppUpdateManifest>, String> {
-    let manifest = parse_manifest(&fetch_json(LATEST_MANIFEST_URL)?)?;
+    latest_candidate(&fetch_json(LATEST_MANIFEST_URL)?, current_version)
+}
+
+fn latest_candidate(bytes: &[u8], current_version: &str) -> Result<Option<AppUpdateManifest>, String> {
+    let manifest: AppUpdateManifest = serde_json::from_slice(bytes)
+        .map_err(|error| format!("更新清单格式无效：{error}"))?;
+    // 历史发行仅用于识别无新版；不能作为更新或同版本维修的候选包。
+    const PREVIOUS: &str = "VoiceTerminalSetup.exe";
+    if manifest.asset == PREVIOUS && !manifest.is_newer_than(current_version)? {
+        manifest.validate_asset(PREVIOUS)?;
+        return Ok(None);
+    }
+    manifest.validate()?;
     if manifest.is_newer_than(current_version)? {
         Ok(Some(manifest))
     } else {
@@ -148,7 +163,7 @@ pub fn version_manifest_url(version: &str) -> Result<String, String> {
         return Err("当前程序没有对应的正式校验程序。".into());
     }
     Ok(format!(
-        "https://github.com/wet86y/voice-terminal/releases/download/v{version}/update.json"
+        "https://github.com/wet86y/Asonai/releases/download/v{version}/update.json"
     ))
 }
 pub fn check_version(version: &str) -> Result<AppUpdateManifest, String> {
@@ -178,7 +193,7 @@ impl RetainedInstaller {
 pub fn delivery(manifest: &AppUpdateManifest) -> Result<RetainedInstaller, String> {
     manifest.validate()?;
     let url = format!(
-        "https://github.com/wet86y/voice-terminal/releases/download/{}/delivery.json",
+        "https://github.com/wet86y/Asonai/releases/download/{}/delivery.json",
         manifest.tag
     );
     let record: serde_json::Value =
@@ -298,7 +313,7 @@ pub fn retain_local_installer(
         && fs::canonicalize(&destination).map_err(|error| error.to_string())? == source;
     if !same_file {
         let temporary_relative = format!(
-            "maintenance/.VoiceTerminalSetup-{}.tmp",
+            "maintenance/.AsonaiSetup-{}.tmp",
             crate::workspace::new_id()
         );
         let temporary = crate::workspace::safe_path(root, &temporary_relative)?;
@@ -437,10 +452,22 @@ mod tests {
     }
 
     #[test]
+    fn historical_release_is_never_an_install_candidate() {
+        let mut old = manifest();
+        old.asset = "VoiceTerminalSetup.exe".into();
+        let bytes = serde_json::to_vec(&old).unwrap();
+        assert!(latest_candidate(&bytes, "0.10.0").unwrap().is_none());
+        assert!(latest_candidate(&bytes, "0.9.0").is_err());
+        assert!(parse_manifest(&bytes).is_err());
+        old.sha256.clear();
+        assert!(latest_candidate(&serde_json::to_vec(&old).unwrap(), "1.1.1").is_err());
+    }
+
+    #[test]
     fn validates_fixed_asset_and_chinese_field_descriptions() {
         let value = manifest();
         assert!(value.validate().is_ok());
-        assert_eq!(value.asset_url(), "https://github.com/wet86y/voice-terminal/releases/download/v0.10.0/VoiceTerminalSetup.exe");
+        assert_eq!(value.asset_url(), "https://github.com/wet86y/Asonai/releases/download/v0.10.0/AsonaiSetup.exe");
         assert!(value.is_newer_than("0.9.0").unwrap());
         assert!(!value.is_newer_than("0.10.0").unwrap());
     }
@@ -495,7 +522,7 @@ mod tests {
     fn integrity_uses_exact_release_and_requires_the_same_build() {
         assert_eq!(
             version_manifest_url("0.9.6").unwrap(),
-            "https://github.com/wet86y/voice-terminal/releases/download/v0.9.6/update.json"
+            "https://github.com/wet86y/Asonai/releases/download/v0.9.6/update.json"
         );
         assert!(version_manifest_url("../../latest").is_err());
         assert!(version_manifest_url("0.9.6-preview").is_err());

@@ -427,7 +427,7 @@ mod tests {
     use super::*;
     fn record(bytes: &[u8]) -> RetainedInstaller {
         serde_json::from_value(serde_json::json!({"schema":1,"build":"product-test","fields":{},"manifest":{
-            "version":"1.1.0","tag":"v1.1.0","asset":"VoiceTerminalSetup.exe","size":bytes.len(),"sha256":chunk_hash(bytes),"releaseNotes":"新增局域网升级",
+            "version":"1.1.0","tag":"v1.1.0","asset":"AsonaiSetup.exe","size":bytes.len(),"sha256":chunk_hash(bytes),"releaseNotes":"新增局域网升级",
             "fields":{"version":"产品版本","tag":"发行标签","asset":"分发器名称","size":"文件大小","sha256":"文件摘要","releaseNotes":"发行说明"}}})).unwrap()
     }
     fn root() -> PathBuf {
@@ -481,7 +481,7 @@ mod tests {
     fn failed_whole_hash_and_aborted_upload_preserve_maintenance_source() {
         let root = root();
         fs::create_dir_all(root.join("maintenance")).unwrap();
-        let maintenance = root.join("maintenance/VoiceTerminalSetup.exe");
+        let maintenance = root.join("maintenance/AsonaiSetup.exe");
         fs::write(&maintenance, b"keep").unwrap();
         let bytes = vec![1; 1024 * 1024];
         let mut installer = record(&bytes);

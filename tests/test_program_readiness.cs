@@ -68,7 +68,7 @@ internal sealed partial class DeviceBridge
         Exception? failure=null;
         var thread=new Thread(()=>{
             try {
-                using var fixture=new ReadinessTestWindow { Text="VoxLock 控件测试",ShowInTaskbar=false,
+                using var fixture=new ReadinessTestWindow { Text="Asonai 控件测试",ShowInTaskbar=false,
                     FormBorderStyle=Forms.FormBorderStyle.FixedToolWindow,StartPosition=Forms.FormStartPosition.Manual,
                     ClientSize=new System.Drawing.Size(160,90) };
                 var area=Forms.Screen.PrimaryScreen!.WorkingArea;
@@ -119,7 +119,7 @@ internal sealed partial class DeviceBridge
 
             var delayed=Listen("延迟出现的输入控件");
             double wakeMilliseconds;
-            using(var notice=EventWaitHandle.OpenExisting(@"Local\VoxLock.Readiness."+delayed.Ticket)){
+            using(var notice=EventWaitHandle.OpenExisting(@"Local\Asonai.Readiness."+delayed.Ticket)){
                 if(!SpinWait.SpinUntil(()=>bridge.readiness?.SawAbsence==true,1500))throw new Exception("未观察到控件缺失");
                 if(notice.WaitOne(0))throw new Exception("控件尚未出现却已收到就绪通知");
                 var clock=Stopwatch.StartNew();
@@ -134,7 +134,7 @@ internal sealed partial class DeviceBridge
 
             Add("刷新前已有的输入控件",1);
             var replaced=Listen("刷新前已有的输入控件");
-            using(var notice=EventWaitHandle.OpenExisting(@"Local\VoxLock.Readiness."+replaced.Ticket)){
+            using(var notice=EventWaitHandle.OpenExisting(@"Local\Asonai.Readiness."+replaced.Ticket)){
                 if(!SpinWait.SpinUntil(()=>bridge.readiness?.FirstElement!=null,1500))throw new Exception("未观察到既有控件");
                 if(notice.WaitOne(200))throw new Exception("刷新前已有的控件被误判就绪");
                 Check("listening",bridge.ReadinessStatus(replaced.Query));
@@ -148,7 +148,7 @@ internal sealed partial class DeviceBridge
             ClearControls();
 
             var duplicate=Listen("同名输入控件");
-            using(var notice=EventWaitHandle.OpenExisting(@"Local\VoxLock.Readiness."+duplicate.Ticket)){
+            using(var notice=EventWaitHandle.OpenExisting(@"Local\Asonai.Readiness."+duplicate.Ticket)){
                 if(!SpinWait.SpinUntil(()=>bridge.readiness?.SawAbsence==true,1500))throw new Exception("未观察到同名控件缺失");
                 Add("同名输入控件",2);
                 if(notice.WaitOne(250))throw new Exception("同名控件不唯一却收到就绪通知");
@@ -159,7 +159,7 @@ internal sealed partial class DeviceBridge
             ClearControls();
 
             var cancelled=Listen("不会出现的输入控件");
-            var eventName=@"Local\VoxLock.Readiness."+cancelled.Ticket;
+            var eventName=@"Local\Asonai.Readiness."+cancelled.Ticket;
             using(var notice=EventWaitHandle.OpenExisting(eventName)){
                 Recycle();
                 if(!notice.WaitOne(500))throw new Exception("清理时未唤醒等待者");

@@ -8,15 +8,15 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
-from voice_terminal.config import SpeakerConfig
-from voice_terminal.controller.episode_controller import EpisodeController
-from voice_terminal.controller.turn_workspace import AudioFrame, TurnWorkspace
-from voice_terminal.controller.transcript_segmenter import TranscriptSegmenter
-from voice_terminal.core.state import RuntimeState
-from voice_terminal.speaker.rolling import RollingSpeakerSensor
-from voice_terminal.speaker.session import SessionSpeakerPolicy
-from voice_terminal.speaker.contracts import SpeakerState
-from voice_terminal.speaker.client import SpeakerWorkerError
+from asonai.config import SpeakerConfig
+from asonai.controller.episode_controller import EpisodeController
+from asonai.controller.turn_workspace import AudioFrame, TurnWorkspace
+from asonai.controller.transcript_segmenter import TranscriptSegmenter
+from asonai.core.state import RuntimeState
+from asonai.speaker.rolling import RollingSpeakerSensor
+from asonai.speaker.session import SessionSpeakerPolicy
+from asonai.speaker.contracts import SpeakerState
+from asonai.speaker.client import SpeakerWorkerError
 
 
 def vector(score):
@@ -360,7 +360,7 @@ async def test_repeated_owner_observation_does_not_replace_hotword_text_with_unc
     c._active_input = True
     ws.raw_partial = "请让克劳得检查。"
     c.speaker_policy.set_turn_text("a", ws.raw_partial)
-    from voice_terminal.asr.hotwords import HotwordService
+    from asonai.asr.hotwords import HotwordService
     c.hotwords = HotwordService()
     request.addfinalizer(c.hotwords.close)
     c.hotwords.correct = AsyncMock(return_value={"raw_text": ws.raw_partial, "text": "请让Claude检查。",

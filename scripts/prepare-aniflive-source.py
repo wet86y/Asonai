@@ -6,7 +6,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from voice_terminal.tts.aniflive_native import prepare_source
+from asonai.tts.aniflive_native import prepare_source
 
 
 def main():

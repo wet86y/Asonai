@@ -17,7 +17,7 @@ use tokio::{
     net::windows::named_pipe::NamedPipeServer,
     sync::{broadcast, oneshot},
 };
-use voice_desktop_common::agent_debug as wire;
+use asonai_desktop_common::agent_debug as wire;
 
 const MAX_CONNECTIONS: usize = 24;
 const HOLD: Duration = Duration::from_secs(20);
@@ -134,7 +134,7 @@ impl AgentDebug {
 
     pub fn window_script(app: &AppHandle) -> &'static str {
         if app.try_state::<Arc<Self>>().is_some_and(|debug| debug.mode) {
-            "Object.defineProperty(window,'__VOICE_AGENT_DEBUG__',{value:true});"
+            "Object.defineProperty(window,'__ASONAI_AGENT_DEBUG__',{value:true});"
         } else {
             ""
         }
@@ -166,8 +166,8 @@ impl AgentDebug {
     ) -> Result<(), String> {
         if self.mode {
             command
-                .env("VOICE_AGENT_PIPE", wire::Endpoint::new(root)?.name)
-                .env("VOICE_AGENT_TOKEN", &self.capability);
+                .env("ASONAI_AGENT_PIPE", wire::Endpoint::new(root)?.name)
+                .env("ASONAI_AGENT_TOKEN", &self.capability);
         }
         Ok(())
     }

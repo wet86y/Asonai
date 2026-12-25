@@ -97,7 +97,7 @@ struct Window(HWND);
 impl Window {
     fn create() -> Result<Self, String> {
         static CLASS: OnceLock<Result<(), String>> = OnceLock::new();
-        let name = wide("VoiceTerminalCaptureCorner");
+        let name = wide("AsonaiCaptureCorner");
         CLASS
             .get_or_init(|| {
                 let registration = WNDCLASSW {

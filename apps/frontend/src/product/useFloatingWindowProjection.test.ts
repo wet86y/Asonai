@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { effectScope, ref } from 'vue'
-import { useVoiceTerminal } from '../composables/useVoiceTerminal'
+import { useAsonai } from '../composables/useAsonai'
 import type { WorkbenchModel } from '../interface/workbench'
 import { playbackCaption, useFloatingWindowProjection, userCaption } from './useFloatingWindowProjection'
 
@@ -8,7 +8,7 @@ describe('悬浮字幕的语音数据投影', () => {
   it('进度先到时保留接收锚点，并在 playing 到达时立即采用该范围', () => {
     const scope = effectScope()
     scope.run(() => {
-      const voice = useVoiceTerminal({ webSocketUrl: 'ws://test.invalid/ws' })
+      const voice = useAsonai({ webSocketUrl: 'ws://test.invalid/ws' })
       const projection = useFloatingWindowProjection(voice, ref({ state: 'speaking' } as WorkbenchModel))
       voice.speechProgress.value = { conversation_id: 'c', speech_id: 's', output_generation: 2,
         playback_caption: { text: '你😊好世界', start: 2, end: 3, precision: 'segment_estimated',
@@ -51,7 +51,7 @@ describe('悬浮字幕的语音数据投影', () => {
   it('只接入实际播放事务和用户转写，截图消息和排队文本不弹出', () => {
     const scope = effectScope()
     scope.run(() => {
-      const voice = useVoiceTerminal({ webSocketUrl: 'ws://test.invalid/ws' })
+      const voice = useAsonai({ webSocketUrl: 'ws://test.invalid/ws' })
       const projection = useFloatingWindowProjection(voice, ref({ state: 'standby', disabled: false } as WorkbenchModel))
       voice.connection.value = 'connected'
       voice.canStart.value = true
@@ -85,7 +85,7 @@ describe('悬浮字幕的语音数据投影', () => {
   it('颜色、跳动与波纹数据始终镜像主页面，不根据字幕播放另行推断状态', () => {
     const scope = effectScope()
     scope.run(() => {
-      const voice = useVoiceTerminal({ webSocketUrl: 'ws://test.invalid/ws' })
+      const voice = useAsonai({ webSocketUrl: 'ws://test.invalid/ws' })
       const workbench = ref({ state: 'listening', sessionActive: true, audioLevels: [.2, .4, .8, .4, .2] })
       const projection = useFloatingWindowProjection(voice, workbench)
       expect(projection.value).toMatchObject({ state: 'listening', sessionActive: true, audioLevels: [.2, .4, .8, .4, .2] })

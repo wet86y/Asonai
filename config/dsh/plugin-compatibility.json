@@ -43,9 +43,9 @@
     "@deepseek-ai/dsh-wecom": "企业微信"
   },
   "required": {
-    "voice-terminal-tools": "@voice-terminal/dsh-plugin/tools",
-    "voice-terminal-subagents": "@voice-terminal/dsh-plugin/subagents",
-    "voice-terminal-exec-host": "@deepseek-ai/dsh-exec-host",
+    "asonai-tools": "@asonai/dsh-plugin/tools",
+    "asonai-subagents": "@asonai/dsh-plugin/subagents",
+    "asonai-exec-host": "@deepseek-ai/dsh-exec-host",
     "agent-preset-registry": "@deepseek-ai/dsh-agent-preset-registry",
     "preset-shadow-agent": "@deepseek-ai/dsh-agent-preset"
   },
@@ -59,8 +59,8 @@
     {"id":"team","label":"团队任务","strategy":"local","modules":["@deepseek-ai/dsh-tool-agent-team"],"tools":["team_task_create","team_task_update","team_task_get","team_task_list"],"scope":"影子预设只隔离任务板"},
     {"id":"compaction","label":"上下文压缩","strategy":"local","modules":["@deepseek-ai/dsh-compaction-basic"],"scope":"预设局部压缩器，研究会话使用独立实例"},
     {"id":"question","label":"用户提问","strategy":"local","modules":["@deepseek-ai/dsh-tool-ask-user"],"scope":"绑定根代理通过 user_clarification（用户澄清）提问或显式关闭。语音激活中提示将界面提问改走语音，宿主自主续步、定时消息和独立控制台沿用原界面问答。用户自然语言答复，休眠和结果交付保留待答状态，慢回执沿普通作业续接"},
-    {"id":"tools","label":"工具执行","strategy":"dispatch","modules":["@deepseek-ai/dsh-tools"],"entry":"tools","replacement":"voice-terminal-tools","scope":"仅受管代理接管执行批次。等待只属于原任务，不需要声明独立工作。通用作业按顶层调用独立计时，专用程序入口各有 1000 毫秒前台预算，其他普通工具各有 400 毫秒"},
-    {"id":"subagent","label":"子代理调度","strategy":"dispatch","modules":["@deepseek-ai/dsh-subagent"],"entry":"subagent","replacement":"voice-terminal-subagents","settings":["maxDepth","maxActiveSubagents"],"scope":"按语音树、原委派和控制代次交付，普通结果就绪时通知，忙时随步领取，继承委派深度和活动容量。仅受管语音根使用 agent_create（创建）、agent_guide（引导）、agent_query（查询）、agent_control（控制），通过 materials（资料引用）交接当前获准版本。保留子代理通信、原角色能力和其他预设"},
+    {"id":"tools","label":"工具执行","strategy":"dispatch","modules":["@deepseek-ai/dsh-tools"],"entry":"tools","replacement":"asonai-tools","scope":"仅受管代理接管执行批次。等待只属于原任务，不需要声明独立工作。通用作业按顶层调用独立计时，专用程序入口各有 1000 毫秒前台预算，其他普通工具各有 400 毫秒"},
+    {"id":"subagent","label":"子代理调度","strategy":"dispatch","modules":["@deepseek-ai/dsh-subagent"],"entry":"subagent","replacement":"asonai-subagents","settings":["maxDepth","maxActiveSubagents"],"scope":"按语音树、原委派和控制代次交付，普通结果就绪时通知，忙时随步领取，继承委派深度和活动容量。仅受管语音根使用 agent_create（创建）、agent_guide（引导）、agent_query（查询）、agent_control（控制），通过 materials（资料引用）交接当前获准版本。保留子代理通信、原角色能力和其他预设"},
     {"id":"jobs","label":"作业控制","strategy":"dispatch","modules":["@deepseek-ai/dsh-tool-jobs"],"scope":"预设局部替换，按作业所有者交付。用户关闭助手时，所属语音树的作业结果保留消息而不唤起新推理，普通预设保持原策略。受管根后台工具原结果空闲直接续接、忙时随正常步骤领取，普通委派由原消息就绪事件调度。通用自动后台作业的终态若已在紧接运行回执的下一次正式模型请求中就绪，则在该请求合入原工具结果，原回执和通知保留在会话日志。失败优先保留诊断，长正文保留首尾。job_output（读取作业）默认读取增量，受管根可用 original（原件模式）按原作业和根执行范围分段补读已保存图文，不消费通知。原生独立后台沿用原交付"},
     {"id":"log","label":"官方特定会话日志","strategy":"blocked","modules":["@deepseek-ai/dsh-session-log-deepseek"],"entry":"session-log-deepseek","scope":"沿用既有宿主禁用约束，后续独立复核"},
     {"id":"schedule","label":"官方自动化任务","strategy":"coexist","modules":["@deepseek-ai/dsh-experimental-schedule-bundle"],"scope":"官方会话任务与项目唤醒任务独立调度"}

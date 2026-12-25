@@ -1,8 +1,8 @@
 from array import array
 from types import SimpleNamespace
 
-from voice_terminal.audio.processing import AudioPreprocessor
-from voice_terminal.audio.reference import CallbackClock, RenderReference
+from asonai.audio.processing import AudioPreprocessor
+from asonai.audio.reference import CallbackClock, RenderReference
 
 
 def pcm(values):

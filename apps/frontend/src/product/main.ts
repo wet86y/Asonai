@@ -17,7 +17,7 @@ void runDesktopPreflight({
       if (device.runtime.mode !== 'remote') {
         throw new Error('程序内置的静态产品页只用于远程配对模式；本地运行需通过本地语音宿主打开。')
       }
-      window.__VOICE_APPLICATION__ = {
+      window.__ASONAI_APPLICATION__ = {
         managed: true,
         origin: window.location.origin,
         voice_api_url: '',

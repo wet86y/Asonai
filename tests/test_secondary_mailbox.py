@@ -12,17 +12,17 @@ import pytest
 from tests.test_scheduler_staircase import (
     _BlockingProvider, _finish_blocking_request, _shadow_progress, _speaking_runtime,
 )
-from voice_terminal.agent.runtime_events import HeartbeatPulse
-from voice_terminal.agent.shadow_registry import VoiceShadowRegistry
-from voice_terminal.config import AppConfig
-from voice_terminal.dsh.bridge import DshMappingStore, DshShadowAgentSession
-from voice_terminal.providers.deepseek import DeepSeekTransportError
-from voice_terminal.server.websocket import SessionRuntime
-from voice_terminal.session.context_frames import ContextLane
-from voice_terminal.session.ledger import SessionLedger
-from voice_terminal.shadow_agent.context import ShadowContextProjector
-from voice_terminal.shadow_agent.contracts import ShadowEvent
-from voice_terminal.shadow_agent.events import ShadowEventBuffer
+from asonai.agent.runtime_events import HeartbeatPulse
+from asonai.agent.shadow_registry import VoiceShadowRegistry
+from asonai.config import AppConfig
+from asonai.dsh.bridge import DshMappingStore, DshShadowAgentSession
+from asonai.providers.deepseek import DeepSeekTransportError
+from asonai.server.websocket import SessionRuntime
+from asonai.session.context_frames import ContextLane
+from asonai.session.ledger import SessionLedger
+from asonai.shadow_agent.context import ShadowContextProjector
+from asonai.shadow_agent.contracts import ShadowEvent
+from asonai.shadow_agent.events import ShadowEventBuffer
 
 
 class CapturingProvider(_BlockingProvider):
@@ -154,7 +154,7 @@ def test_same_information_and_progress_use_only_the_ordinary_entry(progress_firs
 
 @pytest.mark.parametrize("failure_stage", ["messages", "contract", "audit"])
 def test_failed_context_freeze_keeps_pending_but_audit_failure_does_not(failure_stage, audit_writer):
-    from voice_terminal.logging_setup import flush_audit_logs
+    from asonai.logging_setup import flush_audit_logs
     async def scenario():
         provider = _BlockingProvider()
         runtime = _speaking_runtime(provider)
@@ -167,7 +167,7 @@ def test_failed_context_freeze_keeps_pending_but_audit_failure_does_not(failure_
             runtime.messages = fail
         elif failure_stage == "contract":
             runtime._guard_context_contract = fail
-        audit_patch = patch("voice_terminal.agent.context_audit.capture_context_snapshot", fail) if failure_stage == "audit" else nullcontext()
+        audit_patch = patch("asonai.agent.context_audit.capture_context_snapshot", fail) if failure_stage == "audit" else nullcontext()
         with audit_patch:
             if failure_stage == "audit":
                 task = asyncio.create_task(runtime._step((runtime.episode_id, "request-1"), {"USER_INPUT_FINALIZED"}))
@@ -587,7 +587,7 @@ def test_live_server_bridge_delivers_progress_to_secondary_and_information_to_no
         session.shadow_session = bridge
         observation_registry = VoiceShadowRegistry(available=True, research_port=bridge)
         runtime.registry = observation_registry
-        from voice_terminal.agent.interaction import Interaction
+        from asonai.agent.interaction import Interaction
         runtime.interaction = Interaction()
         session.controller = SimpleNamespace(episode=runtime, accept_shadow_events=accept)
         session.state.listening = True
@@ -705,7 +705,7 @@ async def test_fresh_card_wakes_voice_without_waiting_for_other_mail():
     try:
         runtime.scheduler.start_heartbeat(0)
         box = runtime.ledger.secondary_mailbox
-        from voice_terminal.session.root_proposals import RootActionProposals
+        from asonai.session.root_proposals import RootActionProposals
         proposals = RootActionProposals(SimpleNamespace(history=runtime.ledger, shadow_session=None))
         for n in (1, 2):
             assert proposals.create(dict(request_id=str(n), dsh_session_id="root",

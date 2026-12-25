@@ -16,7 +16,7 @@ const host = useApplicationHost()
 let wrapper: VueWrapper | undefined
 function publish(port: number) {
   const url = `http://127.0.0.1:${port}`
-  Object.assign(window.__VOICE_APPLICATION__!, { business_ready: true, voice_api_url: url,
+  Object.assign(window.__ASONAI_APPLICATION__!, { business_ready: true, voice_api_url: url,
     voice_ws_url: url.replace('http:', 'ws:') + '/ws', voice_endpoint_identity: `voice-${port}` })
   host.snapshot.value = { instance_id: 'tts-host', revision: port, startup_complete: true, stopping: false,
     voice_api_url: url, voice_ws_url: url.replace('http:', 'ws:') + '/ws',
@@ -35,7 +35,7 @@ beforeEach(() => {
 })
 afterEach(() => {
   wrapper?.unmount(); wrapper = undefined; host.stop(); invalidateRemoteConnection()
-  delete window.__VOICE_APPLICATION__; vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks()
+  delete window.__ASONAI_APPLICATION__; vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks()
 })
 
 it('设备投影不变时，宿主暂停与新端点仍会更新音色固定接口和模型状态', async () => {

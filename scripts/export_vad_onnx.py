@@ -9,7 +9,7 @@ import sys
 import tempfile
 
 sys.path.insert(0, str(next(p for p in Path(__file__).resolve().parents if (p / 'pyproject.toml').is_file())))
-from voice_terminal.vad.onnx_backend import file_hash
+from asonai.vad.onnx_backend import file_hash
 
 
 def export(model_dir: Path) -> Path:

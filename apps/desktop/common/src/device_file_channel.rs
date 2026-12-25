@@ -22,7 +22,7 @@ use std::{
 };
 
 pub const FILE_CHANNEL_PORT: u16 = 18_769; // FILE_CHANNEL_PORT（SSH FILE 专用桥接的回环端口）。
-pub const FILE_CHANNEL_MARKER: &str = "voice-terminal-v1-file"; // FILE_CHANNEL_MARKER（固定 SSH 文件通道标记）。
+pub const FILE_CHANNEL_MARKER: &str = "asonai-v1-file"; // FILE_CHANNEL_MARKER（固定 SSH 文件通道标记）。
 pub const MAX_FILE_CHUNK_BYTES: usize = 64 * 1024; // MAX_FILE_CHUNK_BYTES（沿用设备文件传输内核的单块上限）。
 pub const MAX_FILE_CONTROL_BYTES: usize = 8 * 1024 * 1024; // MAX_FILE_CONTROL_BYTES（文件清单控制帧上限）。
 pub const FILE_TRANSFER_GATEWAY_PATH: &str = "/v1/file-transfer"; // FILE_TRANSFER_GATEWAY_PATH（唯一固定 DSH 文件操作路由）。

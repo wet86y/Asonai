@@ -2,11 +2,11 @@
 
 变更插件、预设、功能占用或宿主版本前，先查[兼容性核对与登记](../../docs/guides/dsh-plugin-maintenance.md#兼容性核对与登记)。[兼容性清单](plugin-compatibility.json)中的 `rules`（能力规则）决定项目接管范围，`officialInventory`（官方可选目录快照）仅用于升级比较。新增官方包不会因进入快照而自动受限。
 
-Voice Terminal 选定的 DeepSeek Harness（DSH，代理执行宿主）目标版本为预发布版
+Asonai 选定的 DeepSeek Harness（DSH，代理执行宿主）目标版本为预发布版
 `dsh-v0.3.0-rc.3`，提交号为
 `181d6850adc0aee018af2e4d66def7f42f23e3be`。这不是稳定版；升级必须显式更新锁定文件、许可证快照和回归检查，
 不追踪浮动版本。当前源码将 Bridge（桥接）、Wake Tasks（项目唤醒任务）和 Shadow preset（影子代理预设）合并为
-`@voice-terminal/dsh-plugin`（统一功能包）源码版本 0.3.0-rc.3，Bridge protocol（桥接协议）仍为 2.0。组件职责、兼容契约和维护门槛见
+`@asonai/dsh-plugin`（统一功能包）源码版本 0.3.0-rc.3，Bridge protocol（桥接协议）仍为 2.0。组件职责、兼容契约和维护门槛见
 [DSH 插件维护手册](../../docs/guides/dsh-plugin-maintenance.md)。构建记录格式为 6；实际安装、分发和公开发行状态见[当前交付](../../docs/releases/current-release.md)，不从下方早期部署数字推断当前状态。
 
 ## 早期部署记录（2026-10-05 至 2026-10-07）
@@ -32,17 +32,17 @@ Bridge（桥接插件）22 passed（通过）；Wake Tasks（唤醒任务插件�
 项目插件随 `.local/app/`（当前程序）更新；DSH 运行组件由正式组件任务按锁定目标准备候选、校验并事务启用，成功后回收事务旧组件；程序本体覆盖发布不代替组件升级。
 升级不制作源码、模型或环境备份；重要用户数据只保留一份滚动备份，规则见[本地目录与覆盖发布](../../docs/guides/local-layout.md)。
 
-正式 `shadow-agent`（影子执行代理）由 `integrations/dsh/voice-terminal/preset/shadow-agent/` 维护。
+正式 `shadow-agent`（影子执行代理）由 `integrations/dsh/asonai/preset/shadow-agent/` 维护。
 插件构建将该配置合入统一 Bundle（功能包）的组合补丁，安装到 Web
 profile（网页配置），并通过 `agent-preset-registry`（Agent 预设注册器）的 `default`（部署默认预设字段）
 设为默认项。当前 DSH 不再读取 DSH_HOME（数据目录）中旧版 `.agent-presets/` 目录；该目录即使为回退保留，也不会注册预设。
 
 项目 DSH Web Host（DSH 网页服务）由 Voice Server（语音服务）管理，受管启动使用系统分配的回环端口，实际地址经统一宿主端点表发布。
-从桌面程序打开 Voice Terminal，再使用工作台“后台协作”面板底部的“代理控制台”入口取得一次性访问地址；
+从桌面程序打开 Asonai，再使用工作台“后台协作”面板底部的“代理控制台”入口取得一次性访问地址；
 直接访问实际端口、不带 launch token（临时访问令牌）时不能完成网页授权。不要收藏、记录或分享带
 `?token=` 的完整地址。
 
-`voice-terminal-shadow-bridge`（保留的桥接加载行与设置命名空间）使用 DSH v0.3.0-rc.3 的公开插件接口。
+`asonai-shadow-bridge`（保留的桥接加载行与设置命名空间）使用 DSH v0.3.0-rc.3 的公开插件接口。
 设置页面继续使用 `configForms`（设置表单服务）；旧的 `settingsScope` 接口已移除。页面注册受服务
 生命周期控制，避免服务尚未就绪时插件启动失败。
 

@@ -6,12 +6,12 @@ from types import SimpleNamespace
 
 import pytest
 
-from voice_terminal.session.context_frames import ContextFrame, ContextLane
+from asonai.session.context_frames import ContextFrame, ContextLane
 from tests.main_voice_support import main_voice, provider, ready_images_followup
 
 
 def test_ready_observation_budget_never_reads_pixels_or_changes_request(monkeypatch):
-    from voice_terminal.agent import context_budget
+    from asonai.agent import context_budget
     client = provider()
     # 就绪编码已由生产者提供；预算只读取脱敏副本。
     messages = [ContextFrame.make(ContextLane.HISTORY, 'user', [

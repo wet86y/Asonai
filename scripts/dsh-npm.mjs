@@ -60,12 +60,12 @@ export async function install(program, target, npmCli, workspace) {
   await mkdir(target, { recursive: true })
   // incomplete extraction（未完成解压）：不能信任 npm（包管理器）对残缺目录的增量判断。
   // 完整候选由原生端先行复核复用；其余候选重新解压，已核验归档仍从工作区缓存读取。
-  process.stdout.write('VOICE_DSH_PHASE 准备候选组件，复用已下载的 npm（包管理器）缓存\n')
+  process.stdout.write('ASONAI_DSH_PHASE 准备候选组件，复用已下载的 npm（包管理器）缓存\n')
   const modules = safePath(target, spec.modules)
   if (await lstat(modules).then(info => info.isSymbolicLink()).catch(error => { if (error.code === 'ENOENT') return false; throw error })) throw new Error('DSH（代理宿主）候选依赖目录不能是链接')
   await rm(modules, { recursive: true, force: true })
   for (const name of ['manifest.json', 'runtime.json', spec.entry]) await rm(safePath(target, name), { force: true })
-  await writeFile(join(target, 'package.json'), JSON.stringify({ name: 'voice-terminal-dsh-runtime', private: true, type: 'module', dependencies: { [spec.package_name]: spec.version, pnpm: spec.package_manager.slice('pnpm@'.length) } }, null, 2) + '\n')
+  await writeFile(join(target, 'package.json'), JSON.stringify({ name: 'asonai-dsh-runtime', private: true, type: 'module', dependencies: { [spec.package_name]: spec.version, pnpm: spec.package_manager.slice('pnpm@'.length) } }, null, 2) + '\n')
   const config = join(workspace, 'data/config/dsh-install.npmrc')
   await mkdir(dirname(config), { recursive: true })
   if (!existsSync(config)) await writeFile(config, '')
@@ -78,18 +78,18 @@ export async function install(program, target, npmCli, workspace) {
   delete env.NODE_OPTIONS
   delete env.ELECTRON_RUN_AS_NODE
   const npmVersion = await run([npmCli, '--version'], target, env, true)
-  process.stdout.write('VOICE_DSH_PHASE 在线刷新版本元数据并复用已下载的 npm（包管理器）归档缓存\n')
-  const registries = registriesForAttempt(registryCandidates(requestedRegistry(spec.registry_url, env, target)), env.VOICE_RESOURCE_ATTEMPT)
+  process.stdout.write('ASONAI_DSH_PHASE 在线刷新版本元数据并复用已下载的 npm（包管理器）归档缓存\n')
+  const registries = registriesForAttempt(registryCandidates(requestedRegistry(spec.registry_url, env, target)), env.ASONAI_RESOURCE_ATTEMPT)
   let selectedRegistry = '' // selectedRegistry（实际传输来源）：不覆盖规范来源与候选身份。
   for (const [index, registry] of registries.entries()) {
-    process.stdout.write(`VOICE_DSH_PHASE 下载来源：${new URL(registry).host}\n`)
+    process.stdout.write(`ASONAI_DSH_PHASE 下载来源：${new URL(registry).host}\n`)
     try {
       await run([npmCli, ...npmArguments(target, { ...spec, registry_url: registry }, npmVersion)], target, registryEnvironment(env, registry))
       selectedRegistry = registry
       break
     } catch (error) {
       if (index === registries.length - 1 || !canRetryRegistry(error)) throw error
-      process.stdout.write(`VOICE_DSH_PHASE 来源 ${new URL(registry).host} 失败，切换备用注册表\n`)
+      process.stdout.write(`ASONAI_DSH_PHASE 来源 ${new URL(registry).host} 失败，切换备用注册表\n`)
       await rm(modules, { recursive: true, force: true })
     }
   }
@@ -103,7 +103,7 @@ export async function install(program, target, npmCli, workspace) {
 
 /** 在独立候选中复用安装后的版本、依赖和实际入口检查，不触发下载。 */
 export async function verifyInstalledPackages(target, spec, selectedRegistry, env) {
-  process.stdout.write('VOICE_DSH_PHASE 核对 DSH（代理宿主）版本、资源及启动入口\n')
+  process.stdout.write('ASONAI_DSH_PHASE 核对 DSH（代理宿主）版本、资源及启动入口\n')
   const pkg = await readJson(safePath(target, `${spec.modules}/${spec.package_name}/package.json`))
   if (pkg.name !== spec.package_name || pkg.version !== spec.version) throw new Error('已下载 DSH（代理宿主）包名或版本不匹配')
   const tool = await readJson(safePath(target, `${spec.modules}/pnpm/package.json`))

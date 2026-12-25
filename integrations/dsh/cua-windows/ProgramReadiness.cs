@@ -33,7 +33,7 @@ internal sealed partial class DeviceBridge
         internal void Listen() {
             try {
                 var handle=new EventWaitHandle(false,EventResetMode.ManualReset,
-                    @"Local\VoxLock.Readiness."+Ticket,out var created);
+                    @"Local\Asonai.Readiness."+Ticket,out var created);
                 if(!created){handle.Dispose();return;}
                 Volatile.Write(ref notification,handle);
                 // 主通道可能在创建事件期间撤销了这张票。
@@ -277,7 +277,7 @@ internal sealed partial class DeviceBridge
                 try{signal.Set();}catch(ObjectDisposedException){}
             }
             // 窗口事件只唤醒工作线程。避免在慢应用上等待自动化提供程序完成订阅和退订。
-            await using var events=new StaDispatcher("voxlock-ready");
+            await using var events=new StaDispatcher("asonai-ready");
             ControlEvent notify=(_,change,window,_,_,_,_)=>{
                 if(!watch.Closed&&change is not (0x800B or 0x800D) &&
                    (window==watch.Id||Win32.IsChild(watch.Id,window)))Changed();

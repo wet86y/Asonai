@@ -1,14 +1,14 @@
 from pathlib import Path
 import json
 import pytest
-from voice_terminal.paths import AppPaths
-from voice_terminal.config import load_config
-from voice_terminal.distribution import manifest, verify, verify_install, migrate, unpack, digest, files, require_stopped
-from voice_terminal.paths import atomic_json
-from voice_terminal.kws.keywords import generate_keywords_for
-from voice_terminal.server.product import ProductSettingsError, ProductSettingsStore
+from asonai.paths import AppPaths
+from asonai.config import load_config
+from asonai.distribution import manifest, verify, verify_install, migrate, unpack, digest, files, require_stopped
+from asonai.paths import atomic_json
+from asonai.kws.keywords import generate_keywords_for
+from asonai.server.product import ProductSettingsError, ProductSettingsStore
 from dataclasses import replace
-from voice_terminal.application.desktop import DesktopControl
+from asonai.application.desktop import DesktopControl
 import asyncio
 import io
 import time
@@ -20,7 +20,7 @@ import zipfile
 
 @pytest.mark.parametrize('registration', [None, b'', b'{', b'\xff', b'[]', b'null', b'{"node":10}'])
 def test_environment_keeps_management_paths_when_dsh_registration_is_unusable(tmp_path, registration):
-    from voice_terminal.local_layout import default_portable
+    from asonai.local_layout import default_portable
 
     atomic_json(tmp_path / 'portable.json', default_portable())
     metadata = tmp_path / 'runtimes/dsh/runtime.json'
@@ -29,9 +29,9 @@ def test_environment_keeps_management_paths_when_dsh_registration_is_unusable(tm
         metadata.write_bytes(registration)
     paths = AppPaths(tmp_path / 'app', tmp_path, tmp_path / 'data')
     environment = paths.environment()
-    assert 'VOICE_NODE_EXECUTABLE' not in environment
-    assert environment['VOICE_DSH_RUNTIME'] == str(tmp_path / 'runtimes/dsh')
-    assert environment['VOICE_DATA_DIR'] == str(tmp_path / 'data')
+    assert 'ASONAI_NODE_EXECUTABLE' not in environment
+    assert environment['ASONAI_DSH_RUNTIME'] == str(tmp_path / 'runtimes/dsh')
+    assert environment['ASONAI_DATA_DIR'] == str(tmp_path / 'data')
     if registration is not None:
         assert metadata.read_bytes() == registration
     else:
@@ -41,7 +41,7 @@ def test_environment_keeps_management_paths_when_dsh_registration_is_unusable(tm
 @pytest.mark.parametrize('registration', [None, b'', b'{', b'\xff', b'[]', b'null', b'{"node":10}'])
 def test_local_context_can_reach_native_management_with_unusable_dsh_registration(tmp_path, registration):
     import shutil
-    from voice_terminal.local_layout import default_portable
+    from asonai.local_layout import default_portable
 
     powershell = shutil.which('powershell.exe')
     if not powershell:
@@ -62,7 +62,7 @@ def test_local_context_can_reach_native_management_with_unusable_dsh_registratio
 
 
 def test_environment_does_not_accept_an_escaping_dsh_executable(tmp_path):
-    from voice_terminal.local_layout import default_portable
+    from asonai.local_layout import default_portable
 
     atomic_json(tmp_path / 'portable.json', default_portable())
     atomic_json(tmp_path / 'runtimes/dsh/runtime.json', {'node': '../outside.exe'})
@@ -76,9 +76,9 @@ def test_paths_independent_of_working_directory(tmp_path, monkeypatch):
     (program / "config/persona").mkdir(parents=True)
     (program / "config/default.yaml").write_text("wake:\n  keywords: ['你好助手']\n", encoding="utf-8")
     (program / "config/persona/user.md").write_text("原始模板", encoding="utf-8")
-    monkeypatch.setenv("VOICE_PROGRAM_ROOT", str(program))
-    monkeypatch.setenv("VOICE_INSTALL_ROOT", str(tmp_path))
-    monkeypatch.setenv("VOICE_DATA_DIR", "中文 数据")
+    monkeypatch.setenv("ASONAI_PROGRAM_ROOT", str(program))
+    monkeypatch.setenv("ASONAI_INSTALL_ROOT", str(tmp_path))
+    monkeypatch.setenv("ASONAI_DATA_DIR", "中文 数据")
     monkeypatch.chdir(tmp_path)
     paths = AppPaths.resolve()
     paths.prepare()
@@ -107,23 +107,23 @@ def test_component_integrity_and_escape(tmp_path):
 
 def test_explicit_source_debug_keeps_an_independent_formal_workspace(tmp_path, monkeypatch):
     """Source debug（源码调试）只替换业务输入，工作区不被强制改回源码目录。"""
-    from voice_terminal.local_layout import default_portable
+    from asonai.local_layout import default_portable
     source = tmp_path / "源码 项目"
     install = tmp_path / "已安装 中文工作区"
     (source / "apps/desktop").mkdir(parents=True)
     (source / "apps/desktop/Cargo.toml").write_text("", "utf-8")
     install.mkdir()
     atomic_json(install / "portable.json", default_portable())
-    monkeypatch.setenv("VOICE_PROGRAM_ROOT", str(source))
-    monkeypatch.setenv("VOICE_INSTALL_ROOT", str(install))
-    monkeypatch.setenv("VOICE_DATA_DIR", str(install / "data"))
-    monkeypatch.setenv("VOICE_LAUNCH_CHANNEL", "product")
-    monkeypatch.setenv("VOICE_SOURCE_DEBUG", "1")
+    monkeypatch.setenv("ASONAI_PROGRAM_ROOT", str(source))
+    monkeypatch.setenv("ASONAI_INSTALL_ROOT", str(install))
+    monkeypatch.setenv("ASONAI_DATA_DIR", str(install / "data"))
+    monkeypatch.setenv("ASONAI_LAUNCH_CHANNEL", "product")
+    monkeypatch.setenv("ASONAI_SOURCE_DEBUG", "1")
     paths = AppPaths.resolve(source)
     assert paths.program_root == source
     assert paths.install_root == install
     assert paths.data_root == install / "data"
-    monkeypatch.delenv("VOICE_SOURCE_DEBUG")
+    monkeypatch.delenv("ASONAI_SOURCE_DEBUG")
     with pytest.raises(ValueError, match="正式子进程"):
         AppPaths.resolve(source)
 
@@ -153,8 +153,8 @@ def test_archive_rejects_traversal(tmp_path):
 def test_release_context_rejects_program_data_overlap(tmp_path, monkeypatch):
     program = tmp_path / 'apps/build'
     program.mkdir(parents=True)
-    monkeypatch.setenv('VOICE_PROGRAM_ROOT', str(program))
-    monkeypatch.setenv('VOICE_INSTALL_ROOT', str(tmp_path))
+    monkeypatch.setenv('ASONAI_PROGRAM_ROOT', str(program))
+    monkeypatch.setenv('ASONAI_INSTALL_ROOT', str(tmp_path))
     for data in (program, program / 'config', tmp_path):
         with pytest.raises(ValueError, match='重叠'):
             AppPaths.resolve(data_dir=data)
@@ -167,9 +167,9 @@ def test_kws_alias_lexicon_and_generated_files_stay_in_data(tmp_path, monkeypatc
     (model / 'tokens.txt').write_text('h 1\ne 2\n', encoding='utf-8')
     (model / 'en.phone').write_text('HEY HH EY\nCLAW K L AO\n', encoding='utf-8')
     original = {file.name: file.read_bytes() for file in model.iterdir()}
-    monkeypatch.setenv('VOICE_PROGRAM_ROOT', str(program))
-    monkeypatch.setenv('VOICE_INSTALL_ROOT', str(tmp_path))
-    monkeypatch.setenv('VOICE_DATA_DIR', str(data))
+    monkeypatch.setenv('ASONAI_PROGRAM_ROOT', str(program))
+    monkeypatch.setenv('ASONAI_INSTALL_ROOT', str(tmp_path))
+    monkeypatch.setenv('ASONAI_DATA_DIR', str(data))
     output = data / 'config/kws/keywords.txt'
     observed = []
     def token_command(command, **_kwargs):
@@ -178,7 +178,7 @@ def test_kws_alias_lexicon_and_generated_files_stay_in_data(tmp_path, monkeypatc
         assert 'HEI HH EY' in lexicon.read_text(encoding='utf-8')
         observed.append(lexicon)
         Path(command[-1]).write_text('h e k @HEI_CLAW\n', encoding='utf-8')
-    monkeypatch.setattr('voice_terminal.kws.keywords.subprocess.run', token_command)
+    monkeypatch.setattr('asonai.kws.keywords.subprocess.run', token_command)
     generate_keywords_for(model_dir=model, raw_path=output.with_name('keywords_raw.txt'), output_path=output,
                           entries=[('hei claw', 'HEI_CLAW')])
     assert output.is_file() and observed and not observed[0].exists()
@@ -191,10 +191,10 @@ def managed_kws(tmp_path, monkeypatch):
     program = tmp_path / "中文 程序"
     (program / "config").mkdir(parents=True)
     (program / "config/default.yaml").write_text("wake:\n  keyword: 'hei claw'\n", encoding="utf-8")
-    monkeypatch.setenv("VOICE_PROGRAM_ROOT", str(program))
-    monkeypatch.setenv("VOICE_INSTALL_ROOT", str(tmp_path))
-    monkeypatch.setenv("VOICE_DATA_DIR", str(tmp_path / "用户 数据"))
-    monkeypatch.setenv("VOICE_MODEL_DIR", str(tmp_path / "models"))
+    monkeypatch.setenv("ASONAI_PROGRAM_ROOT", str(program))
+    monkeypatch.setenv("ASONAI_INSTALL_ROOT", str(tmp_path))
+    monkeypatch.setenv("ASONAI_DATA_DIR", str(tmp_path / "用户 数据"))
+    monkeypatch.setenv("ASONAI_MODEL_DIR", str(tmp_path / "models"))
     paths = AppPaths.resolve()
     paths.prepare()
     config = load_config(paths.default_config)
@@ -209,7 +209,7 @@ def managed_kws(tmp_path, monkeypatch):
         raw_path.write_text("".join(f"{keyword} @{label}\n" for keyword, label in entries), encoding="utf-8")
         output_path.write_text("".join(f"phones @{label}\n" for _keyword, label in entries), encoding="utf-8")
 
-    monkeypatch.setattr("voice_terminal.kws.keywords.generate_keywords_for", compile_tokens)
+    monkeypatch.setattr("asonai.kws.keywords.generate_keywords_for", compile_tokens)
     store = ProductSettingsStore(path=paths.config / "product-settings.json", config=config)
     return config, store, calls
 
@@ -270,7 +270,7 @@ def test_archive_rejects_windows_aliases(tmp_path, name):
 
 
 def test_portable_fixed_schema_rejects_other_paths_and_selections(tmp_path):
-    from voice_terminal.local_layout import read_portable, default_portable
+    from asonai.local_layout import read_portable, default_portable
     selected = default_portable()
     atomic_json(tmp_path / 'portable.json', selected)
     assert read_portable(tmp_path) == selected
@@ -284,17 +284,17 @@ def test_portable_fixed_schema_rejects_other_paths_and_selections(tmp_path):
 
 @pytest.mark.parametrize('state', ['prepared', 'installing', 'committed'])
 def test_pending_update_blocks_source_and_headless_before_data_preparation(tmp_path, monkeypatch, state):
-    from voice_terminal.application.environment import activated_python
-    from voice_terminal.local_layout import default_portable
+    from asonai.application.environment import activated_python
+    from asonai.local_layout import default_portable
     program = tmp_path / 'source'
     install = program / '.local'
     (program / 'apps/desktop').mkdir(parents=True)
     (program / 'apps/desktop/Cargo.toml').write_text('fixture', encoding='utf-8')
     atomic_json(install / 'portable.json', default_portable())
     atomic_json(install / 'tmp/update-transaction.json', {'schema': 1, 'state': state, 'items': []})
-    monkeypatch.setenv('VOICE_PROGRAM_ROOT', str(program))
-    monkeypatch.setenv('VOICE_INSTALL_ROOT', str(install))
-    monkeypatch.setenv('VOICE_DATA_DIR', str(install / 'data'))
+    monkeypatch.setenv('ASONAI_PROGRAM_ROOT', str(program))
+    monkeypatch.setenv('ASONAI_INSTALL_ROOT', str(install))
+    monkeypatch.setenv('ASONAI_DATA_DIR', str(install / 'data'))
     for start in (lambda: AppPaths.resolve(program), lambda: activated_python(program)):
         with pytest.raises(RuntimeError, match='未完成更新'):
             start()
@@ -357,7 +357,7 @@ def test_desktop_device_helper_rpc_is_scoped_and_matches_one_private_pipe_reply(
 
 
 def test_desktop_ready_frame_carries_one_time_token_only_over_private_pipe(monkeypatch):
-    from voice_terminal.application import desktop
+    from asonai.application import desktop
     output = io.StringIO()
     class DeferredThread:
         def __init__(self, *args, **kwargs): pass
@@ -384,7 +384,7 @@ def test_publisher_collection_can_exclude_data_before_following_links(tmp_path):
 def test_migration_stopped_check_uses_working_directory_for_module_launch(tmp_path, monkeypatch):
     source, other = tmp_path / '项目', tmp_path / '项目-其他'
     source.mkdir(); other.mkdir()
-    process = SimpleNamespace(pid=os.getpid()+1, info={'cmdline':['python', '-m', 'voice_terminal.application.launch']},
+    process = SimpleNamespace(pid=os.getpid()+1, info={'cmdline':['python', '-m', 'asonai.application.launch']},
                               cwd=lambda: str(source), exe=lambda: str(tmp_path / 'tools/python.exe'))
     monkeypatch.setattr('psutil.process_iter', lambda _fields: [process])
     with pytest.raises(RuntimeError, match='退出应用'):
@@ -400,8 +400,8 @@ def test_migration_rejects_a_linked_source_root(tmp_path):
     (external / 'private.txt').write_text('外部数据', encoding='utf-8')
     link = source / 'logs'
     subprocess.run(['powershell.exe', '-NoProfile', '-Command',
-                    'New-Item -ItemType Junction -Path $env:VOICE_TEST_LINK -Value $env:VOICE_TEST_TARGET -ErrorAction Stop | Out-Null'],
-                   env={**os.environ, 'VOICE_TEST_LINK': str(link), 'VOICE_TEST_TARGET': str(external)},
+                    'New-Item -ItemType Junction -Path $env:ASONAI_TEST_LINK -Value $env:ASONAI_TEST_TARGET -ErrorAction Stop | Out-Null'],
+                   env={**os.environ, 'ASONAI_TEST_LINK': str(link), 'ASONAI_TEST_TARGET': str(external)},
                    check=True, capture_output=True)
     try:
         with pytest.raises(ValueError, match='链接'):

@@ -14,9 +14,9 @@ ROOT = next(p for p in Path(__file__).resolve().parents if (p / 'pyproject.toml'
 sys.path.insert(0, str(ROOT))
 import psutil
 import websockets
-from voice_terminal.local_layout import read_portable
-from voice_terminal.paths import atomic_json
-from voice_terminal.distribution import require_stopped
+from asonai.local_layout import read_portable
+from asonai.paths import atomic_json
+from asonai.distribution import require_stopped
 
 
 async def evaluate(url, expression):
@@ -51,12 +51,12 @@ async def run(mode, timeout):
         port = reservation.getsockname()[1]
     env = dict(os.environ)
     env['WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS'] = f'--remote-debugging-port={port} --remote-allow-origins=http://127.0.0.1'
-    expected = (local / selected['app'] / 'VoiceTerminalDesktop.exe').resolve()
+    expected = (local / selected['app'] / 'AsonaiDesktop.exe').resolve()
     if mode == 'demo':
-        command = [str(local / 'VoiceTerminalUIDemo.exe')]
-        expected = (local / 'build/desktop/product/debug/VoiceTerminalDesktop.exe').resolve()
+        command = [str(local / 'AsonaiUIDemo.exe')]
+        expected = (local / 'build/desktop/product/debug/AsonaiDesktop.exe').resolve()
     else:
-        command = [str(local / 'VoiceTerminal.exe')]
+        command = [str(local / 'Asonai.exe')]
         if mode == 'development':
             command.extend(['--dev', '--source-root', str(ROOT)])
     registry = local / selected['data_dir'] / 'state/application/instance.json'
@@ -119,9 +119,9 @@ async def run(mode, timeout):
             else:
                 assert Path(manager.exe()).resolve() == interpreter
             environment = manager.environ()
-            assert Path(environment['VOICE_MODEL_DIR']).resolve() == local / selected['models']
-            assert Path(environment['VOICE_DATA_DIR']).resolve() == local / selected['data_dir']
-            assert Path(environment['VOICE_DSH_RUNTIME']).resolve() == local / selected['dsh']
+            assert Path(environment['ASONAI_MODEL_DIR']).resolve() == local / selected['models']
+            assert Path(environment['ASONAI_DATA_DIR']).resolve() == local / selected['data_dir']
+            assert Path(environment['ASONAI_DSH_RUNTIME']).resolve() == local / selected['dsh']
         identities = [(p.pid, p.create_time()) for p in owned]
         # 发出与产品菜单相同的受限命令，随后等待全部实际进程退出。
         await evaluate(browser_url, "window.__TAURI_INTERNALS__.invoke('exit_application'); true")
@@ -160,18 +160,18 @@ async def run(mode, timeout):
 async def run_headless(local, selected, timeout):
     """Headless（无界面）以真实命令启动，用受管正常退出事件回收本实例。"""
     import uuid
-    from voice_terminal.paths import AppPaths
-    from voice_terminal.application.windows import ShutdownEvent
+    from asonai.paths import AppPaths
+    from asonai.application.windows import ShutdownEvent
     source_paths = AppPaths(ROOT, local, local / selected['data_dir'])
-    env = {**os.environ, **source_paths.environment(), 'VOICE_SOURCE_DEBUG': '1'}
-    event = ShutdownEvent('Local\\VoiceTerminal-acceptance-' + uuid.uuid4().hex)
-    env['VOICE_APP_SHUTDOWN_EVENT'] = event.name
+    env = {**os.environ, **source_paths.environment(), 'ASONAI_SOURCE_DEBUG': '1'}
+    event = ShutdownEvent('Local\\Asonai-acceptance-' + uuid.uuid4().hex)
+    env['ASONAI_APP_SHUTDOWN_EVENT'] = event.name
     report = {'mode': 'headless', 'fields': {'mode': '实际启动入口', 'seconds': '启动等待秒数', 'state': '组件终态', 'core_available': '核心能力可用', 'exited': '正常退出且子进程回收'}}
     output = local / 'cache/acceptance/headless.log'
     output.parent.mkdir(parents=True, exist_ok=True)
     started = time.monotonic()
     with output.open('wb') as log:
-        launch = subprocess.Popen([str(local / selected['python']), '-B', '-X', 'utf8', str(ROOT / 'scripts/backend-entry.py'), 'voice_terminal.application.launch', '--root', str(ROOT), '--headless'], env=env, cwd=ROOT, stdout=log, stderr=log, creationflags=subprocess.CREATE_NO_WINDOW)
+        launch = subprocess.Popen([str(local / selected['python']), '-B', '-X', 'utf8', str(ROOT / 'scripts/backend-entry.py'), 'asonai.application.launch', '--root', str(ROOT), '--headless'], env=env, cwd=ROOT, stdout=log, stderr=log, creationflags=subprocess.CREATE_NO_WINDOW)
         native = psutil.Process(launch.pid)
         try:
             while time.monotonic() - started < timeout:

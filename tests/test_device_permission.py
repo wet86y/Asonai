@@ -8,11 +8,11 @@ import pytest
 from tests.test_dsh_floating_display import display_runtime, local_client
 from tests.test_root_proposals import service
 from tests.test_voice_interaction import runtime as voice_runtime
-from voice_terminal.agent.root_scheduler import RootMailbox
-from voice_terminal.application.desktop import DesktopControl
-from voice_terminal.devices.desktop_transport import LocalDesktopHelperTransport
-from voice_terminal.devices.router import DeviceRequest
-from voice_terminal.devices.manager import DeviceConnection
+from asonai.agent.root_scheduler import RootMailbox
+from asonai.application.desktop import DesktopControl
+from asonai.devices.desktop_transport import LocalDesktopHelperTransport
+from asonai.devices.router import DeviceRequest
+from asonai.devices.manager import DeviceConnection
 
 
 @pytest.mark.asyncio
@@ -124,7 +124,7 @@ async def test_unconfirmed_release_keeps_control_closed_until_verified():
 
 
 def test_administrator_revoke_route_uses_existing_classified_approval():
-    from voice_terminal.server.http_api import _remote_management_request_spec
+    from asonai.server.http_api import _remote_management_request_spec
     for category in ["window_control","process_control","administrator_access","elevated_run","file_write"]:
         with pytest.raises(ValueError):
             _remote_management_request_spec("approval.revoke",dict(device_id="client",category=category))

@@ -11,7 +11,7 @@ import numpy as np
 import soundfile as sf
 from fastapi import FastAPI
 
-from voice_terminal.tts.aniflive_service import install_bridge
+from asonai.tts.aniflive_service import install_bridge
 
 
 def test_reference_bridge_prepares_catalog_and_retains_previous_on_failure(tmp_path, monkeypatch):

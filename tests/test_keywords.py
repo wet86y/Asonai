@@ -2,7 +2,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from voice_terminal.kws.keywords import (
+from asonai.kws.keywords import (
     MAX_WAKE_KEYWORDS,
     canonical_labels,
     keyword_label,
@@ -28,10 +28,11 @@ class KeywordTests(unittest.TestCase):
         self.assertEqual(raw_keyword_line("嘿，小爪"), "嘿 小爪 @嘿_小爪")
 
     def test_wake_prefix_only_at_start_is_removed(self) -> None:
-        self.assertEqual(strip_wake_prefix("hei claw 打开浏览器"), "打开浏览器")
-        self.assertEqual(strip_wake_prefix("  HEI_CLAW: 打开浏览器"), "打开浏览器")
+        self.assertEqual(strip_wake_prefix("呼应 打开浏览器"), "打开浏览器")
+        self.assertEqual(strip_wake_prefix("hei claw 打开浏览器", "hei claw"), "打开浏览器")
+        self.assertEqual(strip_wake_prefix("  HEI_CLAW: 打开浏览器", "hei claw"), "打开浏览器")
         self.assertEqual(strip_wake_prefix("嘿小爪打开浏览器", "嘿，小爪"), "打开浏览器")
-        self.assertEqual(strip_wake_prefix("请不要删除 hei claw"), "请不要删除 hei claw")
+        self.assertEqual(strip_wake_prefix("请不要删除 hei claw", "hei claw"), "请不要删除 hei claw")
 
     def test_raw_file_can_be_checked(self) -> None:
         with TemporaryDirectory() as directory:
@@ -41,14 +42,14 @@ class KeywordTests(unittest.TestCase):
 
             generated = Path(directory) / "keywords.txt"
             generated.write_text("h e i c l a w @HEI_CLAW\n", encoding="utf-8")
-            validate_keywords_file(generated)
+            validate_keywords_file(generated, "HEI_CLAW")
 
     def test_keyword_label_must_match_exactly(self) -> None:
         with TemporaryDirectory() as directory:
             generated = Path(directory) / "keywords.txt"
             generated.write_text("h e i c l a w @HEI_CLAW_EXTRA\n", encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "HEI_CLAW"):
-                validate_keywords_file(generated)
+                validate_keywords_file(generated, "HEI_CLAW")
 
     def test_keyword_list_dedupes_bounds_and_normalizes(self) -> None:
         self.assertEqual(MAX_WAKE_KEYWORDS, 5)

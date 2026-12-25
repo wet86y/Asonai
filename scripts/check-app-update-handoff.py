@@ -18,7 +18,7 @@ import psutil
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from scripts.workspace_assets import ManagedRun, guarded, maintenance_warning, task_folder, write_record
-from voice_terminal.local_files import remove_tree
+from asonai.local_files import remove_tree
 
 
 def digest(path: Path) -> str:
@@ -59,7 +59,7 @@ def stop_test_processes(workspace: Path) -> None:
                 owned.extend(process.children(recursive=True))
         except psutil.NoSuchProcess:
             pass
-    entry = workspace / 'VoiceTerminal.exe'
+    entry = workspace / 'Asonai.exe'
     if entry.exists():
         subprocess.run([str(entry), '--exit'], cwd=workspace, env=clean_environment(),
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30, creationflags=subprocess.CREATE_NO_WINDOW)
@@ -78,14 +78,14 @@ def stop_test_processes(workspace: Path) -> None:
 def clean_environment() -> dict:
     """clean_environment（隔离环境）：不继承本机业务位置、密钥或后端模块路径。"""
     return {key: value for key, value in os.environ.items()
-            if not key.startswith('VOICE_') and key not in ('PYTHONPATH', 'PYTHONHOME', 'WEBVIEW2_BROWSER_EXECUTABLE_FOLDER')}
+            if not key.startswith('ASONAI_') and key not in ('PYTHONPATH', 'PYTHONHOME', 'WEBVIEW2_BROWSER_EXECUTABLE_FOLDER')}
 
 
 def start_previous(workspace: Path) -> psutil.Process:
-    entry = subprocess.Popen([str(workspace / 'VoiceTerminal.exe')], cwd=workspace, env=clean_environment(),
+    entry = subprocess.Popen([str(workspace / 'Asonai.exe')], cwd=workspace, env=clean_environment(),
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=subprocess.CREATE_NO_WINDOW)
     assert entry.wait(timeout=45) == 0, '旧版正式入口启动失败'
-    executable = workspace / 'app/VoiceTerminalDesktop.exe'
+    executable = workspace / 'app/AsonaiDesktop.exe'
     deadline = time.monotonic() + 30
     while time.monotonic() < deadline:
         for process in psutil.process_iter(['exe']):
@@ -102,7 +102,7 @@ def start_previous(workspace: Path) -> psutil.Process:
 
 
 def exit_previous(workspace: Path, parent: psutil.Process) -> None:
-    subprocess.run([str(workspace / 'VoiceTerminal.exe'), '--exit'], cwd=workspace, env=clean_environment(),
+    subprocess.run([str(workspace / 'Asonai.exe'), '--exit'], cwd=workspace, env=clean_environment(),
                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30, check=True, creationflags=subprocess.CREATE_NO_WINDOW)
     parent.wait(timeout=30)
 
@@ -147,7 +147,7 @@ def check_case(installer: Path, previous_package: Path, base: Path, mode: str, v
             assert not relative.is_absolute() and '..' not in relative.parts and ':' not in name, '旧程序包路径越界'
         archive.extractall(workspace)
         previous = json.loads(archive.read('program-package.json'))
-    executable = workspace / 'app/VoiceTerminalDesktop.exe'
+    executable = workspace / 'app/AsonaiDesktop.exe'
     previous_hash = digest(executable)
     parent = None
     process = None
@@ -209,7 +209,7 @@ def check_case(installer: Path, previous_package: Path, base: Path, mode: str, v
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--installer', type=Path, default=ROOT / '.local/releases/installer/VoiceTerminalSetup.exe', help='installer（待验证的正式分发器）')
+    parser.add_argument('--installer', type=Path, default=ROOT / '.local/releases/installer/AsonaiSetup.exe', help='installer（待验证的正式分发器）')
     parser.add_argument('--previous-package', type=Path, required=True, help='previous-package（真实旧版正式程序包）')
     parser.add_argument('--previous-sha256', required=True, help='previous-sha256（旧版公开交付记录的程序包摘要）')
     args = parser.parse_args()

@@ -1,6 +1,6 @@
 import unittest
 
-from voice_terminal.core.state import RuntimeState, TerminalState
+from asonai.core.state import RuntimeState, TerminalState
 
 
 class StateTests(unittest.TestCase):

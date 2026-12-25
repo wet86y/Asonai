@@ -4,7 +4,7 @@ $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'download-sources.ps1')
 $FloatingRepo=Get-ProjectRoot
 $FloatingTarget=Join-Path $FloatingRepo '.local/build/desktop/product'
-$FloatingExecutable=Join-Path $FloatingTarget 'debug/VoiceTerminalDesktop.exe'
+$FloatingExecutable=Join-Path $FloatingTarget 'debug/AsonaiDesktop.exe'
 $FloatingCargo=Join-Path $FloatingRepo '.local/tools/rust/cargo/bin/cargo.exe'
 if (-not (Test-Path -LiteralPath $FloatingCargo -PathType Leaf)) {throw '缺少项目现有的 Rust（原生编译）工具链。'}
 $SavedFloatingEnv=@{}
@@ -20,7 +20,7 @@ try {
   $env:CARGO_ENCODED_RUSTFLAGS=$null
   Push-Location $FloatingRepo
   try {
-    Invoke-SourceCargo -Executable $FloatingCargo -Arguments @('build','--offline','--locked','--manifest-path','apps/desktop/Cargo.toml','-p','voice-terminal-desktop','--bin','VoiceTerminalDesktop','--features','custom-protocol')
+    Invoke-SourceCargo -Executable $FloatingCargo -Arguments @('build','--offline','--locked','--manifest-path','apps/desktop/Cargo.toml','-p','asonai-desktop','--bin','AsonaiDesktop','--features','custom-protocol')
   } finally {Pop-Location}
 } finally {
   foreach ($Name in $SavedFloatingEnv.Keys) {

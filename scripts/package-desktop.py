@@ -8,11 +8,11 @@ import sys
 
 ROOT = next(p for p in Path(__file__).resolve().parents if (p / 'pyproject.toml').is_file())
 sys.path.insert(0, str(ROOT))
-from voice_terminal.distribution import verify_install, require_stopped
-from voice_terminal.local_layout import read_portable
-from voice_terminal.local_update import update_lock, recover
-from voice_terminal.local_files import remove_tree
-from voice_terminal.paths import atomic_json
+from asonai.distribution import verify_install, require_stopped
+from asonai.local_layout import read_portable
+from asonai.local_update import update_lock, recover
+from asonai.local_files import remove_tree
+from asonai.paths import atomic_json
 
 
 def export(root: Path, output: Path) -> dict:
@@ -51,5 +51,5 @@ if __name__ == '__main__':
     parser.add_argument('--root', type=Path, default=ROOT / '.local', help='root（本机安装根）')
     parser.add_argument('--output', type=Path, help='output（最新交付包）')
     args = parser.parse_args()
-    record = export(args.root, args.output or args.root / 'releases/VoiceTerminal-latest.zip')
+    record = export(args.root, args.output or args.root / 'releases/Asonai-latest.zip')
     print(f'最新交付包已覆盖并记录摘要：{record["file"]}；真实用户数据已排除。')

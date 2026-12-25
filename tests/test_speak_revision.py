@@ -11,16 +11,16 @@ import asyncio
 import json
 from types import SimpleNamespace
 
-from voice_terminal.agent.decision_envelope import (
+from asonai.agent.decision_envelope import (
     DecisionEnvelope,
     EnvelopeError,
     SpeechDecision,
     SpeechDecisionEnvelopeStream,
 )
-from voice_terminal.agent.episode import AgentEpisodeRuntime
-from voice_terminal.controller.episode_output import EpisodeSpeechOutput
-from voice_terminal.session.ledger import SessionLedger
-from voice_terminal.session.runtime import ConversationRuntime
+from asonai.agent.episode import AgentEpisodeRuntime
+from asonai.controller.episode_output import EpisodeSpeechOutput
+from asonai.session.ledger import SessionLedger
+from asonai.session.runtime import ConversationRuntime
 
 # Real values from the 20:58 window on 2026-09-26: the first transaction spoke
 # 71 characters, an appended successor added 13, and the next decision repeated
@@ -474,8 +474,8 @@ def test_minor_feedback_rides_the_request_tail_and_keeps_the_cache_envelope():
     """The degradation notice must not disturb the cached lanes or the order."""
 
     async def scenario():
-        from voice_terminal.session.context import FINAL_OUTPUT_CONSTRAINT
-        from voice_terminal.session.context_frames import ContextFrame, ContextLane
+        from asonai.session.context import FINAL_OUTPUT_CONSTRAINT
+        from asonai.session.context_frames import ContextFrame, ContextLane
 
         output = _Output({"queue_status": "empty", "text_only_queue": True})
         runtime, identity = _runtime(output)

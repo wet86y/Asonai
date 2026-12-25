@@ -35,7 +35,7 @@ export function bindTtsAssetImport(target = bind()): import('../interface/tts-vo
 
 function current(purpose: ServiceTarget['purpose'] = 'business'): ServiceTarget {
   const connection = remoteConnectionSnapshot.value
-  const application = typeof window === 'undefined' ? undefined : window.__VOICE_APPLICATION__
+  const application = typeof window === 'undefined' ? undefined : window.__ASONAI_APPLICATION__
   const remote = connection ? connection.local.runtime.mode === 'remote' : application?.remote_mode === true
   const core = deviceState.value
   let host = connection ? remote ? connection.local.device_config?.paired_host?.host_id : connection.local.device_config?.device_id
@@ -67,7 +67,7 @@ function current(purpose: ServiceTarget['purpose'] = 'business'): ServiceTarget 
 
 function bind(purpose: ServiceTarget['purpose'] = 'business'): Readonly<ServiceTarget> {
   const target = current(purpose)
-  const application = typeof window === 'undefined' ? undefined : window.__VOICE_APPLICATION__
+  const application = typeof window === 'undefined' ? undefined : window.__ASONAI_APPLICATION__
   if (purpose === 'business' && application?.business_ready === false) throw new DeviceTargetError('当前服务端业务尚未就绪，请稍后重试。', 'REMOTE_BUSINESS_NOT_READY', 503)
   if (purpose === 'business' && target.remote && (!target.host_id || !target.core_session_id || !target.connection_generation || !target.executor_generation)) {
     throw new DeviceTargetError('当前服务端认证任务通道尚未就绪，无法提交业务请求。', 'REMOTE_TARGET_UNAVAILABLE', 503)
@@ -98,7 +98,7 @@ const deviceLayer = {
   ownerKey: computed(() => {
     const connection = remoteConnectionSnapshot.value
     return connection ? (connection.local.runtime.mode === 'remote' ? connection.local.device_config?.paired_host?.host_id
-      : connection.local.device_config?.device_id) ?? '' : typeof window === 'undefined' ? '' : window.__VOICE_APPLICATION__?.host_id ?? ''
+      : connection.local.device_config?.device_id) ?? '' : typeof window === 'undefined' ? '' : window.__ASONAI_APPLICATION__?.host_id ?? ''
   }),
   projection: computed(() => ({ connection: remoteConnectionSnapshot.value, core: deviceState.value })),
   bind, check,

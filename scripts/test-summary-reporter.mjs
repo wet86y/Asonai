@@ -14,10 +14,10 @@ export default async function* summaryReporter(events) {
   const diagnostics = {}
   let summary
   const runId = randomUUID()
-  const path = process.env.VOICE_TEST_REPORT ?? fileURLToPath(new URL('../.local/cache/reports/node-tests-latest.json', import.meta.url))
+  const path = process.env.ASONAI_TEST_REPORT ?? fileURLToPath(new URL('../.local/cache/reports/node-tests-latest.json', import.meta.url))
   const temporary = `${path}.${runId}.tmp`
   let file, opened = false, complete = false, saved = false
-  let fullOutput = process.env.VOICE_TEST_FULL_OUTPUT === '1'
+  let fullOutput = process.env.ASONAI_TEST_FULL_OUTPUT === '1'
   try {
     await mkdir(dirname(path), { recursive: true })
     file = await open(temporary, 'wx')
@@ -90,8 +90,8 @@ export default async function* summaryReporter(events) {
     skipped: diagnostics.skipped ?? summary?.counts.skipped ?? 0,
     cancelled: diagnostics.cancelled ?? summary?.counts.cancelled ?? 0,
     todo: diagnostics.todo ?? summary?.counts.todo ?? 0 }
-  const result = { schema: 1, run_id: runId, kind: process.env.VOICE_TEST_KIND ?? 'node',
-    selection: JSON.parse(process.env.VOICE_TEST_SELECTION ?? JSON.stringify([...files])), files: [...files], counts,
+  const result = { schema: 1, run_id: runId, kind: process.env.ASONAI_TEST_KIND ?? 'node',
+    selection: JSON.parse(process.env.ASONAI_TEST_SELECTION ?? JSON.stringify([...files])), files: [...files], counts,
     success: summary?.success ?? (counts.failed === 0 && counts.cancelled === 0),
     duration_ms: diagnostics.duration_ms ?? summary?.duration_ms,
     failures, slowest }

@@ -90,10 +90,10 @@
 
 | 职责 | 入口 |
 |---|---|
-| 本机采集、前处理及核心副本 | [独立输入进程](../../voice_terminal/audio/input_process.py)、[本机设备工厂](../../voice_terminal/devices/local.py) |
-| 远端媒体接收、时钟及核心桥接 | [网关进程](../../voice_terminal/server/gateway_process.py)、[媒体来源](../../voice_terminal/server/media_source.py)、[原鉴权与业务路由](../../voice_terminal/server/http_api.py) |
-| 两类输入共用的连续 ASR 发送 | [来源发送器](../../voice_terminal/asr/source_stream.py) |
-| 连续识别、区间认领及模型检查点 | [连续来源与识别缓存](../../voice_terminal/asr/continuous.py)、[流式模型](../../voice_terminal/asr/streaming_model.py)、[模型子进程](../../voice_terminal/model_process.py) |
-| 所有权与原 ASR 回调适配 | [输入所有权](../../voice_terminal/controller/input_ownership.py)、[连续输入适配](../../voice_terminal/controller/continuous_input.py)、[原实时控制器](../../voice_terminal/controller/realtime_controller.py) |
+| 本机采集、前处理及核心副本 | [独立输入进程](../../asonai/audio/input_process.py)、[本机设备工厂](../../asonai/devices/local.py) |
+| 远端媒体接收、时钟及核心桥接 | [网关进程](../../asonai/server/gateway_process.py)、[媒体来源](../../asonai/server/media_source.py)、[原鉴权与业务路由](../../asonai/server/http_api.py) |
+| 两类输入共用的连续 ASR 发送 | [来源发送器](../../asonai/asr/source_stream.py) |
+| 连续识别、区间认领及模型检查点 | [连续来源与识别缓存](../../asonai/asr/continuous.py)、[流式模型](../../asonai/asr/streaming_model.py)、[模型子进程](../../asonai/model_process.py) |
+| 所有权与原 ASR 回调适配 | [输入所有权](../../asonai/controller/input_ownership.py)、[连续输入适配](../../asonai/controller/continuous_input.py)、[原实时控制器](../../asonai/controller/realtime_controller.py) |
 
 旧逐轮协议用于既有调用方和配对回放；新主链同一轮只由连续适配发布正文。设备路由继续从原采集工厂切换本机与远端，不要求上层维护第二套输入轮次。

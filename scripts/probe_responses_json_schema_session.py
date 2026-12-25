@@ -29,8 +29,8 @@ REPO_ROOT = next(p for p in Path(__file__).resolve().parents if (p / 'pyproject.
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from voice_terminal.agent.decision_envelope import EnvelopeError, SpeechDecisionEnvelopeStream
-from voice_terminal.config import load_config
+from asonai.agent.decision_envelope import EnvelopeError, SpeechDecisionEnvelopeStream
+from asonai.config import load_config
 
 
 # The exact user-facing ASR finals recorded by PID 10216 in the latest session

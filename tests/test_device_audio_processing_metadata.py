@@ -7,20 +7,20 @@ from types import SimpleNamespace
 
 import pytest
 
-from voice_terminal.controller.episode_controller import EpisodeController
-from voice_terminal.controller.realtime_controller import RealtimeController
-from voice_terminal.controller.turn_controller import InputController
-from voice_terminal.controller.turn_workspace import AudioFrame
-from voice_terminal.devices.media_protocol import (
+from asonai.controller.episode_controller import EpisodeController
+from asonai.controller.realtime_controller import RealtimeController
+from asonai.controller.turn_controller import InputController
+from asonai.controller.turn_workspace import AudioFrame
+from asonai.devices.media_protocol import (
     AudioProcessingStatus,
     MediaFrame,
     MediaProtocolError,
     decode_frame,
     encode_frame,
 )
-from voice_terminal.devices.pcm_stream import PcmInputStream
-from voice_terminal.devices.manager import Devices
-from voice_terminal.vad.barge_in import BargeInGate
+from asonai.devices.pcm_stream import PcmInputStream
+from asonai.devices.manager import Devices
+from asonai.vad.barge_in import BargeInGate
 
 
 def _status(
@@ -127,7 +127,7 @@ def _wire_with_header(frame: MediaFrame, mutate) -> bytes:
 
 
 def test_media_evidence_is_parsed_once_before_stream_and_voice_consumption(monkeypatch):
-    from voice_terminal.devices import media_protocol
+    from asonai.devices import media_protocol
     import json
     import struct
 
@@ -204,7 +204,7 @@ def test_opus_stream_preserves_the_processing_state_for_each_decoded_frame(monke
         def close(self) -> None:
             pass
 
-    monkeypatch.setattr("voice_terminal.devices.pcm_stream.OpusDecoder", _Decoder)
+    monkeypatch.setattr("asonai.devices.pcm_stream.OpusDecoder", _Decoder)
     _registry, _lease, stream = _input_stream(codec="opus")
     first = stream.accept(_frame(
         sequence=0, status=_status(near_end_voice=False, reverse_generation=4),

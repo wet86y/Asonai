@@ -15,13 +15,13 @@ use tauri::{
 pub const PAGE: &str = "/floating-preview.html"; // PAGE（独立测试界面）。
 const ORB: &str = "preview-orb"; // ORB（测试悬浮球窗口）。
 const DISPLAY: &str = "preview-display"; // DISPLAY（测试展示窗口）。
-const EVENT: &str = "voice-terminal:floating-preview"; // EVENT（本机测试状态快照）。
+const EVENT: &str = "asonai:floating-preview"; // EVENT（本机测试状态快照）。
 pub const PRODUCT_ORB: &str = "floating"; // PRODUCT_ORB（正式悬浮球窗口）。
 pub const PRODUCT_DISPLAY: &str = "floating-display"; // PRODUCT_DISPLAY（正式图文窗口）。
-const PRODUCT_EVENT: &str = "voice-terminal:floating-layout"; // PRODUCT_EVENT（正式悬浮布局快照）。
-const MODE_EVENT: &str = "voice-terminal:floating-mode"; // MODE_EVENT（正式窗口模式）。
-const RESULT_EVENT: &str = "voice-terminal:floating-display-result"; // RESULT_EVENT（正式展示回执）。
-const APPROVAL_EVENT: &str = "voice-terminal:floating-approval";
+const PRODUCT_EVENT: &str = "asonai:floating-layout"; // PRODUCT_EVENT（正式悬浮布局快照）。
+const MODE_EVENT: &str = "asonai:floating-mode"; // MODE_EVENT（正式窗口模式）。
+const RESULT_EVENT: &str = "asonai:floating-display-result"; // RESULT_EVENT（正式展示回执）。
+const APPROVAL_EVENT: &str = "asonai:floating-approval";
 
 #[derive(Clone, Copy, Default, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -470,7 +470,7 @@ impl FloatingWindows {
                 }
                 if let Err(error) = attached.and_then(|()| windows.present_orb(&reply_app)) {
                     let _ = windows.mode(&reply_app, &desktop, false, false);
-                    let _ = reply_app.emit_to("main", "voice-terminal:floating-error", error);
+                    let _ = reply_app.emit_to("main", "asonai:floating-error", error);
                 }
             });
         });
@@ -559,7 +559,7 @@ impl FloatingWindows {
                 self.orb(),
                 "orb",
                 if self.product {
-                    "语音终端 · 悬浮窗"
+                    "呼应 · 悬浮窗"
                 } else {
                     "悬浮球测试"
                 },
@@ -570,7 +570,7 @@ impl FloatingWindows {
                 self.display(),
                 "display",
                 if self.product {
-                    "语音终端 · 图文展示"
+                    "呼应 · 图文展示"
                 } else {
                     "图文展示测试"
                 },
@@ -616,7 +616,7 @@ impl FloatingWindows {
                 .focused(false)
                 .focusable(label == self.orb())
                 .data_directory(directory)
-                .initialization_script(voice_desktop_common::webview::DISABLE_CONTEXT_MENU)
+                .initialization_script(asonai_desktop_common::webview::DISABLE_CONTEXT_MENU)
                 .initialization_script(agent_debug::AgentDebug::window_script(app))
                 .on_navigation(move |url| {
                     if product {
@@ -922,7 +922,7 @@ impl FloatingWindows {
                 if label == PRODUCT_DISPLAY {
                     let session=self.session.lock().unwrap();
                     if let Some(card)=&session.notifications.card {
-                        let _=app.emit_to("main","voice-terminal:projection",json!({"generation":session.mode_generation,"id":card["id"],"state":"closed"}));
+                        let _=app.emit_to("main","asonai:projection",json!({"generation":session.mode_generation,"id":card["id"],"state":"closed"}));
                     }
                 }
                 self.clear(app)
@@ -1196,7 +1196,7 @@ fn apply_product_action(
                 let selection = windows.selection.lock().unwrap();
                 if selection.is_some() { return Err("框选仍在使用，请重新进入快捷键录制。".into()); }
                 Hotkey::double(&key)?.probe()?;
-                voice_desktop_common::workspace::atomic_json(&path, &json!({"hotkey":key,"double_press":true}))?;
+                asonai_desktop_common::workspace::atomic_json(&path, &json!({"hotkey":key,"double_press":true}))?;
             }
             Ok(json!(configured(&path)?))
         }
@@ -1464,7 +1464,7 @@ fn apply_action(
             if session.presented && generation == session.mode_generation
                 && session.notifications.card.as_ref().is_some_and(|v| v["id"] == id)
                 && matches!(state.as_str(), "visible"|"enter"|"leave"|"failed") {
-                let _ = app.emit_to("main","voice-terminal:projection",json!({"generation":generation,"id":id,"state":state}));
+                let _ = app.emit_to("main","asonai:projection",json!({"generation":generation,"id":id,"state":state}));
             }
             return Ok(session.snapshot());
         }

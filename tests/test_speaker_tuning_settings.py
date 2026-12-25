@@ -5,9 +5,9 @@ import json
 
 import pytest
 
-from voice_terminal.config import AppConfig
-from voice_terminal.server.product import ProductSettingsStore, ProductSettingsError
-from voice_terminal.speaker.settings import TUNING_DEFAULTS
+from asonai.config import AppConfig
+from asonai.server.product import ProductSettingsStore, ProductSettingsError
+from asonai.speaker.settings import TUNING_DEFAULTS
 
 
 @pytest.mark.parametrize("key",list(TUNING_DEFAULTS))

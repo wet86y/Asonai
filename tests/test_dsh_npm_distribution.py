@@ -3,11 +3,11 @@ import json
 from pathlib import Path
 import importlib.util
 import pytest
-from voice_terminal.dsh import distribution as adapter
-from voice_terminal.distribution import manifest, digest
-from voice_terminal.paths import atomic_json
-from voice_terminal.local_layout import default_portable
-from voice_terminal.resource_distribution import ResourceManager
+from asonai.dsh import distribution as adapter
+from asonai.distribution import manifest, digest
+from asonai.paths import atomic_json
+from asonai.local_layout import default_portable
+from asonai.resource_distribution import ResourceManager
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -18,7 +18,7 @@ def test_shared_native_backend_and_installer_compatibility_contract():
         assert adapter.is_current({**base, **case['installed']}, {**base, **case['target']}) == case['matches'], case['name']
 
 def test_npm_configuration_has_no_source_commit_start_requirement():
-    from voice_terminal.config import DshConfig
+    from asonai.config import DshConfig
     assert DshConfig(expected_commit='').expected_commit == ''
 
 @pytest.fixture
@@ -80,7 +80,7 @@ def test_npm_download_plan_does_not_use_desktop_installer(runtime):
 
 
 def test_legacy_status_is_fast_but_import_keeps_full_hash_validation(runtime, monkeypatch):
-    from voice_terminal import resource_distribution as resources
+    from asonai import resource_distribution as resources
     program, root, spec = runtime
     catalog = adapter.read_json(program / 'config/resources/catalog.json')
     resource = catalog['resources'][0]

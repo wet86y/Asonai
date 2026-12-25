@@ -5,8 +5,8 @@ import pytest
 
 from tests.test_observation_archive import add
 from tests.test_observation_delegation import GUIDE, image, setup
-from voice_terminal.screen_observation.archive import ObservationArchive
-from voice_terminal.screen_observation.queries import observer_time_parameters
+from asonai.screen_observation.archive import ObservationArchive
+from asonai.screen_observation.queries import observer_time_parameters
 
 
 @pytest.mark.parametrize("parameters", [

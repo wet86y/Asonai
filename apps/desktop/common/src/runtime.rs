@@ -444,7 +444,7 @@ pub(crate) fn current_for_upgrade(context: &LaunchContext) -> Result<bool, Strin
 pub fn system_candidates() -> Vec<PathBuf> {
     // qualification（隔离验收）允许检查纯下载路线，正式构建不接受此开关。
     if cfg!(feature = "qualification")
-        && std::env::var_os("VOICE_QUALIFICATION_NO_SYSTEM_REUSE").is_some()
+        && std::env::var_os("ASONAI_QUALIFICATION_NO_SYSTEM_REUSE").is_some()
     {
         return vec![];
     }
@@ -2145,11 +2145,11 @@ mod tests {
     #[ignore = "手动验收：会在指定测试工作区下载并启用完整语音运行环境"]
     fn configure_test_workspace() {
         let root = PathBuf::from(
-            std::env::var_os("VOICE_RUNTIME_TEST_ROOT")
-                .expect("请提供 VOICE_RUNTIME_TEST_ROOT（测试工作区）"),
+            std::env::var_os("ASONAI_RUNTIME_TEST_ROOT")
+                .expect("请提供 ASONAI_RUNTIME_TEST_ROOT（测试工作区）"),
         );
         let mut context = LaunchContext::portable(&root).unwrap();
-        if let Some(program) = std::env::var_os("VOICE_RUNTIME_TEST_PROGRAM") {
+        if let Some(program) = std::env::var_os("ASONAI_RUNTIME_TEST_PROGRAM") {
             context.program = PathBuf::from(program);
             context.dev = true;
         }

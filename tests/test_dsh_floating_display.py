@@ -5,11 +5,11 @@ import pytest
 from fastapi.testclient import TestClient
 
 from tests.test_dsh_bridge import FakeClient, FakeContext
-from voice_terminal.agent.display_decision import DisplayDecision
-from voice_terminal.config import AppConfig
-from voice_terminal.dsh.bridge import DshBridgeHub, DshMappingStore, DshShadowAgentSession
-from voice_terminal.server.http_api import create_app
-from voice_terminal.server.websocket import SessionRuntime
+from asonai.agent.display_decision import DisplayDecision
+from asonai.config import AppConfig
+from asonai.dsh.bridge import DshBridgeHub, DshMappingStore, DshShadowAgentSession
+from asonai.server.http_api import create_app
+from asonai.server.websocket import SessionRuntime
 
 
 @pytest.fixture

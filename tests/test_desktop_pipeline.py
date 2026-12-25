@@ -136,7 +136,7 @@ def test_installer_reuses_only_the_current_input_archive_digest(tmp_path, monkey
     archive = tmp_path / '.local/build/program-package/program.zip'; archive.parent.mkdir(parents=True)
     archive.write_bytes(b'package')
     monkeypatch.setattr(module.subprocess, 'check_output', lambda *_, **__: 'fixture compiler')
-    monkeypatch.setenv('VOICE_PROGRAM_PACKAGE', str(archive))
+    monkeypatch.setenv('ASONAI_PROGRAM_PACKAGE', str(archive))
     calls = []
     original = module.digest
     def counted(path):
@@ -149,7 +149,7 @@ def test_installer_reuses_only_the_current_input_archive_digest(tmp_path, monkey
     external = tmp_path.parent / (tmp_path.name + '-external.zip')
     try:
         external.write_bytes(b'external package')
-        monkeypatch.setenv('VOICE_PROGRAM_PACKAGE', str(external)); calls.clear()
+        monkeypatch.setenv('ASONAI_PROGRAM_PACKAGE', str(external)); calls.clear()
         inputs, _, _ = module.inputs_for(tmp_path, 'installer', 'release', 'installer', False, '')
         assert calls.count(archive) == calls.count(external) == 1
         assert json.loads(inputs['<tools>'])['embedded_package'] == original(external)
@@ -195,11 +195,11 @@ def pipeline_root(tmp_path):
         function Get-Sha256File {{param([string]$LiteralPath);$stream=[IO.File]::OpenRead($LiteralPath);$sha=[Security.Cryptography.SHA256]::Create();try{{[BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-','').ToLowerInvariant()}}finally{{$stream.Dispose();$sha.Dispose()}}}}
         """), encoding='utf-8-sig')
     (scripts / 'prepare-7zip.ps1').write_text('$global:LASTEXITCODE=0', encoding='utf-8-sig')
-    plugin = root / 'integrations/dsh/voice-terminal'; plugin.mkdir(parents=True)
+    plugin = root / 'integrations/dsh/asonai'; plugin.mkdir(parents=True)
     (plugin / 'build.mjs').write_text("""
         import {mkdirSync,writeFileSync,appendFileSync} from 'node:fs';
-        mkdirSync('.local/build/dsh/bundles/voice-terminal',{recursive:true});
-        writeFileSync('.local/build/dsh/bundles/voice-terminal/plugin.js','plugin');
+        mkdirSync('.local/build/dsh/bundles/asonai',{recursive:true});
+        writeFileSync('.local/build/dsh/bundles/asonai/plugin.js','plugin');
         appendFileSync('.local/counts.txt','plugin\\n');
         """, encoding='utf-8')
     (scripts / 'build-desktop.ps1').write_text(textwrap.dedent("""
@@ -208,14 +208,14 @@ def pipeline_root(tmp_path):
         if($BuildTarget -eq 'installer'){
           $dir=Join-Path $root '.local/build/desktop/installer'
           New-Item -ItemType Directory -Path "$dir/release" -Force | Out-Null
-          [IO.File]::WriteAllText("$dir/release/VoiceTerminalSetup.exe",'installer')
+          [IO.File]::WriteAllText("$dir/release/AsonaiSetup.exe",'installer')
           @{role='installer';program_package_sha256=(Get-Sha256File -LiteralPath $ProgramPackage)} | ConvertTo-Json | Set-Content "$dir/build-stamp.json"
           Add-Content (Join-Path $root '.local/counts.txt') 'installer'
         }else{
           $dir=Join-Path $root '.local/build/desktop/product'
           New-Item -ItemType Directory -Path "$dir/release" -Force | Out-Null
-          [IO.File]::WriteAllText("$dir/release/VoiceTerminal.exe",'entry')
-          [IO.File]::WriteAllText("$dir/release/VoiceTerminalDesktop.exe",'desktop')
+          [IO.File]::WriteAllText("$dir/release/Asonai.exe",'entry')
+          [IO.File]::WriteAllText("$dir/release/AsonaiDesktop.exe",'desktop')
           [IO.File]::WriteAllText("$dir/build-stamp.json",'stamp')
         }
         $global:LASTEXITCODE=0
@@ -233,7 +233,7 @@ def pipeline_root(tmp_path):
     with common.open('a', encoding='utf-8') as file:
         file.write("\nfunction Invoke-DesktopInstallProcess {param($Executable,$Arguments);$kind=if($Arguments[0] -eq '--retain-installer'){'retain'}elseif($Arguments[0] -eq '--install-package'){'install'}else{throw '未知维护操作'};Add-Content (Join-Path (Get-ProjectRoot) '.local/counts.txt') $kind}\n")
     # 停机检查仍执行真实脚本入口，但夹具没有用户进程或数据。
-    voice = root / 'voice_terminal'; voice.mkdir()
+    voice = root / 'asonai'; voice.mkdir()
     (voice / '__init__.py').write_text('')
     (voice / 'distribution.py').write_text('def require_stopped(*args): pass\n')
     return root
@@ -254,7 +254,7 @@ def test_combined_delivery_assembles_once_and_skip_build_never_repackages(pipeli
     counts = (root / '.local/counts.txt').read_text('utf-8-sig').splitlines()
     assert counts.count('package') == 1
     assert counts.count('install') == counts.count('retain') == 2
-    (root / 'voice_terminal/distribution.py').write_text('def require_stopped(*args): pass\n# changed input\n')
+    (root / 'asonai/distribution.py').write_text('def require_stopped(*args): pass\n# changed input\n')
     rejected = ps(root, "& ./scripts/publish-desktop.ps1 -SkipBuild")
     assert rejected.returncode != 0
     assert (root / '.local/counts.txt').read_text('utf-8-sig').splitlines().count('install') == 2
@@ -278,8 +278,8 @@ def test_install_failure_releases_lock_and_progress_is_captured(pipeline_root):
 
 @pytest.mark.parametrize('options,package,target', [
     ('', None, None),
-    ('-Package voice-desktop-common -Lib -Filter device_config', 'voice-desktop-common', '--lib'),
-    ('-Package voice-desktop-common -Example computer-fixture -NoRun', 'voice-desktop-common', '--example'),
+    ('-Package asonai-desktop-common -Lib -Filter device_config', 'asonai-desktop-common', '--lib'),
+    ('-Package asonai-desktop-common -Example computer-fixture -NoRun', 'asonai-desktop-common', '--example'),
 ])
 def test_native_test_entry_selects_package_and_target_without_losing_product_features(pipeline_root, options, package, target):
     root = pipeline_root
@@ -297,7 +297,7 @@ def test_native_test_entry_selects_package_and_target_without_losing_product_fea
     args = call['arguments']
     assert args[:4] == ['test', '--locked', '--manifest-path', 'apps/desktop/Cargo.toml']
     assert ('--workspace' in args) is (package is None)
-    owner = 'voice-terminal-desktop' if package is None else 'voice-desktop-common'
+    owner = 'asonai-desktop' if package is None else 'asonai-desktop-common'
     assert args[args.index('--features') + 1] == f'{owner}/native-audio,{owner}/ssh-device'
     assert Path(call['target']) == root / '.local/build/desktop/product'
     assert '-C target-feature=+crt-static' in call['flags']
@@ -396,7 +396,7 @@ def test_public_verification_consumes_one_snapshot_and_removes_only_its_files(pi
     docs = root / 'docs/releases'; docs.mkdir(parents=True)
     (docs / 'v0.9.6.md').write_text('release notes', encoding='utf-8')
     output = root / '.local/releases/installer'; output.mkdir(parents=True)
-    for name in ['VoiceTerminalSetup.exe', 'delivery.json', 'update.json', 'SHA256SUMS.txt']:
+    for name in ['AsonaiSetup.exe', 'delivery.json', 'update.json', 'SHA256SUMS.txt']:
         (output / name).write_text(name)
     script = r"""
         function git {'expected';$global:LASTEXITCODE=0}
@@ -404,7 +404,7 @@ def test_public_verification_consumes_one_snapshot_and_removes_only_its_files(pi
           if($args[0] -eq 'release' -and $args[1] -eq 'view'){'{"tagName":"v0.9.6","body":"release notes","isDraft":false,"isPrerelease":false}'}
           elseif($args[0] -eq 'release' -and $args[1] -eq 'download'){
             $dir=$args[[Array]::IndexOf($args,'--dir')+1]
-            foreach($name in @('VoiceTerminalSetup.exe','delivery.json','update.json','SHA256SUMS.txt')){[IO.File]::Copy((Join-Path (Get-ProjectRoot) ".local/releases/installer/$name"),(Join-Path $dir $name))}
+            foreach($name in @('AsonaiSetup.exe','delivery.json','update.json','SHA256SUMS.txt')){[IO.File]::Copy((Join-Path (Get-ProjectRoot) ".local/releases/installer/$name"),(Join-Path $dir $name))}
           }
           elseif($args[1] -like '*/releases/latest'){'v0.9.6'}
           else{'{"object":{"type":"commit","sha":"expected"}}'}

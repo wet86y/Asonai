@@ -67,5 +67,5 @@ ContextualParaformer（热词增强离线识别）单独保存为 `raw_refined_t
 ## 第三方来源
 
 ASR-Hotword（识别后热词纠错库）源码随产品打包，来源和 MIT（宽松开源许可）
-保留在 `voice_terminal/vendor/asr_hotword`。运行时不下载源码或新模型。
+保留在 `asonai/vendor/asr_hotword`。运行时不下载源码或新模型。
 复用 pypinyin（汉字转拼音库）与 RapidFuzz（快速模糊匹配库）。

@@ -316,7 +316,7 @@ function exportLogs() {
 
 <template>
   <main v-if="starting" class="startup-screen" role="status" aria-label="应用启动画面">
-    <section class="startup-content"><img class="startup-icon" :src="startupIcon" alt="语音终端" width="72" height="72"><h1 class="startup-title">应用启动中</h1><p class="startup-status" aria-live="polite">正在准备启动并校验本地组件</p><div class="startup-progress" data-indeterminate="true" role="progressbar" aria-label="应用启动进度"><span class="startup-progress-fill"></span></div></section>
+    <section class="startup-content"><img class="startup-icon" :src="startupIcon" alt="呼应" width="72" height="72"><h1 class="startup-title">应用启动中</h1><p class="startup-status" aria-live="polite">正在准备启动并校验本地组件</p><div class="startup-progress" data-indeterminate="true" role="progressbar" aria-label="应用启动进度"><span class="startup-progress-fill"></span></div></section>
   </main>
   <AppFrame runtime="standby">
     <SettingsFrame :section="section" desktop @section="section = $event" @back="startProgram" @logs="exportLogs" @exit="port.exit()">

@@ -64,7 +64,7 @@ pub struct Endpoint {
 impl Endpoint {
     pub fn new(root: &Path) -> Result<Self, String> {
         let root = crate::canonical_path(root)?;
-        let desktop = workspace::safe_path(&root, "app/VoiceTerminalDesktop.exe")?;
+        let desktop = workspace::safe_path(&root, "app/AsonaiDesktop.exe")?;
         Self::with_desktop(&root, desktop)
     }
 
@@ -78,7 +78,7 @@ impl Endpoint {
         let root = crate::canonical_path(root)?;
         let sid = system_feature::current_user_sid()?;
         let name = format!(
-            r"\\.\pipe\VoiceTerminal-Agent-{:x}",
+            r"\\.\pipe\Asonai-Agent-{:x}",
             Sha256::digest(format!("{sid}\n{}", root.to_string_lossy().to_lowercase()))
         );
         Ok(Self { name, sid, desktop })

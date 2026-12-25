@@ -6,8 +6,8 @@ import weakref
 
 import pytest
 
-from voice_terminal.controller.episode_output import EpisodeSpeechOutput
-from voice_terminal.tts.call_options import call_tts_hook
+from asonai.controller.episode_output import EpisodeSpeechOutput
+from asonai.tts.call_options import call_tts_hook
 
 
 @pytest.mark.parametrize("fields", [(), ("fresh",), ("fresh", "turn_id")])

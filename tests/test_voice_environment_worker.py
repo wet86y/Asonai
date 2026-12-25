@@ -33,7 +33,7 @@ def test_worker_diagnostics_remain_utf8_when_system_stream_uses_gbk():
 
 def test_product_host_exception_requires_actual_image_and_exact_manifest_hashes(tmp_path):
     import hashlib
-    host=tmp_path/'app/VoiceTerminalDesktop.exe'
+    host=tmp_path/'app/AsonaiDesktop.exe'
     host.parent.mkdir()
     host.write_bytes(b'product-host')
     crt=host.with_name('vcruntime140.dll')
@@ -370,7 +370,7 @@ def test_defender_injection_requires_trusted_location_and_valid_signature(tmp_pa
     module=tmp_path/'Microsoft/Windows Defender/Platform/4.18.26080.4-0/MpOAV.dll'
     with patch.object(worker.subprocess,'run',return_value=SimpleNamespace(returncode=signature_result)) as verify:
         assert worker.defender_injected_module(module)==accepted
-        assert verify.call_args.kwargs['env']['VOICE_SYSTEM_MODULE_PATH']==str(module)
+        assert verify.call_args.kwargs['env']['ASONAI_SYSTEM_MODULE_PATH']==str(module)
         assert verify.call_args.kwargs['env']['PSModulePath']==str(shell.parent/'Modules')+';'+str(tmp_path/'Windows/System32/WindowsPowerShell/v1.0/Modules')
         assert not worker.defender_injected_module(tmp_path/'external/MpOAV.dll')
         assert not worker.defender_injected_module(module.with_name('unknown.dll'))

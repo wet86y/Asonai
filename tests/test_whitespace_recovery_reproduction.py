@@ -10,9 +10,9 @@ from __future__ import annotations
 
 import asyncio
 
-from voice_terminal.agent.episode import AgentEpisodeRuntime
-from voice_terminal.session.ledger import SessionLedger
-from voice_terminal.session.runtime import ConversationRuntime
+from asonai.agent.episode import AgentEpisodeRuntime
+from asonai.session.ledger import SessionLedger
+from asonai.session.runtime import ConversationRuntime
 
 
 def test_whitespace_only_completed_stream_stops_after_one_immediate_recovery():

@@ -3,9 +3,9 @@ import hashlib
 import json
 from pathlib import Path
 import pytest
-from voice_terminal.tts.aniflive_transactions import recover_dependencies
-from voice_terminal.tts.aniflive_build_diagnostics import classify_build_logs
-from voice_terminal.tts.aniflive_models import AnifLiveModelRegistry
+from asonai.tts.aniflive_transactions import recover_dependencies
+from asonai.tts.aniflive_build_diagnostics import classify_build_logs
+from asonai.tts.aniflive_models import AnifLiveModelRegistry
 from tests.test_model_resource_updates import workspace
 
 
@@ -75,7 +75,7 @@ def test_registry_full_loading_check_rejects_same_length_damage(tmp_path):
                   for p in (engine, folder / 'manifest.json')]}), encoding='utf-8')
     registry = AnifLiveModelRegistry(tmp_path)
     registry.register(model, revision, '测试模型', identity)
-    from voice_terminal.tts.aniflive_models import validate_registered_package
+    from asonai.tts.aniflive_models import validate_registered_package
     checksums = {p.name: hashlib.sha256(p.read_bytes()).hexdigest()
                  for p in (engine, folder / 'manifest.json', folder / 'application-receipt.json')}
     (folder / 'checksums.json').write_text(json.dumps(checksums), encoding='utf-8')
@@ -96,7 +96,7 @@ def test_registry_full_loading_check_rejects_same_length_damage(tmp_path):
 def test_build_identity_preserves_provenance_and_rejects_incompatible_runtime_protocol():
     from copy import deepcopy
     from tests.aniflive_fixtures import build_identity
-    from voice_terminal.tts.aniflive_models import validate_build_identity
+    from asonai.tts.aniflive_models import validate_build_identity
     program = Path(__file__).resolve().parents[1]
     identity = build_identity()
     validate_build_identity(identity, program)
@@ -117,7 +117,7 @@ def test_build_identity_preserves_provenance_and_rejects_incompatible_runtime_pr
 
 
 def test_model_registration_rolls_back_with_model_manifest(workspace, tmp_path, monkeypatch):
-    from voice_terminal import resource_distribution as resources
+    from asonai import resource_distribution as resources
     program, root, manager = workspace
     candidate = tmp_path / 'candidate'
     candidate.mkdir()
@@ -149,7 +149,7 @@ def test_model_registration_rolls_back_with_model_manifest(workspace, tmp_path, 
 
 
 def test_generated_package_commit_preserves_strict_upstream_inventory(workspace, tmp_path):
-    from voice_terminal import resource_distribution as resources
+    from asonai import resource_distribution as resources
     _, root, manager = workspace
     candidate = tmp_path / 'generated-package'
     candidate.mkdir()

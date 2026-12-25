@@ -5,11 +5,11 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
-from voice_terminal.agent.episode import AgentEpisodeRuntime
-from voice_terminal.agent.decision_envelope import Action, ActionContractError, DecisionEnvelope, SpeechDecision
-from voice_terminal.agent.shadow_registry import VoiceShadowRegistry
-from voice_terminal.session.runtime import ConversationRuntime
-from voice_terminal.session.ledger import SessionLedger
+from asonai.agent.episode import AgentEpisodeRuntime
+from asonai.agent.decision_envelope import Action, ActionContractError, DecisionEnvelope, SpeechDecision
+from asonai.agent.shadow_registry import VoiceShadowRegistry
+from asonai.session.runtime import ConversationRuntime
+from asonai.session.ledger import SessionLedger
 
 
 def test_main_voice_cannot_control_root_delegated_capture_even_with_an_old_decision():

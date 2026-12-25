@@ -20,11 +20,11 @@ from types import SimpleNamespace
 
 import pytest
 
-from voice_terminal.agent.episode import AgentEpisodeRuntime
-from voice_terminal.audio.player import PlaybackSnapshot
-from voice_terminal.controller.episode_output import EpisodeSpeechOutput, SpeechHandle
-from voice_terminal.session.ledger import SessionLedger
-from voice_terminal.session.runtime import ConversationRuntime
+from asonai.agent.episode import AgentEpisodeRuntime
+from asonai.audio.player import PlaybackSnapshot
+from asonai.controller.episode_output import EpisodeSpeechOutput, SpeechHandle
+from asonai.session.ledger import SessionLedger
+from asonai.session.runtime import ConversationRuntime
 
 
 class _Registry:
@@ -125,7 +125,7 @@ def _assert_revision_diagnostics(caplog, emitted, *, kind, identity, turn_id,
 
     line = next(
         record.getMessage() for record in caplog.records
-        if record.name == "voice_terminal.agent.episode"
+        if record.name == "asonai.agent.episode"
         and "agent.speech_revision" in record.getMessage()
         and f"kind={kind}" in record.getMessage()
         and f"speech_id={speech_id}" in record.getMessage()
@@ -141,7 +141,7 @@ def _assert_revision_diagnostics(caplog, emitted, *, kind, identity, turn_id,
 
 def test_revision_diagnostics_cover_accept_reject_and_noop_without_logging_text(caplog):
     async def scenario():
-        with caplog.at_level(logging.INFO, logger="voice_terminal.agent.episode"):
+        with caplog.at_level(logging.INFO, logger="asonai.agent.episode"):
             # accepted（已受理）：context_locked_chars（请求锁定码点数）与
             # apply_locked_chars（应用锁定码点数）边界一致。
             active_text = "已提交前缀SECRET_LOCKED_BODY尚未发送"
@@ -337,7 +337,7 @@ async def _settle_output_case(case):
     ids=["full", "partial", "unknown"],
 )
 def test_final_output_settlement_logs_delivery_lengths_and_correlated_ids(case, caplog):
-    with caplog.at_level(logging.INFO, logger="voice_terminal.controller.episode_output"):
+    with caplog.at_level(logging.INFO, logger="asonai.controller.episode_output"):
         captured = asyncio.run(_settle_output_case(case))
 
     record = captured["record"]
@@ -353,7 +353,7 @@ def test_final_output_settlement_logs_delivery_lengths_and_correlated_ids(case, 
     turn_id = record["turn_id"]
     line = next(
         item.getMessage() for item in caplog.records
-        if item.name == "voice_terminal.controller.episode_output"
+        if item.name == "asonai.controller.episode_output"
         and "episode.speech_final" in item.getMessage()
         and f"speech_id={speech_id}" in item.getMessage()
     )

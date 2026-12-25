@@ -6,7 +6,7 @@ mod local {
     use std::io::{self, BufRead, Write};
     use std::path::{Path, PathBuf};
     use std::time::Duration;
-    use voice_desktop_common::{
+    use asonai_desktop_common::{
         device_files::DeviceFileManager, device_helper::DeviceHelper, native_screen,
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId;
@@ -45,7 +45,7 @@ mod local {
             "cua.health" if args == &json!({}) => {
                 return helper.call(&req.id, &req.op, args, Duration::from_secs(30));
             }
-            "cua.apps" if args == &json!({"query":"VoxLock-fixture-missing","limit":1}) => {
+            "cua.apps" if args == &json!({"query":"Asonai-fixture-missing","limit":1}) => {
                 return helper.call(&req.id, &req.op, args, Duration::from_secs(30));
             }
             "material.cursor" => {
@@ -69,7 +69,7 @@ mod local {
                 return Ok(result);
             }
             "windows" | "apps" | "process" | "displays" | "cursorPosition" => {
-                let kill_pid = std::env::var("VOICE_FIXTURE_KILL_PID").ok()
+                let kill_pid = std::env::var("ASONAI_FIXTURE_KILL_PID").ok()
                     .and_then(|value| value.parse::<u32>().ok());
                 if req.op == "process" && args["action"] != "list"
                     && !(args["action"] == "kill" && kill_pid.is_some_and(|pid| args["pid"].as_u64() == Some(u64::from(pid)))) {
@@ -221,7 +221,7 @@ mod local {
 
 #[cfg(windows)]
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    if let Some(result) = voice_desktop_common::observation_client::dispatch() {
+    if let Some(result) = asonai_desktop_common::observation_client::dispatch() {
         return Ok(result?);
     }
     local::run()

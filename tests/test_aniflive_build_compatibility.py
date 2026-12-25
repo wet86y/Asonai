@@ -6,9 +6,9 @@ from pathlib import Path
 
 import pytest
 
-from voice_terminal.tts.aniflive_models import BUILD_ADAPTER_FILES, validate_build_identity
-from voice_terminal.tts.aniflive_native import UPSTREAM_COMMIT
-from voice_terminal.tts.aniflive_environment import RUNTIME_VERSIONS
+from asonai.tts.aniflive_models import BUILD_ADAPTER_FILES, validate_build_identity
+from asonai.tts.aniflive_native import UPSTREAM_COMMIT
+from asonai.tts.aniflive_environment import RUNTIME_VERSIONS
 
 
 def fixture_program(root):
@@ -43,7 +43,7 @@ def test_unknown_old_build_is_not_implicitly_compatible(tmp_path,field):
 
 def test_runtime_change_invalidates_reviewed_compatibility(tmp_path):
     identity=fixture_program(tmp_path)
-    (tmp_path/'voice_terminal/tts/aniflive_service.py').write_bytes(b'changed inference behavior')
+    (tmp_path/'asonai/tts/aniflive_service.py').write_bytes(b'changed inference behavior')
     with pytest.raises(ValueError): validate_build_identity(identity,tmp_path)
 
 

@@ -14,7 +14,7 @@ use std::{
     time::{Duration, Instant},
 };
 use tauri::{Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
-use voice_desktop_common::{
+use asonai_desktop_common::{
     compatibility::MaintenanceOutcome, installation, native_ui, shortcuts, workspace,
 };
 const PACKAGE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/program.zip"));
@@ -55,12 +55,12 @@ fn complete_compatibility(
     root: &Path,
     cancel: Arc<AtomicBool>,
     repair: bool,
-    progress: &mut voice_desktop_common::resources::Progress,
+    progress: &mut asonai_desktop_common::resources::Progress,
 ) -> Result<MaintenanceOutcome, String> {
     if repair {
-        voice_desktop_common::compatibility::verify_and_repair(root, cancel, progress)
+        asonai_desktop_common::compatibility::verify_and_repair(root, cancel, progress)
     } else {
-        voice_desktop_common::compatibility::enforce_upgrade(root, cancel, progress)
+        asonai_desktop_common::compatibility::enforce_upgrade(root, cancel, progress)
             .map(|_| MaintenanceOutcome::Complete)
     }
 }
@@ -123,7 +123,7 @@ fn run_install(
         let root = match current {
             Some(root) => root,
             None => native_ui::choose_folder(
-                "选择语音终端工作区（空文件夹或已有工作区，支持中文路径）",
+                "选择呼应工作区（空文件夹或已有工作区，支持中文路径）",
             )?
             .ok_or("已取消目录选择")?,
         };
@@ -170,7 +170,7 @@ fn run_install(
             let build = installation::package_build(PACKAGE)?;
             let executable =
                 std::env::current_exe().map_err(|error| format!("无法定位当前分发器：{error}"))?;
-            voice_desktop_common::app_update::retain_local_installer(
+            asonai_desktop_common::app_update::retain_local_installer(
                 &root,
                 &executable,
                 &version,
@@ -395,8 +395,8 @@ fn consume_maintenance_config(
     path: &Path,
     repair: bool,
 ) -> Result<(PathBuf, UpdateParent), String> {
-    let supplied = voice_desktop_common::canonical_path(path)?;
-    let config = voice_desktop_common::resources::load(&supplied)?;
+    let supplied = asonai_desktop_common::canonical_path(path)?;
+    let config = asonai_desktop_common::resources::load(&supplied)?;
     if config["schema"] != 1 {
         return Err("应用更新配置格式无效。".into());
     }
@@ -445,7 +445,7 @@ fn consume_maintenance_config(
             return Err(format!("应用更新配置字段 {key} 缺少中文说明。"));
         }
     }
-    let root = voice_desktop_common::canonical_path(Path::new(
+    let root = asonai_desktop_common::canonical_path(Path::new(
         config["target_root"]
             .as_str()
             .ok_or("应用更新配置缺少工作区")?,
@@ -453,14 +453,14 @@ fn consume_maintenance_config(
     installation::validate_target(&root)?;
     let config_name = format!("app-update-{nonce}.json");
     let expected =
-        voice_desktop_common::workspace::safe_path(&root, &format!("tmp/{config_name}"))?;
-    if supplied != voice_desktop_common::canonical_path(&expected)?
+        asonai_desktop_common::workspace::safe_path(&root, &format!("tmp/{config_name}"))?;
+    if supplied != asonai_desktop_common::canonical_path(&expected)?
         || supplied.parent() != Some(root.join("tmp").as_path())
     {
         return Err("应用更新配置必须位于目标工作区的临时目录。".into());
     }
-    let portable = voice_desktop_common::resources::load(
-        &voice_desktop_common::workspace::safe_path(&root, "portable.json")?,
+    let portable = asonai_desktop_common::resources::load(
+        &asonai_desktop_common::workspace::safe_path(&root, "portable.json")?,
     )?;
     let workspace_id = portable["workspace_id"]
         .as_str()
@@ -478,7 +478,7 @@ fn consume_maintenance_config(
     }
     if repair {
         let build = installation::package_build(PACKAGE)?;
-        let installed_build = voice_desktop_common::app_update::installed_build(&root, version)?;
+        let installed_build = asonai_desktop_common::app_update::installed_build(&root, version)?;
         if config["build"].as_str() != Some(build.as_str()) || installed_build != build {
             return Err("完整性维护要求分发器与本地版本及构建完全一致。".into());
         }
@@ -497,7 +497,7 @@ fn consume_maintenance_config(
         .as_str()
         .filter(|hash| hash.len() == 64 && hash.bytes().all(|byte| byte.is_ascii_hexdigit()))
         .ok_or("更新配置缺少安装器摘要")?;
-    let self_path = voice_desktop_common::canonical_path(
+    let self_path = asonai_desktop_common::canonical_path(
         &std::env::current_exe().map_err(|error| error.to_string())?,
     )?;
     if fs::metadata(&self_path)
@@ -514,13 +514,13 @@ fn consume_maintenance_config(
     let create_time = config["parent_create_time"]
         .as_u64()
         .ok_or("更新配置缺少旧程序创建时间")?;
-    let executable = voice_desktop_common::canonical_path(Path::new(
+    let executable = asonai_desktop_common::canonical_path(Path::new(
         config["parent_executable"]
             .as_str()
             .ok_or("更新配置缺少旧程序位置")?,
     ))?;
     let expected_executable =
-        voice_desktop_common::canonical_path(&root.join("app/VoiceTerminalDesktop.exe"))?;
+        asonai_desktop_common::canonical_path(&root.join("app/AsonaiDesktop.exe"))?;
     if executable != expected_executable {
         return Err("旧程序不属于目标工作区，已拒绝更新。".into());
     }
@@ -590,10 +590,10 @@ fn run() -> Result<(), String> {
                 if !cfg!(feature = "qualification") {
                     return Err("正式安装器不接受验收参数。".into());
                 }
-                let config = voice_desktop_common::resources::load(Path::new(&args[1]))?;
+                let config = asonai_desktop_common::resources::load(Path::new(&args[1]))?;
                 let root =
                     PathBuf::from(config["target_root"].as_str().ok_or("验收配置缺少工作区")?);
-                let config_path = voice_desktop_common::canonical_path(Path::new(&args[1]))?;
+                let config_path = asonai_desktop_common::canonical_path(Path::new(&args[1]))?;
                 let sandbox = config_path.parent().ok_or("验收目录无效")?;
                 workspace::Locator::local(&root).validate_target(&root)?;
                 if !root.starts_with(sandbox) || root == sandbox {
@@ -623,8 +623,8 @@ fn run() -> Result<(), String> {
         }
     }
     std::env::remove_var("WEBVIEW2_BROWSER_EXECUTABLE_FOLDER");
-    if voice_desktop_common::webview::version().is_none() {
-        voice_desktop_common::webview::guide(
+    if asonai_desktop_common::webview::version().is_none() {
+        asonai_desktop_common::webview::guide(
             "未检测到系统 WebView2（网页运行引擎）。安装后重新运行安装器。",
         );
         return Ok(());
@@ -669,11 +669,11 @@ fn run() -> Result<(), String> {
                 WebviewWindowBuilder::new(app, "startup", WebviewUrl::App("index.html".into()))
                     .background_color(tauri::window::Color(14, 17, 24, 255))
                     .visible(false)
-                    .initialization_script(voice_desktop_common::webview::DISABLE_CONTEXT_MENU)
+                    .initialization_script(asonai_desktop_common::webview::DISABLE_CONTEXT_MENU)
                     .title(if repair {
-                        "Voice Terminal · 校验与修复"
+                        "Asonai · 校验与修复"
                     } else {
-                        "Voice Terminal · 安装语音终端"
+                        "Asonai · 安装呼应"
                     })
                     .inner_size(1000., 640.)
                     .min_inner_size(400., 480.)
@@ -730,7 +730,7 @@ fn run() -> Result<(), String> {
 }
 fn main() {
     if let Err(error) = run() {
-        voice_desktop_common::windows::error(&error);
+        asonai_desktop_common::windows::error(&error);
         std::process::exit(1);
     }
 }
@@ -832,7 +832,7 @@ mod tests {
         let parent = UpdateParent {
             pid: 42,
             create_time: 123,
-            executable: PathBuf::from("C:/工作区/app/VoiceTerminalDesktop.exe"),
+            executable: PathBuf::from("C:/工作区/app/AsonaiDesktop.exe"),
         };
         assert!(validate_update_parent(&parent, None).is_ok());
         assert!(validate_update_parent(&parent, Some((123, parent.executable.clone()))).is_ok());
@@ -847,8 +847,8 @@ mod tests {
         let actual = update_parent_identity(std::process::id()).unwrap().unwrap();
         assert!(actual.0 > 0);
         assert_eq!(
-            voice_desktop_common::canonical_path(&actual.1).unwrap(),
-            voice_desktop_common::canonical_path(&std::env::current_exe().unwrap()).unwrap()
+            asonai_desktop_common::canonical_path(&actual.1).unwrap(),
+            asonai_desktop_common::canonical_path(&std::env::current_exe().unwrap()).unwrap()
         );
     }
 
@@ -876,16 +876,16 @@ mod tests {
     #[ignore = "轻量隔离验收：需要已组装的内嵌程序包，核验完整更新配置及真实旧进程、工作区锁释放"]
     fn complete_update_config_and_parent_release_are_verified_in_isolation() {
         // parent fixture（旧进程夹具）：同一测试二进制的子进程只等待，不运行安装界面。
-        if std::env::var_os("VOICE_UPDATE_PARENT_FIXTURE").is_some() {
+        if std::env::var_os("ASONAI_UPDATE_PARENT_FIXTURE").is_some() {
             std::thread::sleep(Duration::from_secs(120));
             return;
         }
         assert!(!PACKAGE.is_empty(), "需要明确指定已组装的程序包");
-        let owner = voice_desktop_common::canonical_path(&std::env::temp_dir()).unwrap();
+        let owner = asonai_desktop_common::canonical_path(&std::env::temp_dir()).unwrap();
         let root = owner.join(format!("voice-update-handoff-{}", workspace::new_id()));
         workspace::initialize(&root).unwrap();
         fs::create_dir_all(root.join("app")).unwrap();
-        let parent_exe = root.join("app/VoiceTerminalDesktop.exe");
+        let parent_exe = root.join("app/AsonaiDesktop.exe");
         let current = std::env::current_exe().unwrap();
         fs::copy(&current, &parent_exe).unwrap();
         struct OldParent(std::process::Child);
@@ -902,7 +902,7 @@ mod tests {
                     "tests::complete_update_config_and_parent_release_are_verified_in_isolation",
                     "--ignored",
                 ])
-                .env("VOICE_UPDATE_PARENT_FIXTURE", "1")
+                .env("ASONAI_UPDATE_PARENT_FIXTURE", "1")
                 .stdin(std::process::Stdio::null())
                 .stdout(std::process::Stdio::null())
                 .stderr(std::process::Stdio::null())
@@ -914,7 +914,7 @@ mod tests {
         let nonce = "123e4567-e89b-12d3-a456-426614174000";
         let path = root.join(format!("tmp/app-update-{nonce}.json"));
         let version = installation::package_version(PACKAGE).unwrap();
-        let portable = voice_desktop_common::resources::load(&root.join("portable.json")).unwrap();
+        let portable = asonai_desktop_common::resources::load(&root.join("portable.json")).unwrap();
         let mut record = json!({"schema":1,"nonce":nonce,"target_root":root,"workspace_id":portable["workspace_id"],"parent_pid":child.0.id(),"parent_create_time":created,"parent_executable":executable,
             "version":version,"tag":format!("v{version}"),"installer_size":fs::metadata(&current).unwrap().len(),"installer_sha256":workspace::file_hash(&current).unwrap(),"fields":{}});
         for key in [

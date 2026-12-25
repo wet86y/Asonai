@@ -143,9 +143,9 @@ def prepare(root: Path, release: Path) -> tuple[Path, Path, Path]:
             origin, target = release / name, source / name
             if not target.is_file() or target.stat().st_size != origin.stat().st_size:
                 shutil.copyfile(origin, target)
-    executable = root / "入口 A" / "VoiceTerminal.exe"
+    executable = root / "入口 A" / "Asonai.exe"
     executable.parent.mkdir(exist_ok=True)
-    shutil.copyfile(release / "VoiceTerminal.exe", executable)
+    shutil.copyfile(release / "Asonai.exe", executable)
     write_json(root / "prepare-result.json", {"channel": "distribution", "root": str(root), "ready": True,
         "fields": {"channel": "分发渠道", "root": "验收专用目录", "ready": "本地发布样本已准备"}})
     return root, source, executable
@@ -268,7 +268,7 @@ def main():
                 results["native_transfer"] = native_transfer_experiments(root, executable, config, source)
             if args.probe_models:
                 results["model_probe"] = model_probes(root, executable, config)
-            moved = root / "入口 B/移动后的语音终端.exe"
+            moved = root / "入口 B/移动后的呼应.exe"
             moved.parent.mkdir(exist_ok=True)
             shutil.copyfile(executable, moved)
             assert run_native(moved, config).returncode == 0

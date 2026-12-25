@@ -8,10 +8,10 @@ from pathlib import Path
 
 import pytest
 
-from voice_terminal.application.resource_readiness import inspect_model_resources
-from voice_terminal.local_layout import default_portable
-from voice_terminal.model_installation import RECEIPT_NAME, inspect_installed_model
-from voice_terminal.resource_distribution import ResourceError, ResourceManager
+from asonai.application.resource_readiness import inspect_model_resources
+from asonai.local_layout import default_portable
+from asonai.model_installation import RECEIPT_NAME, inspect_installed_model
+from asonai.resource_distribution import ResourceError, ResourceManager
 
 
 def _json(path: Path, value: dict) -> None:
@@ -195,7 +195,7 @@ def test_candidate_validation_failure_keeps_old_model(workspace, tmp_path):
 
 def test_metadata_commit_failure_restores_old_receipt_model_and_release(workspace, tmp_path, monkeypatch):
     """Commit failure（提交失败）恢复旧模型、收据及发行登记。"""
-    import voice_terminal.resource_distribution as resources
+    import asonai.resource_distribution as resources
     program, root, _ = workspace
     target = root / "models/test/model"
     before = {path: path.read_bytes() for path in (target / "model.pt", target / RECEIPT_NAME,

@@ -1,10 +1,10 @@
 """时间召回与原文读取：只读取已有材料，保留可还原的正文偏移。"""
 import pytest
 
-from voice_terminal.screen_observation.queries import interaction_query, observation_query, validate_region
-from voice_terminal.session.context_generation import ContextGeneration, HistoryItem
-from voice_terminal.session.contracts import DeliveryReport
-from voice_terminal.session.ledger import SessionLedger
+from asonai.screen_observation.queries import interaction_query, observation_query, validate_region
+from asonai.session.context_generation import ContextGeneration, HistoryItem
+from asonai.session.contracts import DeliveryReport
+from asonai.session.ledger import SessionLedger
 
 
 @pytest.mark.parametrize("options", [

@@ -7,11 +7,11 @@ from types import SimpleNamespace
 import pytest
 
 from tests.test_speech_continuation import ContinuationHarness
-from voice_terminal.devices.client_tts import RemoteClientTtsOutbox
-from voice_terminal.devices.media_protocol import create_tts_control
-from voice_terminal.devices.manager import InteractionLease
-from voice_terminal.providers.client_tts import ClientAwareMiniMaxTtsClient
-from voice_terminal.tts.router import TtsBackendRouter
+from asonai.devices.client_tts import RemoteClientTtsOutbox
+from asonai.devices.media_protocol import create_tts_control
+from asonai.devices.manager import InteractionLease
+from asonai.providers.client_tts import ClientAwareMiniMaxTtsClient
+from asonai.tts.router import TtsBackendRouter
 
 
 def _install_backend(harness, client):

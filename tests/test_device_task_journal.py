@@ -3,7 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
-from voice_terminal.devices.task_journal import DeviceTaskJournal, TaskConflict
+from asonai.devices.task_journal import DeviceTaskJournal, TaskConflict
 
 
 def test_pause_after_six_files_and_reconcile_late_receipt(tmp_path):

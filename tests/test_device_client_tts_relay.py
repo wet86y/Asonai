@@ -5,9 +5,9 @@ import asyncio
 
 import pytest
 
-from voice_terminal.devices.client_tts import RemoteClientTtsError, RemoteClientTtsOutbox
-from voice_terminal.devices.media_protocol import MediaProtocolError, create_tts_control
-from voice_terminal.devices.manager import InteractionLease
+from asonai.devices.client_tts import RemoteClientTtsError, RemoteClientTtsOutbox
+from asonai.devices.media_protocol import MediaProtocolError, create_tts_control
+from asonai.devices.manager import InteractionLease
 
 
 def _outbox() -> RemoteClientTtsOutbox:

@@ -42,7 +42,7 @@
 
 配对客户端通用命令按派发时冻结的桌面启动身份创建受管新进程。命令继承启动令牌，不新建持久终端，也不额外配置进程沙箱。命令和文件遵循[当前沙箱边界](approvals.md)。客户端普通账户命令默认可准入，实际访问能力为该账户范围；服务端不增加命令字符串审查器。工作目录本身不是操作系统隔离。
 
-客户端普通 PowerShell（脚本引擎）命令在执行工作区注册时，依次查找标准安装目录中的 7、`PATH`（程序搜索路径）中的 `pwsh.exe`（新版解释器），最后使用系统 Windows PowerShell 5.1（系统脚本引擎）；选定路径保存在本轮连接状态，单次命令不重新扫描。重新注册连接会重新选择。此分支不读取 `VOICE_POWERSHELL_PATH`（原生系统任务的解释器指定路径），也不使用核心主机 DSH（代理宿主）的 `pwshPath`（执行器程序路径）配置；当前回执只返回 `shell_program`（实际启动程序路径），不单独声明完整版本。
+客户端普通 PowerShell（脚本引擎）命令在执行工作区注册时，依次查找标准安装目录中的 7、`PATH`（程序搜索路径）中的 `pwsh.exe`（新版解释器），最后使用系统 Windows PowerShell 5.1（系统脚本引擎）；选定路径保存在本轮连接状态，单次命令不重新扫描。重新注册连接会重新选择。此分支不读取 `ASONAI_POWERSHELL_PATH`（原生系统任务的解释器指定路径），也不使用核心主机 DSH（代理宿主）的 `pwshPath`（执行器程序路径）配置；当前回执只返回 `shell_program`（实际启动程序路径），不单独声明完整版本。
 
 [原生电脑操控组件](#电脑操控)和项目的桌面辅助脚本分开准备，各自检查就绪状态。原生组件负责窗口管理、控件与键鼠操作、正文选区和表格读取。辅助脚本仍用于部分设备资料、截图辅助、剪贴板、进程和通知。脚本内旧键鼠、窗口管理、正文表格、应用启动和通用脚本执行入口已移除。仅脚本路径使用 `powershell::select(Purpose::Desktop)`（按桌面能力选择解释器）。它优先核验显式指定的解释器，否则发现已安装的 7 及系统 5.1，按签名、位数和桌面接口能力筛选；显式指定失败会报错，自动模式才尝试下一候选。选择器按用途和指定路径缓存结果，辅助进程懒启动后常驻复用；普通命令连接重新注册不保证同时重启桌面辅助进程。因此两条链路可以使用不同版本，核心主机的版本提醒不能代表客户端桌面辅助的运行版本。设备清单和辅助健康回执目前未提供解释器完整版本；此边界保持明确，不把路径或连接代次当作版本证明。
 
@@ -60,7 +60,7 @@
 
 服务端暂存缓存最多保留 8 个来源、总计 1 GiB，活动处理持有引用，结束后按原生命周期回收。客户端只在连接准备时后台回收自身前缀的过期普通暂存文件，保留期至少 24 小时；存在活动执行、待交接回执或日志不可读时跳过回收，不删除用户原文件。该回收不参与连接或主语音准入。
 
-实现入口为[执行上下文](../../integrations/dsh/voice-terminal/src/bridge/execution-context.ts)、[逐次路由与文档交付](../../integrations/dsh/voice-terminal/src/bridge/device-execution.ts)、[原生执行器](../../apps/desktop/common/src/device_execution.rs)与[工作区登记](../../apps/desktop/common/src/execution_workspace.rs)。验收入口见[测试范围与专项验证](../testing/operations-and-quality.md#统一设备执行验收)。
+实现入口为[执行上下文](../../integrations/dsh/asonai/src/bridge/execution-context.ts)、[逐次路由与文档交付](../../integrations/dsh/asonai/src/bridge/device-execution.ts)、[原生执行器](../../apps/desktop/common/src/device_execution.rs)与[工作区登记](../../apps/desktop/common/src/execution_workspace.rs)。验收入口见[测试范围与专项验证](../testing/operations-and-quality.md#统一设备执行验收)。
 
 ## 独立执行主机
 

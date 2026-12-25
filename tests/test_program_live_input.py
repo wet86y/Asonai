@@ -16,7 +16,7 @@ from scripts.dsh_cua import ARTIFACT, verify_cua
 from tests.program_desktop import isolated_desktop, start_on_desktop
 
 
-@pytest.mark.skipif(os.name != "nt" or os.environ.get("VOICE_WAIT_LIVE") != "1",
+@pytest.mark.skipif(os.name != "nt" or os.environ.get("ASONAI_WAIT_LIVE") != "1",
                     reason="须显式开启独立窗体输入实测")
 def test_refresh_control_appearance_focus_and_single_input(tmp_path, isolated_desktop):
     """控件先出现、获得焦点，再从只读转为可写。两种查找方式都只向夹具输入一次。"""
@@ -32,7 +32,7 @@ def test_refresh_control_appearance_focus_and_single_input(tmp_path, isolated_de
     assert kernel.ProcessIdToSessionId(kernel.GetCurrentProcessId(), ctypes.byref(session))
     assert session.value
     compiler = Path(os.environ["SystemRoot"]) / "Microsoft.NET/Framework64/v4.0.30319/csc.exe"
-    form = tmp_path / "VoxLockInputFixture.exe"
+    form = tmp_path / "AsonaiInputFixture.exe"
     source = Path(__file__).parent / "fixtures/ProgramInputForm.cs"
     subprocess.run([compiler, "/nologo", "/codepage:65001", "/target:winexe", "/out:" + str(form),
                     "/r:System.Drawing.dll", "/r:System.Windows.Forms.dll", source], cwd=tmp_path, check=True, timeout=30)
@@ -111,7 +111,7 @@ def test_refresh_control_appearance_focus_and_single_input(tmp_path, isolated_de
             status = call("programReady", **fields)["value"]
             end = time.monotonic() + 2
             while status == "listening" and time.monotonic() < end:
-                event = kernel.OpenEventW(0x100000, False, "Local\\VoxLock.Readiness." + ticket)
+                event = kernel.OpenEventW(0x100000, False, "Local\\Asonai.Readiness." + ticket)
                 assert event
                 try:
                     signal = kernel.WaitForSingleObject(event, max(1, int((end-time.monotonic())*1000)))

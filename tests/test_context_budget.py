@@ -5,8 +5,8 @@ import json
 import pytest
 
 from tests.test_observation_main_voice_requests import main_voice
-from voice_terminal.agent import context_budget
-from voice_terminal.session.ledger import SessionLedger
+from asonai.agent import context_budget
+from asonai.session.ledger import SessionLedger
 
 
 class Provider:

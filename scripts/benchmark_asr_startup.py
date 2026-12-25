@@ -28,7 +28,7 @@ async def main():
     args = parser.parse_args()
     if not 1 <= args.threads <= 256:
         parser.error("计算线程预算须为 1—256")
-    os.environ.update(VOICE_ASR_IMPORT_MODE=args.import_mode, VOICE_RESOURCE_ROLE="asr", VOICE_MODEL_THREADS=str(args.threads))
+    os.environ.update(ASONAI_ASR_IMPORT_MODE=args.import_mode, ASONAI_RESOURCE_ROLE="asr", ASONAI_MODEL_THREADS=str(args.threads))
     for name in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS"):
         os.environ[name] = str(args.threads)
     logging.disable(logging.CRITICAL)
@@ -45,7 +45,7 @@ async def main():
     sampler = threading.Thread(target=sample, daemon=True)
     sampler.start()
     started = time.perf_counter()
-    from voice_terminal.asr.worker import AsrWorkerEngine
+    from asonai.asr.worker import AsrWorkerEngine
     engine = AsrWorkerEngine(model_dir=args.model_dir.resolve(), device=args.device)
     try:
         await engine.prepare()
@@ -65,7 +65,7 @@ async def main():
         final = await engine.infer("startup-replay", b"", True)
         import torch
         from funasr.register import tables
-        from voice_terminal.asr.model_loader import _COMPONENTS
+        from asonai.asr.model_loader import _COMPONENTS
         result = {"导入方式": args.import_mode, "请求设备": args.device, "实际设备": engine.device,
                   "设备回退说明": engine.load_error, "模型已加载": engine.model_loaded, "模型已预热": engine.model_warmed,
                   "准备耗时秒": round(ready_seconds, 4), "阶段耗时毫秒": engine.startup_timings_ms,

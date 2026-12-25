@@ -8,14 +8,14 @@ from unittest.mock import Mock
 
 import pytest
 
-from voice_terminal.agent import context_audit
-from voice_terminal.providers.deepseek import DeepSeekClient
-from voice_terminal.session.context_frames import ContextFrame, ContextLane
+from asonai.agent import context_audit
+from asonai.providers.deepseek import DeepSeekClient
+from asonai.session.context_frames import ContextFrame, ContextLane
 
 
 def test_slow_context_archive_does_not_delay_model_or_capture_later_request(monkeypatch, audit_writer):
     from tests.test_json_schema_shadow import _runtime
-    from voice_terminal.logging_setup import flush_audit_logs
+    from asonai.logging_setup import flush_audit_logs
 
     entered, release, finished = threading.Event(), threading.Event(), threading.Event()
     original = context_audit.build_context_snapshot
@@ -73,8 +73,8 @@ def test_slow_context_archive_does_not_delay_model_or_capture_later_request(monk
 
 
 def test_delayed_multimodal_archive_keeps_consumed_content_model_and_terminal_identity(monkeypatch, audit_writer):
-    from voice_terminal import request_audit
-    from voice_terminal.logging_setup import enqueue_context_audit, flush_audit_logs
+    from asonai import request_audit
+    from asonai.logging_setup import enqueue_context_audit, flush_audit_logs
     provider = DeepSeekClient(base_url="https://example.invalid", model="deepseek-v4-flash",
                               api_key="never-archive-this-key", transport="responses")
     pixels = "eA==" * (256 * 1024)

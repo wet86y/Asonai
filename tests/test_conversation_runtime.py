@@ -1,8 +1,8 @@
-from voice_terminal.session.context import CurrentInput, LLMContextProjector
-from voice_terminal.session.contracts import ToolExchange
-from voice_terminal.session.ledger import SessionLedger
-from voice_terminal.session.runtime import ConversationRuntime
-from voice_terminal.session.context_frames import ContextLane
+from asonai.session.context import CurrentInput, LLMContextProjector
+from asonai.session.contracts import ToolExchange
+from asonai.session.ledger import SessionLedger
+from asonai.session.runtime import ConversationRuntime
+from asonai.session.context_frames import ContextLane
 
 
 def test_explicit_scope_changes_only_on_turn_or_cancel_and_reset_changes_conversation() -> None:

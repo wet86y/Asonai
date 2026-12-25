@@ -184,7 +184,7 @@ mod tests {
         let private = "https://private.example/pkg.whl";
         assert_eq!(candidates(private), vec![private]);
         let manifest =
-            "https://github.com/wet86y/voice-terminal/releases/latest/download/update.json";
+            "https://github.com/wet86y/Asonai/releases/latest/download/update.json";
         assert_eq!(candidates(manifest), vec![manifest]);
         assert!(!crate::download::github_source(manifest));
         assert!(!crate::download::github_source(&format!(

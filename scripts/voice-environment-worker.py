@@ -20,9 +20,9 @@ import subprocess
 import zipfile
 
 # 私有环境检查同样可能在产品宿主中导入第三方框架；在导入依赖前启用后台进程策略。
-if __name__ == '__main__' and os.environ.get('VOICE_PROCESS_HOST'):
+if __name__ == '__main__' and os.environ.get('ASONAI_PROCESS_HOST'):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-    from voice_terminal.process_host import configure_background_subprocesses
+    from asonai.process_host import configure_background_subprocesses
     configure_background_subprocesses()
 
 def emit(value):
@@ -167,7 +167,7 @@ def prune(site, names):
 
 def powershell_candidates():
     """PowerShell（脚本解释器）：优先采用用户指定路径，否则按稳定版本发现顺序选择。"""
-    preferred=os.environ.get('VOICE_POWERSHELL_PATH')
+    preferred=os.environ.get('ASONAI_POWERSHELL_PATH')
     if preferred:
         selected=Path(preferred)
         return [selected] if selected.is_absolute() else []
@@ -195,12 +195,12 @@ def defender_injected_module(path):
     platform_root=(Path(program_data)/'Microsoft/Windows Defender/Platform').resolve()
     if not path.is_relative_to(platform_root): return False
     system_modules=Path(os.environ.get('SystemRoot','C:/Windows'))/'System32/WindowsPowerShell/v1.0/Modules'
-    script="$ErrorActionPreference='Stop'; $env:PSModulePath=(Join-Path $PSHOME 'Modules') + ';' + $env:VOICE_SYSTEM_MODULES; Import-Module Microsoft.PowerShell.Security -ErrorAction Stop; $signature=Get-AuthenticodeSignature -LiteralPath $env:VOICE_SYSTEM_MODULE_PATH -ErrorAction Stop; if ($signature.Status -eq 'Valid' -and $signature.SignerCertificate.Subject -match '^CN=Microsoft Windows, O=Microsoft Corporation(?:,|$)') { exit 0 }; exit 1"
+    script="$ErrorActionPreference='Stop'; $env:PSModulePath=(Join-Path $PSHOME 'Modules') + ';' + $env:ASONAI_SYSTEM_MODULES; Import-Module Microsoft.PowerShell.Security -ErrorAction Stop; $signature=Get-AuthenticodeSignature -LiteralPath $env:ASONAI_SYSTEM_MODULE_PATH -ErrorAction Stop; if ($signature.Status -eq 'Valid' -and $signature.SignerCertificate.Subject -match '^CN=Microsoft Windows, O=Microsoft Corporation(?:,|$)') { exit 0 }; exit 1"
     for executable in powershell_candidates():
         try:
             result=subprocess.run([str(executable),'-NoProfile','-NonInteractive','-Command',script],
                 env={**os.environ,'PSModulePath':str(executable.parent/'Modules')+';'+str(system_modules),
-                     'VOICE_SYSTEM_MODULE_PATH':str(path),'VOICE_SYSTEM_MODULES':str(system_modules)},stdin=subprocess.DEVNULL,
+                     'ASONAI_SYSTEM_MODULE_PATH':str(path),'ASONAI_SYSTEM_MODULES':str(system_modules)},stdin=subprocess.DEVNULL,
                 stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=20,
                 creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
             if result.returncode==0: return True
@@ -210,7 +210,7 @@ def defender_injected_module(path):
 def verified_product_host_files(image):
     """仅认可当前真实产品宿主及其清单登记的三项 CRT（C++运行库）文件。"""
     image=Path(image).resolve()
-    if image.name.casefold()!='voiceterminaldesktop.exe': return set()
+    if image.name.casefold()!='asonaidesktop.exe': return set()
     try:
         release=json.loads((image.parent/'release.json').read_text('utf-8'))
         if not isinstance(release,dict) or release.get('role')!='product': return set()
@@ -524,26 +524,26 @@ def main():
     if args.operation in {'check', 'inventory', 'reuse', 'gpu'} and (
             set(names) & {'torch', 'torchaudio', 'funasr', 'onnxruntime'} or args.operation == 'gpu'):
         sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-        from voice_terminal.tensor_runtime import activate_tensor_runtime
+        from asonai.tensor_runtime import activate_tensor_runtime
         activate_tensor_runtime(args.tensor_device or ('cuda' if args.gpu_lock or args.operation == 'gpu' or args.compatible_gpu else 'cpu'))
     if args.operation=='storage-model-cleanup':
         sys.path.insert(0,args.program)
-        from voice_terminal.storage_cleanup import execute
+        from asonai.storage_cleanup import execute
         result=execute(Path(args.target),args.model)
     elif args.operation=='aniflive-layout':
         sys.path.insert(0,args.program)
-        from voice_terminal.tts.aniflive_layout import split
+        from asonai.tts.aniflive_layout import split
         # 此操作由原生维护入口持有两个跨进程组件锁，子进程不得重复获取同一锁。
         split(Path(args.target))
         result={'ready':True}
     elif args.operation=='compatibility-repair':
         sys.path.insert(0,args.program)
-        from voice_terminal.compatibility import repair
+        from asonai.compatibility import repair
         result=repair(Path(args.program),Path(args.data),reset_devices=args.reset_devices)
     elif args.operation in {'tts-selection', 'inference-selection'}:
         sys.path.insert(0,args.program)
-        from voice_terminal.config import load_config
-        from voice_terminal.server.product import ProductSettingsStore
+        from asonai.config import load_config
+        from asonai.server.product import ProductSettingsStore
         data=Path(args.data)
         local=data/'config/local.yaml'
         config=load_config(Path(args.program)/'config/default.yaml',local if local.is_file() else None)
@@ -551,7 +551,7 @@ def main():
         selection=json.loads(args.selection)
         if args.operation == 'tts-selection':
             if selection.get('backend', store.snapshot()['tts']['backend']) == 'aniflive':
-                from voice_terminal.tts.aniflive_models import AnifLiveModelRegistry
+                from asonai.tts.aniflive_models import AnifLiveModelRegistry
                 model=selection.get('local_model',store.snapshot()['tts']['local_model'])
                 _,revision,_=AnifLiveModelRegistry(data.parent,data).resolve(model,selection.get('local_model_revision'))
                 selection['local_model_revision']=revision
@@ -569,8 +569,8 @@ def main():
     elif args.operation=='prune': result=prune(Path(args.target),names)
     elif args.operation=='gpu':
         sys.path.insert(0,args.program)
-        os.environ['VOICE_GPU_PROBE']='1'
-        from voice_terminal.gpu_environment import probe_model,fingerprint
+        os.environ['ASONAI_GPU_PROBE']='1'
+        from asonai.gpu_environment import probe_model,fingerprint
         root=Path(args.install_root)
         result=check(names)
         if result['ready']:

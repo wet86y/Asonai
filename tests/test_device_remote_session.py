@@ -4,10 +4,10 @@ import asyncio
 
 import pytest
 
-from voice_terminal.devices.remote_session import RemoteDeviceSessionHub
-from voice_terminal.devices.router import DeviceOutcomeUnknown, DeviceRouter, DeviceUnavailable
-from voice_terminal.devices.manager import Devices
-from voice_terminal.devices.task_journal import DeviceTaskJournal
+from asonai.devices.remote_session import RemoteDeviceSessionHub
+from asonai.devices.router import DeviceOutcomeUnknown, DeviceRouter, DeviceUnavailable
+from asonai.devices.manager import Devices
+from asonai.devices.task_journal import DeviceTaskJournal
 
 
 def _runtime(tmp_path):

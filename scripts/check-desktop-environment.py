@@ -9,7 +9,7 @@ import sys
 
 ROOT = next(p for p in Path(__file__).resolve().parents if (p / 'pyproject.toml').is_file())
 sys.path.insert(0, str(ROOT))
-from voice_terminal.local_layout import local_root, read_portable
+from asonai.local_layout import local_root, read_portable
 INSTALL = local_root()
 SELECTED = read_portable(INSTALL)
 
@@ -29,7 +29,7 @@ for name in ['torch','onnxruntime','sounddevice']:
         if name=='onnxruntime': value['onnx_providers']=module.get_available_providers()
         if name=='sounddevice': value['audio_devices']=len(module.query_devices())
     except Exception as error: failures[name]=type(error).__name__+': '+str(error)
-print('VOICE_ENVIRONMENT_RESULT='+json.dumps(value))
+print('ASONAI_ENVIRONMENT_RESULT='+json.dumps(value))
 """
 
 parser = argparse.ArgumentParser(description="桌面应用环境检测：实际导入、原生库、音频枚举和模型文件，不安装依赖")
@@ -44,7 +44,7 @@ for name in ('python', 'models', 'dsh'):
 result = subprocess.run([str(args.python.resolve()), '-B', '-X', 'utf8', '-c', PROBE],
                         env={**os.environ, 'CUDA_VISIBLE_DEVICES': '-1', 'PYTHONNOUSERSITE': '1'},
                         cwd=args.python.resolve().parent, capture_output=True, text=True, encoding='utf-8', timeout=180)
-lines = [line.removeprefix('VOICE_ENVIRONMENT_RESULT=') for line in result.stdout.splitlines() if line.startswith('VOICE_ENVIRONMENT_RESULT=')]
+lines = [line.removeprefix('ASONAI_ENVIRONMENT_RESULT=') for line in result.stdout.splitlines() if line.startswith('ASONAI_ENVIRONMENT_RESULT=')]
 value = json.loads(lines[-1]) if lines else {'import_errors': {'interpreter': result.stderr[-3000:] or '解释器未输出检测结果'}}
 required = [            'funasr/paraformer-zh-streaming/model.pt', 'funasr/paraformer-zh-streaming/config.yaml',
             'funasr/fsmn-vad/model.pt',
@@ -62,14 +62,14 @@ if args.dsh:
         lock = json.loads((INSTALL / 'app/config/dsh/runtime.lock.json').read_text('utf-8-sig'))
         value['dsh_target_version'] = lock['version']
         if lock.get('distribution', {}).get('source_kind') == 'npm_package':
-            from voice_terminal.dsh.distribution import is_current, target_spec
+            from asonai.dsh.distribution import is_current, target_spec
             value['dsh_update_required'] = not is_current(metadata, target_spec(INSTALL / 'app'))
         if metadata.get('source_kind') == 'npm_package':
-            from voice_terminal.dsh.distribution import validate_runtime
+            from asonai.dsh.distribution import validate_runtime
             metadata, node = validate_runtime(INSTALL / 'app', args.dsh)
             arguments = [str(node), str((args.dsh / metadata['entry']).resolve()), '--version']
         elif metadata.get('source_kind') == 'official_desktop':
-            from voice_terminal.dsh.official import load_official_artifact, validate_official_runtime
+            from asonai.dsh.official import load_official_artifact, validate_official_runtime
             legacy = validate_official_runtime(args.dsh, load_official_artifact(INSTALL / 'app'))
             arguments = [str(legacy.executable), str(legacy.desktop_cli_entry), '--version']
         else:

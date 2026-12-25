@@ -300,7 +300,7 @@ fn invalid_or_unprepared_device_role_is_a_preserved_startup_compatibility_blocke
             addresses: vec!["192.168.1.2".into()],
             address: "192.168.1.2".into(),
             port: 22,
-            username: "voice_terminal".into(),
+            username: "asonai".into(),
             host_key_sha256: format!(
                 "SHA256:{}",
                 base64::engine::general_purpose::STANDARD_NO_PAD.encode([9_u8; 32])
@@ -458,7 +458,7 @@ fn damaged_derived_record_does_not_prevent_resource_repair() {
 
 #[test]
 fn shipped_settings_compatibility_tracks_the_product_schema() {
-    let source = include_str!("../../../../voice_terminal/server/product.py");
+    let source = include_str!("../../../../asonai/server/product.py");
     let schema: u64 = source
         .split("PRODUCT_SETTINGS_SCHEMA_VERSION = ")
         .nth(1)

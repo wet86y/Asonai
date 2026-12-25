@@ -4,13 +4,13 @@ from types import SimpleNamespace
 
 import pytest
 
-from voice_terminal.agent.context_builder import AgentContextMixin
-from voice_terminal.agent.decision_envelope import (
+from asonai.agent.context_builder import AgentContextMixin
+from asonai.agent.decision_envelope import (
     Action, DecisionEnvelope, EnvelopeError, SpeechDecision, SpeechDecisionEnvelopeStream,
     parse_compatible_decision_envelope, provider_schema_diagnostics,
 )
-from voice_terminal.agent.decision_schema import decision_schema
-from voice_terminal.agent.display_decision import DisplayDecision
+from asonai.agent.decision_schema import decision_schema
+from asonai.agent.display_decision import DisplayDecision
 
 
 def combined_decision():

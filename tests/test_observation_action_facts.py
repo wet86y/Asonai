@@ -262,7 +262,7 @@ def test_late_display_action_updates_do_not_cross_assignment_revision(tmp_path, 
 def test_late_display_update_belongs_only_to_its_shared_observation_task(tmp_path, monkeypatch):
     async def run():
         service, episode, _, gate, started, calls, decision = setup(tmp_path, monkeypatch)
-        monkeypatch.setattr("voice_terminal.screen_observation.service.NativeObservationTransport",
+        monkeypatch.setattr("asonai.screen_observation.service.NativeObservationTransport",
                             lambda *args, **kwargs: Transport())
         slots = [service.task_service(str(i), create=True) for i in range(1, 3)]
         decision.clear()

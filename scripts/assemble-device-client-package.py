@@ -15,10 +15,10 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from voice_terminal.distribution import digest, files, manifest, verify
-from voice_terminal.dsh.distribution import target_spec
-from voice_terminal.local_layout import default_portable
-from voice_terminal.paths import atomic_json
+from asonai.distribution import digest, files, manifest, verify
+from asonai.dsh.distribution import target_spec
+from asonai.local_layout import default_portable
+from asonai.paths import atomic_json
 from scripts.dsh_cua import verify_cua
 from scripts.dsh_app_cast import verify as verify_cast
 from scripts.dsh_animator import verify as verify_animator
@@ -27,7 +27,7 @@ from scripts.dsh_animator import verify as verify_animator
 DSH_RUNTIME_LOCK = "app/config/dsh/runtime.lock.json"
 CLIENT_DSH_FILES = frozenset({DSH_RUNTIME_LOCK})
 CLIENT_REVISION = 3  # 客户端裁剪规则变更时，和同一来源的旧包区分。
-PROGRAM_ROOT_FILES = ("VoiceTerminal.exe", "Verify-Package.ps1", "使用与环境说明.md")
+PROGRAM_ROOT_FILES = ("Asonai.exe", "Verify-Package.ps1", "使用与环境说明.md")
 MODEL_WEIGHT_SUFFIXES = {
     ".bin", ".ckpt", ".ggml", ".gguf", ".h5", ".model", ".npy", ".npz",
     ".onnx", ".pb", ".pt", ".pth", ".safetensors", ".tflite",
@@ -266,7 +266,7 @@ def assemble(source: Path, output_dir: Path, *, revision: int = CLIENT_REVISION,
     verify_client_tree(stage, client_build)
     if verify_entry:
         result = subprocess.run(
-            [str(stage / "VoiceTerminal.exe"), "--verify-package"],
+            [str(stage / "Asonai.exe"), "--verify-package"],
             cwd=stage,
             capture_output=True,
             text=True,

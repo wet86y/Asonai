@@ -9,8 +9,8 @@ from unittest.mock import AsyncMock
 import pytest
 from PIL import Image
 
-from voice_terminal.devices.router import DeviceOutcomeUnknown, DeviceTargetChanged, DeviceUnavailable
-from voice_terminal.devices.window_observation import observe_window
+from asonai.devices.router import DeviceOutcomeUnknown, DeviceTargetChanged, DeviceUnavailable
+from asonai.devices.window_observation import observe_window
 
 
 def fixture(*, structure_error=False, image_error=False, changed=False, corrupt=False):
@@ -252,7 +252,7 @@ async def test_annotation_failure_keeps_valid_unmarked_frame_and_pixel_hash(monk
     def unavailable(_value):
         raise RuntimeError("独立夹具模拟标注组件失败")
 
-    monkeypatch.setattr("voice_terminal.devices.window_observation.annotate_window_image", unavailable)
+    monkeypatch.setattr("asonai.devices.window_observation.annotate_window_image", unavailable)
     _, result = await observe_window(runtime, connection, payload, include_image=True, visual_only=False)
     assert result["window_image"]["annotation_error"]
     assert "annotation" not in result["window_image"]
@@ -321,7 +321,7 @@ async def test_window_patterns_alone_do_not_replace_canvas_image(has_child):
 
 @pytest.mark.asyncio
 async def test_monitor_region_uses_fixed_screen_and_cannot_fall_back_to_a_window():
-    from voice_terminal.devices.window_observation import capture_window_packet
+    from asonai.devices.window_observation import capture_window_packet
     runtime, connection, *_ = fixture()
     region = dict(x=10, y=20, width=40, height=30, reference_width=100, reference_height=100)
 

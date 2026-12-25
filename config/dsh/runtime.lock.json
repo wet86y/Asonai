@@ -35,7 +35,7 @@
       "node_modules/@deepseek-ai/dsh-deepseek-auth/lib/index.js",
       "node_modules/@deepseek-ai/dsh-session-store/lib/index.js"
     ],
-    "plugin_record": "config/dsh/profile/bundles/voice-terminal/dsh-compatibility.json"
+    "plugin_record": "config/dsh/profile/bundles/asonai/dsh-compatibility.json"
   },
   "fields": {
     "schema_version": "宿主配置格式",

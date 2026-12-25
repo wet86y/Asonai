@@ -5,17 +5,17 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from voice_terminal.server.runtime_operations import runtime_operation, runtime_operations
-from voice_terminal.server.tts_voice_runtime import TtsVoiceOperationManager
-from voice_terminal.application.state import ApplicationState
-from voice_terminal.controller.turn_controller import InputController
-from voice_terminal.core.state import RuntimeState
+from asonai.server.runtime_operations import runtime_operation, runtime_operations
+from asonai.server.tts_voice_runtime import TtsVoiceOperationManager
+from asonai.application.state import ApplicationState
+from asonai.controller.turn_controller import InputController
+from asonai.core.state import RuntimeState
 
 
 class Runtime:
     def __init__(self, listening=True):
         self.state = SimpleNamespace(listening=listening, state=SimpleNamespace(value="IDLE"))
-        from voice_terminal.devices.manager import Devices
+        from asonai.devices.manager import Devices
         self.devices = Devices(listening=lambda:self.state.listening)
         self.devices.connect("server")
         self.devices.commit_switch(self.devices.select("server",self.devices.generation))
@@ -307,11 +307,11 @@ async def test_cancel_or_close_during_resume_still_finishes_cleanup(close):
 @pytest.mark.asyncio
 async def test_native_capture_releases_microphone_before_resuming(tmp_path, monkeypatch):
     import threading
-    from voice_terminal.server.speaker_runtime import SpeakerRuntimeMixin
+    from asonai.server.speaker_runtime import SpeakerRuntimeMixin
     class SpeakerRuntime(Runtime, SpeakerRuntimeMixin):
         pass
     runtime = SpeakerRuntime()
-    from voice_terminal.devices.manager import Devices
+    from asonai.devices.manager import Devices
     runtime.devices = Devices(listening=lambda:runtime.state.listening)
     runtime.devices.connect("server")
     runtime.devices.commit_switch(runtime.devices.select("server",runtime.devices.generation))
@@ -326,7 +326,7 @@ async def test_native_capture_releases_microphone_before_resuming(tmp_path, monk
         release.wait(2)
         exited.set()
         return SimpleNamespace(duration_ms=5000)
-    monkeypatch.setattr("voice_terminal.server.speaker_runtime.capture_segment", capture)
+    monkeypatch.setattr("asonai.server.speaker_runtime.capture_segment", capture)
     async def record():
         async with runtime._capture_speaker_pcm(owner="test", seconds=5, capture_id="capture"):
             pass

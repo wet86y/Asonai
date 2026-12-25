@@ -40,7 +40,7 @@ const adapters = {
     ['return this.readBundles(only).map(', 'return vtPolicy.bundles(this.readBundles(only)).map('],
     ['if (PROTECTED_PLUGINS.has(entry.moduleName) ||', 'if (vtPolicy.protectedRow(actual?.options.id) || PROTECTED_PLUGINS.has(entry.moduleName) ||'],
     // 复用宿主自身的只读判定，避免先写入停用整个项目包的选择，随后才在重载时失败。
-    guard('protectsManager(name) {', 'if (name === "@voice-terminal/dsh-plugin") return true;'),
+    guard('protectsManager(name) {', 'if (name === "@asonai/dsh-plugin") return true;'),
     guard('setPluginEnabled(id, enabled) {',
       'vtPolicy.check([...this.ctx.loader.entries()].find(entry => entry.id === id)?.options.name);'),
     guard('setBundleEnabled(name, enabled) {', 'vtPolicy.check(name);'),

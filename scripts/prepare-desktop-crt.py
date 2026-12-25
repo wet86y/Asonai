@@ -6,8 +6,8 @@ import shutil
 import sys
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from voice_terminal.distribution import digest, manifest, verify
-from voice_terminal.paths import atomic_json
+from asonai.distribution import digest, manifest, verify
+from asonai.paths import atomic_json
 
 def prepare(source: Path, source_manifest: Path | None = None) -> Path:
     source = source.resolve()

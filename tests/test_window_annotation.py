@@ -6,7 +6,7 @@ import io
 import pytest
 from PIL import Image
 
-from voice_terminal.devices.window_annotation import WindowAnnotationStyle, annotate_window_image
+from asonai.devices.window_annotation import WindowAnnotationStyle, annotate_window_image
 
 
 def picture(width=431, height=257):

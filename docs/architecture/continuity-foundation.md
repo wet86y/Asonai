@@ -102,10 +102,10 @@ DSH（后台代理）的原始完整事件由宿主继续保存在其会话目�
 
 项目唤醒任务已经成功完成并归档后，再调用取消工具会保留原完成状态和投递历史，返回“已完成，未执行取消”的回执；取消不能撤回已经发生的提醒。删除归档记录仍使用既有独立入口。
 
-统一插件中的 `voice-terminal-wake-tasks`（保留的唤醒任务加载行）组件独立保存并调度项目任务。任意 DSH 根会话均可用
+统一插件中的 `asonai-wake-tasks`（保留的唤醒任务加载行）组件独立保存并调度项目任务。任意 DSH 根会话均可用
 `wake_task_create/list/update/delete`（创建、列出、更新、取消语音链路任务工具）管理项目任务，快捷工具
 `schedule_wake`（创建简易唤醒任务）和 `cancel_wake`（取消简易唤醒任务）仍可用。任务与创建会话的存活状态无关，
-保存在 DSH home（DSH 用户数据目录）的 `storages/voice-terminal-wake-tasks.json`（项目任务文件）。
+保存在 DSH home（DSH 用户数据目录）的 `storages/asonai-wake-tasks.json`（项目任务文件）。
 
 根代理用 `schedule_wake` 或 `wake_task_create` 创建任务时，从当前会话最近 240 条模型可见消息中选取文字。序列化后的参考最多为 100,000 个字符，优先保留最新指令，再按时间正序保存。会话重置后，只有新上下文中仍可见的材料能进入新任务参考。工作台手动创建的任务使用空参考。到期消息包含任务标识、投递目标和任务正文，模型需要创建时的背景时可调用 `read_wake_reference`（读取冻结参考工具）。
 
@@ -122,11 +122,11 @@ DSH（后台代理）的原始完整事件由宿主继续保存在其会话目�
 - `publish_voice_event`（投递语音事件）没有显式 `event_id`（事件标识）时，Wake Tasks（定时任务插件）使用现有 DSH 会话标识和 `callId`（工具调用标识）生成稳定事件标识。同一工具调用被恢复或重放时，Voice 持久信箱只收下一份事件。
 - `activation_id`（语音激活标识）只标识当前 Voice activation（语音激活）。`turn`（回合号）、`step`（步骤号）和 `callId`（工具调用标识）沿用 DSH 执行记录关联回合过程；不增加 `run_id`（运行标识）或任务字段。
 - 任务 `status`（任务状态）只表示调度状态，如 `pending`（待触发）、`archived`（已归档）和 `cancelled`（已取消）；`delivery_history`（投递历史）只表示任务消息已持久投递。这两者都不表示执行成功、失败或运行中。任务存储 `schema_version`（结构版本）保持不变。未来如需展示单次执行结果，应使用独立的执行记录。
-- Voice terminal tool（语音终端工具）在 Voice 确认结果已收下后调用 `exec.concludeTurn`（结束当前回合）。Bridge（桥接层）只清理该工具开始时捕获、且仍与当前相同的 `activation_id`（语音激活标识）；普通 `tool/result`（工具结果）不会取消 DSH Agent（代理）。显式 `session.cancel`（取消会话）、`session.reset`（同会话上下文重置）、旧事务的 `session.retire`（退役会话）及原绑定失效处理会取消并结算整个 DSH Agent（代理）。
+- Asonai tool（呼应工具）在 Voice 确认结果已收下后调用 `exec.concludeTurn`（结束当前回合）。Bridge（桥接层）只清理该工具开始时捕获、且仍与当前相同的 `activation_id`（语音激活标识）；普通 `tool/result`（工具结果）不会取消 DSH Agent（代理）。显式 `session.cancel`（取消会话）、`session.reset`（同会话上下文重置）、旧事务的 `session.retire`（退役会话）及原绑定失效处理会取消并结算整个 DSH Agent（代理）。
 
 项目插件提供 `schedule_wake`（创建简易唤醒任务）、`cancel_wake`（取消简易唤醒任务）、`read_wake_reference`（读取冻结参考）、`wake_task_create`（创建项目任务）、`wake_task_list`（列出项目任务）、`wake_task_update`（更新项目任务）、`wake_task_delete`（取消项目任务）及 `publish_voice_event`（投递语音事件）。官方 `schedule_create/list/view/edit`（创建、列出、查看、编辑自动化任务工具）处理宿主自动化任务；两套工具名不同。
 
-项目任务存储位于 DSH home（DSH 用户数据目录）的 `storages/voice-terminal-wake-tasks.json`（项目任务文件）。插件迁移旧 Voice `wake-tasks.json`（旧语音任务文件）中的可转换项目任务，并保持已有项目任务和历史不变；它不导入官方 Schedule（自动化任务），也不改写 DSH 的原生任务存储。更新保留用户已有官方功能选择，旧版仅记录在会话日志中的官方提醒按官方迁移方式处理。Voice Terminal（语音终端）的“唤醒任务”页只展示项目任务。
+项目任务存储位于 DSH home（DSH 用户数据目录）的 `storages/asonai-wake-tasks.json`（项目任务文件）。插件迁移旧 Voice `wake-tasks.json`（旧语音任务文件）中的可转换项目任务，并保持已有项目任务和历史不变；它不导入官方 Schedule（自动化任务），也不改写 DSH 的原生任务存储。更新保留用户已有官方功能选择，旧版仅记录在会话日志中的官方提醒按官方迁移方式处理。Asonai（呼应）的“唤醒任务”页只展示项目任务。
 
 间隔规则使用现有项目任务计时与投递流程，范围为 1 分钟至 24 小时并按整分钟设置。`loop`（是否持续循环）缺省时为持续循环；有限任务用 `trigger_count`（总触发次数）设定包含首次在内的成功投递次数。次数达到后任务归档；失败重试不消耗次数。新字段为可选存储成员，旧间隔任务仍按持续循环读取，`schema_version`（存储结构版本）保持不变。
 

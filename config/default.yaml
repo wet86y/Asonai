@@ -86,9 +86,9 @@ audio:
 wake:
   enabled: false
   provider: transcript # 主识别流文字匹配
-  keyword: "hei claw"
-  keyword_label: "HEI_CLAW"
-  keywords: ["hei claw"] # 兼容旧词表，按配置顺序使用
+  keyword: "呼应"
+  keyword_label: "呼应"
+  keywords: ["呼应"] # 兼容旧词表，按配置顺序使用
   threshold: 0.25 # 仅兼容历史设置，音素匹配使用独立相似度
   # 以下参数只供旧版离线对照脚本复现实验，运行时不再使用。
   keywords_score: 1.5

@@ -22,7 +22,7 @@ describe('desktop preflight（桌面预检）', () => {
       if (command === 'new_production_command') return { accepted: args?.text }
     })
     vi.stubGlobal('__TAURI_INTERNALS__', { invoke })
-    vi.stubGlobal('__VOICE_AGENT_DEBUG__', true)
+    vi.stubGlobal('__ASONAI_AGENT_DEBUG__', true)
     expect(await locateNativeInvoker()?.invoke('new_production_command', { text: '原值' })).toEqual({ accepted: '替换后' })
     expect(invoke).toHaveBeenCalledWith('agent_debug_trace_native', {
       point: 'new_production_command', stage: 'result', value: { accepted: '替换后' }, callId: 8,

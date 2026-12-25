@@ -23,11 +23,11 @@ import asyncio
 from collections import deque
 from types import SimpleNamespace
 
-from voice_terminal.controller.episode_controller import EpisodeController
-from voice_terminal.controller.realtime_controller import RealtimeController
-from voice_terminal.controller.turn_workspace import AudioFrame, TurnWorkspace
-from voice_terminal.kws.keywords import strip_wake_prefix
-from voice_terminal.vad.barge_in import BargeInGate
+from asonai.controller.episode_controller import EpisodeController
+from asonai.controller.realtime_controller import RealtimeController
+from asonai.controller.turn_workspace import AudioFrame, TurnWorkspace
+from asonai.kws.keywords import strip_wake_prefix
+from asonai.vad.barge_in import BargeInGate
 
 class _RecordingKws:
     running = True

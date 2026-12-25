@@ -6,10 +6,10 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from voice_terminal.server.speaker_runtime import SpeakerRuntimeMixin
-from voice_terminal.speaker.protocol import encode_pcm
-from voice_terminal.speaker.state import SpeakerStateConfig
-from voice_terminal.speaker.worker import SpeakerWorkerEngine
+from asonai.server.speaker_runtime import SpeakerRuntimeMixin
+from asonai.speaker.protocol import encode_pcm
+from asonai.speaker.state import SpeakerStateConfig
+from asonai.speaker.worker import SpeakerWorkerEngine
 
 
 class _RecordingEmbeddingModel:
@@ -35,7 +35,7 @@ def _worker(model: _RecordingEmbeddingModel) -> SpeakerWorkerEngine:
 
 
 def _settings_runtime(model: _RecordingEmbeddingModel):
-    from voice_terminal.speaker.state import SpeakerStateMachine
+    from asonai.speaker.state import SpeakerStateMachine
 
     config = SpeakerStateConfig(
         confirm_threshold=0.60, continuity_threshold=0.50,
@@ -101,7 +101,7 @@ def test_settings_test_and_worker_share_off_grid_final_window():
     test_model = _RecordingEmbeddingModel()
     runtime = _settings_runtime(test_model)
     with patch(
-        "voice_terminal.server.speaker_runtime.voiced_ranges_for_windows",
+        "asonai.server.speaker_runtime.voiced_ranges_for_windows",
         side_effect=_fully_voiced_ranges,
     ):
         result = SpeakerRuntimeMixin._score_speaker_audio_owned(
@@ -126,7 +126,7 @@ def test_settings_short_window_is_eligible_but_turn_gate_stays_two_seconds():
     model = _RecordingEmbeddingModel()
     runtime = _settings_runtime(model)
     with patch(
-        "voice_terminal.server.speaker_runtime.voiced_ranges_for_windows",
+        "asonai.server.speaker_runtime.voiced_ranges_for_windows",
         side_effect=_fully_voiced_ranges,
     ):
         result = SpeakerRuntimeMixin._score_speaker_audio_owned(

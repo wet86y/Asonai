@@ -33,12 +33,12 @@ class DualDisplay {
         public Worker(bool images) {
             observation = images;
             string app = Path.Combine(root,"client","app");
-            var info = new ProcessStartInfo(Path.Combine(app,"VoiceTerminalDesktop.exe"),
+            var info = new ProcessStartInfo(Path.Combine(app,"AsonaiDesktop.exe"),
                 images ? "--screen-observation-worker" : "--device-worker") {
                 UseShellExecute=false, RedirectStandardInput=true, RedirectStandardOutput=true,
                 WorkingDirectory=root, CreateNoWindow=true };
-            info.EnvironmentVariables[images ? "VOICE_OBSERVATION_TOKEN" : "VOICE_DEVICE_WORKER_TOKEN"] = token;
-            info.EnvironmentVariables["VOICE_DEVICE_HELPER_PATH"] = Path.Combine(app,@"tools\dsh-cua\win-x64\dsh-cua-windows.exe");
+            info.EnvironmentVariables[images ? "ASONAI_OBSERVATION_TOKEN" : "ASONAI_DEVICE_WORKER_TOKEN"] = token;
+            info.EnvironmentVariables["ASONAI_DEVICE_HELPER_PATH"] = Path.Combine(app,@"tools\dsh-cua\win-x64\dsh-cua-windows.exe");
             p = Process.Start(info);
             input = new BinaryReader(p.StandardOutput.BaseStream);
             output = new BinaryWriter(p.StandardInput.BaseStream);
@@ -113,9 +113,9 @@ class DualDisplay {
     static int exitCode=1;
     [STAThread] static int Main() {
         SetProcessDpiAwarenessContext(new IntPtr(-4));
-        using (var form = new Form { Text="VoxLock dual monitor test", Size=new Size(620,360), TopMost=true,
+        using (var form = new Form { Text="Asonai dual monitor test", Size=new Size(620,360), TopMost=true,
                 StartPosition=FormStartPosition.CenterScreen, AutoScaleMode=AutoScaleMode.None }) {
-            var edit = new TextBox { AccessibleName="VoxLock note",Location=new Point(20,30),Width=400 };
+            var edit = new TextBox { AccessibleName="Asonai note",Location=new Point(20,30),Width=400 };
             form.Controls.Add(edit);
             form.Shown += delegate {
                 var hwnd = form.Handle;
@@ -151,7 +151,7 @@ class DualDisplay {
                                 var bounds=(Row)win["rect"];
                                 Log(new {屏幕=display["monitor_id"],请求点=new {x,y},实际位置=bounds,每英寸点数=GetDpiForWindow(hwnd)});
                                 Check(Math.Abs(Num(bounds["x"])-x)<=16 && Math.Abs(Num(bounds["y"])-y)<=16,"窗口落点异常");
-                                var note=(Row)worker.Program("findControl",new {appHandle,windowId,role="Edit",name="VoxLock note",timeoutMs=3000});
+                                var note=(Row)worker.Program("findControl",new {appHandle,windowId,role="Edit",name="Asonai note",timeoutMs=3000});
                                 string text="屏幕测试 "+display["index"];
                                 worker.Program("replaceTextVerified",new {appHandle,windowId,snapshotId=note["snapshotId"],elementId=note["elementId"],text,rollback=false});
                                 Check((string)form.Invoke(new Func<string>(()=>edit.Text))==text,"后台写入读回失败");

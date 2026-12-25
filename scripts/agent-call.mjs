@@ -8,7 +8,7 @@ import { createInterface } from 'node:readline'
 import { parseArgs } from 'node:util'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
-const defaultEntry = resolve(root, '.local/VoiceTerminal.exe')
+const defaultEntry = resolve(root, '.local/Asonai.exe')
 
 export class AgentError extends Error {
   constructor(message, exitCode = 2) { super(message); this.exitCode = exitCode }
@@ -26,7 +26,7 @@ export class AgentClient extends EventEmitter {
     this.failure = null
     this.closed = false
     this.stderr = ''
-    const executable = entry ?? (floatingPreview ? resolve(root, '.local/build/desktop/product/debug/VoiceTerminalDesktop.exe') : defaultEntry)
+    const executable = entry ?? (floatingPreview ? resolve(root, '.local/build/desktop/product/debug/AsonaiDesktop.exe') : defaultEntry)
     const parameters = floatingPreview ? ['--agent-stdio', '--ui-preview', '--floating-preview', '--root', root] : ['--agent-stdio']
     this.child = startProcess(executable, parameters, { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] })
     this.completion = new Promise((resolveDone, rejectDone) => {

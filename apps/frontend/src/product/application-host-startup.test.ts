@@ -15,14 +15,14 @@ afterEach(() => {
   host.stop()
   host.snapshot.value = null
   host.sessionInvalid.value = false
-  delete window.__VOICE_APPLICATION__
+  delete window.__ASONAI_APPLICATION__
   vi.useRealTimers()
   vi.unstubAllGlobals()
 })
 
 it('启动状态推送已连接但静默时，兜底读取真实就绪状态并在完成后停止额外轮询', async () => {
   vi.useFakeTimers()
-  window.__VOICE_APPLICATION__ = { managed: true, origin: 'http://127.0.0.1:10001',
+  window.__ASONAI_APPLICATION__ = { managed: true, origin: 'http://127.0.0.1:10001',
     voice_api_url: '', voice_ws_url: '' }
   let stream!: { onopen: (() => void) | null }
   vi.stubGlobal('EventSource', class {

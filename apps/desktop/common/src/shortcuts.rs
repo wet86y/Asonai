@@ -15,7 +15,7 @@ mod platform {
             },
         },
     };
-    const DESCRIPTION: &str = "Voice Terminal · 受管工作区正式入口";
+    const DESCRIPTION: &str = "Asonai · 受管工作区正式入口";
     fn wide(text: &str) -> Vec<u16> {
         text.encode_utf16().chain(Some(0)).collect()
     }
@@ -66,7 +66,7 @@ mod platform {
             Ok(String::from_utf16_lossy(&actual)
                 .trim_end_matches('\0')
                 .eq_ignore_ascii_case(&target.to_string_lossy())
-                && String::from_utf16_lossy(&description).trim_end_matches('\0') == DESCRIPTION
+                && String::from_utf16_lossy(&description).trim_end_matches('\0') == if target.ends_with("VoiceTerminal.exe") { "Voice Terminal · 受管工作区正式入口" } else { DESCRIPTION }
                 && arguments[0] == 0)
         })();
         result.unwrap_or(false)
@@ -81,7 +81,7 @@ mod platform {
         previous: Option<&Path>,
     ) -> Result<PathBuf, String> {
         unsafe {
-            let target = root.join("VoiceTerminal.exe");
+            let target = root.join("Asonai.exe");
             let name = root.file_name().unwrap_or_default().to_string_lossy();
             let id = crate::resources::load(&root.join("portable.json"))?["workspace_id"]
                 .as_str()
@@ -92,9 +92,9 @@ mod platform {
                 .filter(|value| value.is_ascii_alphanumeric() || *value == '-' || *value == '_')
                 .collect::<String>();
             let candidates = [
-                desktop.join("Voice Terminal.lnk"),
-                desktop.join(format!("Voice Terminal - {name}.lnk")),
-                desktop.join(format!("Voice Terminal - {name} - {id}.lnk")),
+                desktop.join("Asonai.lnk"),
+                desktop.join(format!("Asonai - {name}.lnk")),
+                desktop.join(format!("Asonai - {name} - {id}.lnk")),
             ];
             let shortcut = candidates
                 .into_iter()
@@ -102,7 +102,7 @@ mod platform {
                     !path.exists()
                         || matches(path, &target)
                         || previous
-                            .is_some_and(|source| matches(path, &source.join("VoiceTerminal.exe")))
+                            .is_some_and(|source| matches(path, &source.join("Asonai.exe")))
                 })
                 .ok_or("桌面快捷方式名称均已被其他文件使用。")?;
             let link = shell()?;
@@ -122,14 +122,15 @@ mod platform {
             persist
                 .Save(PCWSTR(filename.as_ptr()), true)
                 .map_err(|e| format!("桌面快捷方式创建失败：{e}"))?;
-            if let Some(source) = previous {
+            {
                 for entry in std::fs::read_dir(&desktop).map_err(|e| e.to_string())? {
                     let path = entry.map_err(|e| e.to_string())?.path();
                     if path != shortcut
                         && path
                             .extension()
                             .is_some_and(|ext| ext.eq_ignore_ascii_case("lnk"))
-                        && matches(&path, &source.join("VoiceTerminal.exe"))
+                        && (previous.is_some_and(|source| matches(&path, &source.join("Asonai.exe")))
+                            || matches(&path, &root.join("VoiceTerminal.exe")))
                     {
                         std::fs::remove_file(path).map_err(|e| e.to_string())?;
                     }
@@ -148,7 +149,7 @@ mod platform {
             let root = base.join("中文 工作区");
             std::fs::create_dir_all(&desktop).unwrap();
             std::fs::create_dir_all(&root).unwrap();
-            std::fs::write(root.join("VoiceTerminal.exe"), b"formal entry").unwrap();
+            std::fs::write(root.join("Asonai.exe"), b"formal entry").unwrap();
             crate::workspace::atomic_json(
                 &root.join("portable.json"),
                 &serde_json::json!({"workspace_id":"test-workspace"}),
@@ -160,12 +161,12 @@ mod platform {
         fn collision_preserves_unowned_file_and_reinstall_updates_own_link() {
             let _com = Com::new().unwrap();
             let (base, desktop, root) = fixture();
-            let other = desktop.join("Voice Terminal.lnk");
+            let other = desktop.join("Asonai.lnk");
             std::fs::write(&other, b"unowned shortcut").unwrap();
             unsafe {
                 let link = create_in(&desktop, &root, None).unwrap();
-                assert_eq!(link, desktop.join("Voice Terminal - 中文 工作区.lnk"));
-                assert!(matches(&link, &root.join("VoiceTerminal.exe")));
+                assert_eq!(link, desktop.join("Asonai - 中文 工作区.lnk"));
+                assert!(matches(&link, &root.join("Asonai.exe")));
                 assert_eq!(create_in(&desktop, &root, None).unwrap(), link);
             }
             assert_eq!(std::fs::read(other).unwrap(), b"unowned shortcut");
@@ -178,8 +179,8 @@ mod platform {
             let target = base.join("搬迁目标");
             std::fs::create_dir_all(&target).unwrap();
             std::fs::copy(
-                source.join("VoiceTerminal.exe"),
-                target.join("VoiceTerminal.exe"),
+                source.join("Asonai.exe"),
+                target.join("Asonai.exe"),
             )
             .unwrap();
             std::fs::copy(source.join("portable.json"), target.join("portable.json")).unwrap();
@@ -187,8 +188,8 @@ mod platform {
                 let old = create_in(&desktop, &source, None).unwrap();
                 let new = create_in(&desktop, &target, Some(&source)).unwrap();
                 assert_eq!(old, new);
-                assert!(matches(&new, &target.join("VoiceTerminal.exe")));
-                assert!(!matches(&new, &source.join("VoiceTerminal.exe")));
+                assert!(matches(&new, &target.join("Asonai.exe")));
+                assert!(!matches(&new, &source.join("Asonai.exe")));
             }
             std::fs::remove_dir_all(base).unwrap();
         }
@@ -200,7 +201,7 @@ mod platform {
             std::fs::write(&invalid, b"not a directory").unwrap();
             assert!(unsafe { create_in(&invalid, &root, None) }.is_err());
             assert_eq!(
-                std::fs::read(root.join("VoiceTerminal.exe")).unwrap(),
+                std::fs::read(root.join("Asonai.exe")).unwrap(),
                 b"formal entry"
             );
             std::fs::remove_dir_all(base).unwrap();

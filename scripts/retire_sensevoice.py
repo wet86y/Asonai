@@ -13,10 +13,10 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from voice_terminal.analysis.snapshot import verify_snapshot
-from voice_terminal.distribution import manifest
-from voice_terminal.model_installation import inspect_installed_model
-from voice_terminal.paths import atomic_json
+from asonai.analysis.snapshot import verify_snapshot
+from asonai.distribution import manifest
+from asonai.model_installation import inspect_installed_model
+from asonai.paths import atomic_json
 
 OLD_WEIGHT_SHA256 = "833ca2dcfdf8ec91bd4f31cfac36d6124e0c459074d5e909aec9cabe6204a3ea"
 

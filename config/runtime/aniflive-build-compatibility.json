@@ -3,7 +3,7 @@
   "runtime_contract": {
     "revision": 1,
     "upstream_commit": "9bc349d3a71362b3bfdccbc630983809800954fd",
-    "source_patch_revisions": [3, 5, 6],
+    "source_patch_revisions": [3, 5, 6, 7],
     "model_family": "gsv-v2proplus",
     "backend": "TensorRT-11",
     "runtime_packages": {
@@ -69,15 +69,15 @@
         "voice_terminal/tts/aniflive_service.py": "fce7874b6d3c84beba12a84561bfa8e0114a6e8e6c980255e0a0f34afdd4d3ae"
       },
       "runtime_adapter": {
-        "voice_terminal/tts/aniflive_native.py": "2b0c58d6cbdfec40ebf82a587bb3c294d3d72d19b79c66d50e404ec56eb59a25",
-        "voice_terminal/tts/aniflive_environment.py": "e089cd3f5235e9a0f0f70f45800ddf30cf9f3207df49701946b36c8620133802",
-        "voice_terminal/tts/aniflive_worker.py": "ba263a06f036ee7d4ed830ff77186742cabc14cf0e9f3a045e8ef8dd7375a7ed",
-        "voice_terminal/tts/aniflive_build_diagnostics.py": "6b4652c6ef78fa8c02815a7ff0817cbc599828541ed58a6679b3ec8061e2af80",
-        "scripts/run-aniflive.py": "960e2b7de84214e85d82ebd53ccc193e4ba273f80ac9c9ce0fa73c3f4d39ec88",
-        "voice_terminal/tts/aniflive_aliases.py": "58609d3cd0ab7310ac10f6a3508304eef6e2e8fc33ae32ddff1931930cf94453",
-        "voice_terminal/tts/aniflive_shared.py": "1e3d4a92586da4ef8f3f3167aae5dd6833f559edc3f75b904333fc71a06067f6",
-        "voice_terminal/tts/aniflive_service.py": "bfe508465678e06a39aff1c0379ce129d8627ac4c361b384a3ae2b3cb0e5640a",
-        "voice_terminal/tts/aniflive_export.py": "5d3ea75ee6a76960d5eddbb5768c03d936d6ec7aae86bc54ed605553f32da1c8"
+        "asonai/tts/aniflive_native.py": "b0096921ca8ad91658316dc8735ca63eaa7b0a4e6feeeea18762296e0e7059af",
+        "asonai/tts/aniflive_environment.py": "c5c186d8526fe6432d0b68c9339fbf5b60ae4a90a4ac72b5aca6d1644351bf50",
+        "asonai/tts/aniflive_worker.py": "ba263a06f036ee7d4ed830ff77186742cabc14cf0e9f3a045e8ef8dd7375a7ed",
+        "asonai/tts/aniflive_build_diagnostics.py": "6b4652c6ef78fa8c02815a7ff0817cbc599828541ed58a6679b3ec8061e2af80",
+        "scripts/run-aniflive.py": "12a71cd78ead005fc08c233fcb9a22c11993fe1a50a91dbf5af9209fd33ada07",
+        "asonai/tts/aniflive_aliases.py": "58609d3cd0ab7310ac10f6a3508304eef6e2e8fc33ae32ddff1931930cf94453",
+        "asonai/tts/aniflive_shared.py": "be524875c6de4d127aac1bd193fd5306fc8fce4a633cef049789d3593a96c293",
+        "asonai/tts/aniflive_service.py": "c70906f3b544a870f3f8fd875ebc5f9f8d83e97ecd75b2d4bb5f69203dfb35a9",
+        "asonai/tts/aniflive_export.py": "e174693fe92d4bef0ba69b1cc778be652d46f57b1817055e530dff8ca7530edf"
       },
       "reason": "旧修订引擎保留原始身份；当前桥接增加参考目录的事务式准备，不更改引擎计算。"
     },
@@ -127,15 +127,15 @@
         "voice_terminal/tts/aniflive_export.py": "5d3ea75ee6a76960d5eddbb5768c03d936d6ec7aae86bc54ed605553f32da1c8"
       },
       "runtime_adapter": {
-        "voice_terminal/tts/aniflive_native.py": "2b0c58d6cbdfec40ebf82a587bb3c294d3d72d19b79c66d50e404ec56eb59a25",
-        "voice_terminal/tts/aniflive_environment.py": "e089cd3f5235e9a0f0f70f45800ddf30cf9f3207df49701946b36c8620133802",
-        "voice_terminal/tts/aniflive_worker.py": "ba263a06f036ee7d4ed830ff77186742cabc14cf0e9f3a045e8ef8dd7375a7ed",
-        "voice_terminal/tts/aniflive_build_diagnostics.py": "6b4652c6ef78fa8c02815a7ff0817cbc599828541ed58a6679b3ec8061e2af80",
-        "scripts/run-aniflive.py": "960e2b7de84214e85d82ebd53ccc193e4ba273f80ac9c9ce0fa73c3f4d39ec88",
-        "voice_terminal/tts/aniflive_aliases.py": "58609d3cd0ab7310ac10f6a3508304eef6e2e8fc33ae32ddff1931930cf94453",
-        "voice_terminal/tts/aniflive_shared.py": "1e3d4a92586da4ef8f3f3167aae5dd6833f559edc3f75b904333fc71a06067f6",
-        "voice_terminal/tts/aniflive_service.py": "bfe508465678e06a39aff1c0379ce129d8627ac4c361b384a3ae2b3cb0e5640a",
-        "voice_terminal/tts/aniflive_export.py": "5d3ea75ee6a76960d5eddbb5768c03d936d6ec7aae86bc54ed605553f32da1c8"
+        "asonai/tts/aniflive_native.py": "b0096921ca8ad91658316dc8735ca63eaa7b0a4e6feeeea18762296e0e7059af",
+        "asonai/tts/aniflive_environment.py": "c5c186d8526fe6432d0b68c9339fbf5b60ae4a90a4ac72b5aca6d1644351bf50",
+        "asonai/tts/aniflive_worker.py": "ba263a06f036ee7d4ed830ff77186742cabc14cf0e9f3a045e8ef8dd7375a7ed",
+        "asonai/tts/aniflive_build_diagnostics.py": "6b4652c6ef78fa8c02815a7ff0817cbc599828541ed58a6679b3ec8061e2af80",
+        "scripts/run-aniflive.py": "12a71cd78ead005fc08c233fcb9a22c11993fe1a50a91dbf5af9209fd33ada07",
+        "asonai/tts/aniflive_aliases.py": "58609d3cd0ab7310ac10f6a3508304eef6e2e8fc33ae32ddff1931930cf94453",
+        "asonai/tts/aniflive_shared.py": "be524875c6de4d127aac1bd193fd5306fc8fce4a633cef049789d3593a96c293",
+        "asonai/tts/aniflive_service.py": "c70906f3b544a870f3f8fd875ebc5f9f8d83e97ecd75b2d4bb5f69203dfb35a9",
+        "asonai/tts/aniflive_export.py": "e174693fe92d4bef0ba69b1cc778be652d46f57b1817055e530dff8ca7530edf"
       },
       "reason": "修订5引擎保留原始构建身份；当前桥接增加参考目录的事务式准备，不更改引擎计算。"
     }

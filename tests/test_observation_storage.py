@@ -5,11 +5,11 @@ import json
 
 import pytest
 
-from voice_terminal.screen_observation.storage import ObservationStorage
-from voice_terminal.screen_observation.archive import ObservationArchive, ObservationExpired
-from voice_terminal.screen_observation.coordinator import ObservationCycle
-from voice_terminal.screen_observation.service import ScreenObservationService
-from voice_terminal.session.ledger import SessionLedger
+from asonai.screen_observation.storage import ObservationStorage
+from asonai.screen_observation.archive import ObservationArchive, ObservationExpired
+from asonai.screen_observation.coordinator import ObservationCycle
+from asonai.screen_observation.service import ScreenObservationService
+from asonai.session.ledger import SessionLedger
 from tests.test_observation_coordinator import Transport, material
 
 
@@ -84,7 +84,7 @@ def test_reference_encoding_reuses_ready_mosaic_without_rereading_the_archive(tm
 
 def test_subtitle_preparation_does_not_wait_for_cold_reference_encoding(tmp_path, monkeypatch):
     import threading
-    from voice_terminal.providers import request_encoding
+    from asonai.providers import request_encoding
 
     async def run():
         ledger = SessionLedger()
@@ -451,7 +451,7 @@ def test_parallel_subtitle_preparation_for_different_images_does_not_discard_rea
 
 def test_cancelled_external_read_holds_source_until_disk_thread_finishes(tmp_path, monkeypatch):
     import threading
-    from voice_terminal.screen_observation.archive import ObservationReadLease
+    from asonai.screen_observation.archive import ObservationReadLease
 
     async def run():
         ledger = SessionLedger()

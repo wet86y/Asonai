@@ -539,8 +539,8 @@ mod tests {
 
     fn executable() -> PathBuf {
         PathBuf::from(
-            std::env::var_os("VOXLOCK_TEST_FFMPEG")
-                .expect("显式采集集成测试需要 VOXLOCK_TEST_FFMPEG（测试采集程序绝对路径）"),
+            std::env::var_os("ASONAI_TEST_FFMPEG")
+                .expect("显式采集集成测试需要 ASONAI_TEST_FFMPEG（测试采集程序绝对路径）"),
         )
     }
     use std::path::PathBuf;
@@ -548,7 +548,7 @@ mod tests {
     #[test]
     #[ignore = "采集进程异常退出专项：验证父进程立即结束时作业对象回收采集子进程"]
     fn hard_exit_reaps_ffmpeg_capture_process_without_rust_destructors() {
-        const CHILD_ROOT: &str = "VOXLOCK_TEST_CAPTURE_CRASH_ROOT";
+        const CHILD_ROOT: &str = "ASONAI_TEST_CAPTURE_CRASH_ROOT";
         if let Some(root) = std::env::var_os(CHILD_ROOT) {
             let input = vec![
                 "-t".into(),

@@ -6,8 +6,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from voice_terminal import process_log
-from voice_terminal.providers.aniflive_server import AnifLiveTtsServer
+from asonai import process_log
+from asonai.providers.aniflive_server import AnifLiveTtsServer
 
 
 def test_process_log_rotates_with_a_fixed_number_of_files(tmp_path):

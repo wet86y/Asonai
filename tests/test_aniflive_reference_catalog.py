@@ -1,6 +1,6 @@
 """AnifLive（本地语音）参考资料的配对与路径边界。"""
-from voice_terminal.tts.aniflive_reference_catalog import discover_references
-from voice_terminal.tts.aniflive_import import AnifLiveImportService, _atomic_json, _file_id, _persist_reference_candidates
+from asonai.tts.aniflive_reference_catalog import discover_references
+from asonai.tts.aniflive_import import AnifLiveImportService, _atomic_json, _file_id, _persist_reference_candidates
 import json
 import pytest
 
@@ -140,7 +140,7 @@ def test_reference_bundle_survives_removal_of_staging(tmp_path):
 
 @pytest.mark.parametrize('failures', [1, 3])
 def test_reference_bundle_publication_retries_transient_windows_locks_without_losing_source(tmp_path, monkeypatch, failures):
-    from voice_terminal.tts import aniflive_import
+    from asonai.tts import aniflive_import
     stage = tmp_path / 'stage'; stage.mkdir()
     data = tmp_path / 'data'; data.mkdir()
     task_id = 'a' * 32
@@ -216,8 +216,8 @@ def test_import_stage_preserves_all_scene_references(tmp_path, monkeypatch, base
     assert receipt['default_audio'] is None
     assert receipt['validation_audio'] == 'references/neutral.wav'
     assert receipt['recommendation_audio'] == ('references/neutral.wav' if recommended else None)
-    from voice_terminal.tts.voices import ModelVoiceLibraries
-    from voice_terminal.tts.aniflive_reference_registration import register_reference_bundle
+    from asonai.tts.voices import ModelVoiceLibraries
+    from asonai.tts.aniflive_reference_registration import register_reference_bundle
     package = tmp_path / 'package'
     profile = package / 'voices' / 'default'
     profile.mkdir(parents=True)
@@ -226,7 +226,7 @@ def test_import_stage_preserves_all_scene_references(tmp_path, monkeypatch, base
         'reference_text': 'hello', 'reference_language': 'zh'}), encoding='utf-8')
     owner = ModelVoiceLibraries(data / 'tts')
     library = owner.for_model('test-voice')
-    from voice_terminal.tts.aniflive_models import AnifLiveModelRegistry
+    from asonai.tts.aniflive_models import AnifLiveModelRegistry
     monkeypatch.setattr(AnifLiveModelRegistry, 'resolve', lambda self, model, verify_hashes=False: (package, 'revision', {}))
     service.voice_libraries = owner
     (data / 'state').mkdir(exist_ok=True)
@@ -244,7 +244,7 @@ def test_import_stage_preserves_all_scene_references(tmp_path, monkeypatch, base
         snapshot = library.resolve('test-voice', library.active_selection)
         assert [row['tag'] for row in snapshot.references] == ['soft']
     else:
-        from voice_terminal.tts.voices import VoiceLibraryError
+        from asonai.tts.voices import VoiceLibraryError
         with pytest.raises(VoiceLibraryError, match='默认合成参考未登记'):
             library.resolve('test-voice', library.active_selection)
     assert library.asset_path(voice['references'][0]['asset_id']).is_file()
@@ -309,8 +309,8 @@ def test_long_base_reference_is_preserved_before_conversion_is_blocked(tmp_path,
 
 def test_bundled_preset_reference_can_be_registered_without_remote_scene_files(tmp_path, monkeypatch):
     from tests.test_tts_voices import _wav_bytes
-    from voice_terminal.tts.voices import ModelVoiceLibraries
-    from voice_terminal.tts.aniflive_models import AnifLiveModelRegistry
+    from asonai.tts.voices import ModelVoiceLibraries
+    from asonai.tts.aniflive_models import AnifLiveModelRegistry
     local = tmp_path / 'local'; data = local / 'data'; data.mkdir(parents=True)
     package = tmp_path / 'package'; profile = package / 'voices/default'; profile.mkdir(parents=True)
     (profile / 'reference.wav').write_bytes(_wav_bytes())
@@ -333,9 +333,9 @@ def test_bundled_preset_reference_can_be_registered_without_remote_scene_files(t
 
 
 def test_independent_policy_survives_conversion_input_preparation_and_lazy_library_creation(tmp_path):
-    from voice_terminal.tts.aniflive_install import AnifLiveInstallTask
-    from voice_terminal.tts.voices import ModelVoiceLibraries
-    from voice_terminal.tts.aniflive_reference_registration import register_model_default
+    from asonai.tts.aniflive_install import AnifLiveInstallTask
+    from asonai.tts.voices import ModelVoiceLibraries
+    from asonai.tts.aniflive_reference_registration import register_model_default
     from tests.test_tts_voices import _wav_bytes
     local = tmp_path / 'local'; local.mkdir()
     source = tmp_path / 'source'; source.mkdir()

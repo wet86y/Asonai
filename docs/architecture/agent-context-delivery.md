@@ -52,5 +52,5 @@
 
 1. [主语音模型请求](../../tests/test_voice_context_projection.py)核对工具目录、清单短号、预览去重与下一步历史。[倾听与计时](../../tests/test_continue_listening.py)区分预约到期、实际静默和最近发言时间。
 2. [自然语言澄清](../../tests/test_user_clarification.py)及[根交付交错场景](../../tests/test_event_delivery.py)覆盖分次回答、关闭、失联、未读、重启和清除。协议字段见[根交流读取与确认](bridge-2.0-protocol.md#根代理随步读取交流)。
-3. [宿主工具说明](../../integrations/dsh/voice-terminal/test/bridge/tool-guidance.test.mjs)核对当步声明。[作业续接](../../integrations/dsh/voice-terminal/test/bridge/job-continuation.test.mjs)检查真实模型请求中的待答副本、原作业结果及核查子代理分工。
-4. [加载器联调](../../integrations/dsh/voice-terminal/test/fixtures/loader-run.mjs)核对绑定根、独立控制台、观察和调研工作代理的最终请求，并检查没有独立研究监控调用。[请求生命周期](../../integrations/dsh/voice-terminal/test/bridge/request-lifecycle.test.mjs)核对定时消息与落盘身份。模型使用受控响应，真实用户是否听到仍须依据播放记录判断。
+3. [宿主工具说明](../../integrations/dsh/asonai/test/bridge/tool-guidance.test.mjs)核对当步声明。[作业续接](../../integrations/dsh/asonai/test/bridge/job-continuation.test.mjs)检查真实模型请求中的待答副本、原作业结果及核查子代理分工。
+4. [加载器联调](../../integrations/dsh/asonai/test/fixtures/loader-run.mjs)核对绑定根、独立控制台、观察和调研工作代理的最终请求，并检查没有独立研究监控调用。[请求生命周期](../../integrations/dsh/asonai/test/bridge/request-lifecycle.test.mjs)核对定时消息与落盘身份。模型使用受控响应，真实用户是否听到仍须依据播放记录判断。

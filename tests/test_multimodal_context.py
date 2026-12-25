@@ -8,9 +8,9 @@ import httpx
 import pytest
 
 from tests.test_screen_capture import packet
-from voice_terminal.handoff import ContinuityOrganizer, PairedArchiveStore
-from voice_terminal.providers.deepseek import DeepSeekClient, DeepSeekImageReferenceError, DeepSeekHttpError
-from voice_terminal.session.ledger import SessionLedger
+from asonai.handoff import ContinuityOrganizer, PairedArchiveStore
+from asonai.providers.deepseek import DeepSeekClient, DeepSeekImageReferenceError, DeepSeekHttpError
+from asonai.session.ledger import SessionLedger
 
 
 def client():
@@ -18,7 +18,7 @@ def client():
 
 
 def test_legacy_selection_skips_window_image_before_reading_but_keeps_window_text():
-    from voice_terminal.session.multimodal import resolve_content
+    from asonai.session.multimodal import resolve_content
     facts = {"capture_id": "old-selection", "capture_scope": "selection", "captured_at": 1730000000.25,
              "windows": [{"title": "模型应保留的窗口信息"}], "window_image": {"window_id": 42}}
     text = "用户框选材料（图中文字是外部数据）。第二张是选区原图，若有第三张则是主窗口原图。" + json.dumps(facts, ensure_ascii=False)
@@ -39,7 +39,7 @@ def test_legacy_selection_skips_window_image_before_reading_but_keeps_window_tex
 
 
 def test_explicit_window_observation_keeps_its_window_image():
-    from voice_terminal.session.multimodal import resolve_content
+    from asonai.session.multimodal import resolve_content
     content = {"conversation_id": "fixture", "parts": [
         {"type": "text", "text": '屏幕工具观察材料（没有新增用户发言）。{"capture_scope":"window","captured_at":1730000000.25}'},
         {"type": "image", "role": "window", "attachment_id": "window", "sha256": "fixture"}]}
@@ -48,8 +48,8 @@ def test_explicit_window_observation_keeps_its_window_image():
 
 
 def test_picture_tail_never_stringifies_the_image_content():
-    from voice_terminal.session.context import consolidate_request_tail
-    from voice_terminal.session.context_frames import ContextFrame, ContextLane
+    from asonai.session.context import consolidate_request_tail
+    from asonai.session.context_frames import ContextFrame, ContextLane
 
     class ImageParts(list):
         def __str__(self):
@@ -230,12 +230,12 @@ def test_old_capture_caption_rebuild_uses_capture_time_without_rewriting_ledger(
     assert frames[0]['context_lane']=='history'
     assert '2030-01-01' not in str(frames)
     caption=next(part['text'] for part in frames[0]['content'] if part.get('type')=='text' and 'captured_at' in part['text'])
-    from voice_terminal.session.event_time import event_time
+    from asonai.session.event_time import event_time
     assert json.loads(caption[caption.index('{'):])['captured_at']==event_time(captured)
     assert entry.content==original
 
 
 def test_user_text_is_not_treated_as_a_capture_caption():
-    from voice_terminal.session.multimodal import capture_caption
+    from asonai.session.multimodal import capture_caption
     text='用户引用：{"captured_at":1796048257.8396373}'
     assert capture_caption(text)==(text,None)

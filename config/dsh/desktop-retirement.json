@@ -1,5 +1,5 @@
 {
-  "path": "bundles/voice-terminal/native/win32/device-helper.ps1",
+  "path": "bundles/asonai/native/win32/device-helper.ps1",
   "sha256": "87c757dfc866fd157c0da8cef07d71b974beb048a05e82ad9cfdf9721031373f",
   "fields": {
     "path": "退役的受管配置档相对路径",

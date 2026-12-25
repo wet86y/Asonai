@@ -16,11 +16,11 @@ import zipfile
 
 ROOT = next(p for p in Path(__file__).resolve().parents if (p / 'pyproject.toml').is_file())
 sys.path.insert(0, str(ROOT))
-from voice_terminal import __version__  # __version__（源码版本）：避免发布清单显示旧版本。
-from voice_terminal.distribution import digest, files, manifest, require_stopped, safe_path, verify, verify_install
-from voice_terminal.dsh.profile import build_profile
-from voice_terminal.dsh.official import OFFICIAL_SOURCE_KIND, load_official_artifact, validate_official_runtime
-from voice_terminal.paths import atomic_json
+from asonai import __version__  # __version__（源码版本）：避免发布清单显示旧版本。
+from asonai.distribution import digest, files, manifest, require_stopped, safe_path, verify, verify_install
+from asonai.dsh.profile import build_profile
+from asonai.dsh.official import OFFICIAL_SOURCE_KIND, load_official_artifact, validate_official_runtime
+from asonai.paths import atomic_json
 from scripts.dsh_cua import ARTIFACT as CUA_ARTIFACT, verify_cua
 from scripts.dsh_app_cast import ARTIFACT as CAST_ARTIFACT, verify as verify_cast
 from scripts.dsh_animator import ARTIFACT as ANIMATOR_ARTIFACT, verify as verify_animator
@@ -199,7 +199,7 @@ def collect_program(program: Path, desktop: Path, *, include_desktop: bool = Tru
         raise FileNotFoundError("缺少官方 libopus 1.6.1 共享库，请运行 scripts/prepare-libopus.ps1（固定 Opus 准备）。")
     shutil.copy2(opus_runtime, program / "opus.dll")
     if include_desktop:
-        shutil.copy2(desktop / "VoiceTerminalDesktop.exe", program / "VoiceTerminalDesktop.exe")
+        shutil.copy2(desktop / "AsonaiDesktop.exe", program / "AsonaiDesktop.exe")
         collect_desktop_crt(program)
     else:
         crt_target = program / "tools/python-crt"
@@ -211,7 +211,7 @@ def collect_program(program: Path, desktop: Path, *, include_desktop: bool = Tru
     startup_assets.mkdir(parents=True)
     for name in ("startup.css", "app-icon.svg"):
         shutil.copy2(ROOT / "apps/desktop/boot" / name, startup_assets / name)
-    for relative in ("voice_terminal", "apps/server", "config/dsh", "config/shadow_agent", "config/templates", "config/resources", "config/runtime"):
+    for relative in ("asonai", "apps/server", "config/dsh", "config/shadow_agent", "config/templates", "config/resources", "config/runtime"):
         local_audio = ("assets/aniflive", "assets/tts") if relative == "config/resources" else ()
         copy_tree(ROOT / relative, program / relative, exclude_trees=local_audio)
     # 旧安装路径与组件目录使用同一份预处理配置。
@@ -242,19 +242,19 @@ def collect_program(program: Path, desktop: Path, *, include_desktop: bool = Tru
     shutil.copy2(ROOT / "scripts/download-sources.mjs", program / "scripts/download-sources.mjs")
     shutil.copy2(ROOT / "scripts/download-sources.ps1", program / "scripts/download-sources.ps1")
     build_profile(ROOT, ROOT / ".local/build/dsh/bundles", program / "config/dsh/profile")
-    from voice_terminal.dsh.distribution import target_spec, check_plugin
+    from asonai.dsh.distribution import target_spec, check_plugin
     check_plugin(program, target_spec(program))
 
 
 def root_files(output: Path, desktop: Path) -> list[dict]:
     output.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(desktop / 'VoiceTerminal.exe', output / 'VoiceTerminal.exe')
+    shutil.copy2(desktop / 'Asonai.exe', output / 'Asonai.exe')
     shutil.copy2(ROOT / 'scripts/verify-package.ps1', output / 'Verify-Package.ps1')
     (output / '使用与环境说明.md').write_text("""# 使用与环境说明
 
-双击 VoiceTerminal.exe（正式入口）启动。正式入口从自身位置解析工作区，使用 app（已发布本体）内的业务与静态界面，无须源码仓库。系统 WebView2（网页运行引擎）由安装器引导安装。关闭窗口隐藏到托盘；请通过应用或托盘的退出操作回收服务。
+双击 Asonai.exe（正式入口）启动。正式入口从自身位置解析工作区，使用 app（已发布本体）内的业务与静态界面，无须源码仓库。系统 WebView2（网页运行引擎）由安装器引导安装。关闭窗口隐藏到托盘；请通过应用或托盘的退出操作回收服务。
 
-首次安装和重装使用 VoiceTerminalSetup.exe（分发安装器）。安装器展开本体，并用随包官方种子权重离线安装CAM++（声纹嵌入模型），卸载旧WeSpeaker（旧声纹模型）资源及旧注册档案。既有CAM++档案、其他用户数据、工作区编号、其他模型和运行环境保留，模型总清单及组件登记同步更新；失败或未提交中断恢复旧内容。其他组件进入正式程序的组件管理页面完成下载、导入与配置。Verify-Package.ps1（本体校验）不依赖后端环境。项目许可证见 LICENSE.txt（项目许可证文本），AEC/VAD（回声消除/语音活动检测）静态依赖声明见 app/licenses/native-audio/（原生音频第三方许可证与专利目录）。新模型需重新录制主人声纹，既有筛选及主人打断设置偏好保留。
+首次安装和重装使用 AsonaiSetup.exe（分发安装器）。安装器展开本体，并用随包官方种子权重离线安装CAM++（声纹嵌入模型），卸载旧WeSpeaker（旧声纹模型）资源及旧注册档案。既有CAM++档案、其他用户数据、工作区编号、其他模型和运行环境保留，模型总清单及组件登记同步更新；失败或未提交中断恢复旧内容。其他组件进入正式程序的组件管理页面完成下载、导入与配置。Verify-Package.ps1（本体校验）不依赖后端环境。项目许可证见 LICENSE.txt（项目许可证文本），AEC/VAD（回声消除/语音活动检测）静态依赖声明见 app/licenses/native-audio/（原生音频第三方许可证与专利目录）。新模型需重新录制主人声纹，既有筛选及主人打断设置偏好保留。
 
 portable.json（工作区布局）使用 schema=2（第二版）：app（程序本体）、runtimes/python（后端环境）、runtimes/dsh（代理宿主）、models（模型）、data（用户数据）、cache（缓存）、tmp（临时区）、backups（备份）。请整体移动工作区；移动后可直接双击正式入口，不使用系统用户目录定位记录。应用提供工作区切换与整体迁移。
 
@@ -262,7 +262,7 @@ portable.json（工作区布局）使用 schema=2（第二版）：app（程序�
 
 源码项目的 npm run desktop:start（正式启动）与双击共用正式入口。npm run desktop:publish（本地发布）构建并事务替换程序本体；npm run dev（源码热更新）通过同一正式入口显式传入 --dev（调试开关）与 --source-root（源码目录）。源码调试保持同一工作区、组件和退出逻辑。同一工作区不能同时启动普通模式与源码调试模式。界面演示使用独立缓存。
 """, encoding='utf-8')
-    return [{"path":name,"size":(output / name).stat().st_size,"sha256":digest(output / name)} for name in ('VoiceTerminal.exe','Verify-Package.ps1','使用与环境说明.md')]
+    return [{"path":name,"size":(output / name).stat().st_size,"sha256":digest(output / name)} for name in ('Asonai.exe','Verify-Package.ps1','使用与环境说明.md')]
 
 
 def atomic_bytes(path: Path, value: bytes) -> None:
@@ -279,9 +279,9 @@ def atomic_bytes(path: Path, value: bytes) -> None:
 
 def refresh_program(output: Path, desktop: Path, build: str, dsh_runtime=None, python_runtime=None, models=None, webview2=None) -> None:
     """固定目录发布：仅暂存变更组件；旧组件同盘重命名，事务成功后回收。"""
-    from voice_terminal.local_layout import default_portable, read_portable
-    from voice_terminal.local_files import remove_tree
-    from voice_terminal.local_update import install, recover, update_lock
+    from asonai.local_layout import default_portable, read_portable
+    from asonai.local_files import remove_tree
+    from asonai.local_update import install, recover, update_lock
     output = output.resolve()
     output.mkdir(parents=True, exist_ok=True)
     with update_lock(output):
@@ -318,7 +318,7 @@ def refresh_program(output: Path, desktop: Path, build: str, dsh_runtime=None, p
                 if kind == 'dsh':
                     metadata = json.loads((source / 'runtime.json').read_text(encoding='utf-8-sig'))
                     if metadata.get('source_kind') == 'npm_package':
-                        from voice_terminal.dsh.distribution import inspect_runtime, is_current, target_spec
+                        from asonai.dsh.distribution import inspect_runtime, is_current, target_spec
                         inspect_runtime(program, source, full=True)
                         if sources[kind] and not is_current(metadata, target_spec(program)):
                             raise ValueError('DSH（代理宿主）候选与新程序适配要求不符')

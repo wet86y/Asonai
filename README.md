@@ -1,13 +1,13 @@
 <p align="center">
-  <img src="apps/desktop/src-tauri/icons/icon.png" alt="Voice Terminal 图标" width="88" height="88">
+  <img src="apps/desktop/src-tauri/icons/icon.png" alt="Asonai 图标" width="88" height="88">
 </p>
 
-<h1 align="center">Voice Terminal</h1>
+<h1 align="center">Asonai</h1>
 
 <p align="center"><strong>低延迟、低成本、易配置的个人语音 Agent</strong></p>
 
 <p align="center">
-  <a href="https://github.com/wet86y/voice-terminal/releases/latest"><img alt="最新版本" src="https://img.shields.io/github/v/release/wet86y/voice-terminal?label=%E6%9C%80%E6%96%B0%E7%89%88%E6%9C%AC&color=%2350c878"></a>
+  <a href="https://github.com/wet86y/Asonai/releases/latest"><img alt="最新版本" src="https://img.shields.io/github/v/release/wet86y/Asonai?label=%E6%9C%80%E6%96%B0%E7%89%88%E6%9C%AC&color=%2350c878"></a>
   <a href="LICENSE"><img alt="许可证" src="https://img.shields.io/badge/license-Apache%202.0-blue.svg"></a>
   <img alt="平台" src="https://img.shields.io/badge/platform-Windows%2010%20%2F%2011%20x64-0078d4?logo=windows&logoColor=white">
   <img alt="状态" src="https://img.shields.io/badge/status-%E5%BC%80%E5%8F%91%E4%B8%AD-orange">
@@ -26,7 +26,7 @@
 
 ## 关于项目
 
-Voice Terminal 最开始是准备作为 [OpenClaw](https://github.com/openclaw) 的语音交互插件做的——毕竟谁不幻想一个随叫随到的语音 agent 管家呢？
+Asonai 最开始是准备作为 [OpenClaw](https://github.com/openclaw) 的语音交互插件做的——毕竟谁不幻想一个随叫随到的语音 agent 管家呢？
 
 后来个人小巧思越攒越多，项目架构越来越复杂，插件已经承载不了我需要的功能。索性直接把它转为独立产品。
 
@@ -150,7 +150,7 @@ MiniMax（在线模型供应方）主语音请求固定使用低强度思考，�
 **1. 下载安装器**（Windows 10 / 11 x64，操作系统与处理器平台；文件大小以发行页为准）
 
 ```powershell
-Start-Process "https://github.com/wet86y/voice-terminal/releases/latest"
+Start-Process "https://github.com/wet86y/Asonai/releases/latest"
 ```
 
 **2. 安装并启动** —— 启动安装器，选择工作区、展开程序、创建桌面快捷方式，启动主程序。
@@ -186,7 +186,7 @@ Start-Process "https://github.com/wet86y/voice-terminal/releases/latest"
 
 ### 本地开发
 
-本地开发和用户使用同一套正式程序。本机正式入口是 `.local/VoiceTerminal.exe`；对外分发 `.local/releases/installer/VoiceTerminalSetup.exe`，只负责选择工作区、展开或重装同一正式程序包、创建桌面快捷方式与启动交接。组件下载、导入、配置及维护全部由正式程序承担。详见[统一正式程序与分发安装器](docs/guides/unified-product-installer.md)及[当前交付](docs/releases/current-release.md)。
+本地开发和用户使用同一套正式程序。本机正式入口是 `.local/Asonai.exe`；对外分发 `.local/releases/installer/AsonaiSetup.exe`，只负责选择工作区、展开或重装同一正式程序包、创建桌面快捷方式与启动交接。组件下载、导入、配置及维护全部由正式程序承担。详见[统一正式程序与分发安装器](docs/guides/unified-product-installer.md)及[当前交付](docs/releases/current-release.md)。
 
 源码开发复用项目 `.local/portable.json` 指定的开发业务环境：Python 位于 `.local/runtimes/python/`，Node.js 从 `.local/runtimes/dsh/runtime.json` 解析。开发依赖由 npm 安装在根目录 `node_modules/`；原生构建工具保存在 `.local/tools/`，构建输出统一进入 `.local/build/`。
 
@@ -261,11 +261,11 @@ MINIMAX_API_KEY=
 - `.local/data/config/local.yaml`：保存当前非密钥运行参数，不提交真实凭据。
 - `.local/data/persona/`：`personality.md`（人格风格）和 `user.md`（用户资料）；通过设置页保存后由新会话载入，当前会话保留原快照。自定义指令条目保存后才是对当前会话的后续请求立即生效，详见[上下文与工具规范](docs/architecture/context-and-tools.md)。源码 `config/templates/persona/` 只用于补齐缺失资料。
 - `config/shadow_agent/`：后台执行指令和工具策略。
-- `config/dsh/`：后台执行宿主基线；目标版本以 `runtime.lock.json`（宿主锁）为准，项目插件版本以 `integrations/dsh/voice-terminal/package.json`（插件清单）为准。维护要求见[DSH 插件维护手册](docs/guides/dsh-plugin-maintenance.md)。
+- `config/dsh/`：后台执行宿主基线；目标版本以 `runtime.lock.json`（宿主锁）为准，项目插件版本以 `integrations/dsh/asonai/package.json`（插件清单）为准。维护要求见[DSH 插件维护手册](docs/guides/dsh-plugin-maintenance.md)。
 - `.local/data/config/product-settings.json`：唤醒词、静默、后台执行、自定义指令和声纹设置等非密钥内容。
 - `.local/data/speaker/`：声纹注册资料、模板和特征指纹。
 
-诊断日志集中在工作区 `cache/logs`，属于可回收缓存，保留 **100 MiB** 总预算（`VOICE_LOG_BUDGET_MB`，设为 `0` 关闭）。
+诊断日志集中在工作区 `cache/logs`，属于可回收缓存，保留 **100 MiB** 总预算（`ASONAI_LOG_BUDGET_MB`，设为 `0` 关闭）。
 
 ### 测试与验收
 

@@ -2,7 +2,7 @@
 
 ## 边界
 
-语音预设保留锁定宿主及其作业登记表。预设中原 `tool-jobs`（作业工具）装配行只加载 `@voice-terminal/dsh-plugin/job-controls`（项目作业控制入口）。[派生来源](../../config/dsh/tool-jobs-upstream.lock.json)记录宿主版本、源码内容摘要和许可证，构建时校验来源，功能包保留原许可。未绑定语音根的普通控制台使用宿主原有交付路径。角色与持久化委派见[代理运行、权限与提交](./dsh-agent-contracts.md)。
+语音预设保留锁定宿主及其作业登记表。预设中原 `tool-jobs`（作业工具）装配行只加载 `@asonai/dsh-plugin/job-controls`（项目作业控制入口）。[派生来源](../../config/dsh/tool-jobs-upstream.lock.json)记录宿主版本、源码内容摘要和许可证，构建时校验来源，功能包保留原许可。未绑定语音根的普通控制台使用宿主原有交付路径。角色与持久化委派见[代理运行、权限与提交](./dsh-agent-contracts.md)。
 
 长会话保存历史和材料。普通作业和委派绑定根会话、语音代次、控制代次的稳定执行身份及原发起者。一次模型评估的结束不撤销原任务。一次步骤包含一次模型决策和它发出的工具批次，传输失败后同一步可能有多次请求。作业在自己的取消信号下结算。模型主动查询的次数、模型实际请求次数和实际执行次数分别核算。
 
@@ -34,7 +34,7 @@
 
 ## 交付与恢复
 
-修订程序化工具或共享交付链路时，按[程序调用回执同步要求](../development/tool-integration.md#程序调用回执同步要求)验收模型首个可用结果。对照[原件与首尾展示](../../integrations/dsh/voice-terminal/src/bridge/job-controls/original.ts)、[通知投递](../../integrations/dsh/voice-terminal/src/bridge/job-controls/voice.ts)和[模型请求合并](../../integrations/dsh/voice-terminal/src/bridge/root-materials.ts)，检查同一作业在各路径中保留的诊断和恢复依据。
+修订程序化工具或共享交付链路时，按[程序调用回执同步要求](../development/tool-integration.md#程序调用回执同步要求)验收模型首个可用结果。对照[原件与首尾展示](../../integrations/dsh/asonai/src/bridge/job-controls/original.ts)、[通知投递](../../integrations/dsh/asonai/src/bridge/job-controls/voice.ts)和[模型请求合并](../../integrations/dsh/asonai/src/bridge/root-materials.ts)，检查同一作业在各路径中保留的诊断和恢复依据。
 
 活动所有者与原语音会话、代次、控制代次和原作业都匹配时才能交付。普通委派还保留原父代理和运行身份。命令的中间受理回执不能充当最终结果。后台图文使用可信消息携带正文、附件与原件复用元数据，长文本按执行端上限和正式投影上限裁剪。普通宿主通知继续按 `inlineOutputBytes`（通知内联字节数，默认 2048）处理。根代理正式投影采用独立路径，单个文本块最多 65536 字节并服从更小的作业输出上限。
 
@@ -94,9 +94,9 @@
 
 ## 验证入口
 
-- `node integrations/dsh/voice-terminal/test-source.mjs`（宿主源码回归）覆盖批次、直接派发、交付、角色、压缩恢复和工具合同。
-- [批次、直接委派和插话测试](../../integrations/dsh/voice-terminal/test/bridge/job-continuation.test.mjs)验证深度 0、1、2 的工具清单、原激活续接、同树通信与请求追踪。
-- [多设备观察测试](../../integrations/dsh/voice-terminal/test/bridge/computer-tools.test.mjs)验证同设备别名、换屏、重连、窗口查验和续页。
+- `node integrations/dsh/asonai/test-source.mjs`（宿主源码回归）覆盖批次、直接派发、交付、角色、压缩恢复和工具合同。
+- [批次、直接委派和插话测试](../../integrations/dsh/asonai/test/bridge/job-continuation.test.mjs)验证深度 0、1、2 的工具清单、原激活续接、同树通信与请求追踪。
+- [多设备观察测试](../../integrations/dsh/asonai/test/bridge/computer-tools.test.mjs)验证同设备别名、换屏、重连、窗口查验和续页。
 - [观察请求恢复测试](../../tests/test_observation_job_recovery.py)覆盖只查原请求、同一请求的共享恢复额度及未建立观察时的清理。
 - `node --test tests/job-accounting.test.mjs`（离线作业统计回归）校验撤回、领取、不同形式的图文及步骤归属。
 - [作业离线核算](../../scripts/dsh-diagnose/README.md#作业调用核算)按会话输出作业和请求关联、耗时及重复查询线索。精确发送时间、失败尝试和费用需另接同场景的传输账本。

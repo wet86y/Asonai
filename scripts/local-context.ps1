@@ -41,7 +41,7 @@ function Get-LocalContext {
     $Python = Join-Path $Root $Selection.python
     $CodeRoot = if ($ProgramRoot) { $ProgramRoot } else { Join-Path $Root $Selection.app }
     if (Test-Path -LiteralPath $Python -PathType Leaf) {
-      $ResolveNode = 'import sys; from pathlib import Path; sys.path.insert(0, sys.argv[1]); from voice_terminal.dsh.distribution import resolve_node, target_spec; print(resolve_node(Path(sys.argv[1]), Path(sys.argv[2]), target_spec(Path(sys.argv[1])))[0])'
+      $ResolveNode = 'import sys; from pathlib import Path; sys.path.insert(0, sys.argv[1]); from asonai.dsh.distribution import resolve_node, target_spec; print(resolve_node(Path(sys.argv[1]), Path(sys.argv[2]), target_spec(Path(sys.argv[1])))[0])'
       $ResolvedNode = & $Python -B -X utf8 -c $ResolveNode $CodeRoot $Root 2>$null
       if ($LASTEXITCODE -eq 0 -and $ResolvedNode) { $Node = [string]$ResolvedNode }
     } elseif (-not $Metadata.node_environment) {
@@ -54,14 +54,14 @@ function Get-LocalContext {
 function Set-LocalEnvironment {
   param($Context, [string]$Program = '')
   if (-not $Program) { $Program = $Context.Program }
-  $env:VOICE_INSTALL_ROOT = $Context.Root
-  $env:VOICE_PROGRAM_ROOT = $Program
-  $env:VOICE_LAUNCH_CHANNEL = 'product' # product（统一正式程序）；旧渠道标签不控制管理权限。
-  $env:VOICE_SOURCE_DEBUG = if ([IO.Path]::GetFullPath($Program) -ne [IO.Path]::GetFullPath($Context.Program)) {'1'} else {$null} # VOICE_SOURCE_DEBUG（显式业务源码调试）。
-  $env:VOICE_DATA_DIR = $Context.Data
-  $env:VOICE_MODEL_DIR = $Context.Models
-  $env:VOICE_DSH_RUNTIME = $Context.Dsh
-  $env:VOICE_NODE_EXECUTABLE = $Context.Node
+  $env:ASONAI_INSTALL_ROOT = $Context.Root
+  $env:ASONAI_PROGRAM_ROOT = $Program
+  $env:ASONAI_LAUNCH_CHANNEL = 'product' # product（统一正式程序）；旧渠道标签不控制管理权限。
+  $env:ASONAI_SOURCE_DEBUG = if ([IO.Path]::GetFullPath($Program) -ne [IO.Path]::GetFullPath($Context.Program)) {'1'} else {$null} # ASONAI_SOURCE_DEBUG（显式业务源码调试）。
+  $env:ASONAI_DATA_DIR = $Context.Data
+  $env:ASONAI_MODEL_DIR = $Context.Models
+  $env:ASONAI_DSH_RUNTIME = $Context.Dsh
+  $env:ASONAI_NODE_EXECUTABLE = $Context.Node
   $env:WEBVIEW2_BROWSER_EXECUTABLE_FOLDER = $null
   $env:PYTHONPYCACHEPREFIX = Join-Path $Context.Root 'cache/python'
   $env:PIP_CACHE_DIR = Join-Path $Context.Root 'cache/pip'

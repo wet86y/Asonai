@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
-from voice_terminal.kws.detector import KwsDetector
+from asonai.kws.detector import KwsDetector
 
 
 class _Stream:
@@ -83,7 +83,7 @@ def test_primary_label_is_the_first_configured_spelling():
 
 
 def test_discover_model_paths_validates_every_label(tmp_path):
-    from voice_terminal.kws.detector import discover_model_paths
+    from asonai.kws.detector import discover_model_paths
 
     model_dir = tmp_path / "kws"
     model_dir.mkdir()
@@ -105,7 +105,7 @@ def test_discover_model_paths_validates_every_label(tmp_path):
 
 
 def test_detector_rejects_a_file_missing_one_configured_label(tmp_path):
-    from voice_terminal.kws.detector import KwsError
+    from asonai.kws.detector import KwsError
 
     model_dir = tmp_path / "kws"
     model_dir.mkdir()

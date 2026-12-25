@@ -8,9 +8,9 @@ from fastapi import HTTPException
 
 
 def install(app, runtime, root, device_id):
-    from voice_terminal.devices.file_transfer import device_file_transfer_id
-    from voice_terminal.devices.screen import ScreenCaptureRouter, prepare_screen_codecs
-    from voice_terminal.screen_capture import ScreenCaptureConfig, ScreenCaptureService
+    from asonai.devices.file_transfer import device_file_transfer_id
+    from asonai.devices.screen import ScreenCaptureRouter, prepare_screen_codecs
+    from asonai.screen_capture import ScreenCaptureConfig, ScreenCaptureService
 
     screen = ScreenCaptureRouter(ScreenCaptureService(ScreenCaptureConfig(enabled=True)),
                                  runtime.devices, runtime.device_router,
@@ -103,7 +103,7 @@ def install(app, runtime, root, device_id):
             assert raw == b"s" * size
             return {"label": label, "bytes": size, "elapsed_ms": (time.perf_counter() - started) * 1000}
         finally:
-            from voice_terminal.devices.file_transfer import DeviceFileTransferError
+            from asonai.devices.file_transfer import DeviceFileTransferError
             with suppress(DeviceFileTransferError):  # 成功消费已按原合同关闭票据。
                 store.close(**binding)
 

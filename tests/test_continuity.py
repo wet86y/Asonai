@@ -6,11 +6,11 @@ import time
 from pathlib import Path
 from types import SimpleNamespace
 
-from voice_terminal.agent.episode import AgentEpisodeRuntime
-from voice_terminal.continuity import ContinuityManager
-from voice_terminal.session.context_frames import ContextLane
-from voice_terminal.session.ledger import SessionLedger
-from voice_terminal.session.runtime import ConversationRuntime
+from asonai.agent.episode import AgentEpisodeRuntime
+from asonai.continuity import ContinuityManager
+from asonai.session.context_frames import ContextLane
+from asonai.session.ledger import SessionLedger
+from asonai.session.runtime import ConversationRuntime
 
 
 def test_continuity_keeps_complete_document_and_clears_explicit_empty(tmp_path: Path):

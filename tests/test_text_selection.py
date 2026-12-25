@@ -3,7 +3,7 @@ import asyncio
 from datetime import datetime
 import pytest
 from tests.test_region_selection import fixture, message
-from voice_terminal.server.text_selection import TextInbox
+from asonai.server.text_selection import TextInbox
 
 
 @pytest.mark.asyncio
@@ -77,7 +77,7 @@ async def test_reject_incomplete_and_stale_text():
 @pytest.mark.asyncio
 async def test_manual_text_replay_after_episode_error_and_restart(tmp_path):
     from types import SimpleNamespace
-    from voice_terminal.session.ledger import SessionLedger
+    from asonai.session.ledger import SessionLedger
     runtime, ep, provider, wakes, _ = fixture()
     ep.ledger.attach_storage(tmp_path, resume=True)
     inbox = TextInbox(runtime, "fixture")

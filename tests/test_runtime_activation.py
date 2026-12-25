@@ -2,9 +2,9 @@
 from pathlib import Path
 import json
 import pytest
-from voice_terminal.application.environment import resolve_python
-from voice_terminal.local_layout import default_portable
-from voice_terminal.paths import atomic_json
+from asonai.application.environment import resolve_python
+from asonai.local_layout import default_portable
+from asonai.paths import atomic_json
 
 
 def fixture(root):

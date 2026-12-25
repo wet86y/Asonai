@@ -138,7 +138,7 @@ export interface ProductDeviceSnapshot {
 }
 
 function apiBaseUrl() {
-  const configuration = typeof window === 'undefined' ? undefined : window.__VOICE_APPLICATION__
+  const configuration = typeof window === 'undefined' ? undefined : window.__ASONAI_APPLICATION__
   if (configuration?.remote_mode === true) {
     throw new ProductApiError('远程产品请求不能使用客户端语音服务地址。', 501, {
       code: 'REMOTE_LOCAL_HTTP_DISABLED', // code（业务错误码）：禁止远程页面使用客户端本机 HTTP。

@@ -6,9 +6,9 @@ import zlib
 
 import pytest
 
-from voice_terminal.screen_observation.coordinator import ObservationCycle
-from voice_terminal.screen_observation.archive import ObservationExpired
-from voice_terminal.session.ledger import SessionLedger
+from asonai.screen_observation.coordinator import ObservationCycle
+from asonai.screen_observation.archive import ObservationExpired
+from asonai.session.ledger import SessionLedger
 
 
 def material(sequence):
@@ -22,7 +22,7 @@ def material(sequence):
         "frames": [{"sequence": sequence, "captured_at": sequence}]}, data
 
 
-from voice_terminal.screen_observation.stream import ObservationStream
+from asonai.screen_observation.stream import ObservationStream
 
 class Transport(ObservationStream):
     """正式推流接口的内存夹具；不模拟已退役的文件交付。"""
@@ -57,7 +57,7 @@ class Transport(ObservationStream):
 
 def test_image_ingest_and_encoding_start_independently_and_ready_memory_is_accounted(tmp_path, monkeypatch):
     import threading
-    from voice_terminal.providers import request_encoding
+    from asonai.providers import request_encoding
 
     async def run():
         cycle = ObservationCycle(tmp_path, Transport(), SessionLedger().secondary_mailbox,

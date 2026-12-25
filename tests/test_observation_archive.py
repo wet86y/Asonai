@@ -4,7 +4,7 @@ import zlib
 
 import pytest
 
-from voice_terminal.screen_observation import ObservationArchive, ObservationExpired
+from asonai.screen_observation import ObservationArchive, ObservationExpired
 
 
 def add(store, key, times, *, capture=None):
@@ -93,7 +93,7 @@ def test_hard_process_exit_leaves_no_cycle_pixels_on_disk(tmp_path):
     script = """import json,os,sys
 from pathlib import Path
 sys.path.insert(0,sys.argv[1])
-from voice_terminal.screen_observation.archive import ObservationArchive
+from asonai.screen_observation.archive import ObservationArchive
 root=Path(sys.argv[2]);archive=ObservationArchive(root,'cycle')
 archive.add(json.loads(sys.argv[3]),bytes.fromhex(sys.argv[4]))
 (root/'directory.txt').write_text(str(archive.path),encoding='utf-8')
@@ -109,7 +109,7 @@ os._exit(0)
 
 
 def test_rolling_reclaim_keeps_pending_and_pinned_evidence_and_reports_missing_period(tmp_path):
-    from voice_terminal.screen_observation.storage import ObservationStorage
+    from asonai.screen_observation.storage import ObservationStorage
     storage = ObservationStorage(tmp_path, memory_bytes=0, capacity_bytes=1024, clock=lambda: 1000.)
     archive = ObservationArchive(tmp_path, 'cycle', storage=storage)
     try:
@@ -141,7 +141,7 @@ def test_rolling_reclaim_keeps_pending_and_pinned_evidence_and_reports_missing_p
 
 
 def test_retirement_reclaims_only_finished_target_and_waits_for_own_read_lease(tmp_path):
-    from voice_terminal.screen_observation.storage import ObservationStorage
+    from asonai.screen_observation.storage import ObservationStorage
     from tests.test_observation_coordinator import material
     storage = ObservationStorage(tmp_path, memory_bytes=0, capacity_bytes=1024, clock=lambda: 1000.)
     first = ObservationArchive(tmp_path, 'cycle', storage=storage)

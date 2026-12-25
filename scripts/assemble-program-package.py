@@ -14,9 +14,9 @@ sys.path.insert(0, str(ROOT))
 spec = importlib.util.spec_from_file_location('desktop_assembler', ROOT / 'scripts/assemble-desktop.py')
 assembler = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(assembler)
-from voice_terminal import __version__
-from voice_terminal.distribution import digest, files, manifest, verify
-from voice_terminal.paths import atomic_json
+from asonai import __version__
+from asonai.distribution import digest, files, manifest, verify
+from asonai.paths import atomic_json
 
 
 def write_archive(stage: Path, archive: Path) -> None:
@@ -38,7 +38,7 @@ def write_archive(stage: Path, archive: Path) -> None:
 
 def bundle_speaker_seed(program: Path) -> dict:
     """CAM++升级种子：官方摘要校验后随本体交付，安装时离线装入外置模型目录。"""
-    from voice_terminal.resource_distribution import ResourceCatalog
+    from asonai.resource_distribution import ResourceCatalog
     model = ResourceCatalog(ROOT).specs['campplus-zh-cn-common']
     source = ROOT / '.local/models' / model.destination
     target = program / 'resources/model-seeds/campplus-zh-cn-common'
@@ -66,7 +66,7 @@ def assemble(desktop: Path, build: str = '', *, candidate: bool = False) -> Path
     if stage.exists():
         if stage.is_symlink() or stage.is_junction() or stage.resolve().parent != cache.resolve():
             raise ValueError('正式程序包暂存目录越界')
-        from voice_terminal.local_files import remove_tree
+        from asonai.local_files import remove_tree
         remove_tree(stage, cache)
     stage.mkdir()
     assembler.collect_program(stage / 'app', desktop)

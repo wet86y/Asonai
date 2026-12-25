@@ -79,7 +79,7 @@ def test_speaker_comparison_uses_allclose_and_distance_metrics():
 def test_vad_validation_backend_override_is_temporary_and_fallback_is_rejected():
     support = _load_script("vad_validation_support_test", "vad_validation_support.py")
 
-    from voice_terminal.resources import ResourcePolicy
+    from asonai.resources import ResourcePolicy
 
     class PolicyAwareDetector:
         def __init__(self, *, model_dir, device, end_silence_ms):
@@ -89,7 +89,7 @@ def test_vad_validation_backend_override_is_temporary_and_fallback_is_rejected()
             self.backend = ResourcePolicy.load().vad_backend
 
     for backend in ("funasr", "onnx"):
-        with patch("voice_terminal.vad.detector.FsmnVadDetector", PolicyAwareDetector):
+        with patch("asonai.vad.detector.FsmnVadDetector", PolicyAwareDetector):
             detector = support.build_vad_detector(
                 model_dir=Path("unused"),
                 expected_backend=backend,
@@ -104,7 +104,7 @@ def test_vad_validation_backend_override_is_temporary_and_fallback_is_rejected()
             self.backend = "funasr"
             self.load_error = "requested ONNX asset is unavailable"
 
-    with patch("voice_terminal.vad.detector.FsmnVadDetector", FallbackDetector):
+    with patch("asonai.vad.detector.FsmnVadDetector", FallbackDetector):
         try:
             support.build_vad_detector(
                 model_dir=Path("unused"),

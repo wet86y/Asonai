@@ -11,7 +11,7 @@ use std::{
     sync::{Arc, Mutex},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
-use voice_desktop_common::{
+use asonai_desktop_common::{
     device_file_channel::{self, FileChannelPeer, FileReceiver, UploadBegin},
     remote_import_contract::{
         valid_source_id, RemoteImportFileEntry, RemoteImportManifest, RemoteImportSourceTicket,
@@ -769,7 +769,7 @@ fn validate_request_id(value: &str) -> Result<(), String> {
 
 fn resource_import_request_id(request_id: &str, authenticated_device_id: &str) -> String {
     let mut digest = Sha256::new();
-    digest.update(b"voice-terminal-remote-import-v1\0");
+    digest.update(b"asonai-remote-import-v1\0");
     digest.update((authenticated_device_id.len() as u32).to_be_bytes());
     digest.update(authenticated_device_id.as_bytes());
     digest.update((request_id.len() as u32).to_be_bytes());

@@ -145,7 +145,7 @@ fn main() {
     }
     let mut build = cc::Build::new();
     if env::var_os("CARGO_FEATURE_QUALIFICATION").is_some() {
-        build.define("VOICE_DOWNLOAD_QUALIFICATION", None);
+        build.define("ASONAI_DOWNLOAD_QUALIFICATION", None);
     }
     build
         .cpp(true)

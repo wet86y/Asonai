@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from voice_terminal.providers.aniflive_server import AnifLiveTtsServer
+from asonai.providers.aniflive_server import AnifLiveTtsServer
 
 
 def test_invalid_ready_identity_is_logged_before_failure(tmp_path):

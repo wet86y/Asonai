@@ -18,10 +18,10 @@ $StampPath=Join-Path $DesktopRepo ".local/build/desktop/$Cache/build-stamp.json"
 $Stamp=Get-Content -LiteralPath $StampPath -Raw -Encoding UTF8 | ConvertFrom-Json
 if ($Stamp.role -ne 'installer' -or $Stamp.program_package_sha256 -ne (Get-Sha256File -LiteralPath $Package)) {throw '安装器内嵌包与当前统一程序包不一致。'}
 $Output=Join-Path $DesktopRepo ".local/releases/$Cache";New-Item -ItemType Directory -Path $Output -Force | Out-Null
-Copy-Item -LiteralPath (Join-Path $DesktopRepo ".local/build/desktop/$Cache/release/VoiceTerminalSetup.exe") -Destination (Join-Path $Output 'VoiceTerminalSetup.exe') -Force
+Copy-Item -LiteralPath (Join-Path $DesktopRepo ".local/build/desktop/$Cache/release/AsonaiSetup.exe") -Destination (Join-Path $Output 'AsonaiSetup.exe') -Force
 Copy-Item -LiteralPath $StampPath -Destination (Join-Path $Output 'build-stamp.json') -Force
 $Info=Get-Content (Join-Path $DesktopRepo '.local/build/program-package/package-info.json') -Raw -Encoding UTF8 | ConvertFrom-Json
-$Delivery=[ordered]@{schema=3;version=$Info.version;build=$Info.build;role='installer';entry='VoiceTerminalSetup.exe';size=(Get-Item -LiteralPath (Join-Path $Output 'VoiceTerminalSetup.exe')).Length;sha256=(Get-Sha256File -LiteralPath (Join-Path $Output 'VoiceTerminalSetup.exe'));program_package_sha256=$Info.sha256;fields=@{schema='独立安装器交付格式';version='产品版本';build='正式程序构建编号';role='installer（分发安装器）';entry='交付入口';size='安装器字节数';sha256='安装器 SHA-256（摘要）';program_package_sha256='与本地发布共用的正式程序包摘要'}}
+$Delivery=[ordered]@{schema=3;version=$Info.version;build=$Info.build;role='installer';entry='AsonaiSetup.exe';size=(Get-Item -LiteralPath (Join-Path $Output 'AsonaiSetup.exe')).Length;sha256=(Get-Sha256File -LiteralPath (Join-Path $Output 'AsonaiSetup.exe'));program_package_sha256=$Info.sha256;fields=@{schema='独立安装器交付格式';version='产品版本';build='正式程序构建编号';role='installer（分发安装器）';entry='交付入口';size='安装器字节数';sha256='安装器 SHA-256（摘要）';program_package_sha256='与本地发布共用的正式程序包摘要'}}
 [IO.File]::WriteAllText((Join-Path $Output 'delivery.json'),($Delivery | ConvertTo-Json -Depth 6),[Text.UTF8Encoding]::new($false))
-Write-Host "分发安装器：$Output/VoiceTerminalSetup.exe" -ForegroundColor Green
+Write-Host "分发安装器：$Output/AsonaiSetup.exe" -ForegroundColor Green
 } finally {Exit-DesktopPipeline}

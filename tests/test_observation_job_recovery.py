@@ -7,7 +7,7 @@ from tests.test_observation_delegation import GUIDE, setup
 
 
 def test_observation_lookup_never_creates_new_work(tmp_path, monkeypatch):
-    from voice_terminal.screen_observation.worker import ObservationControlError
+    from asonai.screen_observation.worker import ObservationControlError
 
     async def scenario():
         service, episode, _, _, _, calls, _ = setup(tmp_path, monkeypatch)
@@ -29,7 +29,7 @@ def test_observation_lookup_never_creates_new_work(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize("used,expected", [(True, 1), (False, 2)])
 def test_observer_open_uses_one_shared_recovery(tmp_path, monkeypatch, used, expected):
-    from voice_terminal.screen_observation.worker import ObservationControlError
+    from asonai.screen_observation.worker import ObservationControlError
 
     async def scenario():
         service, episode, _, _, _, _, _ = setup(tmp_path, monkeypatch)

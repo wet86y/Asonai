@@ -11,16 +11,16 @@ from unittest.mock import AsyncMock, Mock, patch
 import httpx
 import pytest
 
-from voice_terminal.config import AppConfig, PersonaConfig, DshConfig, WakeConfig
-from voice_terminal.model_registry import ModelRegistryService
-from voice_terminal.server.websocket import SessionRuntime, create_app
-from voice_terminal.server.product import ProductSettingsStore
+from asonai.config import AppConfig, PersonaConfig, DshConfig, WakeConfig
+from asonai.model_registry import ModelRegistryService
+from asonai.server.websocket import SessionRuntime, create_app
+from asonai.server.product import ProductSettingsStore
 from tests.test_model_registry import FakeVault
 
 
 @pytest.fixture
 def runtime(tmp_path, monkeypatch):
-    monkeypatch.setenv("VOICE_APP_PHASED_STARTUP", "1")
+    monkeypatch.setenv("ASONAI_APP_PHASED_STARTUP", "1")
     config = AppConfig(model_dir=tmp_path / "models", persona=PersonaConfig(directory=tmp_path / "persona"),
         dsh=replace(DshConfig(), home_dir=tmp_path / "dsh/home"), wake=WakeConfig(enabled=False))
     settings = ProductSettingsStore(path=tmp_path / "config/product-settings.json", config=config)
@@ -28,7 +28,7 @@ def runtime(tmp_path, monkeypatch):
 
 
 def test_device_gateway_listener_is_opt_in_and_port_conflict_does_not_abort_core(monkeypatch):
-    from voice_terminal.server import device_gateway
+    from asonai.server import device_gateway
     bind = Mock()
     monkeypatch.setattr(device_gateway, "bind_loopback", bind)
     runtime = SimpleNamespace(_device_gateway_enabled=False, _device_gateway_bind_error=None)
@@ -88,7 +88,7 @@ def test_stale_optional_credential_does_not_block_startup_balance_or_live_save(r
                                     vault=FakeVault())
     monkeypatch.setenv("DEEPSEEK_API_KEY", "")
     monkeypatch.setenv("MINIMAX_API_KEY", "")
-    monkeypatch.delenv("VOICE_APP_SKIP_DSH_STARTUP", raising=False)
+    monkeypatch.delenv("ASONAI_APP_SKIP_DSH_STARTUP", raising=False)
     startup_keys = []
     monkeypatch.setattr(runtime, "begin_dsh_start", lambda: startup_keys.append(runtime._api_key("DEEPSEEK_API_KEY")))
     monkeypatch.setattr(server, "SessionRuntime", Mock(return_value=runtime))
@@ -191,7 +191,7 @@ def test_first_session_dispatches_root_events_and_exchange_without_reinitializat
                                     registry=SimpleNamespace(begin_turn=Mock())),
         )
         try:
-            with patch("voice_terminal.server.websocket.EpisodeController", return_value=controller), \
+            with patch("asonai.server.websocket.EpisodeController", return_value=controller), \
                  patch.object(runtime.instruction_matcher, "configure", new=AsyncMock()), \
                  patch.object(runtime.hotwords, "configure", new=AsyncMock()), \
                  patch.object(runtime, "configure_dsh_approvals"), \
@@ -291,8 +291,8 @@ def test_wait_for_early_dsh_preserves_failure_without_implicit_second_start(runt
 @pytest.mark.parametrize("percent", [80.0, 94.9, None])
 def test_dsh_starts_in_parallel_below_95_even_when_model_resource_budget_would_block(runtime, percent):
     async def run():
-        with patch("voice_terminal.application.dsh_startup.startup_memory_percent", return_value=percent), \
-             patch("voice_terminal.application.startup_budget.sample_startup_resources", side_effect=AssertionError("代理不受模型资源预算影响")), \
+        with patch("asonai.application.dsh_startup.startup_memory_percent", return_value=percent), \
+             patch("asonai.application.startup_budget.sample_startup_resources", side_effect=AssertionError("代理不受模型资源预算影响")), \
              patch.object(runtime.dsh, "start", new=AsyncMock()) as start:
             runtime.begin_dsh_start()
             await asyncio.wait_for(runtime.dsh._start_task, .5)
@@ -304,7 +304,7 @@ def test_dsh_starts_in_parallel_below_95_even_when_model_resource_budget_would_b
 def test_dsh_waits_at_95_then_resumes_without_duplicate_start(runtime):
     percent = [95.0]
     async def run():
-        with patch("voice_terminal.application.dsh_startup.startup_memory_percent", side_effect=lambda: percent[0]), \
+        with patch("asonai.application.dsh_startup.startup_memory_percent", side_effect=lambda: percent[0]), \
              patch.object(runtime.dsh, "start", new=AsyncMock()) as start:
             runtime.begin_dsh_start()
             original = runtime.dsh._start_task
@@ -323,7 +323,7 @@ def test_dsh_waits_at_95_then_resumes_without_duplicate_start(runtime):
 
 def test_exit_during_dsh_memory_wait_never_launches_process(runtime):
     async def run():
-        with patch("voice_terminal.application.dsh_startup.startup_memory_percent", return_value=99), \
+        with patch("asonai.application.dsh_startup.startup_memory_percent", return_value=99), \
              patch.object(runtime.dsh, "start", new=AsyncMock()) as start:
             runtime.begin_dsh_start()
             await asyncio.sleep(.02)
@@ -344,10 +344,10 @@ def test_local_loader_does_not_connect_asr_or_create_session(runtime):
     fake_capture = Mock()
     fake_capture.processor = fake_audio
     async def run():
-        with patch("voice_terminal.audio.levels.AudioLevelMeter"), \
-             patch("voice_terminal.devices.local.ProcessAudioCapture", return_value=fake_capture) as capture_factory, \
-             patch("voice_terminal.server.websocket.FsmnVadDetector", return_value=fake_vad) as vad, \
-             patch("voice_terminal.server.websocket.AsrWorkerClient") as asr, \
+        with patch("asonai.audio.levels.AudioLevelMeter"), \
+             patch("asonai.devices.local.ProcessAudioCapture", return_value=fake_capture) as capture_factory, \
+             patch("asonai.server.websocket.FsmnVadDetector", return_value=fake_vad) as vad, \
+             patch("asonai.server.websocket.AsrWorkerClient") as asr, \
              patch.object(runtime, "_restore_or_persist_voice_identity"), \
              patch.object(runtime, "_initialize_speaker", new=AsyncMock()):
             await runtime.initialize_local()
@@ -367,7 +367,7 @@ def test_local_loader_does_not_connect_asr_or_create_session(runtime):
 
 
 def test_slow_speaker_review_does_not_block_input_or_republish_superseded_templates(runtime):
-    from voice_terminal.speaker.features import CAMPLUS_FRONTEND_VERSION
+    from asonai.speaker.features import CAMPLUS_FRONTEND_VERSION
     profile = runtime.speaker_profile
     fingerprint = {"model_id": profile.model_id, "frontend_version": CAMPLUS_FRONTEND_VERSION}
     profile.replace_templates([("旧", (1., 0.), {})], fingerprint=fingerprint)
@@ -401,7 +401,7 @@ def test_slow_speaker_review_does_not_block_input_or_republish_superseded_templa
 
 
 def test_switching_speaker_model_releases_old_references_before_background_review(runtime):
-    from voice_terminal.speaker.features import CAMPLUS_FRONTEND_VERSION
+    from asonai.speaker.features import CAMPLUS_FRONTEND_VERSION
     old = runtime.speaker_profile
     old.replace_templates([("原主人", (1., 0.), {})],
                           fingerprint={"model_id": old.model_id, "frontend_version": CAMPLUS_FRONTEND_VERSION})
@@ -422,11 +422,11 @@ def test_switching_speaker_model_releases_old_references_before_background_revie
 
 
 def test_loading_api_allows_settings_but_blocks_recording_and_validates_flags_atomically(runtime, monkeypatch):
-    monkeypatch.setenv("VOICE_APP_INTERNAL_TOKEN", "startup-test")
-    monkeypatch.setenv("VOICE_APP_ASR_AVAILABLE", "0")
-    monkeypatch.setenv("VOICE_APP_ANALYSIS_AVAILABLE", "0")
-    monkeypatch.setenv("VOICE_APP_ASR_MANAGED", "0")
-    monkeypatch.setenv("VOICE_APP_ANALYSIS_MANAGED", "0")
+    monkeypatch.setenv("ASONAI_APP_INTERNAL_TOKEN", "startup-test")
+    monkeypatch.setenv("ASONAI_APP_ASR_AVAILABLE", "0")
+    monkeypatch.setenv("ASONAI_APP_ANALYSIS_AVAILABLE", "0")
+    monkeypatch.setenv("ASONAI_APP_ASR_MANAGED", "0")
+    monkeypatch.setenv("ASONAI_APP_ANALYSIS_MANAGED", "0")
     app = create_app(runtime, product_settings=runtime.product_settings)
     async def run():
         transport = httpx.ASGITransport(app=app, client=("127.0.0.1", 1234))
@@ -444,17 +444,17 @@ def test_loading_api_allows_settings_but_blocks_recording_and_validates_flags_at
                 json={"action": "initialize-session", "asr_available": True, "analysis_available": "invalid",
                       "asr_managed": True, "analysis_managed": True})
             assert invalid.status_code == 422
-            assert os.environ["VOICE_APP_ASR_AVAILABLE"] == os.environ["VOICE_APP_ANALYSIS_AVAILABLE"] == "0"
-            assert os.environ["VOICE_APP_ASR_MANAGED"] == os.environ["VOICE_APP_ANALYSIS_MANAGED"] == "0"
+            assert os.environ["ASONAI_APP_ASR_AVAILABLE"] == os.environ["ASONAI_APP_ANALYSIS_AVAILABLE"] == "0"
+            assert os.environ["ASONAI_APP_ASR_MANAGED"] == os.environ["ASONAI_APP_ANALYSIS_MANAGED"] == "0"
             denied = await client.post("/internal/application/control", json={"action": "initialize-local"})
             assert denied.status_code == 403
     asyncio.run(run())
 
 
 def test_loading_api_refreshes_live_worker_ownership_before_session_initialization(runtime, monkeypatch):
-    monkeypatch.setenv("VOICE_APP_INTERNAL_TOKEN", "startup-test")
-    for name in ("VOICE_APP_ASR_AVAILABLE", "VOICE_APP_ANALYSIS_AVAILABLE",
-                 "VOICE_APP_ASR_MANAGED", "VOICE_APP_ANALYSIS_MANAGED"):
+    monkeypatch.setenv("ASONAI_APP_INTERNAL_TOKEN", "startup-test")
+    for name in ("ASONAI_APP_ASR_AVAILABLE", "ASONAI_APP_ANALYSIS_AVAILABLE",
+                 "ASONAI_APP_ASR_MANAGED", "ASONAI_APP_ANALYSIS_MANAGED"):
         monkeypatch.setenv(name, "0")
     app = create_app(runtime, product_settings=runtime.product_settings)
 
@@ -468,10 +468,10 @@ def test_loading_api_refreshes_live_worker_ownership_before_session_initializati
                           "analysis_available": True, "asr_managed": True,
                           "analysis_managed": False})
             assert response.status_code == 200
-            assert os.environ["VOICE_APP_ASR_AVAILABLE"] == "1"
-            assert os.environ["VOICE_APP_ANALYSIS_AVAILABLE"] == "1"
-            assert os.environ["VOICE_APP_ASR_MANAGED"] == "1"
-            assert os.environ["VOICE_APP_ANALYSIS_MANAGED"] == "0"
+            assert os.environ["ASONAI_APP_ASR_AVAILABLE"] == "1"
+            assert os.environ["ASONAI_APP_ANALYSIS_AVAILABLE"] == "1"
+            assert os.environ["ASONAI_APP_ASR_MANAGED"] == "1"
+            assert os.environ["ASONAI_APP_ANALYSIS_MANAGED"] == "0"
 
     asyncio.run(run())
 
@@ -521,8 +521,8 @@ def test_reinitialize_reports_asr_session_when_other_voice_core_services_are_mis
 
 
 def test_gateway_toggle_keeps_core_and_lifespan_and_closes_its_connections():
-    from voice_terminal.server.device_gateway import DeviceGateway
-    from voice_terminal.application.ports import bind_loopback
+    from asonai.server.device_gateway import DeviceGateway
+    from asonai.application.ports import bind_loopback
     listener, port = bind_loopback(0)
     listener.close()
     events = []
@@ -555,8 +555,8 @@ def test_gateway_toggle_keeps_core_and_lifespan_and_closes_its_connections():
 
 
 def test_gateway_reports_worker_exit_before_port_and_can_retry(monkeypatch):
-    from voice_terminal.server import gateway_process
-    from voice_terminal.server.device_gateway import DeviceGateway
+    from asonai.server import gateway_process
+    from asonai.server.device_gateway import DeviceGateway
 
     runtime = SimpleNamespace(_device_gateway_enabled=False, _device_gateway_bind_error=None)
     gateway = DeviceGateway(Mock(), runtime)
@@ -579,7 +579,7 @@ def test_gateway_reports_worker_exit_before_port_and_can_retry(monkeypatch):
 
 
 def test_repeated_cancellation_during_gateway_launch_keeps_child_owned(monkeypatch):
-    from voice_terminal.server import device_gateway
+    from asonai.server import device_gateway
 
     async def run():
         loop = asyncio.get_running_loop()
@@ -614,8 +614,8 @@ def test_repeated_cancellation_during_gateway_launch_keeps_child_owned(monkeypat
 
 
 def test_gateway_port_conflict_uses_a_new_listener_without_restarting_core():
-    from voice_terminal.server.device_gateway import DeviceGateway
-    from voice_terminal.application.ports import bind_loopback
+    from asonai.server.device_gateway import DeviceGateway
+    from asonai.application.ports import bind_loopback
     occupied, port = bind_loopback(0)
     runtime = SimpleNamespace(_device_gateway_enabled=False, _device_gateway_bind_error=None)
     async def app(scope, receive, send):
@@ -640,7 +640,7 @@ def test_gateway_port_conflict_uses_a_new_listener_without_restarting_core():
 
 def test_gateway_control_requires_private_host_token_and_bounded_fields(runtime, monkeypatch):
     runtime._device_gateway = SimpleNamespace(set_enabled=AsyncMock(return_value={"enabled": True, "ready": True, "error": None}))
-    monkeypatch.setenv("VOICE_APP_INTERNAL_TOKEN", "isolated-test-token")
+    monkeypatch.setenv("ASONAI_APP_INTERNAL_TOKEN", "isolated-test-token")
     app = create_app(runtime)
     async def run():
         transport = httpx.ASGITransport(app=app, client=("127.0.0.1", 12345))

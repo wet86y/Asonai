@@ -17,7 +17,7 @@ def fixture(tmp_path, monkeypatch):
         starts.append(options.get("capture_audio", True))
         return Transport()
 
-    monkeypatch.setattr("voice_terminal.screen_observation.service.NativeObservationTransport", transport)
+    monkeypatch.setattr("asonai.screen_observation.service.NativeObservationTransport", transport)
     return service, episode, starts, gate, requested, calls
 
 

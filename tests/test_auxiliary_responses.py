@@ -7,7 +7,7 @@ import json
 
 import pytest
 
-from voice_terminal.providers.auxiliary_responses import (
+from asonai.providers.auxiliary_responses import (
     AuxiliaryResponsesProvider, AuxiliaryProviderError, AuxiliaryResponse,
 )
 

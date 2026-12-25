@@ -38,11 +38,11 @@ def app_layout(root: Path, data: Path, portable: dict, record: dict):
     if abs(manager.create_time() - float(record["created_at"])) >= 0.01:
         raise ValueError("登记的管理进程创建时间与当前 PID 不匹配")
     command = manager.cmdline()
-    if not any("voice_terminal.application.launch" == value for value in command) or not any(
+    if not any("asonai.application.launch" == value for value in command) or not any(
             str(program).casefold() in value.casefold() for value in command):
         raise ValueError("登记的管理进程不属于指定程序目录")
     native = manager.parent()
-    if not native or Path(native.exe()).resolve() != program / "VoiceTerminalDesktop.exe":
+    if not native or Path(native.exe()).resolve() != program / "AsonaiDesktop.exe":
         raise ValueError("登记的父进程不是本实例桌面程序")
     return program, manager, native, origin
 
@@ -125,7 +125,7 @@ def main():
         if args.restricted_path:
             system = Path(os.environ["SystemRoot"])
             environment["PATH"] = os.pathsep.join(map(str, (system / "System32", system, system / "System32/WindowsPowerShell/v1.0")))
-        subprocess.Popen([str(root / "VoiceTerminal.exe")], cwd=args.cwd or root, env=environment,
+        subprocess.Popen([str(root / "Asonai.exe")], cwd=args.cwd or root, env=environment,
             creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
     registry = data / "state/application/instance.json"
     deadline = time.monotonic() + (45 if args.action == "launch" else 0)

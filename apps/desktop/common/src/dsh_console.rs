@@ -37,7 +37,7 @@ use tokio_tungstenite::{
 };
 
 const CHUNK_BYTES: usize = 65_536; // CHUNK_BYTES（外层网页隧道二进制块上限）。
-const BOOTSTRAP_PATH: &str = "/_voice_terminal_console/"; // BOOTSTRAP_PATH（仅原生程序签发的一次性引导路径）。
+const BOOTSTRAP_PATH: &str = "/_asonai_console/"; // BOOTSTRAP_PATH（仅原生程序签发的一次性引导路径）。
 const SESSION_SECONDS: u64 = 8 * 60 * 60; // SESSION_SECONDS（本机网页会话最长存活秒数）。
 const HTTP_IDLE_SECONDS: u64 = 8; // HTTP_IDLE_SECONDS（空闲网页隧道回收秒数，早于服务端三十秒空闲上限）。
 type BoxError = Box<dyn Error + Send + Sync>;
@@ -393,7 +393,7 @@ async fn handle(
     if !session.running.load(Ordering::Acquire) || Instant::now() >= session.expires_at {
         return Ok(error(
             StatusCode::GONE,
-            "远程控制台已停止，请在语音终端中重新打开。",
+            "远程控制台已停止，请在呼应中重新打开。",
         ));
     }
     if request.uri().scheme().is_some()
@@ -435,7 +435,7 @@ async fn handle(
     if !has_cookie(&request, &session) {
         return Ok(error(
             StatusCode::UNAUTHORIZED,
-            "请从语音终端的代理控制台按钮打开此网页。",
+            "请从呼应的代理控制台按钮打开此网页。",
         ));
     }
     let upgrade = request
@@ -692,7 +692,7 @@ mod tests {
             data: &[u8],
             session: &mut server::Session,
         ) -> Result<(), Self::Error> {
-            if data != b"voice-terminal-v1-control" {
+            if data != b"asonai-v1-control" {
                 session.channel_failure(id)?;
                 session.close(id)?;
                 return Ok(());
@@ -724,8 +724,8 @@ mod tests {
             .args(["-B", "-X", "utf8"])
             .arg(root.join("tests/fixtures/dsh-console-e2e-server.py"))
             .current_dir(&root)
-            .env("VOICE_DEVICE_E2E_ID", "test-device")
-            .env("VOICE_DEVICE_E2E_PUBLIC_KEY", public_key)
+            .env("ASONAI_DEVICE_E2E_ID", "test-device")
+            .env("ASONAI_DEVICE_E2E_PUBLIC_KEY", public_key)
             .stdout(Stdio::piped())
             .stderr(Stdio::from(log))
             .spawn()
@@ -798,7 +798,7 @@ mod tests {
     #[tokio::test]
     #[ignore = "需要显式选择真实已配对客户端，仅采样网页读取，不执行模型或设置写入"]
     async fn paired_client_console_http_refresh_timing_uses_the_saved_identity() {
-        let root = std::env::var_os("VOICE_TEST_PAIRED_CLIENT_ROOT") // VOICE_TEST_PAIRED_CLIENT_ROOT（真实客户端安装目录）。
+        let root = std::env::var_os("ASONAI_TEST_PAIRED_CLIENT_ROOT") // ASONAI_TEST_PAIRED_CLIENT_ROOT（真实客户端安装目录）。
             .map(std::path::PathBuf::from)
             .expect("必须显式选择真实客户端安装目录");
         let data = root.join("data");
@@ -1151,7 +1151,7 @@ mod tests {
         .0
         .is_server_error());
         reopened.stop().await;
-        if std::env::var_os("VOICE_TEST_REAL_DSH_BROWSER").is_some() {
+        if std::env::var_os("ASONAI_TEST_REAL_DSH_BROWSER").is_some() {
             let result: serde_json::Value =
                 serde_json::from_slice(&control(control_port, "/real-host").await).unwrap();
             assert_eq!(result["ready"], true, "隔离真实 DSH 应正常加载正式插件");
@@ -1168,7 +1168,7 @@ mod tests {
                 .expect("浏览器临时目录由隔离夹具分配");
             let output = tokio::process::Command::new("node")
                 .arg(plain_root.join("tests/fixtures/dsh-console-browser-check.mjs"))
-                .env("VOICE_TEST_BROWSER_URL", &url)
+                .env("ASONAI_TEST_BROWSER_URL", &url)
                 .env("TEMP", browser_temp)
                 .env("TMP", browser_temp)
                 .current_dir(plain_root)

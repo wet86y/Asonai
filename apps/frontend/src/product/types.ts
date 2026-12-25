@@ -366,7 +366,7 @@ export interface DshRuntimeStatus {
   message: string
 }
 
-/** One Voice Terminal project wake task（一个语音项目定时唤醒任务）. */
+/** One Asonai project wake task（一个语音项目定时唤醒任务）. */
 export interface WakeTask {
   /** creation_source（创建来源）：手动、代理或来源未知的历史任务。 */
   creation_source?: 'manual' | 'agent' | 'unknown'

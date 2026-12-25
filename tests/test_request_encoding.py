@@ -9,11 +9,11 @@ import threading
 import httpx
 import pytest
 
-from voice_terminal.providers import request_encoding as encoding
-from voice_terminal.providers.request_limits import validate_body, RequestCapacityError
-from voice_terminal.providers.deepseek import DeepSeekClient
-from voice_terminal.session.context_frames import ContextFrame, ContextLane
-from voice_terminal.session.multimodal import responses_content
+from asonai.providers import request_encoding as encoding
+from asonai.providers.request_limits import validate_body, RequestCapacityError
+from asonai.providers.deepseek import DeepSeekClient
+from asonai.session.context_frames import ContextFrame, ContextLane
+from asonai.session.multimodal import responses_content
 
 
 def payload(text="历史中文 🧭\n\t\\\"", *, image=None):
@@ -151,9 +151,9 @@ def test_unready_or_evicted_cache_keeps_original_encoding_and_capacity(monkeypat
     encoder.publish(encoder.prepare(current), encoder.version)
     assert not encoder.snapshot.fields and not encoder.snapshot.items
     expected = encoding.json_bytes(current)
-    monkeypatch.setattr("voice_terminal.providers.request_limits.MAX_BODY_BYTES", len(expected))
+    monkeypatch.setattr("asonai.providers.request_limits.MAX_BODY_BYTES", len(expected))
     assert validate_body(current, encoder=encoder) == expected
-    monkeypatch.setattr("voice_terminal.providers.request_limits.MAX_BODY_BYTES", len(expected)-1)
+    monkeypatch.setattr("asonai.providers.request_limits.MAX_BODY_BYTES", len(expected)-1)
     with pytest.raises(RequestCapacityError):
         validate_body(current, encoder=encoder)
     previous = encoder.version
@@ -278,16 +278,16 @@ def test_listening_preparation_loads_diagnostic_dependencies_without_starting_ep
     code = """
 import asyncio, sys
 from types import SimpleNamespace
-from voice_terminal.agent.episode import AgentEpisodeRuntime
-from voice_terminal.session.ledger import SessionLedger
-from voice_terminal.session.runtime import ConversationRuntime
-assert 'voice_terminal.speaker.audit' not in sys.modules
+from asonai.agent.episode import AgentEpisodeRuntime
+from asonai.session.ledger import SessionLedger
+from asonai.session.runtime import ConversationRuntime
+assert 'asonai.speaker.audit' not in sys.modules
 async def run():
     async def emit(*args): pass
     runtime = AgentEpisodeRuntime(None, SimpleNamespace(action_definitions=lambda: []),
         SimpleNamespace(status='IDLE'), emit, conversation=ConversationRuntime(), ledger=SessionLedger())
     await runtime.prepare_context()
-    assert 'voice_terminal.speaker.audit' in sys.modules
+    assert 'asonai.speaker.audit' in sys.modules
     assert runtime.episode_id is None and runtime._heartbeat_clock is None
 asyncio.run(run())
 """
@@ -298,10 +298,10 @@ asyncio.run(run())
 @pytest.mark.parametrize("blocked", ["history", "persona"])
 def test_static_and_history_encoding_prepare_without_waiting_for_the_other_source(blocked, monkeypatch):
     from types import SimpleNamespace
-    from voice_terminal.agent.episode import AgentEpisodeRuntime
-    from voice_terminal.agent.persona import PersonaDocuments
-    from voice_terminal.session.ledger import SessionLedger
-    from voice_terminal.session.runtime import ConversationRuntime
+    from asonai.agent.episode import AgentEpisodeRuntime
+    from asonai.agent.persona import PersonaDocuments
+    from asonai.session.ledger import SessionLedger
+    from asonai.session.runtime import ConversationRuntime
 
     async def run():
         async def emit(*args):

@@ -20,8 +20,8 @@ class _JsonArgumentParser(argparse.ArgumentParser):
 
 
 def _defaults() -> tuple[Path, Path]:
-    program = Path(os.environ.get("VOICE_PROGRAM_ROOT") or Path(__file__).resolve().parents[1]).resolve()
-    explicit_install = os.environ.get("VOICE_INSTALL_ROOT")
+    program = Path(os.environ.get("ASONAI_PROGRAM_ROOT") or Path(__file__).resolve().parents[1]).resolve()
+    explicit_install = os.environ.get("ASONAI_INSTALL_ROOT")
     if explicit_install:
         install = Path(explicit_install).resolve()
     elif (program / ".local" / "portable.json").is_file():
@@ -96,7 +96,7 @@ def main(argv: list[str] | None = None) -> int:
     resource_error_type = None
     try:
         # Local import keeps ordinary CLI parsing independent of model and voice-service modules.
-        from voice_terminal.resource_distribution import ResourceError, make_manager
+        from asonai.resource_distribution import ResourceError, make_manager
         resource_error_type = ResourceError
 
         manager = make_manager(args.program, args.root)

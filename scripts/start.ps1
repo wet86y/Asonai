@@ -25,7 +25,7 @@ if (-not $DataDir) { $DataDir = $Context.Data }
 $ResolvedDataDir = if ([IO.Path]::IsPathRooted($DataDir)) { [IO.Path]::GetFullPath($DataDir) } else { [IO.Path]::GetFullPath((Join-Path $RepoRoot $DataDir)) }
 $Arguments = @(
   "-X", "utf8", "-X", "pycache_prefix=$($Context.Root)/cache/python",
-  (Join-Path $RepoRoot 'scripts/backend-entry.py'), "voice_terminal.application.launch",
+  (Join-Path $RepoRoot 'scripts/backend-entry.py'), "asonai.application.launch",
   "--root", $RepoRoot,
   "--python", $RuntimePython,
   "--config", $Config,

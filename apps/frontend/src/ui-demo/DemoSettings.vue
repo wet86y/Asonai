@@ -90,7 +90,7 @@ const updatePreview = computed<AppUpdateStatus>(() => ({
   state: props.scene === 'loading' ? 'downloading' : props.scene === 'error' ? 'failed' : props.scene === 'empty' ? 'current' : 'available',
   current_version: '0.9.0', target_version: props.scene === 'empty' ? null : '0.9.6',
   release_notes: props.scene === 'empty' ? null : [
-    'Voice Terminal（语音终端）v0.9.6', '',
+    'Asonai（呼应）v0.9.6', '',
     'CPU/GPU 设备热切换', '• Paraformer、emotion2vec 和 CAM++ 可在详情页保存后热切换运行设备。',
     '• 状态卡显示模型加载、预热、核验与失败恢复进度。',
     '• Paraformer 离线精修跟随主路使用相同设备。',
@@ -320,8 +320,8 @@ function cancelTask(item: DemoWakeTask) {
 
     <template v-else-if="tab === 'workspace'">
       <SettingsPageHeader section="workspace" />
-      <AppUpdateCard :status="updatePreview" :integrity="integrityPreview" @check="feedback('模拟检查应用更新')" @download="feedback('模拟开始下载应用更新')" @cancel="feedback('模拟取消下载')" @download-integrity="integrityReady = true; feedback('模拟已下载本地 v0.9.0 对应构建的校验程序')" @check-integrity="feedback('模拟关闭程序，由对应版本分发器校验并修复工作区')" @repository="feedback('项目仓库：https://github.com/wet86y/voice-terminal')" />
-      <WorkspaceLocationCard :root="scene === 'long' ? `D:\\语音终端\\${longIdentifier}\\工作区` : 'D:\\语音终端\\工作区'" can-manage @cleanup="feedback('模拟检查工作区的可回收文件')" @migrate="feedback('模拟选择目标目录并确认工作区迁移')" />
+      <AppUpdateCard :status="updatePreview" :integrity="integrityPreview" @check="feedback('模拟检查应用更新')" @download="feedback('模拟开始下载应用更新')" @cancel="feedback('模拟取消下载')" @download-integrity="integrityReady = true; feedback('模拟已下载本地 v0.9.0 对应构建的校验程序')" @check-integrity="feedback('模拟关闭程序，由对应版本分发器校验并修复工作区')" @repository="feedback('项目仓库：https://github.com/wet86y/Asonai')" />
+      <WorkspaceLocationCard :root="scene === 'long' ? `D:\\呼应\\${longIdentifier}\\工作区` : 'D:\\呼应\\工作区'" can-manage @cleanup="feedback('模拟检查工作区的可回收文件')" @migrate="feedback('模拟选择目标目录并确认工作区迁移')" />
     </template>
     <UiDialog v-if="pendingDemoBundle" open class="demo-bundle-dialog" :title="`准备下载 ${pendingDemoBundle.title}`" @close="pendingDemoBundle = null">
         <p>清单列出本分类组件与共享依赖；已就绪的资源会跳过。演示不会执行真实下载。</p>

@@ -107,7 +107,7 @@ beforeEach(() => {
   host.sessionInvalid.value = false
   FakeEventSource.instances = []
   FakeWebSocket.instances = []
-  window.__VOICE_APPLICATION__ = {
+  window.__ASONAI_APPLICATION__ = {
     managed: true, origin: 'http://127.0.0.1:42123',
     voice_api_url: '', voice_ws_url: '', business_ready: false,
   }
@@ -133,7 +133,7 @@ afterEach(() => {
   host.stop()
   app?.unmount()
   app = undefined
-  Reflect.deleteProperty(window, '__VOICE_APPLICATION__')
+  Reflect.deleteProperty(window, '__ASONAI_APPLICATION__')
   Reflect.deleteProperty(window, '__TAURI_INTERNALS__')
   vi.clearAllTimers()
   vi.useRealTimers()
@@ -209,7 +209,7 @@ describe('Host 会话失效处理', () => {
     expect(host.overlay.value).toBe(false)
     expect(host.runtimeOperations.value[0]?.state).toBe('running')
     expect(FakeEventSource.instances).toHaveLength(2)
-    expect(window.__VOICE_APPLICATION__?.origin).toBe('http://127.0.0.1:42123')
+    expect(window.__ASONAI_APPLICATION__?.origin).toBe('http://127.0.0.1:42123')
     // 迟到的旧恢复消息不能使新宿主再次暂停。
     deliver({ payload: { revision: 1, suspended: true, operation } })
     expect(host.recovery.value?.suspended).toBe(false)
@@ -300,7 +300,7 @@ describe('Host 会话失效处理', () => {
     await flushPromises()
     await nextTick()
     expect(host.businessReady.value).toBe(true)
-    expect(window.__VOICE_APPLICATION__?.business_ready).toBe(true)
+    expect(window.__ASONAI_APPLICATION__?.business_ready).toBe(true)
     expect(adapter.voice.connection.value).toBe('connecting')
     const stream = FakeEventSource.instances[0]
     const socket = FakeWebSocket.instances[0]
@@ -320,7 +320,7 @@ describe('Host 会话失效处理', () => {
     expect(host.error.value).toContain('HTTP 503')
     expect(stream.close).toHaveBeenCalledOnce()
     expect(socket.close).not.toHaveBeenCalled()
-    expect(window.__VOICE_APPLICATION__?.business_ready).toBe(true)
+    expect(window.__ASONAI_APPLICATION__?.business_ready).toBe(true)
 
     await host.refresh()
     await flushPromises()
@@ -331,10 +331,10 @@ describe('Host 会话失效处理', () => {
     expect(stream.close).toHaveBeenCalledOnce()
     expect(socket.close).toHaveBeenCalledOnce()
     expect(adapter.voice.connection.value).toBe('offline')
-    expect(window.__VOICE_APPLICATION__?.origin).toBe('')
-    expect(window.__VOICE_APPLICATION__?.voice_api_url).toBe('')
-    expect(window.__VOICE_APPLICATION__?.voice_ws_url).toBe('')
-    expect(window.__VOICE_APPLICATION__?.business_ready).toBe(false)
+    expect(window.__ASONAI_APPLICATION__?.origin).toBe('')
+    expect(window.__ASONAI_APPLICATION__?.voice_api_url).toBe('')
+    expect(window.__ASONAI_APPLICATION__?.voice_ws_url).toBe('')
+    expect(window.__ASONAI_APPLICATION__?.business_ready).toBe(false)
 
     const invoke = mockNativeInvoke(() => ({ revision: 0, suspended: false, operation: null }))
     window.__TAURI_INTERNALS__ = { invoke: invoke as unknown as NonNullable<Window['__TAURI_INTERNALS__']>['invoke'] }
@@ -472,7 +472,7 @@ describe('远程 Host 管理代次', () => {
     expect(host.snapshot.value?.endpoint_revision).toBe(12)
     expect(forwarder).toHaveBeenCalledExactlyOnceWith('status')
     expect(host.businessReady.value).toBe(false)
-    expect(window.__VOICE_APPLICATION__?.business_ready).toBe(false)
+    expect(window.__ASONAI_APPLICATION__?.business_ready).toBe(false)
     expect(socket.close).not.toHaveBeenCalled()
     expect(adapter.sessionListening.value).toBe(true)
     expect(adapter.voice.activeSpeech.value?.speech_id).toBe('speech-a')
@@ -592,7 +592,7 @@ describe('远程 Host 管理代次', () => {
     expect(host.snapshot.value?.management_connected).toBe(true)
     expect(host.snapshot.value?.remote_business_ready).toBe(false)
     expect(host.snapshot.value?.voice_api_ready).toBe(false)
-    expect(window.__VOICE_APPLICATION__?.business_ready).toBe(false)
+    expect(window.__ASONAI_APPLICATION__?.business_ready).toBe(false)
     expect(management).toHaveBeenCalledOnce()
     expect(forwarder).not.toHaveBeenCalledWith('start')
     expect(host.corePhase.value).toBe('starting')
@@ -771,7 +771,7 @@ describe('远程 Host 管理代次', () => {
     else releaseLocal(new Response('{}',{status:403}));
     await old; await flushPromises();
     expect(host.snapshot.value?.host_id).toBe('server-b');
-    expect(window.__VOICE_APPLICATION__?.voice_ws_url).toBe('ws://127.0.0.1:43128/b/ws');
+    expect(window.__ASONAI_APPLICATION__?.voice_ws_url).toBe('ws://127.0.0.1:43128/b/ws');
     expect(host.sessionInvalid.value).toBe(false);
     expect(host.error.value).toBe('');
     if(scenario==='旧媒体采样')expect(fetcher).not.toHaveBeenCalled();

@@ -33,9 +33,9 @@ Git 内的 Markdown 链接须能在新检出中打开。仓库内链接指向现
 | 入口 | 用途与维护依据 |
 | --- | --- |
 | 根 `AGENTS.md` | 仓库开发协作；子目录新增指引时只写该目录的差异要求。 |
-| `voice_terminal/agent/prompts.py` | 主语音模型的内置提示及动作协议，见[上下文与工具规范](../architecture/context-and-tools.md)。 |
+| `asonai/agent/prompts.py` | 主语音模型的内置提示及动作协议，见[上下文与工具规范](../architecture/context-and-tools.md)。 |
 | `config/shadow_agent/instructions.md`、`config/dsh/shadow-agent.rules.md` | 按既定顺序组合的公共后台及 DSH（执行宿主）桥接规则，见[一体化助手提示词](../guides/dsh-plugin-maintenance.md#一体化助手提示词)。 |
-| `integrations/dsh/voice-terminal/preset/shadow-agent/agent.cordis.yml` | 后台预设人设及系统提示配置，加载和生效方式由同一维护指南说明。 |
+| `integrations/dsh/asonai/preset/shadow-agent/agent.cordis.yml` | 后台预设人设及系统提示配置，加载和生效方式由同一维护指南说明。 |
 | `config/persona/`、`config/templates/persona/` | 人格、用户资料及初始化模板；其中旧 `instructions.md` 已退役，不再加载，模板不再复制。现行自定义指令来自产品设置，见[两种上下文投影](../architecture/context-and-tools.md#两种上下文投影)。 |
 
 当前任务的目标、例外和临时限制留在任务上下文；只有重复适用且有明确范围的约定才进入长期指引。修改产品提示词属于产品行为变更，需要按相应协议和受影响链路验证；仅整理其说明不触发运行提示重写或插件安装。

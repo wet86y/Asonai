@@ -13,12 +13,12 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from voice_terminal.config import AppConfig, DshConfig, PersonaConfig
-from voice_terminal.dsh.bridge import DshMappingStore, DshShadowAgentSession
-from voice_terminal.server.websocket import SessionRuntime
-from voice_terminal.session.contracts import DeliveryReport
-from voice_terminal.session.conversation_log import ASSISTANT_SPEECH, USER_TURN
-from voice_terminal.session.ledger import SessionLedger
+from asonai.config import AppConfig, DshConfig, PersonaConfig
+from asonai.dsh.bridge import DshMappingStore, DshShadowAgentSession
+from asonai.server.websocket import SessionRuntime
+from asonai.session.contracts import DeliveryReport
+from asonai.session.conversation_log import ASSISTANT_SPEECH, USER_TURN
+from asonai.session.ledger import SessionLedger
 
 
 def resume_ledger(root: Path) -> SessionLedger:
@@ -136,7 +136,7 @@ def test_another_python_process_recovers_full_history_and_bounded_chat(tmp_path)
     script = """
 import json, sys
 from pathlib import Path
-from voice_terminal.session.ledger import SessionLedger
+from asonai.session.ledger import SessionLedger
 ledger = SessionLedger()
 ledger.attach_storage(Path(sys.argv[1]), resume=True)
 print(json.dumps({'history_count': len(ledger.context_messages('')), 'chat': ledger.conversation.snapshot()}, ensure_ascii=False))
@@ -155,8 +155,8 @@ def test_abrupt_process_exit_keeps_flushed_history_without_shutdown_export(tmp_p
     script = """
 import os, sys
 from pathlib import Path
-from voice_terminal.session.ledger import SessionLedger
-from voice_terminal.session.conversation_log import USER_TURN
+from asonai.session.ledger import SessionLedger
+from asonai.session.conversation_log import USER_TURN
 ledger = SessionLedger()
 ledger.attach_storage(Path(sys.argv[1]), resume=True)
 ledger.commit_input('turn-crash', '直接退出前的消息')
@@ -381,7 +381,7 @@ def test_missing_or_archived_binding_is_replaced_once_and_reused_after_restart(t
 
 
 def test_transport_failure_keeps_binding_and_failed_new_candidate_reuses_its_identity(tmp_path):
-    from voice_terminal.dsh.bridge import DshBridgeError
+    from asonai.dsh.bridge import DshBridgeError
 
     async def scenario():
         runtime = make_runtime(tmp_path)
@@ -479,7 +479,7 @@ def test_clear_replaces_archived_session_without_unarchiving_it(tmp_path):
 
 @pytest.mark.parametrize("restart", [False, True])
 def test_reset_mapping_write_failure_resumes_same_remote_boundary(tmp_path, restart):
-    from voice_terminal.handoff import OrganizedHandoff
+    from asonai.handoff import OrganizedHandoff
 
     async def scenario():
         runtime = make_runtime(tmp_path)
@@ -593,7 +593,7 @@ def test_clear_missing_session_records_unavailability_and_creates_replacement(tm
 
 
 def test_lost_wake_receipt_followed_by_archival_rebinds_without_replaying_unknown_action(tmp_path):
-    from voice_terminal.dsh.bridge import DshBridgeError
+    from asonai.dsh.bridge import DshBridgeError
 
     async def scenario():
         runtime = make_runtime(tmp_path)

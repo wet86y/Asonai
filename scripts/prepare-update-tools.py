@@ -7,11 +7,11 @@ import sys
 
 ROOT = next(p for p in Path(__file__).resolve().parents if (p / 'pyproject.toml').is_file())
 sys.path.insert(0, str(ROOT))
-from voice_terminal.local_layout import read_portable
-from voice_terminal.local_files import remove_tree
-from voice_terminal.distribution import files, digest
-from voice_terminal.local_update import update_lock
-from voice_terminal.paths import atomic_json
+from asonai.local_layout import read_portable
+from asonai.local_files import remove_tree
+from asonai.distribution import files, digest
+from asonai.local_update import update_lock
+from asonai.paths import atomic_json
 
 
 def prepare():
@@ -37,7 +37,7 @@ def prepare():
                 shutil.copy2(path, destination)
         # 临时工具只复制标准库及小型原生校验依赖；纯脚本依赖仍读取当前正式目录。
         (target / 'python312._pth').write_text('python312.zip\n.\nLib/site-packages\n' + str(source / 'Lib/site-packages') + '\nimport site\n', encoding='utf-8')
-        probe = 'import sys;sys.path.insert(0,' + repr(str(ROOT)) + ');from voice_terminal.dsh.profile import build_profile;from voice_terminal.local_update import install;import psutil,yaml;'
+        probe = 'import sys;sys.path.insert(0,' + repr(str(ROOT)) + ');from asonai.dsh.profile import build_profile;from asonai.local_update import install;import psutil,yaml;'
         probe += 'assert not any(n in sys.modules for n in ("torch","numpy","onnxruntime"));'
         probe += 'assert all(not (getattr(m,"__file__","") or "").lower().endswith(".pyd") or not ' + repr(str(source).lower()) + ' in m.__file__.lower() for m in list(sys.modules.values()));print("临时工具闭包校验通过")'
         subprocess.run([str(target / 'python.exe'), '-B', '-X', 'utf8', '-c', probe], check=True)

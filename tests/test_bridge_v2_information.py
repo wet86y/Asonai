@@ -2,9 +2,9 @@ from __future__ import annotations
 
 import json
 
-from voice_terminal.session.context import CurrentInput, LLMContextProjector
-from voice_terminal.session.ledger import SessionLedger
-from voice_terminal.shadow_agent.contracts import ShadowEvent
+from asonai.session.context import CurrentInput, LLMContextProjector
+from asonai.session.ledger import SessionLedger
+from asonai.shadow_agent.contracts import ShadowEvent
 
 
 def information(event_id: str, text: str, *, source: str = "agent") -> ShadowEvent:

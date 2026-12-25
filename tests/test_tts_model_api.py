@@ -7,20 +7,20 @@ from dataclasses import replace
 from copy import deepcopy
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
-from voice_terminal.config import AppConfig
-from voice_terminal.server.product import ProductSettingsStore
-from voice_terminal.server import http_api
-from voice_terminal.server import tts_voice_runtime
-from voice_terminal.server.websocket import SessionRuntime, create_app
+from asonai.config import AppConfig
+from asonai.server.product import ProductSettingsStore
+from asonai.server import http_api
+from asonai.server import tts_voice_runtime
+from asonai.server.websocket import SessionRuntime, create_app
 from tests.test_tts_voices import _wav_bytes
-from voice_terminal.core.state import TerminalState
-from voice_terminal.tts.router import TtsBackendRouter
-from voice_terminal.audio.player import PcmPlayer
+from asonai.core.state import TerminalState
+from asonai.tts.router import TtsBackendRouter
+from asonai.audio.player import PcmPlayer
 
 
 def test_fresh_registry_has_no_preconfigured_local_models(tmp_path):
     """新工作区只显示实际导入登记的模型。"""
-    from voice_terminal.tts.aniflive_models import AnifLiveModelRegistry
+    from asonai.tts.aniflive_models import AnifLiveModelRegistry
     registry = AnifLiveModelRegistry(tmp_path / 'fresh-local')
     assert registry.models() == []
 
@@ -112,8 +112,8 @@ def test_invalid_package_metadata_only_marks_its_model_unavailable(tmp_path, dam
 
 def test_live_tts_status_uses_committed_inventory_and_voice_index_without_io(tmp_path, monkeypatch, registered_model_fixtures):
     from pathlib import Path
-    from voice_terminal.providers.aniflive_server import AnifLiveTtsServer
-    from voice_terminal.providers.aniflive_tts import AnifLiveTtsClient
+    from asonai.providers.aniflive_server import AnifLiveTtsServer
+    from asonai.providers.aniflive_tts import AnifLiveTtsClient
 
     async def scenario():
         runtime = SessionRuntime(AppConfig(), runtime_data_dir=tmp_path / 'data')
@@ -342,7 +342,7 @@ def test_startup_selection_persists_exact_registered_revision(tmp_path, register
 
 
 def test_minimax_voice_lookup_accepts_future_voice_categories(monkeypatch):
-    from voice_terminal.server.http_api import _minimax_voice_ids, _validate_minimax_voice_id
+    from asonai.server.http_api import _minimax_voice_ids, _validate_minimax_voice_id
 
     payload = {
         "system_voice": [{"voice_id": "female-shaonv"}],
@@ -412,7 +412,7 @@ def test_minimax_voice_name_api_returns_live_name_or_null(tmp_path, monkeypatch)
 
 def test_minimax_voice_lookup_rejects_unknown_id_and_api_errors(monkeypatch):
     from fastapi import HTTPException
-    from voice_terminal.server.http_api import _validate_minimax_voice_id
+    from asonai.server.http_api import _validate_minimax_voice_id
 
     client_type = httpx.AsyncClient
     payload = {"future_voice_category": [{"voice_id": "valid-id"}]}
@@ -499,7 +499,7 @@ def test_minimax_preview_uses_selected_model_voice_and_default_sample(monkeypatc
 
         monkeypatch.setattr(tts_voice_runtime, "MiniMaxTtsClient", FakeClient)
         runtime = SimpleNamespace(config=AppConfig(), _api_key=lambda _: "test-secret", player=FakePlayer(), voice_library=None)
-        from voice_terminal.devices.manager import Devices
+        from asonai.devices.manager import Devices
         runtime.devices = Devices()
         runtime.devices.connect("server")
         runtime._bind_playback = lambda key, device: runtime.devices.bind(device)

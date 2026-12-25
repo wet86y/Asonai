@@ -24,7 +24,7 @@ async def eventually(predicate):
 @pytest.mark.parametrize("fault", [None, "picked", "foreign_ticket", "reselected", "cancelled", "file_cancelled"])
 @pytest.mark.parametrize("floating", [False, True])
 def test_signed_remote_selection_reaches_model_or_rejects_stale_material(context, monkeypatch, fault, floating):
-    monkeypatch.setenv("VOICE_APP_INTERNAL_TOKEN", "isolated-selection-host-token")
+    monkeypatch.setenv("ASONAI_APP_INTERNAL_TOKEN", "isolated-selection-host-token")
     async def scenario():
         runtime = context.runtime
         key, device = Ed25519PrivateKey.generate(), "selection-client"
@@ -143,7 +143,7 @@ def test_signed_remote_selection_reaches_model_or_rejects_stale_material(context
 
 
 def test_signed_remote_text_without_files(context, monkeypatch):
-    monkeypatch.setenv("VOICE_APP_INTERNAL_TOKEN", "isolated-selection-host-token")
+    monkeypatch.setenv("ASONAI_APP_INTERNAL_TOKEN", "isolated-selection-host-token")
     async def scenario():
         runtime = context.runtime
         key, device = Ed25519PrivateKey.generate(), "selection-client"

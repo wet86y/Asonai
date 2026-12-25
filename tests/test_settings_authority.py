@@ -8,9 +8,9 @@ from unittest.mock import patch
 import httpx
 import pytest
 
-from voice_terminal.config import AppConfig, PersonaConfig
-from voice_terminal.server.product import ProductSettingsStore
-from voice_terminal.server.websocket import SessionRuntime, create_app
+from asonai.config import AppConfig, PersonaConfig
+from asonai.server.product import ProductSettingsStore
+from asonai.server.websocket import SessionRuntime, create_app
 
 
 def instruction(key, name=None):
@@ -30,7 +30,7 @@ def test_failed_write_restores_memory_and_cannot_leak_into_later_save(tmp_path, 
     store = ProductSettingsStore(path=tmp_path / "settings.json", config=AppConfig())
     store.save_custom_instructions([instruction("old")])
     before, stamp = store.settings_only(), store.sync_state()
-    with patch("voice_terminal.server.product._atomic_write_json", side_effect=OSError("模拟写盘失败")):
+    with patch("asonai.server.product._atomic_write_json", side_effect=OSError("模拟写盘失败")):
         with pytest.raises(OSError, match="模拟写盘失败"):
             if section == "approvals":
                 store.save_approvals({"continuous_enabled": True})
@@ -73,7 +73,7 @@ def test_same_setting_waits_for_server_rollback_before_accepting_next_request(ru
     async def run():
         store = runtime.product_settings
         from tests.test_dsh_bridge import FakeClient, FakeContext
-        from voice_terminal.dsh.bridge import DshMappingStore, DshShadowAgentSession
+        from asonai.dsh.bridge import DshMappingStore, DshShadowAgentSession
         store.save_approvals({"continuous_enabled": False})
         session = DshShadowAgentSession(client=FakeClient(), mapping_store=DshMappingStore(store.path.parent / "mapping.json"),
                                         context_source=FakeContext(), voice_session_id=runtime.conversation.conversation_id,

@@ -21,7 +21,7 @@ const CONSOLE_ORIGIN = await currentEndpoint('dsh')
 
 const targets = await (await fetch(`${ENDPOINT}/json/list`)).json()
 const target = targets.find(item => item.type === 'page' && URL.canParse(item.url) && new URL(item.url).origin === CONSOLE_ORIGIN)
-if (!target) throw new Error(`no DSH console page open at ${CONSOLE_ORIGIN}; open it from the Voice Terminal top bar first`)
+if (!target) throw new Error(`no DSH console page open at ${CONSOLE_ORIGIN}; open it from the Asonai top bar first`)
 
 const socket = new WebSocket(target.webSocketDebuggerUrl)
 let id = 0

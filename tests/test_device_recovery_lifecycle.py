@@ -5,15 +5,15 @@ from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
 
-from voice_terminal.application.supervisor import ApplicationHost
-from voice_terminal.config import AppConfig, PersonaConfig
-from voice_terminal.devices.capture_router import SelectableCapturePort
-from voice_terminal.devices.pcm_stream import PcmInputStream
-from voice_terminal.devices.remote_capture import RemoteAudioCapture
-from voice_terminal.devices.remote_playback import RemotePlaybackOutbox
-from voice_terminal.devices.client_tts import RemoteClientTtsOutbox
-from voice_terminal.server.product import ProductSettingsStore
-from voice_terminal.server.websocket import SessionRuntime
+from asonai.application.supervisor import ApplicationHost
+from asonai.config import AppConfig, PersonaConfig
+from asonai.devices.capture_router import SelectableCapturePort
+from asonai.devices.pcm_stream import PcmInputStream
+from asonai.devices.remote_capture import RemoteAudioCapture
+from asonai.devices.remote_playback import RemotePlaybackOutbox
+from asonai.devices.client_tts import RemoteClientTtsOutbox
+from asonai.server.product import ProductSettingsStore
+from asonai.server.websocket import SessionRuntime
 from tests.test_device_media_endpoint import _LocalCapture
 
 

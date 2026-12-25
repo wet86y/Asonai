@@ -13,12 +13,12 @@ from types import SimpleNamespace
 if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from voice_terminal.audio.input_process import AsrInputSourceError, ProcessAudioCapture, main as audio_main
-from voice_terminal.audio.capture import AudioCapture
-from voice_terminal.audio.processing import AudioPreprocessor
-from voice_terminal.controller.turn_workspace import AudioFrame
-from voice_terminal.devices.capture_router import SelectableCapturePort
-from voice_terminal.process_host import interpreter_command
+from asonai.audio.input_process import AsrInputSourceError, ProcessAudioCapture, main as audio_main
+from asonai.audio.capture import AudioCapture
+from asonai.audio.processing import AudioPreprocessor
+from asonai.controller.turn_workspace import AudioFrame
+from asonai.devices.capture_router import SelectableCapturePort
+from asonai.process_host import interpreter_command
 
 _FRAME_SAMPLES = 320
 

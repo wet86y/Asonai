@@ -1,9 +1,9 @@
 import json
 
-from voice_terminal.session.contracts import DeliveryReport, ToolExchange
-from voice_terminal.session.context import CurrentInput, LLMContextProjector
-from voice_terminal.session.ledger import SessionLedger
-from voice_terminal.session.context_frames import ContextLane
+from asonai.session.contracts import DeliveryReport, ToolExchange
+from asonai.session.context import CurrentInput, LLMContextProjector
+from asonai.session.ledger import SessionLedger
+from asonai.session.context_frames import ContextLane
 
 
 def test_ledger_injects_only_heard_speech_and_structured_tool_source():

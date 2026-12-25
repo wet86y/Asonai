@@ -1,9 +1,9 @@
 """Hotword API（热词接口）：真实校验、持久化及草稿试测隔离。"""
 import httpx
 import pytest
-from voice_terminal.config import AppConfig
-from voice_terminal.server.product import ProductSettingsStore
-from voice_terminal.server.websocket import SessionRuntime, create_app
+from asonai.config import AppConfig
+from asonai.server.product import ProductSettingsStore
+from asonai.server.websocket import SessionRuntime, create_app
 from tests.test_hotwords import settings
 
 

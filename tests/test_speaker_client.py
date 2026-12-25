@@ -8,9 +8,9 @@ import unittest
 import numpy as np
 import websockets
 
-from voice_terminal.speaker.client import SpeakerWorkerClient, SpeakerWorkerError
-from voice_terminal.speaker.quality import base_window_quality
-from voice_terminal.speaker.rolling import RollingSpeakerSensor
+from asonai.speaker.client import SpeakerWorkerClient, SpeakerWorkerError
+from asonai.speaker.quality import base_window_quality
+from asonai.speaker.rolling import RollingSpeakerSensor
 
 
 class SpeakerClientTests(unittest.IsolatedAsyncioTestCase):

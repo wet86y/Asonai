@@ -7,7 +7,7 @@ use russh::{
 };
 use std::sync::Arc;
 use std::{env, fs, time::Duration};
-use voice_desktop_common::ssh_device::{
+use asonai_desktop_common::ssh_device::{
     probe_host_key, SshDeviceConnection, SshDeviceTarget, DEFAULT_GATEWAY_PORT,
 };
 use zeroize::Zeroizing;
@@ -153,7 +153,7 @@ async fn raw_status(
         .channel_open_direct_tcpip("127.0.0.1", u32::from(DEFAULT_GATEWAY_PORT), "127.0.0.1", 0)
         .await
         .map_err(|_| "SSH 验收回环通道无法打开。".to_string())?;
-    let request = b"POST /v1/status HTTP/1.1\r\nHost: voice-terminal-device-gateway\r\nAccept: application/json\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: 22\r\n\r\n{\"protocol_version\":1}";
+    let request = b"POST /v1/status HTTP/1.1\r\nHost: asonai-device-gateway\r\nAccept: application/json\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: 22\r\n\r\n{\"protocol_version\":1}";
     channel
         .data_bytes(request.as_slice())
         .await

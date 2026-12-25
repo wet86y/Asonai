@@ -175,14 +175,14 @@ $aecTreeStamp = Get-DirectoryStampSha256 (Join-Path $aecRoot 'webrtc-audio-proce
 $mesonTreeStamp = Get-DirectoryStampSha256 $mesonRoot
 
 $python = $null
-if ($env:VOICE_AUDIO_PYTHON) {
-    $python = (Get-Command $env:VOICE_AUDIO_PYTHON -ErrorAction Stop).Source
+if ($env:ASONAI_AUDIO_PYTHON) {
+    $python = (Get-Command $env:ASONAI_AUDIO_PYTHON -ErrorAction Stop).Source
 } else {
     $pythonCommand = Get-Command python.exe -ErrorAction SilentlyContinue | Select-Object -First 1
     if ($pythonCommand) { $python = $pythonCommand.Source }
 }
 if (-not $python) {
-    throw '构建固定 WebRTC AEC 需要现有 Python（构建解释器）3.7 或更高版本；请设置 VOICE_AUDIO_PYTHON 指向本机解释器。脚本不会安装解释器。'
+    throw '构建固定 WebRTC AEC 需要现有 Python（构建解释器）3.7 或更高版本；请设置 ASONAI_AUDIO_PYTHON 指向本机解释器。脚本不会安装解释器。'
 }
 $pythonVersion = (& $python --version 2>&1 | Out-String).Trim()
 $versionParts = $pythonVersion.Split(' ')

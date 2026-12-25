@@ -81,6 +81,7 @@ pub mod dsh; // dsh（宿主分发适配）：版本声明、运行依赖和组�
 pub mod node_environment; // node_environment（DSH 专用脚本环境选择和私有候选）。
 #[cfg(feature = "ssh-device")]
 pub mod dsh_console; // dsh_console（受保护的本机网页入口与固定已配对宿主转发）。
+mod workspace_takeover;
 pub mod installation; // installation（本体安装）：正式程序包校验、重装与启动交接。
 pub mod lan_update; // lan_update（局域网版本同步）：复用受限文件桥接的独立本体更新引导。
 pub mod logs; // logs（日志归档）：落盘并打包当前工作区日志。
@@ -500,23 +501,23 @@ impl LaunchContext {
 
     pub fn environment(&self) -> BTreeMap<String, String> {
         let mut values = BTreeMap::new();
-        values.insert("VOICE_LAUNCH_CHANNEL".into(), self.channel.label().into());
-        values.insert("VOICE_WORKSPACE_ID".into(), self.workspace_id.clone());
+        values.insert("ASONAI_LAUNCH_CHANNEL".into(), self.channel.label().into());
+        values.insert("ASONAI_WORKSPACE_ID".into(), self.workspace_id.clone());
         if self.dev {
-            values.insert("VOICE_SOURCE_DEBUG".into(), "1".into());
+            values.insert("ASONAI_SOURCE_DEBUG".into(), "1".into());
         }
         for (name, path) in [
-            ("VOICE_INSTALL_ROOT", &self.install),
-            ("VOICE_PROGRAM_ROOT", &self.program),
-            ("VOICE_DATA_DIR", &self.data),
+            ("ASONAI_INSTALL_ROOT", &self.install),
+            ("ASONAI_PROGRAM_ROOT", &self.program),
+            ("ASONAI_DATA_DIR", &self.data),
         ] {
             values.insert(name.into(), path.to_string_lossy().into_owned());
         }
         for (name, path) in [
-            ("VOICE_MODEL_DIR", &self.models),
+            ("ASONAI_MODEL_DIR", &self.models),
             ("WEBVIEW2_BROWSER_EXECUTABLE_FOLDER", &self.webview2),
-            ("VOICE_DSH_RUNTIME", &self.dsh),
-            ("VOICE_NODE_EXECUTABLE", &self.node),
+            ("ASONAI_DSH_RUNTIME", &self.dsh),
+            ("ASONAI_NODE_EXECUTABLE", &self.node),
         ] {
             if let Some(path) = path {
                 values.insert(name.into(), path.to_string_lossy().into_owned());
@@ -527,16 +528,16 @@ impl LaunchContext {
         values.insert("CUDA_CACHE_MAXSIZE".into(), "1073741824".into()); // CUDA（显卡计算）即时编译缓存上限为 1 GiB（二进制吉字节）。
         if let Some(host) = process_host::current_host() {
             values.insert(
-                "VOICE_PROCESS_HOST".into(),
+                "ASONAI_PROCESS_HOST".into(),
                 host.to_string_lossy().into_owned(),
             );
         }
-        if let Some(shell) = std::env::var_os("VOICE_POWERSHELL_PATH") {
-            // VOICE_POWERSHELL_PATH（用户指定的 PowerShell 脚本解释器绝对路径）。
-            values.insert("VOICE_POWERSHELL_PATH".into(), shell.to_string_lossy().into_owned());
+        if let Some(shell) = std::env::var_os("ASONAI_POWERSHELL_PATH") {
+            // ASONAI_POWERSHELL_PATH（用户指定的 PowerShell 脚本解释器绝对路径）。
+            values.insert("ASONAI_POWERSHELL_PATH".into(), shell.to_string_lossy().into_owned());
         }
         values.insert(
-            "VOICE_RESOURCE_POLICY".into(),
+            "ASONAI_RESOURCE_POLICY".into(),
             self.data
                 .join("config/runtime-resources.json")
                 .to_string_lossy()
@@ -578,7 +579,7 @@ impl LaunchContext {
     pub fn configure_command(&self, command: &mut std::process::Command) {
         for (name, _) in std::env::vars_os() {
             let key = name.to_string_lossy().to_ascii_uppercase();
-            if key.starts_with("VOICE_")
+            if key.starts_with("ASONAI_")
                 || [
                     "PYTHONPATH",
                     "PYTHONHOME",
@@ -680,7 +681,7 @@ pub mod windows {
             MessageBoxW(
                 ptr::null_mut(),
                 wide(message).as_ptr(),
-                wide("Voice Terminal（语音终端）").as_ptr(),
+                wide("Asonai（呼应）").as_ptr(),
                 MB_OK | MB_ICONERROR,
             );
         }
@@ -832,7 +833,7 @@ pub mod windows {
     }
 
     fn is_private_browser_environment_key(key: &str) -> bool {
-        key.starts_with("VOICE_")
+        key.starts_with("ASONAI_")
             || key.starts_with("PYTHON")
             || key.starts_with("NODE_")
             || key.starts_with("NPM_CONFIG_")
@@ -860,7 +861,7 @@ pub mod windows {
         let mut roots = Vec::new();
         for (name, value) in inherited {
             let key = name.to_string_lossy().to_ascii_uppercase();
-            let private_path = key.starts_with("VOICE_")
+            let private_path = key.starts_with("ASONAI_")
                 || key.starts_with("PYTHON")
                 || key.starts_with("NODE_")
                 || key.starts_with("NPM_CONFIG_")
@@ -947,7 +948,7 @@ pub mod windows {
             let key = name.to_string_lossy().to_ascii_uppercase();
             if !matches!(
                 key.as_str(),
-                "VOICE_INSTALL_ROOT" | "VOICE_PROGRAM_ROOT" | "VOICE_DATA_DIR"
+                "ASONAI_INSTALL_ROOT" | "ASONAI_PROGRAM_ROOT" | "ASONAI_DATA_DIR"
             ) {
                 continue;
             }
@@ -1216,7 +1217,7 @@ pub mod windows {
             let url = "https://127.0.0.1:43127/?session_token=do-not-put-on-command-line";
             let inherited = vec![
                 (
-                    OsString::from("VOICE_INSTALL_ROOT"),
+                    OsString::from("ASONAI_INSTALL_ROOT"),
                     OsString::from(r"D:\QA Workspace"),
                 ),
                 (
@@ -1230,7 +1231,7 @@ pub mod windows {
             ];
             let plan = external_url_launch_plan(
                 url,
-                PathBuf::from(r"D:\QA Workspace\app\VoiceTerminalDesktop.exe"),
+                PathBuf::from(r"D:\QA Workspace\app\AsonaiDesktop.exe"),
                 PathBuf::from(r"C:\Users\qa\AppData\Local\Temp"),
                 &inherited,
             )
@@ -1248,11 +1249,11 @@ pub mod windows {
             let safe_temp = PathBuf::from(r"C:\Users\qa\AppData\Local\Temp");
             let inherited = vec![
                 (
-                    OsString::from("VOICE_LAUNCH_CHANNEL"),
+                    OsString::from("ASONAI_LAUNCH_CHANNEL"),
                     OsString::from("development"),
                 ),
                 (
-                    OsString::from("VOICE_INSTALL_ROOT"),
+                    OsString::from("ASONAI_INSTALL_ROOT"),
                     OsString::from(r"D:\QA Workspace"),
                 ),
                 (OsString::from("PYTHONUTF8"), OsString::from("1")),
@@ -1305,8 +1306,8 @@ pub mod windows {
                 })
                 .collect();
             for key in [
-                "VOICE_LAUNCH_CHANNEL",
-                "VOICE_INSTALL_ROOT",
+                "ASONAI_LAUNCH_CHANNEL",
+                "ASONAI_INSTALL_ROOT",
                 "PYTHONUTF8",
                 "PYTHONHOME",
                 "NODE_OPTIONS",
@@ -1353,7 +1354,7 @@ pub mod windows {
         fn browser_helper_uses_real_local_app_data_temp_not_workspace_temp() {
             let inherited = vec![
                 (
-                    OsString::from("VOICE_INSTALL_ROOT"),
+                    OsString::from("ASONAI_INSTALL_ROOT"),
                     OsString::from(r"D:\QA Workspace"),
                 ),
                 (
@@ -1391,7 +1392,7 @@ pub mod windows {
         fn explicit_workspace_root_cannot_point_to_system_temp() {
             let temp = known_folder_local_app_data().unwrap().join("Temp");
             let inherited = vec![(
-                OsString::from("VOICE_INSTALL_ROOT"),
+                OsString::from("ASONAI_INSTALL_ROOT"),
                 temp.as_os_str().to_owned(),
             )];
             assert!(safe_external_temp_directory(&inherited).is_err());
@@ -1528,7 +1529,7 @@ mod tests {
             fs::write(path, b"fixture").unwrap();
         }
         fs::write(install.join("portable.json"),serde_json::to_vec(&serde_json::json!({"schema":2,"app":"app","python":"runtimes/python/python.exe","models":"models","dsh":"runtimes/dsh","webview2":"runtimes/webview2","data_dir":"data"})).unwrap()).unwrap();
-        let exe = install.join("VoiceTerminal.exe");
+        let exe = install.join("Asonai.exe");
         let normal = LaunchContext::from_executable(&exe, &[]).unwrap();
         let debug = LaunchContext::from_executable(
             &exe,
@@ -1604,7 +1605,7 @@ mod tests {
         )
         .is_err());
         assert!(
-            LaunchContext::from_executable(&root.join("nested/VoiceTerminal.exe"), &[]).is_err()
+            LaunchContext::from_executable(&root.join("nested/Asonai.exe"), &[]).is_err()
         );
         fs::remove_dir_all(root).unwrap();
     }
@@ -1635,7 +1636,7 @@ mod tests {
     #[test]
     fn windows_text_editor_bom_and_invalid_state_are_handled() {
         let temporary = std::env::temp_dir();
-        let fixture = temporary.join(format!("voice-desktop-common-{}", std::process::id()));
+        let fixture = temporary.join(format!("asonai-desktop-common-{}", std::process::id()));
         fs::create_dir_all(&fixture).unwrap();
         let fixture = canonical_path(&fixture).unwrap();
         assert!(fixture.starts_with(canonical_path(&temporary).unwrap()));

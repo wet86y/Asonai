@@ -17,7 +17,7 @@ use std::{
 };
 use tauri::{AppHandle, Emitter};
 use tokio::sync::{oneshot, Semaphore};
-use voice_desktop_common::capture_indicator::render::{
+use asonai_desktop_common::capture_indicator::render::{
     display, win, Bounds, Corners, Display, Pose, Target,
 };
 use windows_sys::Win32::{
@@ -33,8 +33,8 @@ const HOTKEY_ID: i32 = 0x5253;
 const CANCEL: u32 = WM_APP + 41;
 const SEQUENCE_RELEASE: u32 = WM_APP + 42;
 const MOUSE_RELEASE_GRACE_MS: u32 = 30; // 等待正常抬起消息，丢失时按首次采样的坐标封定。
-const EVENT: &str = "voice-terminal:region-selection";
-const ERROR: &str = "voice-terminal:floating-error";
+const EVENT: &str = "asonai:region-selection";
+const ERROR: &str = "asonai:floating-error";
 type Point = [i32; 2];
 type Rect = [i32; 4];
 
@@ -48,7 +48,7 @@ pub(super) struct RemoteTarget {
 }
 
 pub(super) fn remote_target(desktop: &Desktop) -> Result<Option<RemoteTarget>, String> {
-    use voice_desktop_common::device_config::{load_from_root, LoadResult, RunMode};
+    use asonai_desktop_common::device_config::{load_from_root, LoadResult, RunMode};
     let context = desktop.context().ok_or("本机工作区尚未就绪")?;
     let config = match load_from_root(&context.data) {
         LoadResult::Valid(config) if config.mode == RunMode::Remote => config,
@@ -83,7 +83,7 @@ async fn upload_selection(desktop: &Arc<Desktop>, target: &RemoteTarget, id: &st
         json!({"id":id,"generation":generation,"conversation_id":conversation,"expected_bytes":size})).await?;
     ensure()?;
     let transfer_id = prepared["transfer_id"].as_str().filter(|value|
-        voice_desktop_common::device_management_contract::valid_request_id(value)).ok_or("服务端框选文件票据无效")?;
+        asonai_desktop_common::device_management_contract::valid_request_id(value)).ok_or("服务端框选文件票据无效")?;
     let parent = format!("region-selection:{id}");
     if prepared["device_id"] != target.device_id || prepared["connection_generation"] != target.connection_generation
         || prepared["executor_generation"] != target.executor_generation || prepared["parent_request_id"] != parent
@@ -253,7 +253,7 @@ impl Capture {
                     let _ = reply.send(Err("取图前目标应用已切换，请重新框选。".into()));
                     return;
                 }
-                let result = voice_desktop_common::native_screen::capture_selection(
+                let result = asonai_desktop_common::native_screen::capture_selection(
                     &desktop.screen_capture,
                     &exclude,
                     &id,
@@ -275,7 +275,7 @@ impl Capture {
             let mut payload = json!({"id":id,"stage":stage,"generation":self.generation,
                                      "conversation_id":self.conversation});
             if stage == "release" {
-                payload["device_time_us"] = json!(voice_desktop_common::wasapi_capture::monotonic_device_time_us().ok());
+                payload["device_time_us"] = json!(asonai_desktop_common::wasapi_capture::monotonic_device_time_us().ok());
             }
             self.app.emit_to("main", EVENT, payload)
         };
@@ -378,7 +378,7 @@ impl CaptureHandler for Capture {
     fn pictures(&self) -> bool { self.pictures }
     fn resume_voice(&self) {
         if let Some(id) = self.gesture_id.take() {
-            let _ = self.app.emit_to("main", "voice-terminal:text-selection",
+            let _ = self.app.emit_to("main", "asonai:text-selection",
                 json!({"id":id,"stage":"resume","conversation_id":self.conversation,"generation":self.generation}));
         }
     }
@@ -386,24 +386,24 @@ impl CaptureHandler for Capture {
         let Some(id) = self.gesture_id.take() else { return };
         let mut row = json!({"id": id, "generation": self.generation,
                              "conversation_id": self.conversation, "stage":"release"});
-        row["device_time_us"] = json!(voice_desktop_common::wasapi_capture::monotonic_device_time_us().ok());
-        let _ = self.app.emit_to("main", "voice-terminal:text-selection", &row);
+        row["device_time_us"] = json!(asonai_desktop_common::wasapi_capture::monotonic_device_time_us().ok());
+        let _ = self.app.emit_to("main", "asonai:text-selection", &row);
         row.as_object_mut().unwrap().remove("device_time_us");
         row["stage"] = json!(if failed { "abort" } else { "position" });
-        let _ = self.app.emit_to("main", "voice-terminal:text-selection", row);
+        let _ = self.app.emit_to("main", "asonai:text-selection", row);
     }
     fn begin(&self) {
         self.cancel();
-        let id = voice_desktop_common::workspace::new_id();
-        if self.app.emit_to("main", "voice-terminal:text-selection",
-            json!({"id":id,"stage":"begin","device_time_us":voice_desktop_common::wasapi_capture::monotonic_device_time_us().ok(),"conversation_id":self.conversation,"generation":self.generation})).is_ok() {
+        let id = asonai_desktop_common::workspace::new_id();
+        if self.app.emit_to("main", "asonai:text-selection",
+            json!({"id":id,"stage":"begin","device_time_us":asonai_desktop_common::wasapi_capture::monotonic_device_time_us().ok(),"conversation_id":self.conversation,"generation":self.generation})).is_ok() {
             self.gesture_id.replace(Some(id));
             text_capture::probe(self);
         }
     }
     fn cancel(&self) {
         if let Some(id) = self.gesture_id.take() {
-            let _ = self.app.emit_to("main", "voice-terminal:text-selection",
+            let _ = self.app.emit_to("main", "asonai:text-selection",
                 json!({"id":id,"stage":"cancel","conversation_id":self.conversation,"generation":self.generation}));
         }
     }
@@ -487,7 +487,7 @@ impl Binding {
                             if capture.alive.swap(false, Ordering::AcqRel) {
                                 let message = "框选输入线程已结束，请重新启用框选。";
                                 capture.input_error(message.into());
-                                let _ = capture.app.emit_to("main", "voice-terminal:selection-stopped",
+                                let _ = capture.app.emit_to("main", "asonai:selection-stopped",
                                     json!({"generation":capture.generation,"conversation_id":capture.conversation,"message":message}));
                             }
                         }
@@ -598,7 +598,7 @@ impl InputWindow {
         unsafe {
             SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         }
-        let class: Vec<u16> = "VoiceTerminalRegionSelection"
+        let class: Vec<u16> = "AsonaiRegionSelection"
             .encode_utf16()
             .chain([0])
             .collect();

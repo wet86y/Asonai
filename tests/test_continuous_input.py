@@ -7,14 +7,14 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from voice_terminal.agent.options import AgentOptions
-from voice_terminal.controller.episode_controller import EpisodeController
-from voice_terminal.controller.options import InputOptions
-from voice_terminal.controller.turn_workspace import AudioFrame
-from voice_terminal.core.event_bus import EventBus
-from voice_terminal.core.state import RuntimeState
-from voice_terminal.session.ledger import SessionLedger
-from voice_terminal.session.runtime import ConversationRuntime
+from asonai.agent.options import AgentOptions
+from asonai.controller.episode_controller import EpisodeController
+from asonai.controller.options import InputOptions
+from asonai.controller.turn_workspace import AudioFrame
+from asonai.core.event_bus import EventBus
+from asonai.core.state import RuntimeState
+from asonai.session.ledger import SessionLedger
+from asonai.session.runtime import ConversationRuntime
 
 
 class Capture:
@@ -82,7 +82,7 @@ async def flush_results(value):
 @pytest.mark.asyncio
 async def test_transcript_store_receives_only_observed_current_source_without_conversation(tmp_path):
     import time
-    from voice_terminal.session.transcripts import TranscriptStore
+    from asonai.session.transcripts import TranscriptStore
 
     value, _, events = controller()
     value._observe_activity = AsyncMock(return_value=None)
@@ -239,7 +239,7 @@ async def test_old_stream_or_generation_never_updates_current_turn():
 
 @pytest.mark.asyncio
 async def test_first_playback_publishes_four_live_stages_and_stopping_drops_late_output(monkeypatch):
-    from voice_terminal.controller.episode_output import SpeechHandle
+    from asonai.controller.episode_output import SpeechHandle
 
     value, capture, events = controller()
     capture.stop = AsyncMock()
@@ -258,7 +258,7 @@ async def test_first_playback_publishes_four_live_stages_and_stopping_drops_late
         output.handle = h
         output.loop = asyncio.get_running_loop()
         h.workspace.timings.update(first_speech_text=trigger + .4, first_audio=trigger + .6)
-        monkeypatch.setattr("voice_terminal.controller.episode_output.time",
+        monkeypatch.setattr("asonai.controller.episode_output.time",
                             SimpleNamespace(monotonic=lambda: trigger + .65))
         runtime.log = AsyncMock()
         started = asyncio.Event()

@@ -8,7 +8,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from voice_terminal.paths import AppPaths
+from asonai.paths import AppPaths
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -28,8 +28,8 @@ class WorkspaceRelocationTests(unittest.TestCase):
             self.assertEqual(paths.keywords, self.source / "data/config/kws/keywords.txt")
 
     def setUp(self) -> None:
-        # VOICE_RELOCATION_TEST_ROOT（迁移单测根目录）由本地验收命令指向 Dtest。
-        test_root = os.environ.get("VOICE_RELOCATION_TEST_ROOT")
+        # ASONAI_RELOCATION_TEST_ROOT（迁移单测根目录）由本地验收命令指向 Dtest。
+        test_root = os.environ.get("ASONAI_RELOCATION_TEST_ROOT")
         self.temporary = tempfile.TemporaryDirectory(
             prefix="workspace-relocation-",
             dir=test_root or None,
@@ -195,19 +195,19 @@ class WorkspaceRelocationTests(unittest.TestCase):
         development_app_program.mkdir()
 
         development_env = {
-            "VOICE_PROGRAM_ROOT": str(development),
-            "VOICE_INSTALL_ROOT": str(development_install),
-            "VOICE_DATA_DIR": str(development_install / "data"),
-            "VOICE_LAUNCH_CHANNEL": "development",
+            "ASONAI_PROGRAM_ROOT": str(development),
+            "ASONAI_INSTALL_ROOT": str(development_install),
+            "ASONAI_DATA_DIR": str(development_install / "data"),
+            "ASONAI_LAUNCH_CHANNEL": "development",
         }
         with patch.dict(os.environ, development_env, clear=False):
             development_paths = AppPaths.resolve(development)
 
         distribution_env = {
-            "VOICE_PROGRAM_ROOT": str(distribution_program),
-            "VOICE_INSTALL_ROOT": str(distribution_install),
-            "VOICE_DATA_DIR": str(distribution_install / "data"),
-            "VOICE_LAUNCH_CHANNEL": "distribution",
+            "ASONAI_PROGRAM_ROOT": str(distribution_program),
+            "ASONAI_INSTALL_ROOT": str(distribution_install),
+            "ASONAI_DATA_DIR": str(distribution_install / "data"),
+            "ASONAI_LAUNCH_CHANNEL": "distribution",
         }
         with patch.dict(os.environ, distribution_env, clear=False):
             distribution_paths = AppPaths.resolve(distribution_program)
@@ -223,9 +223,9 @@ class WorkspaceRelocationTests(unittest.TestCase):
 
         external_data = self.root / "外部 用户数据"
         source_env = {
-            "VOICE_PROGRAM_ROOT": str(development),
-            "VOICE_INSTALL_ROOT": str(development_install),
-            "VOICE_LAUNCH_CHANNEL": "development",
+            "ASONAI_PROGRAM_ROOT": str(development),
+            "ASONAI_INSTALL_ROOT": str(development_install),
+            "ASONAI_LAUNCH_CHANNEL": "development",
         }
         with patch.dict(os.environ, source_env, clear=False):
             with self.assertRaisesRegex(ValueError, "开发用户数据只能"):
@@ -233,9 +233,9 @@ class WorkspaceRelocationTests(unittest.TestCase):
 
         # .local/app（本机开发程序包）仍必须使用项目 .local/data（本机数据目录）。
         app_env = {
-            "VOICE_PROGRAM_ROOT": str(development_app_program),
-            "VOICE_INSTALL_ROOT": str(development_install),
-            "VOICE_LAUNCH_CHANNEL": "development",
+            "ASONAI_PROGRAM_ROOT": str(development_app_program),
+            "ASONAI_INSTALL_ROOT": str(development_install),
+            "ASONAI_LAUNCH_CHANNEL": "development",
         }
         with patch.dict(os.environ, app_env, clear=False):
             with self.assertRaisesRegex(ValueError, "开发用户数据只能"):

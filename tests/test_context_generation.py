@@ -3,12 +3,12 @@ from copy import copy
 from dataclasses import replace
 from datetime import datetime
 
-from voice_terminal.session.context_frames import ContextLane
-from voice_terminal.session.context_generation import ContextGeneration, HistoryItem
+from asonai.session.context_frames import ContextLane
+from asonai.session.context_generation import ContextGeneration, HistoryItem
 
 
 def test_projection_reuses_unchanged_rows_and_only_formats_the_append(monkeypatch):
-    from voice_terminal.session import context_generation as module
+    from asonai.session import context_generation as module
     manager = ContextGeneration()
     manager.append(HistoryItem(1, 'user', '旧原话', '2026-11-29T13:59:58+08:00'))
     first = manager.project()
@@ -147,7 +147,7 @@ def test_observation_insertion_preserves_exchange_order_and_capture_order():
 
 def test_new_diary_times_preserve_raw_finding_and_milliseconds():
     import json
-    from voice_terminal.screen_observation.attention import full_time
+    from asonai.screen_observation.attention import full_time
     manager = ContextGeneration()
     text = json.dumps({"finding": "随后跳转活动页", "sources（采集时间）": {
         "from": full_time("2026-12-01T04:00:00+00:00"),
@@ -180,7 +180,7 @@ def test_interaction_image_append_keeps_ready_observation_order_without_resortin
 
 
 def test_mixed_history_keeps_full_prefix_for_new_and_late_exchange_with_retained_images():
-    from voice_terminal.session.context_frames import ContextFrame
+    from asonai.session.context_frames import ContextFrame
     manager = ContextGeneration()
     manager.append(HistoryItem(1, 'user', '用户原话', '2026-12-05T12:00:00+08:00'))
     manager.append(HistoryItem(2, 'user', '用户提交截图', '2026-12-05T12:00:01+08:00',
@@ -213,7 +213,7 @@ def test_capture_order_preserves_submillisecond_time_and_source_sequence():
 
 
 def test_multimodal_projection_does_not_recopy_compacted_originals(monkeypatch):
-    from voice_terminal.session import context_generation as module
+    from asonai.session import context_generation as module
     manager = ContextGeneration()
     for index in range(100):
         manager.append(HistoryItem(index + 1, 'user', f'原文{index}'))

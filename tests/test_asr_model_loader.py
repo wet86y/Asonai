@@ -9,7 +9,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from voice_terminal.asr import model_loader
+from asonai.asr import model_loader
 
 
 def test_realtime_punctuation_config_uses_selective_components(tmp_path):
@@ -241,8 +241,8 @@ frontend: WavFrontendOnline
     }))
     package = SimpleNamespace(AutoModel=object(), __name__="funasr", __path__=[])
     monkeypatch.setitem(sys.modules, "funasr", package)
-    monkeypatch.setenv("VOICE_ASR_IMPORT_MODE", "selective")
-    monkeypatch.setenv("VOICE_MODEL_LOAD_MODE", "original")
+    monkeypatch.setenv("ASONAI_ASR_IMPORT_MODE", "selective")
+    monkeypatch.setenv("ASONAI_MODEL_LOAD_MODE", "original")
     monkeypatch.setattr(model_loader, "_verified_root", lambda: tmp_path)
     monkeypatch.setattr(model_loader, "_compile_codes", lambda *args, **kwargs: ({}, None, None))
     imported = []
@@ -265,8 +265,8 @@ def test_unknown_config_runs_full_scan_even_when_package_is_already_loaded(tmp_p
     package.import_submodules = Mock()
     monkeypatch.setitem(sys.modules, "funasr", package)
     monkeypatch.setattr(model_loader, "_verified_root", lambda: tmp_path)
-    monkeypatch.setenv("VOICE_ASR_IMPORT_MODE", "selective")
-    monkeypatch.setenv("VOICE_MODEL_LOAD_MODE", "original")
+    monkeypatch.setenv("ASONAI_ASR_IMPORT_MODE", "selective")
+    monkeypatch.setenv("ASONAI_MODEL_LOAD_MODE", "original")
     assert model_loader.auto_model_class(tmp_path) is package.AutoModel
     package.import_submodules.assert_called_once_with(package, recursive=True)
 
@@ -275,7 +275,7 @@ def test_explicit_full_import_does_not_read_model_config(tmp_path, monkeypatch):
     package = SimpleNamespace(AutoModel=object(), __name__="funasr", __path__=[])
     package.import_submodules = Mock()
     monkeypatch.setitem(sys.modules, "funasr", package)
-    monkeypatch.setenv("VOICE_ASR_IMPORT_MODE", "full")
+    monkeypatch.setenv("ASONAI_ASR_IMPORT_MODE", "full")
     monkeypatch.setattr(model_loader, "_requested_components",
                         Mock(side_effect=AssertionError("不应解析模型配置")))
     monkeypatch.setattr(model_loader, "_verified_root", lambda: None)
@@ -287,8 +287,8 @@ def test_changed_selective_source_falls_back_without_leaking_finder(tmp_path, mo
     (tmp_path / "__init__.py").write_text("changed = True\n", encoding="utf-8")
     (tmp_path / "auto/auto_model.py").write_text("changed = True\n", encoding="utf-8")
     monkeypatch.delitem(sys.modules, "funasr", raising=False)
-    monkeypatch.setenv("VOICE_ASR_IMPORT_MODE", "selective")
-    monkeypatch.setenv("VOICE_MODEL_LOAD_MODE", "original")
+    monkeypatch.setenv("ASONAI_ASR_IMPORT_MODE", "selective")
+    monkeypatch.setenv("ASONAI_MODEL_LOAD_MODE", "original")
     monkeypatch.setattr(model_loader.metadata, "version", lambda _: "1.4.14")
     monkeypatch.setattr(model_loader, "find_spec",
                         lambda _: SimpleNamespace(origin=str(tmp_path / "__init__.py")))
@@ -306,7 +306,7 @@ def test_unknown_fun_asr_version_uses_full_package_registration(tmp_path, monkey
     package = SimpleNamespace(AutoModel=object(), __name__="funasr", __path__=[])
     package.import_submodules = Mock()
     monkeypatch.setitem(sys.modules, "funasr", package)
-    monkeypatch.setenv("VOICE_MODEL_LOAD_MODE", "mmap")
+    monkeypatch.setenv("ASONAI_MODEL_LOAD_MODE", "mmap")
     monkeypatch.setattr(model_loader.metadata, "version", lambda _: "9.9.9")
     finder = Mock(side_effect=AssertionError("版本不匹配时不得读取适配源"))
     monkeypatch.setattr(model_loader, "find_spec", finder)
@@ -326,8 +326,8 @@ specaug: SpecAugLFR
     package = SimpleNamespace(AutoModel=object(), __name__="funasr", __path__=[])
     package.import_submodules = Mock()
     monkeypatch.setitem(sys.modules, "funasr", package)
-    monkeypatch.setenv("VOICE_ASR_IMPORT_MODE", "selective")
-    monkeypatch.setenv("VOICE_MODEL_LOAD_MODE", "original")
+    monkeypatch.setenv("ASONAI_ASR_IMPORT_MODE", "selective")
+    monkeypatch.setenv("ASONAI_MODEL_LOAD_MODE", "original")
     monkeypatch.setattr(model_loader, "_verified_root", lambda: tmp_path)
     monkeypatch.setattr(model_loader, "_compile_codes", lambda *args, **kwargs: ({}, None, None))
 

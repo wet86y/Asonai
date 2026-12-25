@@ -6,8 +6,8 @@ import { fileURLToPath } from 'node:url'
 
 import { projectRoot } from './project-root.mjs'
 const repoRoot = projectRoot(import.meta.url)
-const bridgeDir = resolve(process.argv[2] ?? resolve(repoRoot, 'integrations/dsh/voice-terminal'))
-const artifactDir = resolve(process.argv[3] ?? resolve(repoRoot, '.local/build/dsh/bundles/voice-terminal'))
+const bridgeDir = resolve(process.argv[2] ?? resolve(repoRoot, 'integrations/dsh/asonai'))
+const artifactDir = resolve(process.argv[3] ?? resolve(repoRoot, '.local/build/dsh/bundles/asonai'))
 const sourceDir = resolve(process.argv[4] ?? resolve(repoRoot, '.local/build/dsh/rc3/source'))
 const clientRoot = resolve(sourceDir, 'packages/client')
 
@@ -19,13 +19,13 @@ function assertContained(parent, target) {
 }
 
 const manifest = JSON.parse(await readFile(resolve(bridgeDir, 'package.json'), 'utf8'))
-if (manifest.name !== '@voice-terminal/dsh-plugin') {
+if (manifest.name !== '@asonai/dsh-plugin') {
   throw new Error(`unexpected DSH Bridge package name: ${manifest.name}`)
 }
 
 // 正式包沿用稳定路径生成源码映射和 CSS 名称；仅并行测试包使用独占的现场。
 const isolated = process.argv.includes('--test')
-const stageRoot = isolated ? await mkdtemp(resolve(clientRoot, 'voice-terminal-build-')) : resolve(clientRoot, 'voice-terminal-build')
+const stageRoot = isolated ? await mkdtemp(resolve(clientRoot, 'asonai-build-')) : resolve(clientRoot, 'asonai-build')
 assertContained(clientRoot, stageRoot)
 if (!isolated) await mkdir(stageRoot)
 try {

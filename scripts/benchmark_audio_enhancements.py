@@ -23,8 +23,8 @@ sys.path.insert(0, str(ROOT))
 def analysis_process(port: int):
     logging.disable(logging.CRITICAL)
     import uvicorn
-    from voice_terminal.analysis.perception import Emotion2vec, Yamnet
-    from voice_terminal.analysis.worker import AnalysisLane, create_analysis_app
+    from asonai.analysis.perception import Emotion2vec, Yamnet
+    from asonai.analysis.worker import AnalysisLane, create_analysis_app
     lanes = {}
     for name, factory in (
         ("emotion", lambda: Emotion2vec(ROOT / ".local/models/analysis/emotion2vec-plus-base")),
@@ -40,15 +40,15 @@ async def run(args):
     import psutil
     import soundfile as sf
     import websockets
-    from voice_terminal.analysis.client import AnalysisClient
-    from voice_terminal.asr.client import AsrWorkerClient
-    from voice_terminal.asr.protocol import AudioChunk, AudioSegment
-    from voice_terminal.asr.worker import AsrWorkerEngine, handle_asr_connection
-    from voice_terminal.asr.text import join_asr_segments
-    from voice_terminal.audio_enhancements import AudioEnhancements
-    from voice_terminal.controller.enhancements import AudioEnhancementsMixin
-    from voice_terminal.controller.turn_workspace import AudioFrame
-    from voice_terminal.vad.detector import FsmnVadDetector
+    from asonai.analysis.client import AnalysisClient
+    from asonai.asr.client import AsrWorkerClient
+    from asonai.asr.protocol import AudioChunk, AudioSegment
+    from asonai.asr.worker import AsrWorkerEngine, handle_asr_connection
+    from asonai.asr.text import join_asr_segments
+    from asonai.audio_enhancements import AudioEnhancements
+    from asonai.controller.enhancements import AudioEnhancementsMixin
+    from asonai.controller.turn_workspace import AudioFrame
+    from asonai.vad.detector import FsmnVadDetector
 
     audio, rate = sf.read(args.audio, dtype="int16", always_2d=False)
     if rate != 16000 or audio.ndim != 1:

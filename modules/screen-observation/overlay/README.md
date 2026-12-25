@@ -20,7 +20,7 @@
 `width`（宽度）与 `height`（高度）单位像素。每个实例处理一个连续区域。宽高乘积须在 1 至 921600 之间，笔画模式宽高均至少 12，稳定边缘宽高均至少 3。调用 `push`（输入一帧）提供不带行间填充的 RGB（红绿蓝三字节）切片。长度错误不会推进历史。发生断帧、切换目标或跳转时调用 `reset`（清空历史），尺寸变更时另建实例。
 
 ```rust
-use voxlock_overlay_filter::{OverlayFilter, Reason};
+use asonai_overlay_filter::{OverlayFilter, Reason};
 
 let mut panel = OverlayFilter::for_panel(48, 18)?;
 let mut rgb = vec![36; 48 * 18 * 3];

@@ -1,4 +1,4 @@
-//! VoiceTerminalUIDemo（前端演示启动程序）：直接打开已构建的演示主窗口。
+//! AsonaiUIDemo（前端演示启动程序）：直接打开已构建的演示主窗口。
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 use std::{
@@ -12,17 +12,17 @@ fn source_root(executable: &Path) -> Result<PathBuf, String> {
         directory.join("apps/frontend/package.json").is_file()
             && directory.join("scripts/start-desktop.ps1").is_file()
     }).map(Path::to_path_buf).ok_or_else(||
-        "无法定位前端源码。请将 VoiceTerminalUIDemo.exe（演示入口）放在项目目录或其 .local（本机交付目录）中。".into())
+        "无法定位前端源码。请将 AsonaiUIDemo.exe（演示入口）放在项目目录或其 .local（本机交付目录）中。".into())
 }
 
 fn start() -> Result<(), String> {
     if std::env::args_os().len() != 1 {
         return Err("演示入口不接受业务参数；直接双击即可启动前端演示。".into());
     }
-    let root = voice_desktop_common::canonical_path(&source_root(
+    let root = asonai_desktop_common::canonical_path(&source_root(
         &std::env::current_exe().map_err(|e| e.to_string())?,
     )?)?;
-    let desktop = root.join(".local/build/desktop/product/debug/VoiceTerminalDesktop.exe");
+    let desktop = root.join(".local/build/desktop/product/debug/AsonaiDesktop.exe");
     if !desktop.is_file() {
         return Err(
             "演示主程序尚未构建。请先执行 npm run dev:ui（演示开发），再双击演示入口。".into(),
@@ -59,7 +59,7 @@ fn start() -> Result<(), String> {
 fn main() {
     if let Err(message) = start() {
         #[cfg(windows)]
-        voice_desktop_common::windows::error(&message);
+        asonai_desktop_common::windows::error(&message);
         #[cfg(not(windows))]
         eprintln!("{message}");
         std::process::exit(1);
@@ -78,12 +78,12 @@ mod tests {
         fs::write(root.join("apps/frontend/package.json"), b"{}").unwrap();
         fs::write(root.join("scripts/start-desktop.ps1"), b"").unwrap();
         assert_eq!(
-            source_root(&root.join(".local/VoiceTerminalUIDemo.exe")).unwrap(),
+            source_root(&root.join(".local/AsonaiUIDemo.exe")).unwrap(),
             root
         );
         fs::remove_dir_all(&root).unwrap();
         assert_ne!(
-            source_root(&root.join("VoiceTerminalUIDemo.exe"))
+            source_root(&root.join("AsonaiUIDemo.exe"))
                 .ok()
                 .as_deref(),
             Some(root.as_path())

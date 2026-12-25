@@ -4,8 +4,8 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from voice_terminal.application.startup_budget import GIB, StartupResources, parallel_admission
-from voice_terminal.application.supervisor import ApplicationHost
+from asonai.application.startup_budget import GIB, StartupResources, parallel_admission
+from asonai.application.supervisor import ApplicationHost
 
 AMPLE = StartupResources(16 * GIB, 32 * GIB, 20, 10, 8 * GIB)
 LOW = StartupResources(2 * GIB, 32 * GIB, 20, 10, 8 * GIB)
@@ -13,7 +13,7 @@ LOW = StartupResources(2 * GIB, 32 * GIB, 20, 10, 8 * GIB)
 
 @pytest.fixture(autouse=True)
 def clear_startup_override(monkeypatch):
-    monkeypatch.delenv("VOICE_STARTUP_PARALLEL", raising=False)
+    monkeypatch.delenv("ASONAI_STARTUP_PARALLEL", raising=False)
 
 
 @pytest.mark.parametrize("resources, expected", [
@@ -79,7 +79,7 @@ def test_early_dsh_and_three_model_lanes_join_before_session_and_full_readiness(
                  patch.object(host, "start_voice_entry", entry), patch.object(host, "start_voice_local", local), \
                  patch.object(host, "finish_voice_startup", session), patch.object(host, "start_delegated", delegated), \
                  patch.object(host, "watch_delegated_startup", new=AsyncMock()), \
-                 patch("voice_terminal.application.startup_budget.sample_startup_resources", return_value=AMPLE):
+                 patch("asonai.application.startup_budget.sample_startup_resources", return_value=AMPLE):
                 task = asyncio.create_task(host.startup())
                 await asyncio.wait_for(entered["voice"].wait(), 3)
                 assert peak == 3 and all(entered[key].is_set() for key in ("asr", "analysis", "dsh"))
@@ -121,7 +121,7 @@ def test_low_memory_queues_analysis_until_asr_finishes(tmp_path):
                 await release.wait()
         try:
             with patch.object(host, "start_service", start), \
-                 patch("voice_terminal.application.startup_budget.sample_startup_resources", return_value=LOW):
+                 patch("asonai.application.startup_budget.sample_startup_resources", return_value=LOW):
                 task = asyncio.create_task(host.start_model_services())
                 async def queued():
                     while "可用内存不足" not in next(c for c in host.state.snapshot()["components"] if c["id"] == "analysis")["phase"]:
@@ -150,7 +150,7 @@ def test_exit_cancels_loading_and_never_spawns_queued_component(tmp_path):
                 cancelled.set()
         try:
             with patch.object(host, "start_service", start), \
-                 patch("voice_terminal.application.startup_budget.sample_startup_resources", return_value=LOW):
+                 patch("asonai.application.startup_budget.sample_startup_resources", return_value=LOW):
                 task = asyncio.create_task(host.start_model_services())
                 await asyncio.sleep(.1)
                 host.state.update(stopping=True)
@@ -175,7 +175,7 @@ def test_one_parallel_failure_does_not_cancel_other_model(tmp_path):
             host.state.component(key, state="ready")
         try:
             with patch.object(host, "start_service", start), \
-                 patch("voice_terminal.application.startup_budget.sample_startup_resources", return_value=AMPLE):
+                 patch("asonai.application.startup_budget.sample_startup_resources", return_value=AMPLE):
                 task = asyncio.create_task(host.start_model_services())
                 await asyncio.wait_for(analysis_entered.wait(), 2)
                 release_asr.set()
@@ -201,7 +201,7 @@ def test_resources_released_during_loading_can_admit_second_model(tmp_path):
             await release.wait()
         try:
             with patch.object(host, "start_service", start), \
-                 patch("voice_terminal.application.startup_budget.sample_startup_resources", side_effect=[LOW, AMPLE]):
+                 patch("asonai.application.startup_budget.sample_startup_resources", side_effect=[LOW, AMPLE]):
                 task = asyncio.create_task(host.start_model_services())
                 await asyncio.wait_for(analysis_entered.wait(), 3)
                 assert not task.done()

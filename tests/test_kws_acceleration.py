@@ -5,16 +5,16 @@ from collections import deque
 from types import SimpleNamespace
 import pytest
 
-from voice_terminal.audio.player import AudioPlayerError, PcmPlayer
-from voice_terminal.audio.wake_cue import make_wake_cue
-from voice_terminal.controller.input_ownership import InputOwnershipMixin
-from voice_terminal.controller.realtime_controller import RealtimeController
-from voice_terminal.controller.turn_controller import InputController
-from voice_terminal.controller.episode_controller import EpisodeController
-from voice_terminal.controller.turn_workspace import AudioFrame
-from voice_terminal.vad.barge_in import BargeInGate
-from voice_terminal.core.state import RuntimeState
-from voice_terminal.kws.service import KwsDetection
+from asonai.audio.player import AudioPlayerError, PcmPlayer
+from asonai.audio.wake_cue import make_wake_cue
+from asonai.controller.input_ownership import InputOwnershipMixin
+from asonai.controller.realtime_controller import RealtimeController
+from asonai.controller.turn_controller import InputController
+from asonai.controller.episode_controller import EpisodeController
+from asonai.controller.turn_workspace import AudioFrame
+from asonai.vad.barge_in import BargeInGate
+from asonai.core.state import RuntimeState
+from asonai.kws.service import KwsDetection
 from tests.test_scheduler_staircase import _BlockingProvider, _speaking_runtime
 
 

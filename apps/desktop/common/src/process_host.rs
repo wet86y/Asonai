@@ -5,14 +5,14 @@ use std::{
 };
 
 pub const HOST_ARGUMENT: &str = "--worker-host"; // HOST_ARGUMENT（工作进程专用入口）。
-pub const APP_ID: &str = "com.voiceterminal.desktop"; // APP_ID（稳定应用身份）：与桌面程序声明一致。
+pub const APP_ID: &str = "com.asonai.desktop"; // APP_ID（稳定应用身份）：与桌面程序声明一致。
 
 /// current_host（当前产品宿主）：安装器、根入口和测试程序不冒充桌面工作进程。
 pub fn current_host() -> Option<PathBuf> {
     let path = std::env::current_exe().ok()?;
     path.file_name()?
         .to_str()?
-        .eq_ignore_ascii_case("VoiceTerminalDesktop.exe")
+        .eq_ignore_ascii_case("AsonaiDesktop.exe")
         .then_some(path)
 }
 
@@ -80,7 +80,7 @@ mod native {
                 return Ok(None);
             }
             let name = format!(
-                "Local\\VoiceTerminal.Worker.Start.{}",
+                "Local\\Asonai.Worker.Start.{}",
                 crate::workspace::new_id()
             );
             let wide: Vec<u16> = name.encode_utf16().chain(Some(0)).collect();
@@ -91,7 +91,7 @@ mod native {
                     std::io::Error::last_os_error()
                 ));
             }
-            command.env("VOICE_PROCESS_START_GATE", name);
+            command.env("ASONAI_PROCESS_START_GATE", name);
             Ok(Some(Self(event)))
         }
         pub(crate) fn release(&self) -> Result<(), String> {
@@ -113,9 +113,9 @@ mod native {
     }
 
     fn await_start_gate() -> Result<(), String> {
-        let gate = std::env::var_os("VOICE_PROCESS_START_GATE");
+        let gate = std::env::var_os("ASONAI_PROCESS_START_GATE");
         // 子孙进程不能继承上一代门闩；自己的创建入口负责设置自己的门闩。
-        std::env::remove_var("VOICE_PROCESS_START_GATE");
+        std::env::remove_var("ASONAI_PROCESS_START_GATE");
         let Some(gate) = gate else {
             return Ok(());
         };
@@ -211,7 +211,7 @@ mod native {
         impl Monitor {
             pub fn start() -> Option<Self> {
                 // 仅音频服务维护自身会话；模型推理和组件安装不创建轮询线程。
-                if std::env::var("VOICE_RESOURCE_ROLE").ok().as_deref() != Some("voice") {
+                if std::env::var("ASONAI_RESOURCE_ROLE").ok().as_deref() != Some("voice") {
                     return None;
                 }
                 let icon: Vec<u16> = std::env::current_exe()
@@ -228,7 +228,7 @@ mod native {
                         if CoInitializeEx(None, COINIT_MULTITHREADED).is_err() {
                             return;
                         }
-                        let name: Vec<u16> = "Voice Terminal · 语音终端"
+                        let name: Vec<u16> = "Asonai · 呼应"
                             .encode_utf16()
                             .chain(Some(0))
                             .collect();
@@ -342,7 +342,7 @@ mod tests {
     fn incomplete_runtime_does_not_enter_embedded_host() {
         let command = command_with_host(
             Path::new("missing/python.exe"),
-            Some(Path::new("VoiceTerminalDesktop.exe")),
+            Some(Path::new("AsonaiDesktop.exe")),
         );
         assert_eq!(command.get_program(), "missing/python.exe");
     }
@@ -351,9 +351,9 @@ mod tests {
     #[ignore = "原生集成验收：明确提供本轮宿主和私有解释器路径后执行"]
     fn native_host_is_in_job_before_python_runs() {
         let host =
-            PathBuf::from(std::env::var_os("VOICE_TEST_PROCESS_HOST").expect("缺少本轮宿主路径"));
+            PathBuf::from(std::env::var_os("ASONAI_TEST_PROCESS_HOST").expect("缺少本轮宿主路径"));
         let python = PathBuf::from(
-            std::env::var_os("VOICE_TEST_PROCESS_PYTHON").expect("缺少测试解释器路径"),
+            std::env::var_os("ASONAI_TEST_PROCESS_PYTHON").expect("缺少测试解释器路径"),
         );
         let job = crate::windows::Job::new().unwrap();
         for _ in 0..5 {

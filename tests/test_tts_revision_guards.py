@@ -10,11 +10,11 @@ from unittest.mock import AsyncMock, Mock
 import httpx
 import pytest
 
-from voice_terminal.audio.player import PcmPlayer
-from voice_terminal.audio.processing import AudioPreprocessor
-from voice_terminal.config import AppConfig
-from voice_terminal.server.websocket import SessionRuntime
-from voice_terminal.tts.voices import VoiceLibrary
+from asonai.audio.player import PcmPlayer
+from asonai.audio.processing import AudioPreprocessor
+from asonai.config import AppConfig
+from asonai.server.websocket import SessionRuntime
+from asonai.tts.voices import VoiceLibrary
 from tests.test_tts_voices import _wav_bytes
 from tests.test_sentence_scheduling import _sentence_output_harness
 
@@ -203,7 +203,7 @@ def test_local_model_switch_failure_preserves_selection_and_all_clocks():
 ])
 def test_startup_selection_and_first_player_share_backend_reverse_rate(tmp_path, monkeypatch, backend, model,
                                                                        configured_rate, rate):
-    from voice_terminal.tts.aniflive_models import AnifLiveModelRegistry
+    from asonai.tts.aniflive_models import AnifLiveModelRegistry
 
     defaults = AppConfig()
     runtime = SessionRuntime.__new__(SessionRuntime)

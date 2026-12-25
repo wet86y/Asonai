@@ -48,8 +48,8 @@ PROBE_DIR = ROOT / ".local/cache/evaluation" / "kws-probe"
 def product_config():
     """The exact runtime config: YAML plus product settings overlay."""
 
-    from voice_terminal.config import load_config
-    from voice_terminal.server.product import ProductSettingsStore
+    from asonai.config import load_config
+    from asonai.server.product import ProductSettingsStore
 
     config = load_config(ROOT / "config" / "default.yaml", ROOT / "config" / "local.yaml")
     store = ProductSettingsStore(path=ROOT / "config" / "product-settings.json", config=config)
@@ -193,7 +193,7 @@ class Spotter:
 def preprocessor_factory():
     """Return a callable that runs one PCM block through the product AEC/NS chain."""
 
-    from voice_terminal.audio.processing import AudioPreprocessor
+    from asonai.audio.processing import AudioPreprocessor
 
     chain = AudioPreprocessor(
         sample_rate=16000, channels=1, reverse_sample_rate=32000,
@@ -350,7 +350,7 @@ def mode_wake(args) -> int:
 def mode_generate(args) -> int:
     """Generate managed keywords.txt files for candidate wake words."""
 
-    from voice_terminal.kws.keywords import generate_keywords, keyword_label
+    from asonai.kws.keywords import generate_keywords, keyword_label
 
     config = product_config()
     directory = model_dir(config)
@@ -369,7 +369,7 @@ def mode_generate(args) -> int:
 
 
 def mode_as_shipped(args) -> int:
-    from voice_terminal.kws.detector import KwsDetector
+    from asonai.kws.detector import KwsDetector
 
     config = product_config()
     detector = KwsDetector(

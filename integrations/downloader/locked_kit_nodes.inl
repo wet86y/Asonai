@@ -13,7 +13,7 @@ struct NodePolicy {
     bool auto_select{true}; // auto_select（当前网络测速择优）。
     int timeout_ms{2000}; // timeout_ms（单节点探测与测速总时限）。
     std::uint64_t sample_bytes{1024 * 1024}; // sample_bytes（有界测速样本大小）。
-#ifdef VOICE_DOWNLOAD_QUALIFICATION
+#ifdef ASONAI_DOWNLOAD_QUALIFICATION
     std::vector<std::pair<std::string, std::string>> test_sources; // test_sources（仅隔离测试的本机来源映射）。
 #endif
 };
@@ -42,7 +42,7 @@ NodePolicy read_node_policy(const char* text) {
         if (!normalized) throw std::runtime_error("下载节点模板不符合上游约定");
         policy.release.nodes.push_back(std::move(*normalized));
     }
-#ifdef VOICE_DOWNLOAD_QUALIFICATION
+#ifdef ASONAI_DOWNLOAD_QUALIFICATION
     if (const auto* sources = wire::object(wire::member(*object, "test_sources"))) for (const auto& [origin, target] : *sources) {
         const auto* address = wire::string(&target);
         if (!address || !address->starts_with("http://127.0.0.1:")) throw std::runtime_error("隔离来源必须为本机回环服务");
@@ -54,17 +54,17 @@ NodePolicy read_node_policy(const char* text) {
 
 class SourceTransport final : public kit::HttpTransport {
 public:
-    SourceTransport(const NodePolicy& policy) : inner_(kit::make_winhttp_transport(L"VoiceTerminal-GitHubNodes/0.9")), policy_(policy) {}
+    SourceTransport(const NodePolicy& policy) : inner_(kit::make_winhttp_transport(L"Asonai-GitHubNodes/0.9")), policy_(policy) {}
     kit::HttpResponse get(const kit::HttpRequest& request, const ChunkSink& sink, std::stop_token token = {}) override {
         auto source = request;
-#ifdef VOICE_DOWNLOAD_QUALIFICATION
+#ifdef ASONAI_DOWNLOAD_QUALIFICATION
         for (const auto& [origin, target] : policy_.test_sources) if (source.url.starts_with(origin)) { source.url = target + source.url.substr(origin.size()); break; }
 #endif
         return inner_->get(source, sink, token);
     }
     void abort_active() noexcept override { inner_->abort_active(); }
     std::string actual_url(const std::string& url) const {
-#ifdef VOICE_DOWNLOAD_QUALIFICATION
+#ifdef ASONAI_DOWNLOAD_QUALIFICATION
         for (const auto& [origin, target] : policy_.test_sources) if (url.starts_with(origin)) return target + url.substr(origin.size());
 #endif
         return url;
@@ -78,7 +78,7 @@ private:
 class NodeCacheGuard {
 public:
     explicit NodeCacheGuard(const kit::ClientOptions& options) {
-        const auto name = L"Local\\VoiceTerminal-NodeCache-" + kit::safe_application_id(options.application_id);
+        const auto name = L"Local\\Asonai-NodeCache-" + kit::safe_application_id(options.application_id);
         handle_ = CreateMutexW(nullptr, FALSE, name.c_str());
         if (handle_) { const auto result = WaitForSingleObject(handle_, 1000); acquired_ = result == WAIT_OBJECT_0 || result == WAIT_ABANDONED; }
     }
@@ -131,11 +131,11 @@ int forward_progress(void* context, int phase, std::uint64_t done, std::uint64_t
 }
 }
 
-extern "C" int vt_download_github(const char* origin, const wchar_t* target, std::uint64_t size, const char* expected, int sha512,
+extern "C" int asonai_download_github(const char* origin, const wchar_t* target, std::uint64_t size, const char* expected, int sha512,
     const char* configuration, ResourceProgress progress, void* context, ResourceCancel cancel, const void* cancel_context, char* error, std::size_t error_size) noexcept {
     using namespace voice_resource_download; using namespace desktop_update_kit;
     try {
-        const int cached = vt_resource_cached(target, size, expected, sha512, progress, context, cancel, cancel_context, error, error_size);
+        const int cached = asonai_resource_cached(target, size, expected, sha512, progress, context, cancel, cancel_context, error, error_size);
         if (cached != 0) return cached > 0 ? 0 : cached;
         const auto policy = read_node_policy(configuration);
         DownloadControl control; control.use_acceleration(policy.acceleration); control.consume_node_switch_request();

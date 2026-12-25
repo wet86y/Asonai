@@ -99,7 +99,7 @@ internal static class PrivateEntry
                     }
                 }
                 catch (Exception) { /* 旁路断开或帧损坏不终止原生动作。 */ }
-            }) { IsBackground = true, Name = "voxlock-readiness" }.Start();
+            }) { IsBackground = true, Name = "asonai-readiness" }.Start();
         }
         catch (Exception) { /* 探测不可用时保留原计时。 */ }
     }
@@ -147,7 +147,7 @@ internal static class PrivateEntry
             await using var sta = new StaDispatcher();
             await sta.Invoke(() => { }, startup.Token);
             await mta.Invoke(() => true, startup.Token);
-            await using var monitor = new StaDispatcher("voxlock-cua-input");
+            await using var monitor = new StaDispatcher("asonai-cua-input");
             var activity = new WindowActivity(DesktopActivity.GetTickCount64);
             var desktop = await monitor.Invoke(_ => new DesktopActivity(activity), startup.Token);
             await using var executor = new DesktopExecutor(mta, sta, desktop, monitor, activity);

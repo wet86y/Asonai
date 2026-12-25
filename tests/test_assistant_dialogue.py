@@ -6,10 +6,10 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 
 from tests.test_continuous_input import controller, frame, result, flush_results
-from voice_terminal.config import WakeConfig
-from voice_terminal.core.state import RuntimeState
-from voice_terminal.server.assistant_runtime import AssistantRuntimeMixin
-from voice_terminal.session.transcripts import Transcript, TranscriptStore, DAY_MS
+from asonai.config import WakeConfig
+from asonai.core.state import RuntimeState
+from asonai.server.assistant_runtime import AssistantRuntimeMixin
+from asonai.session.transcripts import Transcript, TranscriptStore, DAY_MS
 
 
 def listening():
@@ -173,8 +173,8 @@ async def test_settle_uses_last_accepted_revision(old, new, turn):
 
 @pytest.mark.asyncio
 async def test_manual_quiet_during_passive_hours_lets_accepted_reply_finish():
-    from voice_terminal.quiet_hours import QuietHoursPolicy
-    from voice_terminal.server.handoff_runtime import HandoffRuntimeMixin
+    from asonai.quiet_hours import QuietHoursPolicy
+    from asonai.server.handoff_runtime import HandoffRuntimeMixin
     c, _, _ = listening()
     try:
         q = c.quiet_policy = c.episode.quiet_policy = QuietHoursPolicy()
@@ -199,7 +199,7 @@ async def test_manual_quiet_during_passive_hours_lets_accepted_reply_finish():
                                            (0, False), ("False", False), (None, None), ([], None), ("未知", None)])
 def test_window_marker_never_invalidates_a_valid_action(marker, wanted):
     import json
-    from voice_terminal.agent.decision_envelope import parse_compatible_decision_envelope
+    from asonai.agent.decision_envelope import parse_compatible_decision_envelope
     result = parse_compatible_decision_envelope(json.dumps({
         "speak":{"state":"speak","controls":[],"text":"我来查一下。"},
         "actions":[{"name":"request_shadow"}], "expects_reply": marker})).envelope
@@ -210,8 +210,8 @@ def test_window_marker_never_invalidates_a_valid_action(marker, wanted):
 
 @pytest.mark.asyncio
 async def test_real_voice_request_has_recall_route_and_no_previous_emotion():
-    from voice_terminal.agent.shadow_registry import VoiceShadowRegistry
-    from voice_terminal.providers.deepseek import DeepSeekClient
+    from asonai.agent.shadow_registry import VoiceShadowRegistry
+    from asonai.providers.deepseek import DeepSeekClient
     c, _, _ = listening()
     try:
         c.registry = VoiceShadowRegistry(available=True, supports_images=True)
@@ -319,7 +319,7 @@ async def test_reopen_after_clear_resumes_binding_without_old_work(tmp_path):
 @pytest.mark.asyncio
 async def test_clear_with_offline_database_reconciles_only_old_owner(tmp_path):
     import time
-    from voice_terminal.server.handoff_runtime import HandoffRuntimeMixin
+    from asonai.server.handoff_runtime import HandoffRuntimeMixin
     r = HandoffRuntimeMixin()
     r._session_root, r._transcript_cleanup = tmp_path, tmp_path / "transcript-clear.json"
     r.controller, r.bus = SimpleNamespace(), AsyncMock()
@@ -415,7 +415,7 @@ async def test_pause_and_resume_retry_without_new_host_process(tmp_path):
 @pytest.mark.asyncio
 async def test_resumed_delegation_reuses_mailbox_identity_and_allows_new_requests():
     from tests.test_voice_interaction import runtime, packet
-    from voice_terminal.agent.decision_envelope import Action, DecisionEnvelope, SpeechDecision
+    from asonai.agent.decision_envelope import Action, DecisionEnvelope, SpeechDecision
 
     ep = runtime()
     ep.resumed_actions = {"turns":["t"],"regions":[],
@@ -434,7 +434,7 @@ async def test_resumed_delegation_reuses_mailbox_identity_and_allows_new_request
 
 @pytest.mark.asyncio
 async def test_program_release_does_not_block_resume_or_start_new_actions():
-    from voice_terminal.dsh.bridge import DshShadowAgentSession
+    from asonai.dsh.bridge import DshShadowAgentSession
     session = SimpleNamespace(power_enabled=lambda:False, dsh_session_id="dsh",
                               client=SimpleNamespace(call=AsyncMock(return_value={"program_cleanup":"released"})),
                               _envelope=lambda:{})

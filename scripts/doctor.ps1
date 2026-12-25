@@ -55,7 +55,7 @@ try {
       Write-Host "DSH check failed: $($_.Exception.Message)" -ForegroundColor Red
     }
   }
-  $arguments = @('-B', '-X', 'utf8', (Join-Path $PSScriptRoot 'backend-entry.py'), 'voice_terminal.doctor')
+  $arguments = @('-B', '-X', 'utf8', (Join-Path $PSScriptRoot 'backend-entry.py'), 'asonai.doctor')
   if ($Online) { $arguments += "--online" }
   if ($Json) { $arguments += "--json" }
   if ($Json) {

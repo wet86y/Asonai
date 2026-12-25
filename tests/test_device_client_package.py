@@ -29,13 +29,13 @@ def test_client_keeps_only_required_dsh_metadata_and_helper(package):
     assert keep("app/config/dsh/licenses/MIT.txt")
     assert not keep("app/config/dsh/node.lock.json")
     assert not keep("app/config/dsh/runtime.lock.json.bak")
-    assert not keep("app/config/dsh/profile/bundles/voice-terminal/lib/plugin.js")
+    assert not keep("app/config/dsh/profile/bundles/asonai/lib/plugin.js")
     assert not keep("app/tools/wheels/package.whl")
 
 
 def test_client_compatibility_worker_reads_packaged_lock_after_update(tmp_path, package):
     # 从临时安装目录导入后端，避免仓库中的完整版本锁掩盖轻客户端裁剪缺件。
-    root = tmp_path / "语音终端"
+    root = tmp_path / "呼应"
     app, data = root / "app", root / "data"
     config = data / "config"
     config.mkdir(parents=True)
@@ -46,10 +46,10 @@ def test_client_compatibility_worker_reads_packaged_lock_after_update(tmp_path, 
         if package["keep_member"]("app/" + name):
             (app / name).parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(ROOT / name, app / name)
-    shutil.copytree(ROOT / "voice_terminal", app / "voice_terminal", ignore=shutil.ignore_patterns("__pycache__"))
-    env = {key: value for key, value in os.environ.items() if not key.startswith("VOICE_")}
-    env.update(VOICE_LAUNCH_CHANNEL="product", VOICE_INSTALL_ROOT=str(root),
-               VOICE_PROGRAM_ROOT=str(app), VOICE_DATA_DIR=str(data))
+    shutil.copytree(ROOT / "asonai", app / "asonai", ignore=shutil.ignore_patterns("__pycache__"))
+    env = {key: value for key, value in os.environ.items() if not key.startswith("ASONAI_")}
+    env.update(ASONAI_LAUNCH_CHANNEL="product", ASONAI_INSTALL_ROOT=str(root),
+               ASONAI_PROGRAM_ROOT=str(app), ASONAI_DATA_DIR=str(data))
     cmd = [sys.executable, "-I", "-B", "-X", "utf8", str(app / "scripts/voice-environment-worker.py"),
            "compatibility-repair", "--program", str(app), "--data", str(data)]
     result = subprocess.run(cmd, cwd=app, env=env, capture_output=True, timeout=60)

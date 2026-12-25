@@ -41,8 +41,8 @@ export const SESSION_MAPPINGS = join(DSH_HOME, 'session-mappings-v3.json')
 export const BUILD_STATE = join(install, 'app/release.json')
 
 // 单一安装产物；组件别名只用于兼容现有诊断调用。
-export const PLUGIN_BUNDLE = join(install, 'app/config/dsh/profile/bundles/voice-terminal')
-export const PLUGIN_SOURCE = join(REPO_ROOT, 'integrations', 'dsh', 'voice-terminal')
+export const PLUGIN_BUNDLE = join(install, 'app/config/dsh/profile/bundles/asonai')
+export const PLUGIN_SOURCE = join(REPO_ROOT, 'integrations', 'dsh', 'asonai')
 export const BUNDLE_DIRS = { plugin: PLUGIN_BUNDLE, bridge: PLUGIN_BUNDLE, wakeTasks: PLUGIN_BUNDLE, preset: PLUGIN_BUNDLE }
 export const PLUGIN_DIRS = {
   plugin: PLUGIN_SOURCE,

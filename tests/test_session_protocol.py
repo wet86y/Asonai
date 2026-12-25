@@ -1,8 +1,8 @@
-from voice_terminal.config import AppConfig
-from voice_terminal.core.events import event
-from voice_terminal.server.snapshot import ProtocolSequencer
-from voice_terminal.server.websocket import SessionRuntime
-from voice_terminal.session.conversation_log import USER_TURN
+from asonai.config import AppConfig
+from asonai.core.events import event
+from asonai.server.snapshot import ProtocolSequencer
+from asonai.server.websocket import SessionRuntime
+from asonai.session.conversation_log import USER_TURN
 from unittest.mock import AsyncMock
 
 import pytest
@@ -69,7 +69,7 @@ def test_subscribe_snapshot_carries_the_ordered_conversation(tmp_path):
 @pytest.mark.parametrize("fails", [False, True])
 def test_manual_session_commands_return_correlated_completion_or_failure(tmp_path, operation, fails):
     from fastapi.testclient import TestClient
-    from voice_terminal.server.http_api import create_app
+    from asonai.server.http_api import create_app
 
     runtime = SessionRuntime(AppConfig(), runtime_data_dir=tmp_path / "runtime")
     action = AsyncMock(side_effect=RuntimeError("archive unavailable") if fails else None)
@@ -92,8 +92,8 @@ def test_manual_session_commands_return_correlated_completion_or_failure(tmp_pat
 
 def test_floating_display_delivery_and_receipts_are_connection_scoped(tmp_path):
     from fastapi.testclient import TestClient
-    from voice_terminal.agent.display_decision import DisplayDecision
-    from voice_terminal.server.http_api import create_app
+    from asonai.agent.display_decision import DisplayDecision
+    from asonai.server.http_api import create_app
 
     runtime = SessionRuntime(AppConfig(), runtime_data_dir=tmp_path / "runtime")
     display = runtime.floating_display

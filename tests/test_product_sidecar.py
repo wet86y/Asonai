@@ -7,16 +7,16 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from voice_terminal.agent.episode import AgentDecisionScheduler
-from voice_terminal.agent.options import AgentOptions
-from voice_terminal.config import AppConfig, PersonaConfig
-from voice_terminal.server.product import (
+from asonai.agent.episode import AgentDecisionScheduler
+from asonai.agent.options import AgentOptions
+from asonai.config import AppConfig, PersonaConfig
+from asonai.server.product import (
     MAX_PERSONA_DOCUMENT_BYTES,
     ProductSettingsError,
     ProductSettingsStore,
     ShadowProductProjection,
 )
-from voice_terminal.shadow_agent.contracts import ShadowEvent
+from asonai.shadow_agent.contracts import ShadowEvent
 
 
 class ProductSidecarTests(unittest.TestCase):
@@ -285,7 +285,7 @@ class ProductSidecarTests(unittest.TestCase):
         old_keywords = keywords_file.read_text(encoding="utf-8")
         old_raw = raw_file.read_text(encoding="utf-8")
 
-        with patch("voice_terminal.kws.keywords.generate_keywords_for", side_effect=AssertionError("不可运行旧引擎")):
+        with patch("asonai.kws.keywords.generate_keywords_for", side_effect=AssertionError("不可运行旧引擎")):
             result = asyncio.run(store.save_wake({"enabled":True,"keyword":"new claw","sensitivity":75}))
         self.assertEqual(result["wake"]["keyword"], "new claw")
         self.assertEqual(result["wake"]["keywords"], ["new claw"])
@@ -304,10 +304,18 @@ class ProductSidecarTests(unittest.TestCase):
         self.assertEqual(failing.settings_only()["wake"], previous)
         self.assertEqual(keywords_file.read_text(encoding="utf-8"), previous_keywords)
         self.assertEqual(raw_file.read_text(encoding="utf-8"), previous_raw)
-        self.assertEqual(old_settings["keyword"], "hei claw")
+        self.assertEqual(old_settings["keyword"], "呼应")
+
+    def test_saved_single_wake_word_has_priority_over_new_default_list(self):
+        from asonai.server.product import _merge_settings
+        defaults = self.store().settings_only()
+        for keyword in ("小助手", "hei claw"):
+            wake = _merge_settings(defaults, {"wake": {"keyword": keyword, "sensitivity": 45}})["wake"]
+            self.assertEqual(wake["keywords"], [keyword])
+            self.assertEqual(wake["sensitivity"], 45)
 
     def test_multiple_wake_phrases_share_one_text_matcher(self) -> None:
-        from voice_terminal.asr.wake_match import TranscriptWake
+        from asonai.asr.wake_match import TranscriptWake
 
         kws_dir = self.config.kws_dir
         kws_dir.mkdir(parents=True)
@@ -345,8 +353,8 @@ class ProductSidecarTests(unittest.TestCase):
             raw_path.write_text("\n".join(f"{keyword} @{label}" for keyword, label in entries), encoding="utf-8")
             output_path.write_text("\n".join(f"phones @{label}" for _keyword, label in entries), encoding="utf-8")
 
-        with patch("voice_terminal.kws.keywords.generate_keywords_for", fake_generate), \
-             patch("voice_terminal.kws.detector.discover_model_paths", return_value=object()):
+        with patch("asonai.kws.keywords.generate_keywords_for", fake_generate), \
+             patch("asonai.kws.detector.discover_model_paths", return_value=object()):
             # Repeated spellings and case/alias variants collapse into one entry;
             # "七三" and "七 三" are genuinely different phrases and both stay.
             deduped = asyncio.run(store.save_wake({
@@ -397,7 +405,7 @@ class ProductSidecarTests(unittest.TestCase):
             store.save_persona({**payload, "user": "x" * (MAX_PERSONA_DOCUMENT_BYTES + 1)})
 
     def test_chinese_wake_keyword_matches_and_persists_without_model(self) -> None:
-        from voice_terminal.asr.wake_match import TranscriptWake
+        from asonai.asr.wake_match import TranscriptWake
         kws_dir = self.config.kws_dir
         kws_dir.mkdir(parents=True)
         store = self.store()

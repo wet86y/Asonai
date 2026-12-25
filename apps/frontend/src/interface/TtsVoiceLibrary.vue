@@ -28,9 +28,9 @@ function importRemoteTtsAsset(model: ProductLocalTtsModelId, purpose: 'asset' | 
   return importer(model, purpose)
 }
 const remoteMode = computed(() => !props.demo && (props.remoteMode
-  ?? (typeof window !== 'undefined' && window.__VOICE_APPLICATION__?.remote_mode === true))) // remoteMode（是否通过配对服务端执行业务）。
+  ?? (typeof window !== 'undefined' && window.__ASONAI_APPLICATION__?.remote_mode === true))) // remoteMode（是否通过配对服务端执行业务）。
 const remoteAudioScope = computed(() => props.remoteAudioScope ?? (remoteMode.value && typeof window !== 'undefined'
-  ? `${window.__VOICE_APPLICATION__?.host_id ?? ''}:${window.__VOICE_APPLICATION__?.endpoint_revision ?? ''}:${window.__VOICE_APPLICATION__?.management_connected === true}`
+  ? `${window.__ASONAI_APPLICATION__?.host_id ?? ''}:${window.__ASONAI_APPLICATION__?.endpoint_revision ?? ''}:${window.__ASONAI_APPLICATION__?.management_connected === true}`
   : 'local')) // remoteAudioScope（远程目标和管理连接代次标识）。
 const emit = defineEmits<{ changed: []; modelImport: [] }>()
 const state = useTtsVoiceState()

@@ -8,23 +8,23 @@ from pathlib import Path
 
 if __package__ in (None, ""):
     program = next(parent for parent in Path(__file__).resolve().parents
-                   if (parent / "pyproject.toml").is_file() and (parent / "voice_terminal").is_dir())
+                   if (parent / "pyproject.toml").is_file() and (parent / "asonai").is_dir())
     sys.path.insert(0, str(program))
 
-from voice_terminal.local_layout import project_root
+from asonai.local_layout import project_root
 
-from voice_terminal.startup_logging import initialize_worker_logging, worker_imports_ready, startup_stage
+from asonai.startup_logging import initialize_worker_logging, worker_imports_ready, startup_stage
 if __name__ == "__main__":
     initialize_worker_logging("asr", "asr-worker.log")
 
-from voice_terminal.asr.worker import AsrWorkerEngine, handle_asr_connection
-from voice_terminal.config import load_config
-from voice_terminal.paths import AppPaths
-from voice_terminal.env import load_env_file
-from voice_terminal.logging_setup import configure_logging
-from voice_terminal.server.product import ProductSettingsStore
-from voice_terminal.application.managed import report, report_endpoint, wait_for_shutdown
-from voice_terminal.application.ports import bind_loopback, endpoint_url, managed_bind_port
+from asonai.asr.worker import AsrWorkerEngine, handle_asr_connection
+from asonai.config import load_config
+from asonai.paths import AppPaths
+from asonai.env import load_env_file
+from asonai.logging_setup import configure_logging
+from asonai.server.product import ProductSettingsStore
+from asonai.application.managed import report, report_endpoint, wait_for_shutdown
+from asonai.application.ports import bind_loopback, endpoint_url, managed_bind_port
 
 if __name__ == "__main__":
     worker_imports_ready("asr")
@@ -88,7 +88,7 @@ async def run(config_path: Path | None = None) -> None:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Voice Terminal ASR Worker")
+    parser = argparse.ArgumentParser(description="Asonai ASR Worker")
     parser.add_argument("--config", type=Path, default=None)
     args = parser.parse_args()
     root = project_root(Path(__file__))

@@ -6,8 +6,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
-from voice_terminal.compute import device_candidates, startup_device, loaded_funasr_device
-from voice_terminal.config import COMPUTE_MODEL_IDS
+from asonai.compute import device_candidates, startup_device, loaded_funasr_device
+from asonai.config import COMPUTE_MODEL_IDS
 
 
 class ComputeDeviceTests(unittest.TestCase):
@@ -18,7 +18,7 @@ class ComputeDeviceTests(unittest.TestCase):
         self.assertEqual(loaded_funasr_device(SimpleNamespace(), "cpu"), "cpu")
 
     def test_asr_silent_cpu_fallback_keeps_request_and_reports_actual_device(self) -> None:
-        from voice_terminal.asr.worker import AsrWorkerEngine
+        from asonai.asr.worker import AsrWorkerEngine
 
         engine = AsrWorkerEngine(model_dir=Path("."), device="cuda")
         class Child:
@@ -33,7 +33,7 @@ class ComputeDeviceTests(unittest.TestCase):
             pid = 101
             def close(self): self.alive = False
         with (
-            patch("voice_terminal.model_process.ModelProcess", return_value=Child()) as process,
+            patch("asonai.model_process.ModelProcess", return_value=Child()) as process,
         ):
             engine.load()
         process.assert_called_once()
@@ -48,7 +48,7 @@ class ComputeDeviceTests(unittest.TestCase):
 
     def test_asr_gpu_warmup_failure_falls_back_before_becoming_ready(self) -> None:
         """权重加载成功但 CUDA（图形处理器加速）真实推理失败时回退。"""
-        from voice_terminal.asr.streaming_model import StreamingParaformer
+        from asonai.asr.streaming_model import StreamingParaformer
         expected_warmup_samples = 8 * 960
         calls = []
         def factory(**options):
@@ -60,9 +60,9 @@ class ComputeDeviceTests(unittest.TestCase):
                 self.assertEqual(len(kwargs["input"]), 0 if kwargs["is_final"] else expected_warmup_samples)
                 return []
             return SimpleNamespace(kwargs={"device": device}, generate=generate)
-        with (patch("voice_terminal.compute.startup_device", return_value="cuda"),
-              patch("voice_terminal.tensor_runtime.activate_tensor_runtime") as tensor_runtime,
-              patch("voice_terminal.asr.model_loader.auto_model_class", return_value=factory),
+        with (patch("asonai.compute.startup_device", return_value="cuda"),
+              patch("asonai.tensor_runtime.activate_tensor_runtime") as tensor_runtime,
+              patch("asonai.asr.model_loader.auto_model_class", return_value=factory),
               patch("torch.cuda.empty_cache")):
             model = StreamingParaformer(Path("."), device="cuda")
         tensor_runtime.assert_called_once_with("cuda")
@@ -74,10 +74,10 @@ class ComputeDeviceTests(unittest.TestCase):
         model.close()
 
     def test_sensevoice_and_internal_vad_report_their_own_resolved_device(self) -> None:
-        from voice_terminal.analysis.sensevoice import SenseVoice
+        from asonai.analysis.sensevoice import SenseVoice
 
         with (
-            patch("voice_terminal.compute.device_candidates", return_value=["cuda", "cpu"]),
+            patch("asonai.compute.device_candidates", return_value=["cuda", "cpu"]),
             patch("funasr.AutoModel", side_effect=[
                 SimpleNamespace(kwargs={"device": "cuda:0"}),
                 SimpleNamespace(kwargs={"device": "cpu"}),
@@ -100,17 +100,17 @@ class ComputeDeviceTests(unittest.TestCase):
         }
 
     def test_auto_uses_gpu_only_when_backend_and_free_memory_are_available(self) -> None:
-        with patch("voice_terminal.compute.hardware_status", return_value=self.hardware()):
+        with patch("asonai.compute.hardware_status", return_value=self.hardware()):
             self.assertEqual(startup_device("auto", "emotion"), "cuda")
             self.assertEqual(device_candidates("auto", "emotion"), ["cuda", "cpu"])
-        with patch("voice_terminal.compute.hardware_status", return_value=self.hardware(free=1)):
+        with patch("asonai.compute.hardware_status", return_value=self.hardware(free=1)):
             self.assertEqual(startup_device("auto", "emotion"), "cpu")
-        with patch("voice_terminal.compute.hardware_status", return_value=self.hardware(supported=False)):
+        with patch("asonai.compute.hardware_status", return_value=self.hardware(supported=False)):
             self.assertEqual(startup_device("auto", "emotion"), "cpu")
         self.assertEqual(device_candidates("cuda", "emotion", "cpu"), ["cuda", "cpu"])
 
     def test_sensevoice_cuda_load_failure_retries_on_the_previous_cpu_device(self) -> None:
-        from voice_terminal.analysis.sensevoice import SenseVoice
+        from asonai.analysis.sensevoice import SenseVoice
 
         calls: list[str] = []
 
@@ -122,7 +122,7 @@ class ComputeDeviceTests(unittest.TestCase):
             return SimpleNamespace()
 
         with (
-            patch("voice_terminal.compute.device_candidates", return_value=["cuda", "cpu"]),
+            patch("asonai.compute.device_candidates", return_value=["cuda", "cpu"]),
             patch("funasr.AutoModel", side_effect=auto_model),
             patch("torch.cuda.empty_cache"),
         ):
@@ -139,7 +139,7 @@ class ComputeDeviceTests(unittest.TestCase):
         self.assertIn("CUDA", model.load_error or "")
 
     def test_analysis_health_reports_requested_and_actual_devices(self) -> None:
-        from voice_terminal.analysis.worker import AnalysisLane
+        from asonai.analysis.worker import AnalysisLane
 
         model = SimpleNamespace(
             requested_device="cuda",
@@ -162,9 +162,9 @@ class ComputeDeviceTests(unittest.TestCase):
 class ComputeHealthTests(unittest.IsolatedAsyncioTestCase):
     async def test_compute_status_trusts_a_ready_model_running_on_cuda_over_stale_host_capability(self):
         """GPU（图形处理器）模型已真实就绪时，CPU（中央处理器）宿主快照不能误报不可用。"""
-        from voice_terminal.config import AppConfig
-        from voice_terminal.core.state import RuntimeState
-        from voice_terminal.server.websocket import SessionRuntime
+        from asonai.config import AppConfig
+        from asonai.core.state import RuntimeState
+        from asonai.server.websocket import SessionRuntime
 
         runtime = SessionRuntime.__new__(SessionRuntime)
         runtime.config = AppConfig()
@@ -188,9 +188,9 @@ class ComputeHealthTests(unittest.IsolatedAsyncioTestCase):
             "acoustic": {"status": "DISABLED"}, "emotion": {"status": "DISABLED"},
             "endpoint": {"status": "DISABLED"},
         }))
-        with (patch("voice_terminal.server.websocket.hardware_status", return_value=hardware),
-              patch("voice_terminal.compute.model_hardware_status", return_value=hardware),
-              patch("voice_terminal.server.websocket.AnalysisClient", return_value=analysis)):
+        with (patch("asonai.server.websocket.hardware_status", return_value=hardware),
+              patch("asonai.compute.model_hardware_status", return_value=hardware),
+              patch("asonai.server.websocket.AnalysisClient", return_value=analysis)):
             result = (await runtime.compute_status())["models"]["paraformer"]
 
         self.assertEqual(result["device"], "cuda:0")
@@ -199,9 +199,9 @@ class ComputeHealthTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_speaker_compute_status_keeps_runtime_faults_despite_ready_model_health(self):
         """模型仍加载时，声纹通信或推理故障仍投影为不可用，并保留原因。"""
-        from voice_terminal.config import AppConfig
-        from voice_terminal.core.state import RuntimeState
-        from voice_terminal.server.websocket import SessionRuntime
+        from asonai.config import AppConfig
+        from asonai.core.state import RuntimeState
+        from asonai.server.websocket import SessionRuntime
 
         for client_state in ("degraded", "disconnected", "missing", "ready"):
             with self.subTest(client_state=client_state):
@@ -226,8 +226,8 @@ class ComputeHealthTests(unittest.IsolatedAsyncioTestCase):
                 analysis = SimpleNamespace(health=AsyncMock(return_value={
                     "refine": {"status": "DISABLED"}, "endpoint": {"status": "DISABLED"},
                 }))
-                with (patch("voice_terminal.server.websocket.hardware_status", return_value=hardware),
-                      patch("voice_terminal.server.websocket.AnalysisClient", return_value=analysis)):
+                with (patch("asonai.server.websocket.hardware_status", return_value=hardware),
+                      patch("asonai.server.websocket.AnalysisClient", return_value=analysis)):
                     result = (await runtime.compute_status())["models"]["campplus"]
                 self.assertEqual(result["service"], "READY" if client_state == "ready" else "ERROR")
                 if client_state == "ready":
@@ -240,13 +240,13 @@ class ComputeHealthTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_idle_asr_health_uses_a_separate_connection_and_closes_it(self):
         """停止监听关闭会话连接后，模型仍可通过只读连接正确显示。"""
-        from voice_terminal.server.websocket import SessionRuntime
+        from asonai.server.websocket import SessionRuntime
 
         runtime = SessionRuntime.__new__(SessionRuntime)
         runtime.asr = SimpleNamespace(connected=False, url="ws://127.0.0.1:1/asr", health=AsyncMock())
         status = {"status": "READY", "model_loaded": True, "device": "cuda"}
         probe = SimpleNamespace(connect=AsyncMock(), health=AsyncMock(return_value=status), close=AsyncMock())
-        with patch("voice_terminal.server.websocket.AsrWorkerClient", return_value=probe) as factory:
+        with patch("asonai.server.websocket.AsrWorkerClient", return_value=probe) as factory:
             self.assertEqual(await runtime._asr_compute_health(), status)
         factory.assert_called_once_with(runtime.asr.url)
         probe.connect.assert_awaited_once()
@@ -257,14 +257,14 @@ class ComputeHealthTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_active_asr_health_probes_independently_without_interrupting_session(self):
         """活动连接可能在切换设备；独立探测应返回启动中且不干扰业务连接。"""
-        from voice_terminal.server.websocket import SessionRuntime
+        from asonai.server.websocket import SessionRuntime
 
         runtime = SessionRuntime.__new__(SessionRuntime)
         runtime.asr = SimpleNamespace(connected=True, url="ws://127.0.0.1:1/asr",
                                       health=AsyncMock(side_effect=AssertionError("不能排在业务切换请求之后")))
         status = {"status": "STARTING", "model_loaded": False}
         probe = SimpleNamespace(connect=AsyncMock(), health=AsyncMock(return_value=status), close=AsyncMock())
-        with patch("voice_terminal.server.websocket.AsrWorkerClient", return_value=probe) as factory:
+        with patch("asonai.server.websocket.AsrWorkerClient", return_value=probe) as factory:
             self.assertEqual(await runtime._asr_compute_health(), status)
         factory.assert_called_once_with(runtime.asr.url)
         probe.connect.assert_awaited_once()
@@ -275,7 +275,7 @@ class ComputeHealthTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_failed_idle_probe_is_closed_and_keeps_the_real_error(self):
         """连接与健康检查失败均清理临时连接，真实故障不伪装为就绪。"""
-        from voice_terminal.server.websocket import SessionRuntime
+        from asonai.server.websocket import SessionRuntime
 
         runtime = SessionRuntime.__new__(SessionRuntime)
         runtime.asr = SimpleNamespace(connected=False, url="ws://127.0.0.1:1/asr")
@@ -283,7 +283,7 @@ class ComputeHealthTests(unittest.IsolatedAsyncioTestCase):
             with self.subTest(operation=operation):
                 probe = SimpleNamespace(connect=AsyncMock(), health=AsyncMock(), close=AsyncMock())
                 getattr(probe, operation).side_effect = RuntimeError("识别服务未就绪")
-                with patch("voice_terminal.server.websocket.AsrWorkerClient", return_value=probe):
+                with patch("asonai.server.websocket.AsrWorkerClient", return_value=probe):
                     with self.assertRaisesRegex(RuntimeError, "识别服务未就绪"):
                         await runtime._asr_compute_health()
                 probe.close.assert_awaited_once()

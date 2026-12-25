@@ -9,11 +9,11 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from voice_terminal.asr.client import AsrWorkerClient, AsrWorkerError
-from voice_terminal.asr.probe import probe
-from voice_terminal.asr.protocol import AudioChunk, decode_audio_chunk
-from voice_terminal.asr.worker import AsrInferenceResult, handle_asr_connection
-from voice_terminal.config import load_config
+from asonai.asr.client import AsrWorkerClient, AsrWorkerError
+from asonai.asr.probe import probe
+from asonai.asr.protocol import AudioChunk, decode_audio_chunk
+from asonai.asr.worker import AsrInferenceResult, handle_asr_connection
+from asonai.config import load_config
 
 
 class FakeEngine:
@@ -68,7 +68,7 @@ class AsrWorkerProtocolTests(unittest.IsolatedAsyncioTestCase):
         await self.server.wait_closed()
 
     async def test_fast_mode_uses_existing_configure_response_without_offline_model(self) -> None:
-        from voice_terminal.audio_enhancements import asr_chunk_size
+        from asonai.audio_enhancements import asr_chunk_size
 
         self.engine._configuration_lock = asyncio.Lock()
         self.engine.offline = None

@@ -76,7 +76,7 @@ static int download_resource(const char* url, const wchar_t* target, std::uint64
         };
         auto verifying = [&](std::uint64_t current) { cancelled(current, 2); };
         cancelled(0);
-        auto transport = make_winhttp_transport(L"VoiceTerminal-Resources/0.8");
+        auto transport = make_winhttp_transport(L"Asonai-Resources/0.8");
         std::stop_source network_stop;std::jthread network_watch;
         // fetch（受控请求）：无响应或读取停滞时也能主动中断句柄，等待线程在返回前收集。
         auto fetch = [&](const HttpRequest& request, const HttpTransport::ChunkSink& sink) {
@@ -199,7 +199,7 @@ static int download_resource(const char* url, const wchar_t* target, std::uint64
     }
 }
 
-extern "C" int vt_download(const char* url, const wchar_t* target, std::uint64_t size,
+extern "C" int asonai_download(const char* url, const wchar_t* target, std::uint64_t size,
     const char* expected, int sha512, int accelerate, std::uint64_t probe_limit, Progress progress, void* context,
     CancelCheck cancel_check, const void* cancel_context, char* error, std::size_t error_size) noexcept {
     return download_resource(url,target,size,expected,sha512,accelerate,probe_limit,progress,context,
@@ -214,7 +214,7 @@ int voice_resource_download::download_after_cache_check(const char* url, const w
         cancel_check,cancel_context,error,error_size,false);
 }
 
-extern "C" int vt_resource_cached(const wchar_t* target, std::uint64_t size, const char* expected, int sha512,
+extern "C" int asonai_resource_cached(const wchar_t* target, std::uint64_t size, const char* expected, int sha512,
     ResourceProgress progress, void* context, ResourceCancel cancel_check, const void* cancel_context, char* error, std::size_t error_size) noexcept {
     try {
         auto report = [&](std::uint64_t done, int phase) {
@@ -236,7 +236,7 @@ extern "C" int vt_resource_cached(const wchar_t* target, std::uint64_t size, con
     }
 }
 
-extern "C" int vt_fetch_manifest(const char* url, unsigned char* output, std::size_t output_size,
+extern "C" int asonai_fetch_manifest(const char* url, unsigned char* output, std::size_t output_size,
     char* error, std::size_t error_size) noexcept {
     try {
         if (!url || !*url || !output || output_size < 2) throw std::runtime_error("更新清单请求参数无效");
@@ -244,7 +244,7 @@ extern "C" int vt_fetch_manifest(const char* url, unsigned char* output, std::si
         request.connect_timeout = std::chrono::seconds(12);
         request.idle_timeout = std::chrono::seconds(20);
         request.max_body_bytes = output_size - 1;
-        auto transport = desktop_update_kit::make_winhttp_transport(L"VoiceTerminal-Updates/0.9");
+        auto transport = desktop_update_kit::make_winhttp_transport(L"Asonai-Updates/0.9");
         std::size_t written{};
         const auto response = transport->get(request, [&](std::span<const std::byte> chunk) {
             if (chunk.size() > output_size - 1 - written) throw std::runtime_error("更新清单超出允许大小");

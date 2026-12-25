@@ -1,7 +1,7 @@
 import asyncio
 from contextvars import ContextVar
 
-from voice_terminal.providers.image_uploads import PriorityUploads
+from asonai.providers.image_uploads import PriorityUploads
 
 
 def test_foreground_upload_passes_queued_background_and_cancellation_releases_capacity():

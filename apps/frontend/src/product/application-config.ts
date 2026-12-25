@@ -45,7 +45,7 @@ export function loadProductApplicationConfig(): Promise<ProductApplicationConfig
     script.dataset.voiceApplicationConfig = 'true'
     script.onload = () => {
       try {
-        resolve(readProductApplicationConfig(window.__VOICE_APPLICATION__))
+        resolve(readProductApplicationConfig(window.__ASONAI_APPLICATION__))
       } catch (error) {
         script.remove()
         reject(error)

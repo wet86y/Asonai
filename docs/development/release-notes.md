@@ -34,7 +34,7 @@
 复制以下结构，替换版本号和条目内容后使用：
 
 ```markdown
-# Voice Terminal（语音终端）v版本号
+# Asonai（呼应）v版本号
 
 ## 新增与改进
 

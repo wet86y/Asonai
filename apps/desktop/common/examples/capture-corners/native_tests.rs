@@ -1,4 +1,4 @@
-use crate as voice_desktop_common;
+use crate as asonai_desktop_common;
 use crate::{
     desktop_capture::DesktopCapture,
     native_screen::WindowCaptureRuntime,
@@ -24,7 +24,7 @@ fn region_selection_real_window_and_exact_crop() {
     let x = monitor.bounds.0 + 40;
     let y = monitor.bounds.1 + 40;
     let target = desktop::Window::create(desktop::WindowKind::Target,desktop::Bounds(x,y,x+224,y+144)).unwrap();
-    let title: Vec<u16> = "VoxLock 框选窗口资料夹具".encode_utf16().chain([0]).collect();
+    let title: Vec<u16> = "Asonai 框选窗口资料夹具".encode_utf16().chain([0]).collect();
     assert_ne!(unsafe { SetWindowTextW(target.0, title.as_ptr()) }, 0);
     let foreground = unsafe { GetForegroundWindow() };
     target.show(false);
@@ -41,7 +41,7 @@ fn region_selection_real_window_and_exact_crop() {
     assert!(packet.get("window_image").is_none() && packet.get("window_error").is_none());
     assert_eq!(packet["windows"][0]["intersection"],json!([x+12,y+14,x+76,y+46]));
     assert_eq!(packet["windows"][0]["visible_pixels"],64*32);
-    assert_eq!(packet["windows"][0]["title"], "VoxLock 框选窗口资料夹具");
+    assert_eq!(packet["windows"][0]["title"], "Asonai 框选窗口资料夹具");
     assert!(packet["windows"][0]["processId"].as_u64().is_some_and(|pid| pid > 0));
     let raw = base64::engine::general_purpose::STANDARD.decode(attachments[1]["base64"].as_str().unwrap()).unwrap();
     let mut image = png::Decoder::new(std::io::Cursor::new(raw)).read_info().unwrap();
@@ -132,7 +132,7 @@ fn capture_indicator_product_routes() {
     };
 
     // 子进程复用正式双图入口，退出后动画继续由父进程的原生线程播放。
-    if std::env::var_os("VOICE_INDICATOR_TEST_CHILD").is_some() {
+    if std::env::var_os("ASONAI_INDICATOR_TEST_CHILD").is_some() {
         let started = Instant::now();
         let (bytes, metadata) = native_screen::capture_to_memory(1280, (256, 256)).unwrap();
         assert!(!bytes.is_empty() && metadata["global_bytes"].as_u64().unwrap() > 0);
@@ -150,7 +150,7 @@ fn capture_indicator_product_routes() {
         let len = unsafe { GetClassNameW(hwnd, class.as_mut_ptr(), 128) };
         if pid == std::process::id()
             && unsafe { IsWindowVisible(hwnd) } != 0
-            && String::from_utf16_lossy(&class[..len as usize]) == "VoiceTerminalCaptureCorner"
+            && String::from_utf16_lossy(&class[..len as usize]) == "AsonaiCaptureCorner"
         {
             let mut rect = RECT::default();
             assert_ne!(unsafe { GetWindowRect(hwnd, &mut rect) }, 0);
@@ -192,7 +192,7 @@ fn capture_indicator_product_routes() {
         .encode_utf16()
         .chain([0])
         .collect();
-    let class: Vec<u16> = "VoiceTerminalCaptureIndicator"
+    let class: Vec<u16> = "AsonaiCaptureIndicator"
         .encode_utf16()
         .chain([0])
         .collect();
@@ -211,7 +211,7 @@ fn capture_indicator_product_routes() {
             "--ignored",
             "--nocapture",
         ])
-        .env("VOICE_INDICATOR_TEST_CHILD", "1")
+        .env("ASONAI_INDICATOR_TEST_CHILD", "1")
         .output()
         .unwrap();
     assert!(

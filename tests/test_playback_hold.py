@@ -9,17 +9,17 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from voice_terminal.audio.player import PcmPlayer
-from voice_terminal.agent.episode import AgentEpisodeRuntime
-from voice_terminal.controller.episode_controller import EpisodeController
-from voice_terminal.controller.episode_output import EpisodeSpeechOutput, SpeechHandle
-from voice_terminal.controller.options import InputOptions
-from voice_terminal.controller.realtime_controller import RealtimeController
-from voice_terminal.controller.turn_workspace import AudioFrame, TurnWorkspace
-from voice_terminal.core.state import RuntimeState
-from voice_terminal.session.runtime import ConversationRuntime
-from voice_terminal.session.ledger import SessionLedger
-from voice_terminal.vad.detector import VadActivity, VadBoundary
+from asonai.audio.player import PcmPlayer
+from asonai.agent.episode import AgentEpisodeRuntime
+from asonai.controller.episode_controller import EpisodeController
+from asonai.controller.episode_output import EpisodeSpeechOutput, SpeechHandle
+from asonai.controller.options import InputOptions
+from asonai.controller.realtime_controller import RealtimeController
+from asonai.controller.turn_workspace import AudioFrame, TurnWorkspace
+from asonai.core.state import RuntimeState
+from asonai.session.runtime import ConversationRuntime
+from asonai.session.ledger import SessionLedger
+from asonai.vad.detector import VadActivity, VadBoundary
 
 
 async def ignore_event(*_args, **_kwargs):

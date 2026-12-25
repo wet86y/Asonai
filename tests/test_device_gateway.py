@@ -8,10 +8,10 @@ from types import SimpleNamespace
 
 import httpx
 
-from voice_terminal.devices.file_transfer import DeviceFileTransferStore
-from voice_terminal.devices.media_protocol import PROTOCOL_VERSION
-from voice_terminal.devices.manager import Devices
-from voice_terminal.server.http_api import (
+from asonai.devices.file_transfer import DeviceFileTransferStore
+from asonai.devices.media_protocol import PROTOCOL_VERSION
+from asonai.devices.manager import Devices
+from asonai.server.http_api import (
     LoopbackDeviceGatewayGuard, _device_gateway_challenge_payload, _device_gateway_payload,
     _device_media_open_payload, _device_media_clock_response, create_app,
 )

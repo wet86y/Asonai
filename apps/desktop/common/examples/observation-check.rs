@@ -1,7 +1,7 @@
 //! 本仓库采集接入检查：直接检查持续内存推流，不启动语音、模型或文件交付。
 use serde_json::json;
 use std::{path::Path, time::Duration};
-use voice_desktop_common::observation_client::ObservationClient;
+use asonai_desktop_common::observation_client::ObservationClient;
 
 async fn run() -> Result<(), String> {
     if std::env::args().skip(1).collect::<Vec<_>>() != ["--capture"] {

@@ -3,5 +3,5 @@ import { spawnSync } from 'node:child_process'
 import { join } from 'node:path'
 import { REPO_ROOT } from './lib/dsh-paths.mjs'
 const root = join(REPO_ROOT, '.local')
-const result = spawnSync(join(root, 'runtimes/python/python.exe'), ['-B', '-X', 'utf8', join(root, 'app/scripts/backend-entry.py'), 'voice_terminal.distribution', 'verify-install', '--root', root], { stdio: 'inherit', windowsHide: true })
+const result = spawnSync(join(root, 'runtimes/python/python.exe'), ['-B', '-X', 'utf8', join(root, 'app/scripts/backend-entry.py'), 'asonai.distribution', 'verify-install', '--root', root], { stdio: 'inherit', windowsHide: true })
 process.exit(result.status ?? 1)

@@ -160,7 +160,7 @@ impl InstallProgress {
             .unwrap_or(0);
         for raw in self.pending[..end].split(|byte| *byte == b'\n') {
             let line = String::from_utf8_lossy(raw);
-            if let Some(phase) = line.strip_prefix("VOICE_DSH_PHASE ") {
+            if let Some(phase) = line.strip_prefix("ASONAI_DSH_PHASE ") {
                 self.phase = phase.trim().into();
             } else if line.contains("http fetch") || line.contains("http cache") {
                 if line.contains(".tgz") {
@@ -214,10 +214,10 @@ fn hidden(command: &mut Command) {
 // configure_install_transport（安装传输环境）：必须在工作区环境清理后写入本轮状态。
 fn configure_install_transport(context: &LaunchContext, command: &mut Command) {
     context.configure_command(command);
-    command.env_remove("VOICE_RESOURCE_ATTEMPT");
+    command.env_remove("ASONAI_RESOURCE_ATTEMPT");
     if let Some(attempt) = crate::download::current_attempt() {
         command
-            .env("VOICE_RESOURCE_ATTEMPT", attempt.to_string())
+            .env("ASONAI_RESOURCE_ATTEMPT", attempt.to_string())
             .env_remove("NPM_CONFIG_FETCH_RETRIES")
             .env("npm_config_fetch_retries", "0");
     }
@@ -523,7 +523,7 @@ mod tests {
         fs::write(root.join("app/scripts/backend-entry.py"), b"# fixture").unwrap();
         let context = LaunchContext::portable(&root).unwrap();
         let mut command = Command::new("node");
-        command.env("VOICE_RESOURCE_ATTEMPT", "999");
+        command.env("ASONAI_RESOURCE_ATTEMPT", "999");
         crate::download::with_attempt(Some(2), || {
             configure_install_transport(&context, &mut command)
         });
@@ -536,16 +536,16 @@ mod tests {
                 )
             })
             .collect::<std::collections::BTreeMap<_, _>>();
-        assert_eq!(values["VOICE_RESOURCE_ATTEMPT"].as_deref(), Some("2"));
+        assert_eq!(values["ASONAI_RESOURCE_ATTEMPT"].as_deref(), Some("2"));
         assert_eq!(values["NPM_CONFIG_FETCH_RETRIES"].as_deref(), Some("0"));
         assert_eq!(values["NPM_CONFIG_MAXSOCKETS"].as_deref(), Some("1"));
-        assert_eq!(values["VOICE_INSTALL_ROOT"].as_deref(), root.to_str());
+        assert_eq!(values["ASONAI_INSTALL_ROOT"].as_deref(), root.to_str());
         let mut ordinary = Command::new("node");
-        ordinary.env("VOICE_RESOURCE_ATTEMPT", "999");
+        ordinary.env("ASONAI_RESOURCE_ATTEMPT", "999");
         configure_install_transport(&context, &mut ordinary);
         assert!(ordinary
             .get_envs()
-            .any(|(key, value)| key == "VOICE_RESOURCE_ATTEMPT" && value.is_none()));
+            .any(|(key, value)| key == "ASONAI_RESOURCE_ATTEMPT" && value.is_none()));
         crate::workspace::remove_owned(&root, &owner).unwrap();
     }
     #[test]
@@ -580,7 +580,7 @@ mod tests {
         state.read(&mut reader).unwrap();
         assert_eq!(state.metadata, 1);
         assert_eq!(state.archives, 0);
-        writer.write_all(b"z 100ms\nVOICE_DSH_PHASE ").unwrap();
+        writer.write_all(b"z 100ms\nASONAI_DSH_PHASE ").unwrap();
         state.read(&mut reader).unwrap();
         assert_eq!(state.archives, 1);
         writer.write_all("核对入口\n".as_bytes()).unwrap();
@@ -700,7 +700,7 @@ mod tests {
             "@deepseek-ai/dsh-schedule":spec["version"]
         });
         let package_manifest = json!({
-            "name":"@voice-terminal/dsh-plugin",
+            "name":"@asonai/dsh-plugin",
             "version":"0.2.1",
             "engines":{"dsh":spec["version"]},
             "peerDependencies":peer_dependencies,
@@ -759,7 +759,7 @@ mod tests {
     }
     fn manual_test_workspace(prefix: &str) -> PathBuf {
         let root = PathBuf::from(
-            std::env::var_os("VOICE_DSH_TEST_ROOT").expect("需要独立测试工作区"),
+            std::env::var_os("ASONAI_DSH_TEST_ROOT").expect("需要独立测试工作区"),
         );
         let root = crate::canonical_path(&root).unwrap();
         // 仅允许仓库本机临时目录下的独立验收根，避免触及生产组件或仓库外的同名目录。

@@ -173,9 +173,9 @@ pub(super) fn submit(capture: &Capture, mut target: Target) {
     release["stage"] = json!("release");
     release["held"] = json!(target.held);
     release["device_time_us"] =
-        json!(voice_desktop_common::wasapi_capture::monotonic_device_time_us().ok());
+        json!(asonai_desktop_common::wasapi_capture::monotonic_device_time_us().ok());
     if app
-        .emit_to("main", "voice-terminal:text-selection", release)
+        .emit_to("main", "asonai:text-selection", release)
         .is_err()
     {
         capture.input_error("主动输入松键通知未送达。".into());
@@ -194,7 +194,7 @@ pub(super) fn submit(capture: &Capture, mut target: Target) {
     let conversation_id = conversation.clone();
     let receiver = worker(capture, move || {
         let mut source =
-            voice_desktop_common::native_screen::observation_identity(target.window as u64)
+            asonai_desktop_common::native_screen::observation_identity(target.window as u64)
                 .unwrap_or(Value::Null);
         if let Some(row) = source.as_object_mut() {
             row.insert("focus".into(), json!(target.focus));
@@ -263,14 +263,14 @@ pub(super) fn submit(capture: &Capture, mut target: Target) {
             };
             if !alive.load(Ordering::Acquire) {
                 row["stage"] = json!("abort");
-                let _ = app.emit_to("main", "voice-terminal:text-selection", row);
+                let _ = app.emit_to("main", "asonai:text-selection", row);
                 return;
             }
             if let Some(ticket) = ticket {
                 row["stage"] = json!("picture");
                 row["material"] = ticket;
                 if app
-                    .emit_to("main", "voice-terminal:text-selection", row.clone())
+                    .emit_to("main", "asonai:text-selection", row.clone())
                     .is_ok()
                 {
                     if let Some(material) = shared {
@@ -290,7 +290,7 @@ pub(super) fn submit(capture: &Capture, mut target: Target) {
                 row["text"] = packet["data"].take();
             }
             if app
-                .emit_to("main", "voice-terminal:text-selection", row)
+                .emit_to("main", "asonai:text-selection", row)
                 .is_ok()
             {
                 return;
@@ -298,7 +298,7 @@ pub(super) fn submit(capture: &Capture, mut target: Target) {
         }
         let mut abort = base;
         abort["stage"] = json!("abort");
-        let _ = app.emit_to("main", "voice-terminal:text-selection", abort);
+        let _ = app.emit_to("main", "asonai:text-selection", abort);
     });
 }
 
@@ -328,7 +328,7 @@ fn compress_dib(raw: &[u8]) -> Option<Arc<[u8]>> {
             rgb.extend_from_slice(&[p[2], p[1], p[0]]);
         }
     }
-    voice_desktop_common::screen_observation::encode_rgb_png(&rgb, width, height).ok()
+    asonai_desktop_common::screen_observation::encode_rgb_png(&rgb, width, height).ok()
 }
 
 // 标准编辑框的自动化提供程序可能把空选区和不支持选区混为一谈。

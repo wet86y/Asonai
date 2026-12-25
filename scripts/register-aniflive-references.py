@@ -7,8 +7,8 @@ import time
 
 PROGRAM = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROGRAM))
-from voice_terminal.tts.aniflive_import import AnifLiveImportService
-from voice_terminal.tts.voices import ModelVoiceLibraries
+from asonai.tts.aniflive_import import AnifLiveImportService
+from asonai.tts.voices import ModelVoiceLibraries
 
 
 def main():

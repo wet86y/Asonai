@@ -110,7 +110,7 @@ fn target_lock(
 ) -> Result<std::fs::File, String> {
     use sha2::{Digest, Sha256};
     let absolute = std::path::absolute(target).map_err(|_| "下载目标路径无效")?;
-    let directory = std::env::temp_dir().join("voice-terminal-download-locks");
+    let directory = std::env::temp_dir().join("asonai-download-locks");
     std::fs::create_dir_all(&directory).map_err(|_| "下载协调目录不可写")?;
     let key = format!(
         "{:x}",
@@ -188,7 +188,7 @@ fn acquire_slots(
 }
 #[cfg(windows)]
 unsafe extern "C" {
-    fn vt_download(
+    fn asonai_download(
         url: *const i8,
         target: *const u16,
         size: u64,
@@ -203,7 +203,7 @@ unsafe extern "C" {
         error: *mut i8,
         error_size: usize,
     ) -> i32;
-    fn vt_download_github(
+    fn asonai_download_github(
         url: *const i8,
         target: *const u16,
         size: u64,
@@ -542,7 +542,7 @@ fn download_one(
             .map_err(|_| "下载节点配置编码无效")?;
         let result = unsafe {
             if let Some(policy) = policy {
-                vt_download_github(
+                asonai_download_github(
                     url.as_ptr(),
                     destination.as_ptr(),
                     file.size,
@@ -557,7 +557,7 @@ fn download_one(
                     message.len(),
                 )
             } else {
-                vt_download(
+                asonai_download(
                     url.as_ptr(),
                     destination.as_ptr(),
                     file.size,

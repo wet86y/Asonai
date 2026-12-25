@@ -2,9 +2,9 @@
 import asyncio
 from types import SimpleNamespace
 
-from voice_terminal.agent.episode import AgentEpisodeRuntime
-from voice_terminal.session.ledger import SessionLedger
-from voice_terminal.session.runtime import ConversationRuntime
+from asonai.agent.episode import AgentEpisodeRuntime
+from asonai.session.ledger import SessionLedger
+from asonai.session.runtime import ConversationRuntime
 
 
 def test_completed_control_only_requests_do_not_accumulate_origin_records():

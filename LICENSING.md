@@ -4,21 +4,21 @@
 
 | 范围（代码或资源类别） | 仓库位置（主要文件） | 适用许可证（条款来源） |
 | --- | --- | --- |
-| 本项目原创源码、桌面宿主、界面、独立适配器、构建与补丁编排逻辑 | `voice_terminal/`、`apps/`、`integrations/`、`scripts/` 及本项目文档；个别目录/文件另有声明时以其声明为准 | Apache-2.0；根目录 `LICENSE`（许可证文本）是这些原创内容的许可依据。当前是否随正式程序包交付见文末说明。 |
+| 本项目原创源码、桌面宿主、界面、独立适配器、构建与补丁编排逻辑 | `asonai/`、`apps/`、`integrations/`、`scripts/` 及本项目文档；个别目录/文件另有声明时以其声明为准 | Apache-2.0；根目录 `LICENSE`（许可证文本）是这些原创内容的许可依据。当前是否随正式程序包交付见文末说明。 |
 | 上游源码片段及派生、补丁修改文件 | 见下方 dsh-windows-remote-ssh（社区远程桌面插件）来源说明与 AnifLive-TTS（本地语音引擎）补丁目标表 | 依源文件来源分别适用 PolyForm Noncommercial 1.0.0（非商业用途许可证）、MIT（宽松式许可证）或 Apache-2.0；本项目的根许可证不替换上游许可。 |
-| Vendored source（复制进仓库的第三方源码）及独立依赖 | `voice_terminal/vendor/asr_hotword/`、`config/dsh/`、`package-lock.json`、`apps/desktop/Cargo.lock` 及其他组件清单 | 保留各自许可证、版权与 NOTICE（第三方声明）；清单见本文件下方“第三方组件许可清单”。 |
+| Vendored source（复制进仓库的第三方源码）及独立依赖 | `asonai/vendor/asr_hotword/`、`config/dsh/`、`package-lock.json`、`apps/desktop/Cargo.lock` 及其他组件清单 | 保留各自许可证、版权与 NOTICE（第三方声明）；清单见本文件下方“第三方组件许可清单”。 |
 | Model weights（模型权重）、reference audio（参考录音）、生成的推理引擎和其他模型资产 | `config/resources/catalog.json`、`config/aniflive-presets.json` 及本机组件目录 | 逐项核对模型卡、来源许可及声音权利。AnifLive 的参考录音由用户从作者来源取得或自行提供，分发包排除旧版开发录音和 VAD 测试录音。[模型与录音来源](config/resources/assets/aniflive/README.md) |
 
 ## 第三方组件许可清单
 
 | Component（组件） | Use（用途） | License and retained notice（适用许可及保留声明） |
 | --- | --- | --- |
-| [dsh-windows-remote-ssh](https://github.com/pureexe/dsh-windows-remote-ssh)（社区远程桌面插件） | 设备控制中观察缓存、动作复核、脱敏、文件类型判断及 Windows（操作系统）辅助进程的选择性派生源码；具体接入边界见[统一插件说明](integrations/dsh/voice-terminal/README.md)。 | 上游为 MIT（宽松开源许可证），版权归 dsh-windows-remote-ssh contributors（上游贡献者）；保留 [原始许可证与版权声明](licenses/dsh-windows-remote-ssh-MIT.txt)，固定来源与本项目二次开发版权边界见下节。构建 DSH（代理执行宿主）功能包时复制该许可证。 |
+| [dsh-windows-remote-ssh](https://github.com/pureexe/dsh-windows-remote-ssh)（社区远程桌面插件） | 设备控制中观察缓存、动作复核、脱敏、文件类型判断及 Windows（操作系统）辅助进程的选择性派生源码；具体接入边界见[统一插件说明](integrations/dsh/asonai/README.md)。 | 上游为 MIT（宽松开源许可证），版权归 dsh-windows-remote-ssh contributors（上游贡献者）；保留 [原始许可证与版权声明](licenses/dsh-windows-remote-ssh-MIT.txt)，固定来源与本项目二次开发版权边界见下节。构建 DSH（代理执行宿主）功能包时复制该许可证。 |
 | [dsh-see-now](https://github.com/SAOS-3624/dsh-see-now) 0.2.6 | 持续屏幕观察拼图中的画面变化评分和代表帧筛选，已移植到 Rust。 | Apache-2.0，`Copyright 2026 SAOS-3624`。固定来源、许可证及版权声明见[持续屏幕观察算法](#持续屏幕观察算法)。 |
 | tiktoken（分词器）词表 | 固定摘要的 o200k_base（分词词表）随程序交付，避免首次运行下载。 | MIT；保留 [词表许可证](config/resources/assets/tokenizers/LICENSE) 和原始文件；来源及摘要见 `config/download-sources.json`（下载来源配置）。 |
-| [DesktopUpdateKit](https://github.com/wet86y/DesktopUpdateKit) | 固定版本的 Windows 本机 WinHTTP（Windows 网络通信接口）传输层，用于资源下载、取消、续传和摘要校验。应用更新仍由 Voice Terminal（语音终端）的工作区安装事务处理。 | MIT；见 [许可证文本](licenses/DesktopUpdateKit-MIT.txt)。上游修订记录见 [config/update-kit.lock.json](config/update-kit.lock.json)（更新组件锁）。 |
+| [DesktopUpdateKit](https://github.com/wet86y/DesktopUpdateKit) | 固定版本的 Windows 本机 WinHTTP（Windows 网络通信接口）传输层，用于资源下载、取消、续传和摘要校验。应用更新仍由 Asonai（呼应）的工作区安装事务处理。 | MIT；见 [许可证文本](licenses/DesktopUpdateKit-MIT.txt)。上游修订记录见 [config/update-kit.lock.json](config/update-kit.lock.json)（更新组件锁）。 |
 | [audio.cpp](https://github.com/0xShug0/audio.cpp/tree/v0.9.1)（已退役） | 旧 provider、补丁及资源配置已从当前源码移除。旧实现可在 Git 提交 `d71183115554c5a4522c923af79ca8dadda33176` 追溯。 | 历史许可 Apache-2.0，保留[许可证文本](licenses/audio.cpp-Apache-2.0.txt)。 |
-| [ASR-Hotword](https://github.com/HaujetZhao/asr-hotword)（语音识别热词处理） | 复制进仓库的识别后处理源码。 | MIT；保留 [许可证文本](voice_terminal/vendor/asr_hotword/LICENSE) 和 [来源说明](voice_terminal/vendor/asr_hotword/UPSTREAM.md)。 |
+| [ASR-Hotword](https://github.com/HaujetZhao/asr-hotword)（语音识别热词处理） | 复制进仓库的识别后处理源码。 | MIT；保留 [许可证文本](asonai/vendor/asr_hotword/LICENSE) 和 [来源说明](asonai/vendor/asr_hotword/UPSTREAM.md)。 |
 | [AnifLive-TTS](https://github.com/Hiruynk/AnifLive-TTS)（可选本地语音引擎） | 本项目提供独立适配器和兼容补丁器；用户安装该可选组件时，正式程序按固定提交获取上游源码，在本机打补丁并构建模型包。桌面程序包不包含完整上游源码归档、已生成模型包或推理引擎，但补丁器含少量上游代码锚点。 | 分项许可、补丁目标、固定提交及 `Required Notice`（必须保留的版权声明）见本文件“AnifLive-TTS（本地语音引擎）”一节；上游 PolyForm Noncommercial 1.0.0（非商业用途许可证）文本及本地副本见 [许可证文本](licenses/AnifLive-TTS-PolyForm-Noncommercial-1.0.0.txt)。该路径不表示此许可证文本已被组装进正式程序包；依赖和模型仍各循其许可证。 |
 | DSH（代理执行宿主）的 npm（JavaScript 包管理器）、Python（后端解释器）及捆绑工具依赖 | DSH 独立控制台和运行时载荷。 | 完整包级清单与许可说明见 [config/dsh/licenses/THIRD_PARTY_NOTICES.md](config/dsh/licenses/THIRD_PARTY_NOTICES.md)；程序包按现有 DSH 配置保留其上游许可证与声明文件。 |
 | [libopus 1.6.1](https://www.opus-codec.org/)（Opus 音频编解码库） | 远端设备音频实验压缩档的原生编码/解码基础；源码归档与逐文件源码树摘要固定在 `config/native-audio-sources.lock.json`（原生音频源码锁）。 | BSD-3-Clause 风格许可并含专利声明；随包保留 `licenses/native-audio/libopus-COPYING.txt`（许可证及专利声明）和 `libopus-AUTHORS.txt`（作者列表）。质量验收前仍标记为实验档。 |
@@ -36,9 +36,9 @@
 | 代码范围 | 版权归属 | 适用许可 |
 | --- | --- | --- |
 | 上游原有源码，以及派生文件中保留、改编的上游代码部分 | dsh-windows-remote-ssh contributors（上游项目贡献者） | MIT（宽松开源许可证）；本项目的根许可证不替换这部分许可及版权声明。 |
-| 本项目二次开发中自行创作且享有著作权的新增代码和独创性修改 | Voice Terminal（语音终端）项目相应贡献者 | Apache-2.0（Apache 2.0 开源许可证）；仅适用于本项目享有著作权的部分。 |
+| 本项目二次开发中自行创作且享有著作权的新增代码和独创性修改 | Asonai（呼应）项目相应贡献者 | Apache-2.0（Apache 2.0 开源许可证）；仅适用于本项目享有著作权的部分。 |
 
-派生范围包括 `integrations/dsh/voice-terminal/src/device-control/`（设备控制源码目录）中的 `observe.ts`（观察缓存）、`executor.ts`（动作执行与复核）、`sanitize.ts`（脱敏）、`filesystem.ts`（文件类型判断）、`types.ts`（观察相关类型），以及已退役的 `integrations/dsh/voice-terminal/native/win32/device-helper.ps1`（历史桌面脚本）和相关迁移测试。旧脚本已移除，保留的剪贴板与资料派生逻辑迁入 `integrations/dsh/cua-windows/MaterialClipboard.cs`（原生剪贴板）及 `DeviceAuxiliary.cs`（原生辅助能力）；历史来源锁继续保留。逐文件上游路径、原件 SHA-256（内容摘要）、本项目目标路径与修改说明见 [上游锁定清单](config/dsh/remote-ssh-upstream.lock.json)。
+派生范围包括 `integrations/dsh/asonai/src/device-control/`（设备控制源码目录）中的 `observe.ts`（观察缓存）、`executor.ts`（动作执行与复核）、`sanitize.ts`（脱敏）、`filesystem.ts`（文件类型判断）、`types.ts`（观察相关类型），以及已退役的 `integrations/dsh/asonai/native/win32/device-helper.ps1`（历史桌面脚本）和相关迁移测试。旧脚本已移除，保留的剪贴板与资料派生逻辑迁入 `integrations/dsh/cua-windows/MaterialClipboard.cs`（原生剪贴板）及 `DeviceAuxiliary.cs`（原生辅助能力）；历史来源锁继续保留。逐文件上游路径、原件 SHA-256（内容摘要）、本项目目标路径与修改说明见 [上游锁定清单](config/dsh/remote-ssh-upstream.lock.json)。
 
 本项目的二次开发包括设备及连接、执行器代次隔离、审批后身份复核、受限常驻管道和设备工具集成；设备发现、配对、身份认证、SSH（安全外壳协议）传输及媒体通道由本项目既有设备框架实现。上述归属仅覆盖本项目自行创作的部分，修改上游文件不转移上游代码的版权。同一文件同时包含双方代码时，使用与再分发须分别遵守对应许可条件。
 
@@ -46,9 +46,9 @@ MIT（宽松开源许可证）允许使用、复制、修改、分发及商业�
 
 ## AnifLive-TTS（本地语音引擎）
 
-本项目固定使用的上游源码版本为 v1.5.0-beta，提交号 `9bc349d3a71362b3bfdccbc630983809800954fd`，源码归档摘要记录在 `voice_terminal/tts/aniflive_native.py`（源码准备模块）及 `docs/development/aniflive-integration.md`（集成记录）中。正式程序包组装器不包含完整上游源码归档、已生成 AnifLive-TTS 源码树、模型包或 TensorRT（推理引擎）计划文件；用户安装可选组件时，程序按固定版本获取源码，在本机应用兼容补丁并准备模型。
+本项目固定使用的上游源码版本为 v1.5.0-beta，提交号 `9bc349d3a71362b3bfdccbc630983809800954fd`，源码归档摘要记录在 `asonai/tts/aniflive_native.py`（源码准备模块）及 `docs/development/aniflive-integration.md`（集成记录）中。正式程序包组装器不包含完整上游源码归档、已生成 AnifLive-TTS 源码树、模型包或 TensorRT（推理引擎）计划文件；用户安装可选组件时，程序按固定版本获取源码，在本机应用兼容补丁并准备模型。
 
-补丁准备器与适配器属于本项目的独立代码，适用 Apache-2.0。`voice_terminal/tts/aniflive_native.py`（源码准备与补丁应用）、`voice_terminal/tts/aniflive_export.py`（分阶段导出适配）和 `voice_terminal/tts/aniflive_units.py`（内部单元补丁锚点）中也含少量复制自上游文件的源码锚点/校验代码片段；这些片段仍保留其原来源许可。补丁生成的修改文件继续适用对应上游文件许可，不会因补丁器或根目录许可证而整体改成 Apache-2.0。
+补丁准备器与适配器属于本项目的独立代码，适用 Apache-2.0。`asonai/tts/aniflive_native.py`（源码准备与补丁应用）、`asonai/tts/aniflive_export.py`（分阶段导出适配）和 `asonai/tts/aniflive_units.py`（内部单元补丁锚点）中也含少量复制自上游文件的源码锚点/校验代码片段；这些片段仍保留其原来源许可。补丁生成的修改文件继续适用对应上游文件许可，不会因补丁器或根目录许可证而整体改成 Apache-2.0。
 
 | Upstream patch target（上游补丁目标） | Upstream origin（上游来源） | Applicable license（适用许可证） |
 | --- | --- | --- |
@@ -79,7 +79,7 @@ PolyForm Noncommercial 1.0.0 仅许可符合该许可证定义的非商业用途
 
 ## DSH 子代理服务派生组件
 
-`integrations/dsh/voice-terminal/src/subagents/upstream/`（子代理服务派生目录）中的管理器及配套实现来自 DeepSeek Harness（深度求索代理宿主）`0.3.0-rc.3`，原始版权为 `Copyright (c) 2026 DeepSeek`，采用 MIT（宽松开源许可证）。[来源锁](config/dsh/subagents-upstream.lock.json)记录固定提交、逐文件原文摘要和修改范围，[完整许可](licenses/dsh-subagent-MIT.txt)随功能包保留为 `dsh-subagent-MIT.txt`。
+`integrations/dsh/asonai/src/subagents/upstream/`（子代理服务派生目录）中的管理器及配套实现来自 DeepSeek Harness（深度求索代理宿主）`0.3.0-rc.3`，原始版权为 `Copyright (c) 2026 DeepSeek`，采用 MIT（宽松开源许可证）。[来源锁](config/dsh/subagents-upstream.lock.json)记录固定提交、逐文件原文摘要和修改范围，[完整许可](licenses/dsh-subagent-MIT.txt)随功能包保留为 `dsh-subagent-MIT.txt`。
 
 项目新增的角色策略、逐任务提交、持久交付和业务接入按根目录 Apache-2.0（Apache 2.0 开源许可证）授权；这不替换派生代码原有的 MIT 版权和许可条件。官方安装包及上游仓库不承载项目修改。
 

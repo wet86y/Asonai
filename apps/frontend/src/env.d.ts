@@ -1,8 +1,8 @@
 /// <reference types="vite/client" />
 
 interface Window {
-  /** __VOICE_APPLICATION__（独立启动程序提供的运行连接配置）。 */
-  __VOICE_APPLICATION__?: {
+  /** __ASONAI_APPLICATION__（独立启动程序提供的运行连接配置）。 */
+  __ASONAI_APPLICATION__?: {
     /** managed（受应用管理）。 */
     managed: boolean
     /** origin（应用控制地址）。 */

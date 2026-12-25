@@ -2,7 +2,7 @@
 function Assert-GitHubReleaseTarget {
   param([string]$Tag,[string]$Head)
   $Query='query($owner:String!,$name:String!,$tag:String!,$qualified:String!){repository(owner:$owner,name:$name){ref(qualifiedName:$qualified){target{__typename ... on Commit{oid} ... on Tag{target{... on Commit{oid}}}}} release(tagName:$tag){isDraft isPrerelease}}}'
-  $Raw=(& gh api graphql --raw-field ('query='+$Query) --raw-field owner=wet86y --raw-field name=voice-terminal --raw-field ('tag='+$Tag) --raw-field ('qualified=refs/tags/'+$Tag)) -join "`n"
+  $Raw=(& gh api graphql --raw-field ('query='+$Query) --raw-field owner=wet86y --raw-field name=Asonai --raw-field ('tag='+$Tag) --raw-field ('qualified=refs/tags/'+$Tag)) -join "`n"
   if ($LASTEXITCODE) {throw '无法读取发行目标；尚未修改远端资产。'}
   $Result=$Raw | ConvertFrom-Json
   if ($Result.errors -or -not $Result.data.repository) {throw '发行目标查询失败；尚未修改远端资产。'}

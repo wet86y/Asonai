@@ -14,9 +14,9 @@ import unittest
 import urllib.error
 import urllib.request
 
-from voice_terminal.application.continuity import read_start
-from voice_terminal.application.state import ApplicationState
-from voice_terminal.application.web import HostWeb
+from asonai.application.continuity import read_start
+from asonai.application.state import ApplicationState
+from asonai.application.web import HostWeb
 
 
 class ContinuityTests(unittest.TestCase):
@@ -30,8 +30,8 @@ class ContinuityTests(unittest.TestCase):
             frontend.mkdir(parents=True)
             (frontend / "index.html").write_text("<html><head></head><body>连续会话</body></html>", encoding="utf-8")
             source = Path(__file__).resolve().parents[1]
-            code = f"import sys;sys.path.insert(0,{str(source)!r});from voice_terminal.application.launch import main;main()"
-            environment = {key: value for key, value in os.environ.items() if not key.startswith("VOICE_")}
+            code = f"import sys;sys.path.insert(0,{str(source)!r});from asonai.application.launch import main;main()"
+            environment = {key: value for key, value in os.environ.items() if not key.startswith("ASONAI_")}
             def launch(continuity=None):
                 process = subprocess.Popen([sys.executable, "-B", "-X", "utf8", "-c", code,
                     "--root", str(root), "--python", sys.executable, "--data-dir", str(Path(directory) / "data"),

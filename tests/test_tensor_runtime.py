@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from voice_terminal.tensor_runtime import activate_tensor_runtime
+from asonai.tensor_runtime import activate_tensor_runtime
 
 
 def runtime(tmp_path):
@@ -40,7 +40,7 @@ def test_cpu_fallback_overrides_gpu_selection_before_import(tmp_path, monkeypatc
     overlay = runtime(tmp_path)
     monkeypatch.delitem(sys.modules, "torch", raising=False)
     monkeypatch.setattr(sys, "path", ["unchanged"])
-    monkeypatch.setenv("VOICE_GPU_FALLBACK", "1")
+    monkeypatch.setenv("ASONAI_GPU_FALLBACK", "1")
     activate_tensor_runtime("cuda", runtime=tmp_path)
     assert sys.path[0] == str(overlay)
 

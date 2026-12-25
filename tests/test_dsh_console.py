@@ -14,9 +14,9 @@ import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-from voice_terminal.dsh.console import DshConsoleProxy, DshConsoleTarget, CONSOLE_CHUNK_BYTES, browser_origin
-from voice_terminal.devices.trust import DeviceRequestAuthenticator, DeviceTrustStore, device_request_proof_message
-from voice_terminal.server.http_api import create_app
+from asonai.dsh.console import DshConsoleProxy, DshConsoleTarget, CONSOLE_CHUNK_BYTES, browser_origin
+from asonai.devices.trust import DeviceRequestAuthenticator, DeviceTrustStore, device_request_proof_message
+from asonai.server.http_api import create_app
 
 
 class BrowserTunnel:
@@ -285,7 +285,7 @@ def test_console_origin_is_only_a_canonical_native_listener(origin):
 def test_expiry_removes_upstream_credentials_without_waiting_for_another_request(monkeypatch):
     async def scenario():
         async with dsh_fixture() as fixture:
-            monkeypatch.setattr("voice_terminal.dsh.console.CONSOLE_SESSION_SECONDS", .05)
+            monkeypatch.setattr("asonai.dsh.console.CONSOLE_SESSION_SECONDS", .05)
             proxy = DshConsoleProxy(lambda: fixture.target)
             session = await proxy.open("client-a", "core-a", "http://127.0.0.1:43214", lambda: True)
             await asyncio.wait_for(session.stop.wait(), 1)
@@ -305,7 +305,7 @@ def test_idle_revocation_and_missing_native_heartbeat_clear_credentials(monkeypa
             await asyncio.wait_for(session.stop.wait(), 2)
             assert session.cookie == "" and session.active == 0
             allowed = True
-            monkeypatch.setattr("voice_terminal.dsh.console.CONSOLE_LEASE_SECONDS", .05)
+            monkeypatch.setattr("asonai.dsh.console.CONSOLE_LEASE_SECONDS", .05)
             session = await proxy.open("client-a", "core-a", "http://127.76.42.19:43215", lambda: allowed)
             await asyncio.wait_for(session.stop.wait(), 2)
             assert session.cookie == "" and session.active == 0
@@ -335,9 +335,9 @@ def test_console_management_uses_real_signed_challenges_and_gateway_guard(tmp_pa
                     timestamp = int(time.time() * 1000)
                     proof = device_request_proof_message(method="POST", path="/v1/dsh-console", device_id="client-a",
                         core_session_id=core, challenge=challenge["challenge"], timestamp_ms=timestamp, payload=payload)
-                    headers = {"x-voice-terminal-device-id":"client-a","x-voice-terminal-core-session-id":core,
-                        "x-voice-terminal-challenge":challenge["challenge"],"x-voice-terminal-timestamp-ms":str(timestamp),
-                        "x-voice-terminal-signature":base64.b64encode(key.sign(proof)).decode()}
+                    headers = {"x-asonai-device-id":"client-a","x-asonai-core-session-id":core,
+                        "x-asonai-challenge":challenge["challenge"],"x-asonai-timestamp-ms":str(timestamp),
+                        "x-asonai-signature":base64.b64encode(key.sign(proof)).decode()}
                     return await client.post("/v1/dsh-console", json=payload, headers=headers)
 
                 opened = await signed(body)

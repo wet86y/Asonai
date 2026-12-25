@@ -7,9 +7,9 @@ import time
 
 import pytest
 
-from voice_terminal.analysis.client import AnalysisClient
-from voice_terminal.analysis.worker import AnalysisLane, create_analysis_app
-from voice_terminal.resources import registry
+from asonai.analysis.client import AnalysisClient
+from asonai.analysis.worker import AnalysisLane, create_analysis_app
+from asonai.resources import registry
 
 
 @pytest.mark.parametrize("cancel", [False, True])
@@ -18,8 +18,8 @@ def test_negotiated_shared_request_retries_only_before_native_start_and_survives
         pytest.skip("Windows（操作系统）共享音频协议")
     import uvicorn
     path = tmp_path / "policy.json"; path.write_text('{"shared_audio":true}')
-    for key, value in {"VOICE_RESOURCE_POLICY": str(path), "VOICE_APP_INSTANCE_ID": "integration-test",
-                       "VOICE_APP_INTERNAL_TOKEN": "integration-secret", "VOICE_APP_SERVICE_GENERATION": "receiver"}.items():
+    for key, value in {"ASONAI_RESOURCE_POLICY": str(path), "ASONAI_APP_INSTANCE_ID": "integration-test",
+                       "ASONAI_APP_INTERNAL_TOKEN": "integration-secret", "ASONAI_APP_SERVICE_GENERATION": "receiver"}.items():
         monkeypatch.setenv(key, value)
     entered, release, finished = threading.Event(), threading.Event(), threading.Event()
     calls, readings = [], []

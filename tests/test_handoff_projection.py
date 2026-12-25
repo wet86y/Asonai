@@ -9,9 +9,9 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from voice_terminal.config import AppConfig, DshConfig, PersonaConfig
-from voice_terminal.handoff import ContinuityOrganizer, PairedArchiveStore
-from voice_terminal.server.websocket import SessionRuntime
+from asonai.config import AppConfig, DshConfig, PersonaConfig
+from asonai.handoff import ContinuityOrganizer, PairedArchiveStore
+from asonai.server.websocket import SessionRuntime
 
 
 def response(document="事项仍待用户确认", *, consumed=()):
@@ -40,7 +40,7 @@ def test_real_dsh_call_blocks_and_text_results_filter_noise_but_preserve_failure
             "content": [{"type": "text", "text": "读取失败"}],
         }}},
         {"type": "agent/inbox/spliced", "data": {"inserted": [
-            {"source": {"kind": "plugin:voice-terminal-shadow-bridge"}, "content": "重复注入"},
+            {"source": {"kind": "plugin:asonai-shadow-bridge"}, "content": "重复注入"},
             {"source": {"kind": "schedule"}, "content": "用户授权的定时任务"},
         ]}},
     ]

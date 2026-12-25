@@ -10,19 +10,19 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
-from voice_terminal.agent.decision_application import ProtocolError
-from voice_terminal.agent.decision_envelope import Action, ActionContractError, DecisionEnvelope, SpeechDecision
-from voice_terminal.agent.decision_schema import decision_schema
-from voice_terminal.agent.episode import AgentEpisodeRuntime
-from voice_terminal.agent.prompts import DEEP_THINKING_PROMPT
-from voice_terminal.config import AppConfig, LlmConfig, load_config
-from voice_terminal.controller.episode_controller import EpisodeController
-from voice_terminal.controller.realtime_controller import RealtimeController
-from voice_terminal.providers.deepseek import DeepSeekClient
-from voice_terminal.server.product import sanitize_runtime_snapshot
-from voice_terminal.server.websocket import SessionRuntime
-from voice_terminal.session.ledger import SessionLedger
-from voice_terminal.session.runtime import ConversationRuntime
+from asonai.agent.decision_application import ProtocolError
+from asonai.agent.decision_envelope import Action, ActionContractError, DecisionEnvelope, SpeechDecision
+from asonai.agent.decision_schema import decision_schema
+from asonai.agent.episode import AgentEpisodeRuntime
+from asonai.agent.prompts import DEEP_THINKING_PROMPT
+from asonai.config import AppConfig, LlmConfig, load_config
+from asonai.controller.episode_controller import EpisodeController
+from asonai.controller.realtime_controller import RealtimeController
+from asonai.providers.deepseek import DeepSeekClient
+from asonai.server.product import sanitize_runtime_snapshot
+from asonai.server.websocket import SessionRuntime
+from asonai.session.ledger import SessionLedger
+from asonai.session.runtime import ConversationRuntime
 
 
 class _Registry:

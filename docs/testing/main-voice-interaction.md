@@ -11,11 +11,11 @@
 | 连续输入和精修 | 临时转写不随请求发送。相同精修只记一次，改回原文仍有修订。真实重复发言完整保留。 | [会话账本](../../tests/test_session_ledger.py) |
 | 增量大小 | 分别预置 100 和 10,000 条交流。无变化时不发送正文，新增一条只发送一条，转正式调度时不再发送快照。 | [桥接传输](../../tests/test_dsh_bridge.py) |
 | 播报中断 | 用唯一短语标记未播正文。自动投递、补送及重启恢复均无此短语，按播报编号主动查询能看到原文及听达状态。 | [原文查询](../../tests/test_observation_queries.py) |
-| 领取后拒绝或取消 | 未写入的交流可再领取。正常推理随步补送，空闲时独立事件恢复续接资格，普通交流按开关和单次到期处理。写入后回执丢失只补确认。 | [宿主上下文合并](../../integrations/dsh/voice-terminal/test/bridge/context-merge.test.mjs) |
+| 领取后拒绝或取消 | 未写入的交流可再领取。正常推理随步补送，空闲时独立事件恢复续接资格，普通交流按开关和单次到期处理。写入后回执丢失只补确认。 | [宿主上下文合并](../../integrations/dsh/asonai/test/bridge/context-merge.test.mjs) |
 | 乱序与重启 | 先确认后一条再重启，只补前一条。补齐后确认位置连续推进，日记和清单独立结算。 | [根信箱](../../tests/test_root_scheduler.py) |
-| 版本切换 | 旧档案和未结工作不回流，归档中断可续接，第二次启动恢复新版。旧日程当次结果未知时不重派，后续日程照常执行。 | [归档切换](../../tests/test_diary_cutover.py)、[定时任务](../../integrations/dsh/voice-terminal/test/wake-tasks/task-service.test.mjs) |
+| 版本切换 | 旧档案和未结工作不回流，归档中断可续接，第二次启动恢复新版。旧日程当次结果未知时不重派，后续日程照常执行。 | [归档切换](../../tests/test_diary_cutover.py)、[定时任务](../../integrations/dsh/asonai/test/wake-tasks/task-service.test.mjs) |
 
-在仓库根目录运行 `.\.local\runtimes\python\python.exe -B -X utf8 scripts/test-backend.py`（后端回归），在 `integrations/dsh/voice-terminal`（宿主插件目录）运行 `npm run test:package`（插件包验收）。测试日志和本次测量结果保存在 `.local`（本机资源目录）。真人语音、设备播放与在线模型体验单独验收。
+在仓库根目录运行 `.\.local\runtimes\python\python.exe -B -X utf8 scripts/test-backend.py`（后端回归），在 `integrations/dsh/asonai`（宿主插件目录）运行 `npm run test:package`（插件包验收）。测试日志和本次测量结果保存在 `.local`（本机资源目录）。真人语音、设备播放与在线模型体验单独验收。
 
 ## 常驻助手验收
 
@@ -27,8 +27,8 @@
 | 在工作台或悬浮球点按静默 | 两处同步，当前回复可以说完。点按自身不产生确认请求。普通谈话只转写，新的主动提醒沿原策略处理 | [交互与被动静默](../../tests/test_assistant_dialogue.py)、[工作台状态](../../apps/frontend/src/ui-demo/UiDemoApp.test.ts) |
 | 主动喊醒和后台提问后分次回答 | 助手追问时能直接补充。按最终有效修订决定窗口，唤醒模式完成后关闭，连续模式保持原空闲计时 | [播报修订和无声完成](../../tests/test_assistant_dialogue.py)、[根代理澄清](../../tests/test_user_clarification.py) |
 | 回复辅助标记缺失或格式异常 | 能理解的真假值归一化，未知值沿用原有追问判断。有效语音、动作和回执仍保留。新发言不沿用上一位说话人的情绪 | [结构兼容和请求组装](../../tests/test_assistant_dialogue.py) |
-| 中断多项任务，重开或清除后重开 | 普通重开保留片段、定稿、图文引用和原委派编号。清除后不续办旧任务，新会话仍能工作。暂停前的迟到唤醒不能越过新开关 | [语音续办](../../tests/test_assistant_dialogue.py)、[宿主暂停与重开](../../integrations/dsh/voice-terminal/test/bridge/persistent-session.test.mjs) |
-| 在旁人发言后回查、压缩、过期与清除 | 未查时模型不接收原文。压缩保留有效记录，满 24 小时或清除后不可查。存储故障恢复后补清旧记录，新会话可正常写入 | [转写存储](../../tests/test_transcript_store.py)、[工具投影](../../integrations/dsh/voice-terminal/test/bridge/observation-tools.test.mjs)、[故障补清](../../tests/test_assistant_dialogue.py) |
+| 中断多项任务，重开或清除后重开 | 普通重开保留片段、定稿、图文引用和原委派编号。清除后不续办旧任务，新会话仍能工作。暂停前的迟到唤醒不能越过新开关 | [语音续办](../../tests/test_assistant_dialogue.py)、[宿主暂停与重开](../../integrations/dsh/asonai/test/bridge/persistent-session.test.mjs) |
+| 在旁人发言后回查、压缩、过期与清除 | 未查时模型不接收原文。压缩保留有效记录，满 24 小时或清除后不可查。存储故障恢复后补清旧记录，新会话可正常写入 | [转写存储](../../tests/test_transcript_store.py)、[工具投影](../../integrations/dsh/asonai/test/bridge/observation-tools.test.mjs)、[故障补清](../../tests/test_assistant_dialogue.py) |
 
 真人与异机验证另见[桌面现场验收清单](desktop-acceptance.md)。中断后若设备尚未返回释放结果，分别记录暂停受理和实际释放，不据前者推断后者。
 

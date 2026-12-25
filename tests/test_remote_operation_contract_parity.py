@@ -70,7 +70,7 @@ def test_frontend_product_operations_reach_native_and_server_allowlists() -> Non
     )
     native_operations = set(re.findall(r'"([a-z][a-z0-9_.]+)"', native_allowlist))
 
-    server_source = (ROOT / "voice_terminal/server/http_api.py").read_text(encoding="utf-8")
+    server_source = (ROOT / "asonai/server/http_api.py").read_text(encoding="utf-8")
     server_map = next(
         node.value for node in ast.parse(server_source).body
         if isinstance(node, ast.AnnAssign)

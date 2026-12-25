@@ -5,11 +5,11 @@ import hashlib
 import json
 from pathlib import Path
 import pytest
-from voice_terminal.config import AppConfig
-from voice_terminal.resource_distribution import ResourceCatalog, ResourceError
-from voice_terminal.server.websocket import SessionRuntime
-from voice_terminal.providers.aniflive_server import AnifLiveTtsServer
-from voice_terminal.tts.aniflive_models import AnifLiveModelRegistry
+from asonai.config import AppConfig
+from asonai.resource_distribution import ResourceCatalog, ResourceError
+from asonai.server.websocket import SessionRuntime
+from asonai.providers.aniflive_server import AnifLiveTtsServer
+from asonai.tts.aniflive_models import AnifLiveModelRegistry
 from tests.test_tts_model_api import registered_model_fixtures
 
 BASE, TANG = 'minimax-female-shaonv-zh', 'tangyuge-v2pp-d78cf598'
@@ -50,7 +50,7 @@ def test_corrupt_model_cannot_spawn_managed_service(tmp_path, monkeypatch, damag
     registry = AnifLiveModelRegistry(tmp_path)
     package, revision, _ = registry.resolve(BASE)
     (package / 'fixture.engine').write_bytes(damage)
-    monkeypatch.setattr('voice_terminal.providers.aniflive_server.asyncio.create_subprocess_exec',
+    monkeypatch.setattr('asonai.providers.aniflive_server.asyncio.create_subprocess_exec',
                         lambda *a, **kw: pytest.fail('损坏模型不能派生服务'))
     server = AnifLiveTtsServer(tmp_path, Path(__file__).resolve().parents[1], local_model=BASE,
                               revision=revision, library_root=tmp_path / 'data/tts/aniflive/voices')
@@ -110,7 +110,7 @@ def test_catalog_pins_model_inputs_without_distributing_reference_audio():
 
 
 def test_preset_requires_import_but_reuses_matching_historical_and_registered_inputs(tmp_path):
-    from voice_terminal.tts.aniflive_install import AnifLiveInstallTask
+    from asonai.tts.aniflive_install import AnifLiveInstallTask
     installer = AnifLiveInstallTask.__new__(AnifLiveInstallTask)
     installer.local = tmp_path
     cache = tmp_path / 'cache/aniflive-tts/inputs'

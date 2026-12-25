@@ -2,8 +2,8 @@ from __future__ import annotations
 
 import unittest
 
-from voice_terminal.speaker.client import SpeakerWorkerError
-from voice_terminal.speaker.rolling import RollingSpeakerIdentity, RollingSpeakerSensor
+from asonai.speaker.client import SpeakerWorkerError
+from asonai.speaker.rolling import RollingSpeakerIdentity, RollingSpeakerSensor
 
 
 SR = 16000
@@ -107,7 +107,7 @@ class RollingSpeakerSensorTests(unittest.IsolatedAsyncioTestCase):
 
         self.sensor.embed_pcm = fail
         self.sensor.submit_frame(pcm(SR * 2), start_sample=0, speech=True)
-        with self.assertLogs("voice_terminal.speaker.rolling", level="WARNING") as logs:
+        with self.assertLogs("asonai.speaker.rolling", level="WARNING") as logs:
             result = await self.sensor.analyze(completed_at=10.0)
         self.assertIn("RuntimeError: private exception details", "\n".join(logs.output))
         self.assertIn("start_sample=0 end_sample=32000", "\n".join(logs.output))

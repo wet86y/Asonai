@@ -8,11 +8,11 @@ import pytest
 
 from tests.main_voice_support import main_voice
 from tests.test_dsh_floating_display import display_runtime, local_client
-from voice_terminal.agent.root_scheduler import RootMailbox
-from voice_terminal.server.http_api import _remote_management_request_spec
-from voice_terminal.shadow_agent.contracts import request_shadow_action_definition
-from voice_terminal.session.ledger import SessionLedger
-from voice_terminal.session.root_proposals import RootActionProposals
+from asonai.agent.root_scheduler import RootMailbox
+from asonai.server.http_api import _remote_management_request_spec
+from asonai.shadow_agent.contracts import request_shadow_action_definition
+from asonai.session.ledger import SessionLedger
+from asonai.session.root_proposals import RootActionProposals
 
 
 def test_authenticated_ui_reply_after_root_turn_ended(display_runtime, monkeypatch):
@@ -22,7 +22,7 @@ def test_authenticated_ui_reply_after_root_turn_ended(display_runtime, monkeypat
     root = SimpleNamespace(request_wake=AsyncMock(return_value="started"))
     runtime.root_mailbox = RootMailbox(root, lambda: False)
     runtime.root_mailbox.reset(session.epoch)
-    monkeypatch.setenv("VOICE_APP_INTERNAL_TOKEN", "isolated-desktop-token")
+    monkeypatch.setenv("ASONAI_APP_INTERNAL_TOKEN", "isolated-desktop-token")
     headers = {"Authorization": "Bearer isolated-display-token"}
     create = "/api/internal/dsh-bridge/proposal.create"
     decide = "/internal/application/approval"

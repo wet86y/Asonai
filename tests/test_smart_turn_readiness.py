@@ -42,7 +42,7 @@ def test_actual_microphone_start_requires_enabled_endpoint(enabled, status, load
 
 
 def test_failed_session_survives_probes_and_retry_rebuilds_only_voice(tmp_path):
-    from voice_terminal.application.supervisor import ApplicationHost
+    from asonai.application.supervisor import ApplicationHost
 
     async def scenario():
         host = ApplicationHost(tmp_path)
@@ -90,7 +90,7 @@ def test_failed_session_survives_probes_and_retry_rebuilds_only_voice(tmp_path):
 
 @pytest.mark.parametrize("target,other", [("analysis", "asr"), ("asr", "analysis")])
 def test_retry_attributes_unrelated_failure_to_its_own_channel(tmp_path, target, other):
-    from voice_terminal.application.supervisor import ApplicationHost
+    from asonai.application.supervisor import ApplicationHost
 
     async def scenario():
         host = ApplicationHost(tmp_path)
@@ -115,7 +115,7 @@ def test_retry_attributes_unrelated_failure_to_its_own_channel(tmp_path, target,
 
 
 def test_disconnected_analysis_can_retry_without_marking_loading_or_recovered_state_failed():
-    from voice_terminal.application.state import ApplicationState
+    from asonai.application.state import ApplicationState
 
     state = ApplicationState()
     state.component("setup", state="ready")
@@ -127,7 +127,7 @@ def test_disconnected_analysis_can_retry_without_marking_loading_or_recovered_st
 
 
 def test_host_blocks_unwarmed_endpoint_and_refreshes_recovered_voice_state(tmp_path):
-    from voice_terminal.application.supervisor import ApplicationHost
+    from asonai.application.supervisor import ApplicationHost
 
     async def scenario():
         host = ApplicationHost(tmp_path)

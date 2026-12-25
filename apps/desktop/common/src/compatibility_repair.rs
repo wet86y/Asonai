@@ -410,7 +410,7 @@ mod tests {
                 fs::create_dir_all(user.parent().unwrap()).unwrap();
                 fs::write(&user, b"user voice").unwrap();
                 let context =
-                    LaunchContext::from_executable(&fixture.root.join("VoiceTerminal.exe"), &[])
+                    LaunchContext::from_executable(&fixture.root.join("Asonai.exe"), &[])
                         .unwrap();
                 assert!(context.node.is_none());
                 assert!(context.refreshed_components().unwrap().node.is_none());

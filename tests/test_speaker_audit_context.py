@@ -8,19 +8,19 @@ from unittest.mock import Mock
 
 import pytest
 
-from voice_terminal.config import SpeakerConfig
-from voice_terminal.session.context import CurrentInput, LLMContextProjector
-from voice_terminal.session.ledger import SessionLedger
-from voice_terminal.speaker.audit import audit, parameter_snapshot, parameter_effects, transcript_audit
-from voice_terminal.speaker.session import SessionSpeakerPolicy
+from asonai.config import SpeakerConfig
+from asonai.session.context import CurrentInput, LLMContextProjector
+from asonai.session.ledger import SessionLedger
+from asonai.speaker.audit import audit, parameter_snapshot, parameter_effects, transcript_audit
+from asonai.speaker.session import SessionSpeakerPolicy
 
 
 def test_full_text_audit_records_revisions_differences_and_chinese_fields(caplog):
-    caplog.set_level(logging.INFO, logger="voice_terminal.llm_context_audit")
+    caplog.set_level(logging.INFO, logger="asonai.llm_context_audit")
     transcript_audit("turn-a", "admitted（实际放行）", "首句开头完整😀", "开头完整😀", 2,
                      settings_revision=4, generation=1)
     record = next(json.loads(item.message) for item in caplog.records
-                  if item.name == "voice_terminal.llm_context_audit")
+                  if item.name == "asonai.llm_context_audit")
     assert record["text"] == "首句开头完整😀"
     assert record["previous_text"] == "开头完整😀"
     assert record["changed_start"] == 0
@@ -32,16 +32,16 @@ def test_full_text_audit_records_revisions_differences_and_chinese_fields(caplog
 
 
 def test_audit_keeps_chinese_labels_for_actual_values_without_repeating_the_entire_dictionary(caplog):
-    caplog.set_level(logging.INFO, logger="voice_terminal.llm_context_audit")
+    caplog.set_level(logging.INFO, logger="asonai.llm_context_audit")
     audit("diagnostic", state="owner", reason="not_speech", nested={"source": "manual"})
-    record = next(json.loads(item.message) for item in caplog.records if item.name == "voice_terminal.llm_context_audit")
+    record = next(json.loads(item.message) for item in caplog.records if item.name == "asonai.llm_context_audit")
     assert record["value_labels"] == {"owner": "主人", "not_speech": "没有新增人声", "manual": "手动激活"}
     assert record["field_labels"]["state"] and record["nested"]["source"] == "manual"
     assert len(json.dumps(record, ensure_ascii=False).encode("utf-8")) < 1500
 
 
 def test_parameter_audit_correlates_saved_values_and_actual_scoring(caplog):
-    caplog.set_level(logging.INFO, logger="voice_terminal.llm_context_audit")
+    caplog.set_level(logging.INFO, logger="asonai.llm_context_audit")
     p = SessionSpeakerPolicy(SpeakerConfig(), lambda _: .4)
     turn = p.begin_turn("a", start_sample=0)
     p.observe_turn("a", (1., 0.), start=0, end=19200, speech_ms=1200, first=True)
@@ -50,7 +50,7 @@ def test_parameter_audit_correlates_saved_values_and_actual_scoring(caplog):
     p.tune(replace(p.config, session_weight=.75))
     p.observe_turn("a", (1., 0.), start=0, end=25600, speech_ms=400, window_speech_ms=1600)
     records = [json.loads(item.message) for item in caplog.records
-               if item.name == "voice_terminal.llm_context_audit"]
+               if item.name == "asonai.llm_context_audit"]
     applied = next(item for item in records if item["kind"].startswith("settings_applied"))
     assert applied["effective"]["session_weight"] == .75
     result = [item for item in records if item["kind"].startswith("inference_result")][-1]
@@ -65,7 +65,7 @@ def test_parameter_audit_correlates_saved_values_and_actual_scoring(caplog):
 
 
 def test_audit_failure_does_not_abort_input_policy(monkeypatch):
-    monkeypatch.setattr("voice_terminal.speaker.audit.content_logger.info", Mock(side_effect=OSError("磁盘不可写")))
+    monkeypatch.setattr("asonai.speaker.audit.content_logger.info", Mock(side_effect=OSError("磁盘不可写")))
     p = SessionSpeakerPolicy(SpeakerConfig(), lambda _: .8)
     turn = p.begin_turn("a", start_sample=0)
     p.set_turn_text("a", "原文完整")
@@ -121,7 +121,7 @@ def test_closed_record_budget_preserves_active_input():
 
 def test_enrollment_uses_settings_snapshot_from_its_start():
     from types import SimpleNamespace
-    from voice_terminal.server.websocket import SessionRuntime
+    from asonai.server.websocket import SessionRuntime
     runtime = SessionRuntime.__new__(SessionRuntime)
     runtime._speaker_enrollment = {}
     runtime.config = SimpleNamespace(speaker=SpeakerConfig())
@@ -133,7 +133,7 @@ def test_enrollment_uses_settings_snapshot_from_its_start():
 
 
 def test_reconnect_snapshot_preserves_admission_metadata_and_filters_extra_fields():
-    from voice_terminal.server.product import sanitize_runtime_snapshot
+    from asonai.server.product import sanitize_runtime_snapshot
     summary = {"admitted": True, "initial_identity": "owner", "observation_state": "owner_continuity",
                "foreign_voice_suspected": True, "private_extra": "不属于声纹摘要"}
     snapshot = sanitize_runtime_snapshot({"current": {"admission_phase": "relaxed", "speaker_summary": summary}})
@@ -149,9 +149,9 @@ def test_async_log_channels_keep_full_text_out_of_control_log(tmp_path):
     script = """
 import logging, sys
 from pathlib import Path
-from voice_terminal.logging_setup import configure_logging, _stop_context_audit
-from voice_terminal.application.desktop import DesktopControl
-from voice_terminal.speaker.audit import audit, transcript_audit
+from asonai.logging_setup import configure_logging, _stop_context_audit
+from asonai.application.desktop import DesktopControl
+from asonai.speaker.audit import audit, transcript_audit
 configure_logging(Path(sys.argv[1]) / 'voice-server.log')
 audit('settings_applied（参数已应用）', settings_revision=8, effective={'confirm_threshold': .7})
 transcript_audit('a', 'admitted（放行）', '完整句首专用测试文字', '', 1, settings_revision=8)

@@ -1,6 +1,6 @@
 import unittest
 
-from voice_terminal.stream.text_bridge import TextBridge
+from asonai.stream.text_bridge import TextBridge
 
 
 class TextBridgeTests(unittest.TestCase):

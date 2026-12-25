@@ -3,8 +3,8 @@ import asyncio
 from types import SimpleNamespace
 import pytest
 from tests.test_tts_voices import _wav_bytes
-from voice_terminal.tts.voices import ModelVoiceLibraries
-from voice_terminal.server.tts_voice_runtime import TtsVoiceOperationManager, TtsVoiceOperationError
+from asonai.tts.voices import ModelVoiceLibraries
+from asonai.server.tts_voice_runtime import TtsVoiceOperationManager, TtsVoiceOperationError
 from unittest.mock import AsyncMock
 
 
@@ -19,8 +19,8 @@ def test_preview_cleanup_keeps_missing_default_unregistered(tmp_path):
 
 
 def test_temporary_preview_restores_formal_engine_after_failure(tmp_path, monkeypatch):
-    import voice_terminal.providers.aniflive_server as server_module
-    import voice_terminal.providers.aniflive_tts as client_module
+    import asonai.providers.aniflive_server as server_module
+    import asonai.providers.aniflive_tts as client_module
     events = []
     class Server:
         def __init__(self, *args, **kwargs):
@@ -69,7 +69,7 @@ def test_preview_modes_can_save_and_reload_with_optional_source_and_transcript(t
         runtime = SimpleNamespace(voice_library=owner, tts=SimpleNamespace(local=client),
             player=SimpleNamespace(sample_rate=16000, channels=1, wait_until_output_complete=AsyncMock(), has_started=lambda _: True),
             config=SimpleNamespace(tts=SimpleNamespace(backend="aniflive", local_model="tangyuge-v2pp-d78cf598")))
-        from voice_terminal.devices.manager import Devices
+        from asonai.devices.manager import Devices
         runtime.devices = Devices()
         runtime.devices.connect("server")
         runtime._bind_playback = lambda key, device: runtime.devices.bind(device)
@@ -145,7 +145,7 @@ def test_local_preview_plays_before_synthesis_finishes_and_keeps_candidate(tmp_p
         client.prepare_reference.side_effect = restore_reference
         runtime = SimpleNamespace(voice_library=owner, player=player, tts=SimpleNamespace(local=client),
             config=SimpleNamespace(tts=SimpleNamespace(backend='aniflive', local_model='local-model')))
-        from voice_terminal.devices.manager import Devices
+        from asonai.devices.manager import Devices
         runtime.devices = Devices()
         runtime.devices.connect("server")
         runtime._bind_playback = lambda key, device: runtime.devices.bind(device)
@@ -180,7 +180,7 @@ def test_reference_transcription_reuses_paraformer_without_rewriting(tmp_path, m
             return {"complete": True, "text": "  嘿小爪 API原始文本  "}
         async def close(self):
             calls.append(("closed",))
-    monkeypatch.setattr("voice_terminal.asr.client.AsrWorkerClient", Asr)
+    monkeypatch.setattr("asonai.asr.client.AsrWorkerClient", Asr)
     async def scenario():
         library = ModelVoiceLibraries(tmp_path)
         asset = library.for_model("aniflive").put_import(_wav_bytes(), "reference.wav")

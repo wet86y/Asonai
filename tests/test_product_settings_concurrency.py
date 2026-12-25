@@ -5,13 +5,13 @@ import threading
 
 import pytest
 
-from voice_terminal.config import AppConfig
-from voice_terminal.server.product import ProductSettingsStore
+from asonai.config import AppConfig
+from asonai.server.product import ProductSettingsStore
 
 
 @pytest.mark.parametrize("first_fails", [False, True])
 def test_concurrent_settings_writes_preserve_both_sections(tmp_path, monkeypatch, first_fails):
-    from voice_terminal.server import product
+    from asonai.server import product
     store = ProductSettingsStore(path=tmp_path / "settings.json", config=AppConfig())
     previous_device = store.settings_only()["compute"]["devices"]["paraformer"]
     original_write = product._atomic_write_json

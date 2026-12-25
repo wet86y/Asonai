@@ -42,9 +42,9 @@ async def main() -> None:
     import soundfile
     import torch
     import websockets
-    from voice_terminal.asr.client import AsrWorkerClient
-    from voice_terminal.asr.protocol import AudioChunk
-    from voice_terminal.asr.worker import AsrWorkerEngine, handle_asr_connection
+    from asonai.asr.client import AsrWorkerClient
+    from asonai.asr.protocol import AudioChunk
+    from asonai.asr.worker import AsrWorkerEngine, handle_asr_connection
 
     audio, rate = soundfile.read(args.audio, dtype="int16")
     if rate != 16000 or audio.ndim != 1:

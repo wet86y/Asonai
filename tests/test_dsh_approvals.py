@@ -5,16 +5,16 @@ from types import SimpleNamespace
 import pytest
 
 from tests.test_dsh_bridge import FakeClient, FakeContext
-from voice_terminal.agent.episode import AgentEpisodeRuntime
-from voice_terminal.agent.shadow_registry import VoiceShadowRegistry
-from voice_terminal.controller.episode_controller import EpisodeController
+from asonai.agent.episode import AgentEpisodeRuntime
+from asonai.agent.shadow_registry import VoiceShadowRegistry
+from asonai.controller.episode_controller import EpisodeController
 from tests.legacy_approvals import PendingApproval
-from voice_terminal.dsh.bridge import DshBridgeError, DshMappingStore, DshShadowAgentSession
-from voice_terminal.server.product import ShadowProductProjection
-from voice_terminal.server.websocket import SessionRuntime
-from voice_terminal.session.conversation_log import USER_TURN
-from voice_terminal.session.ledger import SessionLedger
-from voice_terminal.session.runtime import ConversationRuntime
+from asonai.dsh.bridge import DshBridgeError, DshMappingStore, DshShadowAgentSession
+from asonai.server.product import ShadowProductProjection
+from asonai.server.websocket import SessionRuntime
+from asonai.session.conversation_log import USER_TURN
+from asonai.session.ledger import SessionLedger
+from asonai.session.runtime import ConversationRuntime
 
 
 def setup_session(tmp_path, *, continuous=False):

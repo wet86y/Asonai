@@ -2,8 +2,8 @@ from __future__ import annotations
 
 import pytest
 
-from voice_terminal.providers.deepseek import DeepSeekClient, DeepSeekError
-from voice_terminal.providers.auxiliary_responses import AuxiliaryResponsesProvider
+from asonai.providers.deepseek import DeepSeekClient, DeepSeekError
+from asonai.providers.auxiliary_responses import AuxiliaryResponsesProvider
 
 
 def test_chat_and_responses_payloads_use_the_product_reasoning_vocabulary() -> None:

@@ -5,15 +5,15 @@ import json
 
 import pytest
 
-from voice_terminal.agent.episode import AgentEpisodeRuntime
-from voice_terminal.agent.shadow_registry import VoiceShadowRegistry
-from voice_terminal.session.contracts import ToolExchange
-from voice_terminal.shadow_agent.context import ShadowContextProjector
-from voice_terminal.shadow_agent.contracts import ShadowContextFrame, ShadowContextSnapshot
-from voice_terminal.dsh.bridge import DshBridgeClient, DshBridgeError
-from voice_terminal.session.ledger import SessionLedger
-from voice_terminal.session.reference_materials import ReferenceMaterials
-from voice_terminal.session.context import LLMContextProjector, CurrentInput
+from asonai.agent.episode import AgentEpisodeRuntime
+from asonai.agent.shadow_registry import VoiceShadowRegistry
+from asonai.session.contracts import ToolExchange
+from asonai.shadow_agent.context import ShadowContextProjector
+from asonai.shadow_agent.contracts import ShadowContextFrame, ShadowContextSnapshot
+from asonai.dsh.bridge import DshBridgeClient, DshBridgeError
+from asonai.session.ledger import SessionLedger
+from asonai.session.reference_materials import ReferenceMaterials
+from asonai.session.context import LLMContextProjector, CurrentInput
 
 
 @pytest.fixture
@@ -33,18 +33,18 @@ def research_ledger(monkeypatch):
 
 class ResearchPort:
     def __init__(self):
-        from voice_terminal.session.reference_materials import ReferenceMaterials
+        from asonai.session.reference_materials import ReferenceMaterials
         self.reference_materials = ReferenceMaterials()
         self.research_catalog = {"enabled": False, "cards": []}
 
     async def start_reference_materials(self):
-        from voice_terminal.dsh.bridge import DshShadowAgentSession
+        from asonai.dsh.bridge import DshShadowAgentSession
         DshShadowAgentSession.accept_research_catalog(self, await self.research("catalog"))
 
 
 @pytest.mark.asyncio
 async def test_research_producer_opens_existing_binding_once_without_health_or_catalog_queries(tmp_path):
-    from voice_terminal.dsh.bridge import DshShadowAgentSession, DshMappingStore
+    from asonai.dsh.bridge import DshShadowAgentSession, DshMappingStore
     from tests.test_dsh_bridge import FakeClient, FakeContext
     client = FakeClient()
     port = DshShadowAgentSession(client=client, mapping_store=DshMappingStore(tmp_path / 'binding.json'),
@@ -76,7 +76,7 @@ async def test_frozen_read_action_and_dynamic_disabled_catalog():
     assert definition["parameters"]["required"] == ["ref"]
     assert set(definition["parameters"]["properties"]) == {"ref"}
     assert not any(row["name"] == "read_research_card" for row in frozen)
-    from voice_terminal.devices.materials import DeviceMaterials
+    from asonai.devices.materials import DeviceMaterials
     with pytest.raises(ValueError):
         DeviceMaterials.args({"id":"server", "section":"windows", "limit":2501})
     assert not any(row["name"].startswith("research_tasks") for row in frozen)
@@ -252,8 +252,8 @@ def test_monitor_and_root_snapshots_include_latest_source_facts():
 
 
 def test_monitor_and_root_share_committed_semantic_source_and_current_environment():
-    from voice_terminal.dsh.bridge import DshShadowAgentSession
-    from voice_terminal.session.ledger import SessionLedger
+    from asonai.dsh.bridge import DshShadowAgentSession
+    from asonai.session.ledger import SessionLedger
 
     ledger = SessionLedger()
     ledger.commit_input('turn-first', '核查官方接口')
@@ -296,8 +296,8 @@ def test_research_transport_uses_independent_formal_route(monkeypatch):
     client = DshBridgeClient(origin="http://127.0.0.1:12345", token="x" * 32)
     client._request_sync("POST", "presearch.operation", {"input": {"action": "read", "id": "card"}})
     client._request_sync("POST", "session.state", {})
-    assert received[0].full_url.endswith("/api/voice-terminal-presearch/v1/operation")
-    assert received[1].full_url.endswith("/api/voice-terminal-shadow/v1/session.state")
+    assert received[0].full_url.endswith("/api/asonai-presearch/v1/operation")
+    assert received[1].full_url.endswith("/api/asonai-shadow/v1/session.state")
     assert received[0].get_header("Authorization") == "Bearer " + "x" * 32
 
 
@@ -319,8 +319,8 @@ def test_research_transport_keeps_http_rejection_status(monkeypatch):
 @pytest.mark.asyncio
 async def test_research_public_route_does_not_turn_rejections_into_success(tmp_path):
     import httpx
-    from voice_terminal.config import AppConfig
-    from voice_terminal.server.websocket import SessionRuntime, create_app
+    from asonai.config import AppConfig
+    from asonai.server.websocket import SessionRuntime, create_app
 
     runtime = SessionRuntime(AppConfig(), runtime_data_dir=tmp_path / "data")
     result = "accepted"
@@ -355,9 +355,9 @@ async def test_research_catalog_callback_is_passive_atomic_and_bound_to_current_
     import httpx
     from types import MethodType
     from unittest.mock import AsyncMock
-    from voice_terminal.config import AppConfig
-    from voice_terminal.dsh.bridge import DshShadowAgentSession
-    from voice_terminal.server.websocket import SessionRuntime, create_app
+    from asonai.config import AppConfig
+    from asonai.dsh.bridge import DshShadowAgentSession
+    from asonai.server.websocket import SessionRuntime, create_app
     runtime = SessionRuntime(AppConfig(), runtime_data_dir=tmp_path / 'data')
     port = ResearchPort()
     port.voice_session_id, port.dsh_session_id, port.epoch = 'voice', 'root', 1

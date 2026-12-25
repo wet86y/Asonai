@@ -13,15 +13,15 @@ from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from voice_terminal.providers.minimax_tts import MiniMaxTtsClient
-from voice_terminal.config import load_config
+from asonai.providers.minimax_tts import MiniMaxTtsClient
+from asonai.config import load_config
 from scripts.workspace_assets import ManagedRun
 
 
 async def playback_gate_case(client):
     """真实适配器经过公共管线；回调写入测试缓冲，始终不打开音频设备。"""
-    from voice_terminal.audio.player import PcmPlayer
-    from voice_terminal.controller.episode_output import EpisodeSpeechOutput, SpeechHandle
+    from asonai.audio.player import PcmPlayer
+    from asonai.controller.episode_output import EpisodeSpeechOutput, SpeechHandle
     async def noop(*args, **kwargs):
         pass
     player = PcmPlayer(sample_rate=client.sample_rate, channels=1, output_device=None)

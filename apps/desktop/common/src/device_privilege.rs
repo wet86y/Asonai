@@ -55,7 +55,7 @@ pub(crate) fn program_readiness_wait<'a>(op: &str, args: &'a Value) -> Option<(&
 
 #[cfg(windows)]
 fn readiness_name(ticket: &str) -> Vec<u16> {
-    format!("Local\\VoxLock.Readiness.{ticket}")
+    format!("Local\\Asonai.Readiness.{ticket}")
         .encode_utf16()
         .chain([0])
         .collect()

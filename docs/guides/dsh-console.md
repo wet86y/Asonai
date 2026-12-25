@@ -1,6 +1,6 @@
 # 项目隔离 DSH（代理执行宿主）控制台
 
-Voice Terminal（语音终端）的项目插件使用第一方 DSH Bundle（功能包）`@voice-terminal/dsh-plugin`。后台任务在语音插件绑定的持久 DSH 根会话中执行。原生 DSH 定时任务和项目语音链路任务用途不同，按投递目标选择对应工具，规则见[连续性底座](../architecture/continuity-foundation.md)。
+Asonai（呼应）的项目插件使用第一方 DSH Bundle（功能包）`@asonai/dsh-plugin`。后台任务在语音插件绑定的持久 DSH 根会话中执行。原生 DSH 定时任务和项目语音链路任务用途不同，按投递目标选择对应工具，规则见[连续性底座](../architecture/continuity-foundation.md)。
 
 当前受管宿主目标、运行依赖和安装迁移规则见[DSH 包安装与迁移](dsh-npm-distribution.md)，插件源码、适配与构建流程见[DSH 插件维护手册](dsh-plugin-maintenance.md)。本指南说明控制台运行、权限及当前会话观察边界。
 
@@ -24,13 +24,13 @@ pwsh -NoProfile -File .\scripts\setup-dsh.ps1 -ValidateOnly
 
 当前 DSH 的 Agent 预设只从 Cordis Bundle（Cordis 功能包）中的 `@deepseek-ai/dsh-agent-preset`
 声明加载，不再扫描 DSH_HOME 的 `.agent-presets/<id>/` 目录。安装脚本从
-`integrations/dsh/voice-terminal/preset/shadow-agent/` 生成统一功能包中的预设声明，并将正式预设注册到 Web
+`integrations/dsh/asonai/preset/shadow-agent/` 生成统一功能包中的预设声明，并将正式预设注册到 Web
 profile；profile patch（配置补丁）使用 `agent-preset-registry`（Agent 预设注册器）的 `default`（默认预设字段）。
 旧运行数据中的唯一内容已保全到迁移导入区；旧目录验收后回收。
 
 ## 打开 DSH 界面
 
-先从[独立应用入口](application-lifecycle.md)启动 Voice Terminal，再使用工作台“后台协作”面板底部的“代理控制台”入口。服务端 DSH（代理执行宿主）就绪后，本机和已配对客户端都由各自原生程序打开系统默认浏览器；关闭网页不会结束服务端后台代理。
+先从[独立应用入口](application-lifecycle.md)启动 Asonai，再使用工作台“后台协作”面板底部的“代理控制台”入口。服务端 DSH（代理执行宿主）就绪后，本机和已配对客户端都由各自原生程序打开系统默认浏览器；关闭网页不会结束服务端后台代理。
 服务端本机入口请求带访问令牌的 launch URL（启动地址）。远程客户端则建立独立受保护的回环网页入口，经现有配对通道整体转发原生网页、插件界面、实时连接和附件；客户端不安装 DSH、Python（后端解释器）或模型。
 DSH Web Host（网页服务）默认只监听回环地址，端口由系统分配（`config/default.yaml` 的 `dsh.port: 0`）；DSH 把实际端口报告给统一宿主，受管入口返回带临时令牌的实际地址。直接访问实际端口时，必须使用受管入口生成的临时访问令牌。
 
@@ -39,7 +39,7 @@ DSH Web Host（网页服务）默认只监听回环地址，端口由系统分�
 不要收藏、复制给他人或写入日志带有 `?token=` 的完整地址。
 
 若界面显示 `Failed to load plugins`（插件加载失败），并提示
-`@voice-terminal/dsh-plugin: pending`（插件等待服务），先确认 DSH 设置页服务已经就绪，再执行以下校验：
+`@asonai/dsh-plugin: pending`（插件等待服务），先确认 DSH 设置页服务已经就绪，再执行以下校验：
 
 ```powershell
 pwsh -NoProfile -File .\scripts\setup-dsh.ps1 -ValidateOnly
@@ -49,10 +49,10 @@ pwsh -NoProfile -File .\scripts\setup-dsh.ps1 -ValidateOnly
 `configForms`（设置表单服务）；旧版 `settingsScope`（设置作用域接口）已移除。Bridge（插件桥接层）通过 `configForms.whileServed(...)`
 （仅在设置服务可用时注册页面）延迟注册设置页，因此不应把 `settingsScope` 当作回退接口。
 
-若设置侧栏已出现 `Voice Terminal`，但右侧内容为空，并且浏览器控制台报告 React error #130
+若设置侧栏已出现 `Asonai`，但右侧内容为空，并且浏览器控制台报告 React error #130
 （React 渲染错误：组件类型未定义），请检查 Bridge 使用的 UI icon export（界面图标导出）是否属于锁定 DSH 版本。
 当前图标导出以锁定宿主版本为准；当前页面使用 `IconChevronDownOutlineRegular` 和
-`IconFolderCloseRegular`。修改浏览器插件后需按维护手册重新构建、验证并发布程序，再从 Voice Terminal 工作台的“代理控制台”入口重新打开
+`IconFolderCloseRegular`。修改浏览器插件后需按维护手册重新构建、验证并发布程序，再从 Asonai 工作台的“代理控制台”入口重新打开
 DSH，以载入新产物和新的 launch token（临时访问令牌）。
 
 ## 切换根代理执行权限
@@ -67,20 +67,20 @@ DSH，以载入新产物和新的 launch token（临时访问令牌）。
 
 源码及隔离插件测试通过不代表运行程序已经换入。需要实际生效时，按[构建与项目安装](dsh-plugin-maintenance.md#构建与项目安装)同步插件及兼容文件，并走[本机更新流程](../development/desktop-pipeline.md#按目标选择一个入口)；配对端还需同步原生固定操作白名单。单独刷新网页或重启旧插件不能替代构建与装载。
 
-## Voice Terminal 插件设置
+## Asonai 插件设置
 
-DSH 启动后，在设置侧栏“Agent 预设”下方打开独立的 `Voice Terminal` 页面。Bridge（插件桥接层）优先复用已保存且有效的工作区，
-不会额外登记运行目录下的空工作区。没有有效选择时，便携程序在 `VOICE_DATA_DIR`（用户数据目录）下确保
+DSH 启动后，在设置侧栏“Agent 预设”下方打开独立的 `Asonai` 页面。Bridge（插件桥接层）优先复用已保存且有效的工作区，
+不会额外登记运行目录下的空工作区。没有有效选择时，便携程序在 `ASONAI_DATA_DIR`（用户数据目录）下确保
 `workspace`（工作目录）存在；源码与正式业务统一使用 `.local/data/workspace`（持久工作区），不再按程序版本生成工作区登记。之后可为语音新会话选择 DSH 已注册的工作区，
 工作区菜单使用 DSH 原生控件且不会切换当前工作区或会话。模型与推理强度直接读写 DSH 的同一份全局配置，
 选项由宿主正式模型目录提供；切换模型、供应方配置变化或宿主重连后更新目录，不维护插件专属等级。
 这里修改模型会同步更新 DSH 全局选择，新建语音会话逐次读取该选择，无需重启。
 
-研究能力随根代理绑定提供，设置页不再显示“预调研监控代理”开关。旧 `voice-terminal-presearch.enabled`（监控启用开关）的关闭值不影响升级后的根研究能力；研究接口和凭据继续使用组件的既有配置。
+研究能力随根代理绑定提供，设置页不再显示“预调研监控代理”开关。旧 `asonai-presearch.enabled`（监控启用开关）的关闭值不影响升级后的根研究能力；研究接口和凭据继续使用组件的既有配置。
 
 根代理直接使用卡片和研究任务工具，可根据语音上下文提出新研究或续研，在动作询问得到同意后启动，成功结果也可再次触发根。已有卡片资料保留，旧监控下的执行会话按卡片续研时迁移，历史树仍可审计。缺少研究凭据时相应操作报告不可用，根会话继续运行。根也可通过同一阅读入口查阅[设备资料](device-window-control.md#设备资料与被动采集)。[根代理运行与迁移合同](../architecture/root-agent-runtime.md)
 
-工作区设置使用 `voice-terminal-shadow-bridge` namespace（命名空间），持久化字段如下：
+工作区设置使用 `asonai-shadow-bridge` namespace（命名空间），持久化字段如下：
 
 | 字段 | 中文说明 | 用途 |
 | --- | --- | --- |
@@ -90,7 +90,7 @@ DSH 启动后，在设置侧栏“Agent 预设”下方打开独立的 `Voice Te
 
 模型字段 `provider`（供应方）、`model`（模型标识）和 `reasoningEffort`（推理强度）保存到宿主
 `agent-default-model`（全局模型设置）条目，经官方设置表单的版本校验提交。旧插件覆盖值不再读取或写入，
-升级保留 DSH 现有全局选择。插件工作区只应用于 Voice Terminal 触发的新 `session.open`（会话打开请求）；
+升级保留 DSH 现有全局选择。插件工作区只应用于 Asonai 触发的新 `session.open`（会话打开请求）；
 已有或恢复的语音会话保留其原有工作目录与模型，已打开的普通 DSH 会话也保留自己的会话选择。
 已保存工作区失效时回退到项目默认 `workspace`（工作区），Bridge 会记录诊断并在设置页提示。
 新建会话须成功挂接工作区后才会接受语音唤醒；目录创建、注册或挂接失败会拒绝
@@ -111,7 +111,7 @@ DSH 原生聊天页按最近一次重置边界显示本轮消息、工具轨迹�
 `wake`（任务激活）请求；绑定切换也不重放旧动作。
 
 统一功能包中的
-`voice-terminal-wake-tasks`（语音终端唤醒任务组件）随程序交付。任意 DSH 根会话均可使用 `wake_task_create/list/update/delete`
+`asonai-wake-tasks`（呼应唤醒任务组件）随程序交付。任意 DSH 根会话均可使用 `wake_task_create/list/update/delete`
 （创建、列出、更新、删除语音链路任务工具），或用 `schedule_wake`（创建简易唤醒任务）和
 `cancel_wake`（取消简易唤醒任务）管理项目任务。官方 `schedule_create/list/view/edit`
 （创建、列出、查看、编辑自动化任务工具）由宿主自动化提供，须由当前代理预设装配后才可调用，不能只凭自动化任务页可用判断模型具备这些工具；编辑入口也支持暂停、恢复与删除，名称与项目工具不同。
@@ -120,7 +120,7 @@ DSH 原生聊天页按最近一次重置边界显示本轮消息、工具轨迹�
 
 项目任务到期后，插件经桥接层在 Voice 会话交接锁（防止旧会话被唤醒的互斥锁）内解析当前关联的 DSH
 主线，并用普通 `user/message`（用户消息）投递任务。创建任务的会话不作为投递目标；如果旧主线已退役，
-任务转投当前主线。暂时无法解析或投递时保留任务并重试。Voice Terminal（语音终端）主设置中的
+任务转投当前主线。暂时无法解析或投递时保留任务并重试。Asonai（呼应）主设置中的
 “唤醒任务”页只读取项目任务目录。官方 Schedule（自动化任务）保存在宿主调度存储，可投递到已有或新建对话，
 由独立自动化任务页管理；它不会经过 Voice 会话交接锁或 Voice 持久信箱。
 
@@ -165,7 +165,7 @@ DSH 固定只听回环地址（默认 `127.0.0.1`，端口由系统分配，实�
 
 正式 `shadow-agent`（语音预设）在固定版 `standard`（标准预设）基础上装配文件、命令、网页、任务、技能、工作流及子代理等能力；实际可见工具由项目装配、角色和注册表共同决定。根权限由 DSH 全局默认来源及会话持久选择管理，按[两档规则](../architecture/approvals.md#两个独立的手动开关)规整，不再以进程默认只读说明根代理权限。
 
-DSH 全局模型、provider、reasoning 和凭据仍由 Harness UI 管理；Voice Terminal 插件设置只为
+DSH 全局模型、provider、reasoning 和凭据仍由 Harness UI 管理；Asonai 插件设置只为
 语音触发的新 DSH 会话提供工作区。Voice 设置还管理主语音和 TTS（语音合成）。DSH 直接将已校验的思考、工具活动及输出作
 [最多五槽的本地裁剪](../architecture/bridge-2.0-protocol.md#dsh-活动直接观察)，每次主语音请求从内存读取
 `shadow.activity_observation`（当前后台观察），二等信箱只通知新变化，消费后仍可读取当前快照。

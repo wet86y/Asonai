@@ -12,7 +12,7 @@ const validConfig = {
 
 afterEach(() => {
   document.head.replaceChildren()
-  Reflect.deleteProperty(window, '__VOICE_APPLICATION__')
+  Reflect.deleteProperty(window, '__ASONAI_APPLICATION__')
 })
 
 describe('Host application configuration（宿主运行配置）', () => {
@@ -45,12 +45,12 @@ describe('Host application configuration（宿主运行配置）', () => {
     const pending = loadProductApplicationConfig()
     const script = document.querySelector<HTMLScriptElement>('script[data-voice-application-config]')
     expect(script?.src).toBe(`${window.location.origin}/application-config.js`)
-    expect(window.__VOICE_APPLICATION__).toBeUndefined()
-    window.__VOICE_APPLICATION__ = { ...validConfig }
+    expect(window.__ASONAI_APPLICATION__).toBeUndefined()
+    window.__ASONAI_APPLICATION__ = { ...validConfig }
     script?.dispatchEvent(new Event('load'))
     await expect(pending).resolves.toEqual(validConfig)
 
-    Reflect.deleteProperty(window, '__VOICE_APPLICATION__')
+    Reflect.deleteProperty(window, '__ASONAI_APPLICATION__')
     const missing = loadProductApplicationConfig()
     document.querySelector<HTMLScriptElement>('script[data-voice-application-config]')?.dispatchEvent(new Event('load'))
     await expect(missing).rejects.toThrow('没有提供正式运行配置')

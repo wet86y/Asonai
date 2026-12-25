@@ -7,17 +7,17 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from voice_terminal.asr.dual_pass import OfflineParaformer
-from voice_terminal.asr.hotwords import DEFAULT_HOTWORDS, HotwordService, parse_hotword_text, validate_hotwords
-from voice_terminal.asr.protocol import AudioChunk, AudioSegment
-from voice_terminal.asr.text import normalize_asr_text, join_asr_segments
-from voice_terminal.asr.worker import AsrWorkerEngine, handle_asr_connection
+from asonai.asr.dual_pass import OfflineParaformer
+from asonai.asr.hotwords import DEFAULT_HOTWORDS, HotwordService, parse_hotword_text, validate_hotwords
+from asonai.asr.protocol import AudioChunk, AudioSegment
+from asonai.asr.text import normalize_asr_text, join_asr_segments
+from asonai.asr.worker import AsrWorkerEngine, handle_asr_connection
 
 
 @pytest.mark.asyncio
 async def test_loading_lane_preserves_segments_until_model_is_ready(tmp_path, monkeypatch):
     import threading
-    from voice_terminal.asr.dual_pass import DualPassLane
+    from asonai.asr.dual_pass import DualPassLane
     entered, release = threading.Event(), threading.Event()
     class Model:
         resource_footprint = None
@@ -28,7 +28,7 @@ async def test_loading_lane_preserves_segments_until_model_is_ready(tmp_path, mo
             return {"text": "保留片段"}
         def close(self):
             pass
-    monkeypatch.setattr("voice_terminal.model_process.ModelProcess", Model)
+    monkeypatch.setattr("asonai.model_process.ModelProcess", Model)
     lane = DualPassLane(tmp_path)
     try:
         switching = asyncio.create_task(lane.configure(True, "cpu"))
@@ -46,7 +46,7 @@ async def test_loading_lane_preserves_segments_until_model_is_ready(tmp_path, mo
 
 @pytest.mark.asyncio
 async def test_retired_response_does_not_fail_new_punctuation_request():
-    from voice_terminal.asr.client import AsrWorkerClient
+    from asonai.asr.client import AsrWorkerClient
     client = AsrWorkerClient("ws://localhost/asr")
     client._retire_request("cancelled")
     waiter = asyncio.get_running_loop().create_future()
@@ -64,10 +64,10 @@ async def test_retired_response_does_not_fail_new_punctuation_request():
 async def test_cancelled_settings_save_finishes_and_restores_old_persistent_state(tmp_path, monkeypatch):
     import threading
     from dataclasses import replace
-    from voice_terminal.audio_enhancements import AudioEnhancements
-    from voice_terminal.config import AppConfig
-    from voice_terminal.server.settings_runtime import ProductSettingsRuntimeMixin
-    monkeypatch.setattr("voice_terminal.application.resource_readiness.inspect_model_resources", lambda *_: {})
+    from asonai.audio_enhancements import AudioEnhancements
+    from asonai.config import AppConfig
+    from asonai.server.settings_runtime import ProductSettingsRuntimeMixin
+    monkeypatch.setattr("asonai.application.resource_readiness.inspect_model_resources", lambda *_: {})
     entered, release = threading.Event(), threading.Event()
     persisted, configured = [], []
     class Runtime(ProductSettingsRuntimeMixin):
@@ -179,7 +179,7 @@ async def test_reference_routes_have_no_hotwords_and_one_punctuation_pass(mode):
 
 
 def test_native_hotwords_use_phrase_file_and_reference_explicitly_clears(tmp_path, monkeypatch):
-    monkeypatch.setattr("voice_terminal.local_layout.local_root", lambda: tmp_path)
+    monkeypatch.setattr("asonai.local_layout.local_root", lambda: tmp_path)
     model = object.__new__(OfflineParaformer)
     model.model_dir = tmp_path
     seen, paths = [], []

@@ -6,7 +6,7 @@ import math
 
 import pytest
 
-from voice_terminal.devices.opus_codec import (
+from asonai.devices.opus_codec import (
     MAX_OPUS_PACKET_BYTES,
     OpusDecoder,
     OpusEncoder,

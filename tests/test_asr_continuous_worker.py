@@ -12,8 +12,8 @@ from pathlib import Path
 import pytest
 import websockets
 
-from voice_terminal.asr.client import AsrWorkerClient
-from voice_terminal.asr.worker import AsrWorkerEngine, handle_asr_connection
+from asonai.asr.client import AsrWorkerClient
+from asonai.asr.worker import AsrWorkerEngine, handle_asr_connection
 
 
 class StreamingModel:

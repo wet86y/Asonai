@@ -11,20 +11,20 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from voice_terminal.agent.episode import AgentEpisodeRuntime
-from voice_terminal.config import AppConfig, DshConfig, PersonaConfig, WakeConfig
-from voice_terminal.continuity import ContinuityManager
-from voice_terminal.audio.player import PcmPlayer
-from voice_terminal.dsh.bridge import (DshBridgeClient, DshBridgeError, DshShadowAgentSession,
+from asonai.agent.episode import AgentEpisodeRuntime
+from asonai.config import AppConfig, DshConfig, PersonaConfig, WakeConfig
+from asonai.continuity import ContinuityManager
+from asonai.audio.player import PcmPlayer
+from asonai.dsh.bridge import (DshBridgeClient, DshBridgeError, DshShadowAgentSession,
                                        DshMappingStore, BRIDGE_PROTOCOL_VERSION)
-from voice_terminal.handoff import (ContinuityOrganizer, OrganizedHandoff, PairedArchiveStore,
+from asonai.handoff import (ContinuityOrganizer, OrganizedHandoff, PairedArchiveStore,
                                     PendingTransferStore)
-from voice_terminal.quiet_hours import QuietHoursConfig, QuietHoursPolicy, PassiveQuietSuppressed
-from voice_terminal.server.product import ProductSettingsStore, ProductSettingsError, sanitize_runtime_snapshot
-from voice_terminal.server.websocket import SessionRuntime
-from voice_terminal.session.ledger import SessionLedger
-from voice_terminal.session.runtime import ConversationRuntime
-from voice_terminal.shadow_agent import request_shadow_action_definition
+from asonai.quiet_hours import QuietHoursConfig, QuietHoursPolicy, PassiveQuietSuppressed
+from asonai.server.product import ProductSettingsStore, ProductSettingsError, sanitize_runtime_snapshot
+from asonai.server.websocket import SessionRuntime
+from asonai.session.ledger import SessionLedger
+from asonai.session.runtime import ConversationRuntime
+from asonai.shadow_agent import request_shadow_action_definition
 
 
 def make_runtime(root: Path) -> SessionRuntime:
@@ -99,7 +99,7 @@ def test_slot_accumulates_idempotently_and_survives_concurrent_append(tmp_path):
 def test_slot_write_failure_keeps_memory_and_disk(tmp_path):
     store = PendingTransferStore(tmp_path / "pending.json")
     store.append("a", "事实", voice_session_id="v", source_ref="s")
-    with patch("voice_terminal.handoff.os.replace", side_effect=OSError("disk")):
+    with patch("asonai.handoff.os.replace", side_effect=OSError("disk")):
         with pytest.raises(OSError):
             store.consume(["a"])
     assert store.snapshot()[0]["id"] == "a"
@@ -109,7 +109,7 @@ def test_slot_write_failure_keeps_memory_and_disk(tmp_path):
 def test_full_paired_archive_immutable_and_long_tool_attachment(tmp_path):
     store = PairedArchiveStore(tmp_path / "archives")
     rows = [{"seq":i,"type":"assistant/message","data":{"text":str(i)}} for i in range(400)]
-    rows += [{"seq":400,"type":"user/message","data":{"source":{"kind":"plugin:voice-terminal-shadow-bridge"},"text":"重复注入"}},
+    rows += [{"seq":400,"type":"user/message","data":{"source":{"kind":"plugin:asonai-shadow-bridge"},"text":"重复注入"}},
              {"seq":401,"type":"tool/result","data":{"content":"工具结果" * 20000}}]
     kwargs = dict(voice_session_id="v", dsh_session_id="d", cwd=str(tmp_path),
                   voice_records=[{"role":"user","content":"原话与修正"}], dsh_records=rows,
@@ -274,7 +274,7 @@ def test_held_stream_only_captures_complete_validated_output(validated):
 
 def test_quiet_hours_api_uses_transcript_wake_and_applies_immediately(tmp_path):
     import httpx
-    from voice_terminal.server.websocket import create_app
+    from asonai.server.websocket import create_app
     async def scenario():
         runtime = make_runtime(tmp_path)
         store = ProductSettingsStore(path=tmp_path / "settings.json", config=runtime.config)
@@ -498,7 +498,7 @@ def test_document_disk_failure_does_not_consume_and_memory_stays_old(tmp_path):
         runtime.continuity.document = "旧文档"
         result = OrganizedHandoff("新文档", [], ["a"], make_archive(tmp_path))
         runtime._handoff_marker.parent.mkdir(parents=True, exist_ok=True)
-        with patch("voice_terminal.continuity.os.replace", side_effect=OSError("disk")):
+        with patch("asonai.continuity.os.replace", side_effect=OSError("disk")):
             # os（系统模块）共享：先写恢复标记再仅模拟文档替换失败。
             runtime._handoff_marker.write_text(json.dumps({"schema_version":2,"phase":"prepared",
                 "voice_session_id":runtime.conversation.conversation_id,"archive":result.archive.reference(),
@@ -552,7 +552,7 @@ def test_private_slot_does_not_enter_voice_or_dsh_projection(tmp_path):
 
 
 def test_clear_archives_both_sessions_and_context_without_organizer_or_later_revival(tmp_path):
-    from voice_terminal.shadow_agent.contracts import DurableVoiceEvent
+    from asonai.shadow_agent.contracts import DurableVoiceEvent
 
     async def scenario():
         runtime = make_runtime(tmp_path)
@@ -580,7 +580,7 @@ def test_clear_archives_both_sessions_and_context_without_organizer_or_later_rev
         await runtime._voice_mailbox.publish(DurableVoiceEvent("old-event", "旧后台待投递", old_dsh_id))
         await runtime._voice_mailbox.publish(DurableVoiceEvent("other-event", "其他会话通知", "other-dsh"))
         runtime._dispatch_session_compaction = AsyncMock(side_effect=AssertionError("清除不能调用模型"))
-        from voice_terminal.session.transcripts import TranscriptStore, Transcript
+        from asonai.session.transcripts import TranscriptStore, Transcript
         transcripts = runtime.transcript_store = TranscriptStore(tmp_path / "source.db", old_voice_id, clock=lambda: 1)
         ambient = [Transcript("microphone", 0, 100, 500, "仅在转写库出现")]
         assert transcripts.append(old_voice_id, ambient) == 1
@@ -650,8 +650,8 @@ def test_clear_retirement_failure_resumes_saved_transaction_without_reviving_old
 
 
 def test_clear_mailbox_write_failure_can_retry_without_redelivering_archived_event(tmp_path):
-    from voice_terminal.shadow_agent.contracts import DurableVoiceEvent
-    from voice_terminal.shadow_agent.durable_mailbox import DurableVoiceMailbox
+    from asonai.shadow_agent.contracts import DurableVoiceEvent
+    from asonai.shadow_agent.durable_mailbox import DurableVoiceMailbox
 
     async def scenario():
         runtime = make_runtime(tmp_path)
@@ -791,7 +791,7 @@ def test_main_loop_suppressed_output_normalizes_once_without_replaying_actions(t
         if source == "scheduled":
             assert await runtime.enqueue_scheduled_wake({"task_id":"task-a","occurrence_id":"occurrence-a","text":"后台任务完成了"})
         else:
-            from voice_terminal.shadow_agent.contracts import DurableVoiceEvent
+            from asonai.shadow_agent.contracts import DurableVoiceEvent
             await runtime.accept_durable_voice_event(DurableVoiceEvent(event_id="event-a", text="后台任务完成了", source_session_id="dsh"))
         try:
             await asyncio.wait_for(done.wait(),3)

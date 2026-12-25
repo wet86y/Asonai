@@ -4,8 +4,8 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 import pytest
 
-from voice_terminal.screen_observation.service import ScreenObservationService
-from voice_terminal.screen_observation.attention import full_time
+from asonai.screen_observation.service import ScreenObservationService
+from asonai.screen_observation.attention import full_time
 from tests.test_observation_service import owner
 from tests.test_observation_coordinator import Transport, material
 
@@ -48,8 +48,8 @@ def setup(tmp_path, monkeypatch):
     runtime.shadow_session = SimpleNamespace(client=SimpleNamespace(call=call, retire_observation_cycle=AsyncMock()), voice_session_id=episode.episode_id,
         dsh_session_id="root", epoch=1, observation_material_ready=Mock())
     transport = Transport()
-    monkeypatch.setenv("VOICE_PROCESS_HOST", "synthetic")
-    monkeypatch.setattr("voice_terminal.screen_observation.service.NativeObservationTransport", lambda *a, **kw: transport)
+    monkeypatch.setenv("ASONAI_PROCESS_HOST", "synthetic")
+    monkeypatch.setattr("asonai.screen_observation.service.NativeObservationTransport", lambda *a, **kw: transport)
     service = ScreenObservationService(runtime, tmp_path)
     return service, episode, transport, gate, requested, calls, decision
 
@@ -263,7 +263,7 @@ def test_intervening_display_is_preserved_and_lost_target_reports_to_root(tmp_pa
 def test_distinct_slots_share_capacity_and_keep_independent_workers(tmp_path, monkeypatch):
     async def run():
         service, episode, _, gate, _, calls, _ = setup(tmp_path,monkeypatch)
-        monkeypatch.setattr("voice_terminal.screen_observation.service.NativeObservationTransport",
+        monkeypatch.setattr("asonai.screen_observation.service.NativeObservationTransport",
                             lambda *a, **kw: Transport())
         slots = [service.task_service(str(i),create=True) for i in range(1,5)]
         try:
@@ -300,7 +300,7 @@ def test_audio_adjustment_preserves_task_instance_and_bound_scope(tmp_path, monk
             flags.append(kwargs.get("capture_audio", True))
             return Transport()
 
-        monkeypatch.setattr("voice_terminal.screen_observation.service.NativeObservationTransport", capture)
+        monkeypatch.setattr("asonai.screen_observation.service.NativeObservationTransport", capture)
         try:
             await service.delegate(episode, "start", target="desktop", device_id="server", assignment=GUIDE)
             await service.task
@@ -338,7 +338,7 @@ def test_audio_only_consumes_frozen_subtitles_without_image_references(tmp_path,
             flags.append(kwargs)
             return Transport()
 
-        monkeypatch.setattr("voice_terminal.screen_observation.service.NativeObservationTransport", capture)
+        monkeypatch.setattr("asonai.screen_observation.service.NativeObservationTransport", capture)
         try:
             await service.delegate(episode, "start", target="desktop", device_id="server",
                                    assignment=GUIDE, capture_images=False)
@@ -539,7 +539,7 @@ def test_pause_during_channel_handover_blocks_new_capture_until_resume(tmp_path,
             opened.append(kwargs)
             return Transport()
 
-        monkeypatch.setattr("voice_terminal.screen_observation.service.NativeObservationTransport", capture)
+        monkeypatch.setattr("asonai.screen_observation.service.NativeObservationTransport", capture)
         try:
             await service.delegate(episode, "start", target="desktop", device_id="server", assignment=GUIDE)
             await service.task
@@ -620,7 +620,7 @@ def test_transient_structure_failure_retries_and_local_loss_preserves_media(tmp_
 def test_related_tasks_share_one_inference_but_settle_separately(tmp_path, monkeypatch):
     async def run():
         service, episode, _, gate, requested, calls, decision = setup(tmp_path, monkeypatch)
-        monkeypatch.setattr("voice_terminal.screen_observation.service.NativeObservationTransport",
+        monkeypatch.setattr("asonai.screen_observation.service.NativeObservationTransport",
                             lambda *a, **kw: Transport())
         slots = [service.task_service(str(i), create=True) for i in range(1, 5)]
         try:
@@ -689,7 +689,7 @@ def test_related_tasks_share_one_inference_but_settle_separately(tmp_path, monke
 def test_unavailable_group_images_leave_text_tasks_runnable(tmp_path, monkeypatch):
     async def run():
         service, episode, _, gate, _, calls, decision = setup(tmp_path, monkeypatch)
-        monkeypatch.setattr("voice_terminal.screen_observation.service.NativeObservationTransport",
+        monkeypatch.setattr("asonai.screen_observation.service.NativeObservationTransport",
                             lambda *a, **kw: Transport())
         other = service.task_service("2", create=True)
         client = service.owner.shadow_session.client

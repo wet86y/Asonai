@@ -1,7 +1,7 @@
 /** APPLICATION_MOTION_MS（启动与退出界面过渡时长）：与桌面窗口的最短退出展示时间一致。 */
 export const APPLICATION_MOTION_MS = 1000
 /** APPLICATION_EXIT_EVENT（桌面退出通知）：原生按钮、托盘及实际退出共用。 */
-export const APPLICATION_EXIT_EVENT = 'voice-terminal:exiting'
+export const APPLICATION_EXIT_EVENT = 'asonai:exiting'
 
 /** LogoRect（图标视口位置）：使用网页逻辑像素，适配窗口尺寸与显示缩放。 */
 export interface LogoRect {

@@ -8,13 +8,13 @@ from types import SimpleNamespace
 
 import pytest
 
-from voice_terminal.agent.episode import AgentEpisodeRuntime
-from voice_terminal.controller.speech_inference import SpeechInferenceBoundary
-from voice_terminal.controller.speech_admission import AdmissionState
-from voice_terminal.tts.scheduling import TtsSegmentReceipt
-from voice_terminal.session.ledger import SessionLedger
-from voice_terminal.session.runtime import ConversationRuntime
-from voice_terminal.shadow_agent.contracts import ShadowEvent
+from asonai.agent.episode import AgentEpisodeRuntime
+from asonai.controller.speech_inference import SpeechInferenceBoundary
+from asonai.controller.speech_admission import AdmissionState
+from asonai.tts.scheduling import TtsSegmentReceipt
+from asonai.session.ledger import SessionLedger
+from asonai.session.runtime import ConversationRuntime
+from asonai.shadow_agent.contracts import ShadowEvent
 from tests.test_sentence_scheduling import _sentence_output_harness
 
 

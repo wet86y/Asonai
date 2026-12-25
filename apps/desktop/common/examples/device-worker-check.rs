@@ -1,7 +1,7 @@
 //! 设备工作进程本机诊断：以自身模拟产品入口，验证受管启动和释放。
 #[cfg(windows)]
 fn main() {
-    if let Some(result) = voice_desktop_common::device_worker::dispatch() {
+    if let Some(result) = asonai_desktop_common::device_worker::dispatch() {
         if let Err(error) = result {
             eprintln!("{error}");
             std::process::exit(1);
@@ -41,18 +41,18 @@ fn main() {
     }
     let worker = match (worker_executable.as_deref(), helper_script.as_deref()) {
         (Some(executable), Some(helper)) => {
-            voice_desktop_common::device_worker::ManagedWorker::start_with_executable_and_helper(
+            asonai_desktop_common::device_worker::ManagedWorker::start_with_executable_and_helper(
                 executable,
                 Some(helper),
             )
         }
         (Some(executable), None) => {
-            voice_desktop_common::device_worker::ManagedWorker::start_with_executable(executable)
+            asonai_desktop_common::device_worker::ManagedWorker::start_with_executable(executable)
         }
         (None, Some(helper)) => {
-            voice_desktop_common::device_worker::ManagedWorker::start_with_helper_path(Some(helper))
+            asonai_desktop_common::device_worker::ManagedWorker::start_with_helper_path(Some(helper))
         }
-        (None, None) => voice_desktop_common::device_worker::ManagedWorker::start(),
+        (None, None) => asonai_desktop_common::device_worker::ManagedWorker::start(),
     };
     let mut worker = worker.expect("设备工作进程启动失败");
     let status = worker.status().expect("设备工作进程状态不可用");
@@ -98,7 +98,7 @@ fn main() {
 
 #[cfg(windows)]
 fn audio_smoke_test(
-    worker: &mut voice_desktop_common::device_worker::ManagedWorker,
+    worker: &mut asonai_desktop_common::device_worker::ManagedWorker,
 ) -> Result<serde_json::Value, String> {
     let endpoints = worker.audio_devices()?;
     worker.capture_start()?;

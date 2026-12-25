@@ -7,12 +7,12 @@ from pathlib import Path
 import pytest
 import yaml
 
-from voice_terminal.audio.capture import AudioCapture
-from voice_terminal.audio import devices as audio_devices
-from voice_terminal.audio.devices import AudioDeviceError, resolve_device
-from voice_terminal.audio.player import PcmPlayer
-from voice_terminal.config import load_config
-from voice_terminal.speaker.enrollment_capture import capture_segment
+from asonai.audio.capture import AudioCapture
+from asonai.audio import devices as audio_devices
+from asonai.audio.devices import AudioDeviceError, resolve_device
+from asonai.audio.player import PcmPlayer
+from asonai.config import load_config
+from asonai.speaker.enrollment_capture import capture_segment
 
 
 @pytest.mark.parametrize("filename", ["default.yaml", "local.yaml.example"])
@@ -40,9 +40,9 @@ def test_legacy_config_uses_system_devices_for_listening_playback_and_enrollment
         "input_device": devices[0], "output_device": devices[1], "block_ms": 30,
     }}, allow_unicode=True)
     local.write_text(original, encoding="utf-8")
-    monkeypatch.setenv("VOICE_PROGRAM_ROOT", str(program))
-    monkeypatch.setenv("VOICE_INSTALL_ROOT", str(tmp_path))
-    monkeypatch.setenv("VOICE_DATA_DIR", str(data))
+    monkeypatch.setenv("ASONAI_PROGRAM_ROOT", str(program))
+    monkeypatch.setenv("ASONAI_INSTALL_ROOT", str(tmp_path))
+    monkeypatch.setenv("ASONAI_DATA_DIR", str(data))
     config = load_config(config_dir / "default.yaml", local)
     assert config.audio.input_device is None and config.audio.output_device is None
     assert config.audio.block_ms == 30
@@ -76,7 +76,7 @@ def test_legacy_config_uses_system_devices_for_listening_playback_and_enrollment
     def no_hardware_matching():
         raise AssertionError("系统默认模式不应枚举并匹配旧设备")
 
-    monkeypatch.setattr("voice_terminal.audio.devices.query_devices", no_hardware_matching)
+    monkeypatch.setattr("asonai.audio.devices.query_devices", no_hardware_matching)
     # Windows（操作系统）的系统声音映射器编号由底层枚举解析，不是实体声卡编号。
     monkeypatch.setattr(audio_devices, "_windows_output_mapper", lambda: 37)
     monkeypatch.setattr("sounddevice.RawInputStream", lambda **options: Stream("input", options))

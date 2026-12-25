@@ -22,7 +22,7 @@ use windows_sys::Win32::{
 
 const WAKE: u32 = WM_APP + 12;
 const SHOT_REGION: u32 = WM_APP + 13;
-const CLASS: &str = "VoiceTerminalCaptureIndicator";
+const CLASS: &str = "AsonaiCaptureIndicator";
 static WORKER: OnceLock<Option<Sender>> = OnceLock::new();
 
 #[derive(Clone, Copy, PartialEq)]

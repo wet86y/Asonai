@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from voice_terminal.gpu_performance import (
+from asonai.gpu_performance import (
     POWER_MIZER_ADAPTIVE,
     POWER_MIZER_MAX_PERFORMANCE,
     GpuPerformanceMode,

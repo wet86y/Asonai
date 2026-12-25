@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from voice_terminal.agent.episode import (
+from asonai.agent.episode import (
     FINAL_SILENCE_PROMPT,
     SECONDARY_MAILBOX_PROMPT,
     AgentDecisionScheduler,
@@ -15,11 +15,11 @@ from voice_terminal.agent.episode import (
     EpisodeHeartbeatClock,
     RecoverySignal,
 )
-from voice_terminal.agent.options import AgentOptions
-from voice_terminal.agent.decision_envelope import DecisionEnvelope, SpeechDecision
-from voice_terminal.session.ledger import SessionLedger
-from voice_terminal.session.runtime import ConversationRuntime
-from voice_terminal.shadow_agent.contracts import ShadowEvent
+from asonai.agent.options import AgentOptions
+from asonai.agent.decision_envelope import DecisionEnvelope, SpeechDecision
+from asonai.session.ledger import SessionLedger
+from asonai.session.runtime import ConversationRuntime
+from asonai.shadow_agent.contracts import ShadowEvent
 
 
 def scheduler() -> AgentDecisionScheduler:
@@ -52,12 +52,12 @@ async def _shadow_progress(runtime, text: str, event_id: str, *, source="agent",
 
 class ResearchPort:
     def __init__(self):
-        from voice_terminal.session.reference_materials import ReferenceMaterials
+        from asonai.session.reference_materials import ReferenceMaterials
         self.reference_materials = ReferenceMaterials()
         self.research_catalog = {"enabled": False, "cards": []}
 
     async def start_reference_materials(self):
-        from voice_terminal.dsh.bridge import DshShadowAgentSession
+        from asonai.dsh.bridge import DshShadowAgentSession
         DshShadowAgentSession.accept_research_catalog(self, await self.research("catalog"))
 
 
@@ -130,7 +130,7 @@ async def _finish_blocking_request(runtime, provider):
 
 @pytest.mark.asyncio
 async def test_research_read_dispatches_once_after_result_on_next_ordinary_heartbeat():
-    from voice_terminal.agent.shadow_registry import VoiceShadowRegistry
+    from asonai.agent.shadow_registry import VoiceShadowRegistry
 
     class CapturingProvider(_BlockingProvider):
         def stream_events(self, messages, *, json_mode=False):
@@ -1413,7 +1413,7 @@ def test_thread_heartbeat_coalesces_while_event_loop_is_blocked():
 
 
 def test_late_thread_start_keeps_the_existing_heartbeat_deadline(monkeypatch):
-    from voice_terminal.agent import runtime_events
+    from asonai.agent import runtime_events
 
     waits = []
     monkeypatch.setattr(runtime_events.time, "monotonic", lambda: 100.24)
@@ -1803,10 +1803,10 @@ async def test_manual_resume_retires_old_silence_before_asr_start_and_keeps_live
     old_ladder, start_result,
 ):
     from unittest.mock import patch
-    from voice_terminal.controller.episode_controller import EpisodeController
-    from voice_terminal.controller.realtime_controller import RealtimeController
-    from voice_terminal.controller.turn_controller import InputController
-    from voice_terminal.core.state import RuntimeState
+    from asonai.controller.episode_controller import EpisodeController
+    from asonai.controller.realtime_controller import RealtimeController
+    from asonai.controller.turn_controller import InputController
+    from asonai.core.state import RuntimeState
 
     runtime = _speaking_runtime(_BlockingProvider(), defer_silence_until_output=True)
     runtime._ensure_runner = lambda: None  # Explicitly inspect the existing scheduler without a real timer.

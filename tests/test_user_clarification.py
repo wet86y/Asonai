@@ -7,12 +7,12 @@ import pytest
 
 from tests.test_root_delivery import runtime
 from tests.test_voice_interaction import packet, runtime as voice_runtime
-from voice_terminal.agent.root_scheduler import RootMailbox
-from voice_terminal.dsh.bridge import DshMappingStore, DshShadowAgentSession
-from voice_terminal.server.product import ShadowProductProjection
-from voice_terminal.shadow_agent.context import ShadowContextProjector
-from voice_terminal.shadow_agent.contracts import ShadowEvent
-from voice_terminal.shadow_agent.durable_mailbox import DurableVoiceMailbox
+from asonai.agent.root_scheduler import RootMailbox
+from asonai.dsh.bridge import DshMappingStore, DshShadowAgentSession
+from asonai.server.product import ShadowProductProjection
+from asonai.shadow_agent.context import ShadowContextProjector
+from asonai.shadow_agent.contracts import ShadowEvent
+from asonai.shadow_agent.durable_mailbox import DurableVoiceMailbox
 
 
 def change(step, question=None, *, order=0, execution="work", options=()):
@@ -260,7 +260,7 @@ async def test_pending_input_coalesces_with_direct_event_and_forwards_newer_unre
 
 
 def test_clarification_reports_do_not_echo_through_activity():
-    from voice_terminal.dsh.activity_observation import DshActivityObservation
+    from asonai.dsh.activity_observation import DshActivityObservation
     activity = DshActivityObservation()
     for name in ("user_clarification", "request_user_input"):
         assert not activity.update({"stream":"tool", "tool_name":name, "text":"正式问题"})
@@ -269,7 +269,7 @@ def test_clarification_reports_do_not_echo_through_activity():
 
 @pytest.mark.asyncio
 async def test_voice_question_snapshot_is_frozen_for_repair_and_close_only_refreshes_the_ui(tmp_path):
-    from voice_terminal.agent.runtime_events import RecoverySignal
+    from asonai.agent.runtime_events import RecoverySignal
     owner, box = setup_root(tmp_path)
     owner.history.set_shadow_runtime_state(available=True, active=False)
     owner.bus = SimpleNamespace(publish=AsyncMock())

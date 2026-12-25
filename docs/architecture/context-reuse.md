@@ -1,12 +1,12 @@
 # 统一上下文增量去重
 
-该模块在上下文准入和请求副本中缩减新增的重复资料，主语音、根代理、观察代理与调研代理使用同一行为契约、各自进程内实现。模块不决定业务动作，不增加模型调用、跨进程往返或资料读取。[共同契约与样例](../../modules/context-reuse/contract.json) · [Python（主语音实现）](../../voice_terminal/context_reuse.py) · [TypeScript（后台实现）](../../integrations/dsh/voice-terminal/src/context-reuse/index.ts)
+该模块在上下文准入和请求副本中缩减新增的重复资料，主语音、根代理、观察代理与调研代理使用同一行为契约、各自进程内实现。模块不决定业务动作，不增加模型调用、跨进程往返或资料读取。[共同契约与样例](../../modules/context-reuse/contract.json) · [Python（主语音实现）](../../asonai/context_reuse.py) · [TypeScript（后台实现）](../../integrations/dsh/asonai/src/context-reuse/index.ts)
 
 ## 语音预设的统一装配
 
-[统一模块](../../integrations/dsh/voice-terminal/src/context-reuse/managed.ts)按实际接收代理管理当步资料。语音预设的独立会话、受管根、观察、研究、普通和继承委派均接入会话复用索引，专用模型适配器继续负责图片租约、调研阶段与工具格式。每个会话单独比较，父代理曾读过不代表子代理可见。标题和压缩请求不领取临时业务内容。
+[统一模块](../../integrations/dsh/asonai/src/context-reuse/managed.ts)按实际接收代理管理当步资料。语音预设的独立会话、受管根、观察、研究、普通和继承委派均接入会话复用索引，专用模型适配器继续负责图片租约、调研阶段与工具格式。每个会话单独比较，父代理曾读过不代表子代理可见。标题和压缩请求不领取临时业务内容。
 
-- [执行环境](../../integrations/dsh/voice-terminal/src/context-reuse/environment.ts)首次发布完整基准。当前目标、目录成员、单设备连接与能力、单工作区分别更新。以当前工作面内最近版本为准，成员移除撤销旧资格。压缩后补齐消失的分组，完整工具返回可以作为同版依据。directory_core_session_id（目录所属服务实例）、scope_id（实际工作区身份）、connection_generation（连接代次）、executor_generation（执行器代次）参与比较。
+- [执行环境](../../integrations/dsh/asonai/src/context-reuse/environment.ts)首次发布完整基准。当前目标、目录成员、单设备连接与能力、单工作区分别更新。以当前工作面内最近版本为准，成员移除撤销旧资格。压缩后补齐消失的分组，完整工具返回可以作为同版依据。directory_core_session_id（目录所属服务实例）、scope_id（实际工作区身份）、connection_generation（连接代次）、executor_generation（执行器代次）参与比较。
 - 每第五次有效推理及漏报后的正常步骤仅追加一条临时短提醒，详细规则由固定说明提供。原样接受的本人清单保留确认，外部进展和程序修订按各自版本交付。展示成功投递的模型回执省略静态字段字典，投递编号与连接代次仍保留，实际可见以设备确认为准。
 - 根代理收到的 `diary_preview`（各活动实例最新预览）仅用于当步请求，重要发现以 `observation_notice`（观察业务通知）独立交付。`diary_settlements`（正式结算）按提交编号独立确认。相同实例、序号和正文在同一请求中只展示一次，状态及错误分别保留。历史查询与预览互不推进。各类回执的确认时机见[根交流协议](bridge-2.0-protocol.md#根代理随步读取交流)。
 - 委派可按任务实例交接当时的获准资料。根发出的观察修订、详细研究纠偏和代理直接消息维持各自时机，重试与同文的新指令分别按原身份处理。不得因初始快照或材料重复丢弃后续方向。
@@ -27,7 +27,7 @@
 
 对照连续请求时，固定模型和工具集合，逐步核对长期前缀的首次差异位置。临时资料放在请求末尾，同一条日记即使没有更新也可能再次产生非缓存输入。分开记录长期历史增长、临时输入、缓存读取、非缓存输入及压缩次数。离线重放的字符差异不能直接折算为费用或缓存命中率。
 
-回归入口包括[当步资料与结算](../../integrations/dsh/voice-terminal/test/bridge/managed-context.test.mjs)、[环境分组与恢复](../../integrations/dsh/voice-terminal/test/bridge/execution-context.test.mjs)、[委派交接](../../integrations/dsh/voice-terminal/test/bridge/delegation-materials.test.mjs)和[日记存储](../../tests/test_observation_diary.py)。
+回归入口包括[当步资料与结算](../../integrations/dsh/asonai/test/bridge/managed-context.test.mjs)、[环境分组与恢复](../../integrations/dsh/asonai/test/bridge/execution-context.test.mjs)、[委派交接](../../integrations/dsh/asonai/test/bridge/delegation-materials.test.mjs)和[日记存储](../../tests/test_observation_diary.py)。
 
 ## 资料边界
 
@@ -59,7 +59,7 @@ Python（主语音语言）使用常驻后台执行器；设备页在已有采�
 
 辅助压缩只接收已闭合历史的原件、索引和文字，不领取当前批次或增量材料。参见[按目标查证](screen-observation-principles.md#按目标查证)。
 
-首次全文或引用的决定保持稳定。根引用通过 `plugin:voice-terminal/context-reuse`（上下文复用插件记录）进入既有持久化边界；主语音将 `request_projection`（实际请求表示）保存在新台账条目的本地元数据中。已提交原始事件不回填。无法安全保存新引用时使用全文，装配失败回滚尚未提交的决定。
+首次全文或引用的决定保持稳定。根引用通过 `plugin:asonai/context-reuse`（上下文复用插件记录）进入既有持久化边界；主语音将 `request_projection`（实际请求表示）保存在新台账条目的本地元数据中。已提交原始事件不回填。无法安全保存新引用时使用全文，装配失败回滚尚未提交的决定。
 
 冷恢复先重放已保存表示，没有有效决定的记录按全文处理。主语音沿正常历史装载收集水位后的全文，异步重建候选；不为去重重读磁盘。原件移出或局部卸载时撤销对应资格。新的引用必须指向当前完整原件；合法工作面变化使旧引用失效时，只重新装载仍被选中的完整资料，无关块的表示不变。不能将另一条引导词当作原件。
 
@@ -81,9 +81,9 @@ Python（主语音语言）使用常驻后台执行器；设备页在已有采�
 共同样例、真实后台线程、准备阻塞、迟到结果、类型区分、图片语义、原件退出、代理隔离、冷恢复、回滚和实际供应商协议发送体由本地回归覆盖。
 
 - [主语音复用测试](../../tests/test_context_reuse.py)
-- [后台统一模块测试](../../integrations/dsh/voice-terminal/test/bridge/context-reuse.test.mjs)
-- [读取与实际出站协议测试](../../integrations/dsh/voice-terminal/test/bridge/read-context.test.mjs)
-- [观察图片清单、重试与租约测试](../../integrations/dsh/voice-terminal/test/observation-runtime.test.ts)
+- [后台统一模块测试](../../integrations/dsh/asonai/test/bridge/context-reuse.test.mjs)
+- [读取与实际出站协议测试](../../integrations/dsh/asonai/test/bridge/read-context.test.mjs)
+- [观察图片清单、重试与租约测试](../../integrations/dsh/asonai/test/observation-runtime.test.ts)
 
 实际系统复测须区分模型生成、决策校验、发现发布、代理唤醒和语音完整播放；模型生成完成或桥接接受请求，均不能替代后续执行回执。观察决策格式及纠错属于观察协议，由其自身契约验收。详细现场结果和待处理项按[文档保留规则](../development/documentation.md#写入与保留)记录在本机报告中，不将独立链路失败记为整体验收通过。
 

@@ -39,10 +39,10 @@ use zeroize::Zeroizing;
 use crate::business_channel::{BusinessChannel, BusinessChannelLease, BusinessChannelPool};
 
 pub const DEFAULT_GATEWAY_PORT: u16 = 18_765; // DEFAULT_GATEWAY_PORT（旧客户端 HTTP 请求地址的兼容端口；服务端按通道标记解析实际监听）。
-const CONTROL_BRIDGE_MARKER: &str = "voice-terminal-v1-control"; // CONTROL_BRIDGE_MARKER（受限 SSH 控制桥接标记）。
-const MEDIA_BRIDGE_MARKER: &str = "voice-terminal-v1-media"; // MEDIA_BRIDGE_MARKER（受限 SSH 媒体桥接标记）。
-const MANAGEMENT_BRIDGE_MARKER: &str = "voice-terminal-v1-management"; // MANAGEMENT_BRIDGE_MARKER（独立 SSH 原生管理桥接标记）。
-const FILE_BRIDGE_MARKER: &str = "voice-terminal-v1-file"; // FILE_BRIDGE_MARKER（独立 SSH 大文件通道标记）。
+const CONTROL_BRIDGE_MARKER: &str = "asonai-v1-control"; // CONTROL_BRIDGE_MARKER（受限 SSH 控制桥接标记）。
+const MEDIA_BRIDGE_MARKER: &str = "asonai-v1-media"; // MEDIA_BRIDGE_MARKER（受限 SSH 媒体桥接标记）。
+const MANAGEMENT_BRIDGE_MARKER: &str = "asonai-v1-management"; // MANAGEMENT_BRIDGE_MARKER（独立 SSH 原生管理桥接标记）。
+const FILE_BRIDGE_MARKER: &str = "asonai-v1-file"; // FILE_BRIDGE_MARKER（独立 SSH 大文件通道标记）。
 const MAX_REQUEST_BYTES: usize = 1_048_576; // MAX_REQUEST_BYTES（控制请求体上限，字节）。
 const MAX_RESPONSE_BYTES: usize = 2_097_152; // MAX_RESPONSE_BYTES（控制回执体上限，字节）。
 const MAX_TASK_RECEIPT_BYTES: usize = 256 * 1024; // MAX_TASK_RECEIPT_BYTES（设备任务回执完整请求上限）。
@@ -1144,9 +1144,9 @@ fn encode_websocket_upgrade_request(
         concat!(
             "GET {} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\n",
             "Upgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: {}\r\n",
-            "Sec-WebSocket-Version: 13\r\nX-Voice-Terminal-Device-Id: {}\r\n",
-            "X-Voice-Terminal-Core-Session-Id: {}\r\nX-Voice-Terminal-Challenge: {}\r\n",
-            "X-Voice-Terminal-Timestamp-Ms: {}\r\nX-Voice-Terminal-Signature: {}\r\n\r\n",
+            "Sec-WebSocket-Version: 13\r\nX-Asonai-Device-Id: {}\r\n",
+            "X-Asonai-Core-Session-Id: {}\r\nX-Asonai-Challenge: {}\r\n",
+            "X-Asonai-Timestamp-Ms: {}\r\nX-Asonai-Signature: {}\r\n\r\n",
         ),
         path_and_query,
         gateway_port,
@@ -1395,7 +1395,7 @@ fn transport_credential_reference(fingerprint: &str) -> Result<String, String> {
         .iter()
         .map(|byte| format!("{byte:02x}"))
         .collect::<String>();
-    Ok(format!("VoiceTerminal/ssh-transport/{suffix}"))
+    Ok(format!("Asonai/ssh-transport/{suffix}"))
 }
 
 #[cfg(windows)]
@@ -1515,7 +1515,7 @@ pub fn transport_identity_status_in(
     data: Option<&Path>,
     credential_ref: &str,
 ) -> Result<Option<SshTransportIdentity>, String> {
-    if !credential_ref.starts_with("VoiceTerminal/ssh-transport/") {
+    if !credential_ref.starts_with("Asonai/ssh-transport/") {
         return Err("SSH 登录密钥凭据引用无效。".into());
     }
     if !crate::credentials::has_device_ssh_key_at(data, credential_ref)? {
@@ -1551,7 +1551,7 @@ pub fn delete_transport_identity_in(
     data: Option<&Path>,
     credential_ref: &str,
 ) -> Result<(), String> {
-    let suffix = credential_ref.strip_prefix("VoiceTerminal/ssh-transport/");
+    let suffix = credential_ref.strip_prefix("Asonai/ssh-transport/");
     if !suffix.is_some_and(|suffix| {
         suffix.len() == 64
             && suffix
@@ -2343,7 +2343,7 @@ impl SshDeviceManager {
         }
         let login_credential_ref = transport_credential_ref.unwrap_or(identity_credential_ref);
         if login_credential_ref != identity_credential_ref
-            && !login_credential_ref.starts_with("VoiceTerminal/ssh-transport/")
+            && !login_credential_ref.starts_with("Asonai/ssh-transport/")
         {
             return Err("SSH 登录凭据必须引用本机产品身份或已导入的传输密钥。".into());
         }
@@ -3830,7 +3830,7 @@ fn pairing_proof_message(
         pairing_code.as_bytes(),
         client_nonce.as_slice(),
     ];
-    let mut message = b"voice-terminal-device-pairing-v1\0".to_vec();
+    let mut message = b"asonai-device-pairing-v1\0".to_vec();
     for field in fields {
         let length = u32::try_from(field.len()).map_err(|_| "配对证明字段超过长度上限。")?;
         message.extend_from_slice(&length.to_be_bytes());
@@ -4005,7 +4005,7 @@ fn device_request_proof_message_for_method(
         timestamp.as_bytes(),
         body_digest.as_slice(),
     ];
-    let mut message = b"voice-terminal-device-request-v1\0".to_vec();
+    let mut message = b"asonai-device-request-v1\0".to_vec();
     for field in fields {
         let length = u32::try_from(field.len()).map_err(|_| "设备请求签名字段超过长度上限。")?;
         message.extend_from_slice(&length.to_be_bytes());
@@ -4199,14 +4199,14 @@ fn encode_http_request(
     let authorization_headers = if let Some(auth) = auth {
         validate_gateway_auth_headers(auth)?;
         format!(
-            "X-Voice-Terminal-Device-ID: {}\r\nX-Voice-Terminal-Core-Session-ID: {}\r\nX-Voice-Terminal-Challenge: {}\r\nX-Voice-Terminal-Timestamp-Ms: {}\r\nX-Voice-Terminal-Signature: {}\r\n",
+            "X-Asonai-Device-ID: {}\r\nX-Asonai-Core-Session-ID: {}\r\nX-Asonai-Challenge: {}\r\nX-Asonai-Timestamp-Ms: {}\r\nX-Asonai-Signature: {}\r\n",
             auth.device_id, auth.core_session_id, auth.challenge, auth.timestamp_ms, auth.signature,
         )
     } else {
         String::new()
     };
     let head = format!(
-        "POST {path} HTTP/1.1\r\nHost: voice-terminal-device-gateway\r\nAccept: application/json\r\nContent-Type: application/json\r\n{authorization_headers}Connection: close\r\nContent-Length: {}\r\n\r\n",
+        "POST {path} HTTP/1.1\r\nHost: asonai-device-gateway\r\nAccept: application/json\r\nContent-Type: application/json\r\n{authorization_headers}Connection: close\r\nContent-Length: {}\r\n\r\n",
         payload.len()
     );
     let mut request = Vec::with_capacity(head.len() + payload.len());
@@ -4554,7 +4554,7 @@ mod tests {
         use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
         use tokio::net::TcpListener;
 
-        const MANAGEMENT_MARKER_BYTES: &[u8] = b"voice-terminal-v1-management";
+        const MANAGEMENT_MARKER_BYTES: &[u8] = b"asonai-v1-management";
         const CORE_STATE_JSON: &[u8] = br#"{"core_state":"ready"}"#;
 
         // 控制网关：一次连接服务一个 HTTP（超文本传输协议）请求，回执后立即结束，与真实桥接收尾一致。
@@ -4964,8 +4964,8 @@ mod tests {
             .env("TMP", repository.join(".local/tmp"))
             .env("TEMP", repository.join(".local/tmp"))
             .current_dir(repository)
-            .env("VOICE_DEVICE_E2E_ID", "test-device")
-            .env("VOICE_DEVICE_E2E_PUBLIC_KEY", public_key)
+            .env("ASONAI_DEVICE_E2E_ID", "test-device")
+            .env("ASONAI_DEVICE_E2E_PUBLIC_KEY", public_key)
             .stdout(Stdio::null())
             .stderr(match diagnostic { Some(path) => Stdio::from(fs::File::create(path).unwrap()), None => Stdio::null() })
             .spawn()
@@ -5010,7 +5010,7 @@ mod tests {
     #[tokio::test]
     #[ignore = "需要显式指定已配对客户端安装目录，在该设备当前账户下只读验收"]
     async fn paired_client_version_precheck_uses_the_saved_pinned_identity() {
-        let root = std::env::var_os("VOICE_TEST_PAIRED_CLIENT_ROOT") // VOICE_TEST_PAIRED_CLIENT_ROOT（明确选择的真实客户端安装目录）。
+        let root = std::env::var_os("ASONAI_TEST_PAIRED_CLIENT_ROOT") // ASONAI_TEST_PAIRED_CLIENT_ROOT（明确选择的真实客户端安装目录）。
             .map(PathBuf::from).expect("必须显式选择真实客户端安装目录");
         let data = root.join("data");
         let config = match crate::device_config::load_from_root(&data) {
@@ -6165,7 +6165,7 @@ mod tests {
         SshDeviceTarget {
             address: "voice-host.local".into(),
             port: 22,
-            username: "voice_terminal".into(),
+            username: "asonai".into(),
             host_key_sha256: "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA".into(),
             gateway_port: DEFAULT_GATEWAY_PORT,
         }
@@ -6242,9 +6242,9 @@ mod tests {
         let fingerprint = parsed.public_key().fingerprint(HashAlg::Sha256).to_string();
         let reference = transport_credential_reference(&fingerprint).unwrap();
         let public_key = parsed.public_key().to_openssh().unwrap();
-        assert!(reference.starts_with("VoiceTerminal/ssh-transport/"));
-        assert_eq!(reference.len(), "VoiceTerminal/ssh-transport/".len() + 64);
-        assert!(!reference.starts_with("VoiceTerminal/device/"));
+        assert!(reference.starts_with("Asonai/ssh-transport/"));
+        assert_eq!(reference.len(), "Asonai/ssh-transport/".len() + 64);
+        assert!(!reference.starts_with("Asonai/device/"));
         assert!(public_key.starts_with("ssh-ed25519 "));
         assert_eq!(
             transport_credential_reference(&fingerprint).unwrap(),
@@ -6270,7 +6270,7 @@ mod tests {
             &nonce,
         )
         .unwrap();
-        let mut expected = b"voice-terminal-device-pairing-v1\0".to_vec();
+        let mut expected = b"asonai-device-pairing-v1\0".to_vec();
         for field in [
             &b"desk-a"[..],
             &b"SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"[..],
@@ -6357,7 +6357,7 @@ mod tests {
             .map(|byte| format!("{byte:02x}"))
             .collect::<String>();
         assert_eq!(actual,
-            "766f6963652d7465726d696e616c2d6465766963652d726571756573742d76310000000004504f53540000000b2f76312f6465766963657300000008636c69656e742d610000002030313233343536373839616263646566303132333435363738396162636465660000002b616161616161616161616161616161616161616161616161616161616161616161616161616161616161610000000d313730303030303030303132330000002000aa4c2c857995eb8e19cb0fade07e4b49aac774e37a99c37a0c9f549204d9de");
+            "61736f6e61692d6465766963652d726571756573742d76310000000004504f53540000000b2f76312f6465766963657300000008636c69656e742d610000002030313233343536373839616263646566303132333435363738396162636465660000002b616161616161616161616161616161616161616161616161616161616161616161616161616161616161610000000d313730303030303030303132330000002000aa4c2c857995eb8e19cb0fade07e4b49aac774e37a99c37a0c9f549204d9de");
     }
 
     #[test]
@@ -6626,10 +6626,10 @@ mod tests {
         )
         .unwrap();
         let request = String::from_utf8(request).unwrap();
-        assert!(request.contains("X-Voice-Terminal-Device-ID: client-a\r\n"));
+        assert!(request.contains("X-Asonai-Device-ID: client-a\r\n"));
         assert!(request
-            .contains("X-Voice-Terminal-Core-Session-ID: 0123456789abcdef0123456789abcdef\r\n"));
-        assert!(request.contains("X-Voice-Terminal-Timestamp-Ms: 1700000000123\r\n"));
+            .contains("X-Asonai-Core-Session-ID: 0123456789abcdef0123456789abcdef\r\n"));
+        assert!(request.contains("X-Asonai-Timestamp-Ms: 1700000000123\r\n"));
         assert!(encode_http_request(
             "/v1/status",
             &serde_json::json!({}),

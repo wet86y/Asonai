@@ -406,8 +406,8 @@ pub fn save(data: &Path, request: CredentialUpdate) -> Result<Value, String> {
     Ok(result)
 }
 
-const DEVICE_KEY_REFERENCE_PREFIX: &str = "VoiceTerminal/device/"; // DEVICE_KEY_REFERENCE_PREFIX（产品设备身份凭据引用前缀）。
-const SSH_TRANSPORT_KEY_REFERENCE_PREFIX: &str = "VoiceTerminal/ssh-transport/"; // SSH_TRANSPORT_KEY_REFERENCE_PREFIX（SSH 登录传输密钥凭据引用前缀）。
+const DEVICE_KEY_REFERENCE_PREFIX: &str = "Asonai/device/"; // DEVICE_KEY_REFERENCE_PREFIX（产品设备身份凭据引用前缀）。
+const SSH_TRANSPORT_KEY_REFERENCE_PREFIX: &str = "Asonai/ssh-transport/"; // SSH_TRANSPORT_KEY_REFERENCE_PREFIX（SSH 登录传输密钥凭据引用前缀）。
 
 fn valid_device_key_reference(reference: &str) -> bool {
     [
@@ -701,13 +701,57 @@ pub fn load_provider_credential(data: &Path, provider: &str) -> Result<Zeroizing
     load_provider_credential_with_vault(data, provider, &SystemVault)
 }
 
+// 仅供旧工作区安装事务使用。沿用原引用，旧库不删，重试不覆盖已经迁移的密钥。
+pub(crate) fn import_model_keys(data: &Path) -> Result<(), String> {
+    let path = crate::workspace::safe_path(data, "config/model-registry.json")?;
+    let value = registry(&path)?;
+    #[cfg(windows)]
+    return copy_model_keys(&value, &SystemVault, |reference| {
+        match windows_vault::read("Voice Terminal", reference)? {
+            Some(secret) => Ok(Some(secret)),
+            None => windows_vault::read(&format!("{reference}@Voice Terminal"), reference),
+        }
+    });
+    #[cfg(not(windows))]
+    { let _ = value; Ok(()) }
+}
+
+fn copy_model_keys(
+    value: &Value,
+    target: &impl Vault,
+    read_old: impl Fn(&str) -> Result<Option<String>, String>,
+) -> Result<(), String> {
+    for (provider, _) in PROVIDERS {
+        let Some(reference) = value["fixed_credentials"][provider].as_str()
+            .filter(|r| !r.is_empty()).or_else(|| legacy_reference(value, provider)) else { continue };
+        if reference.contains(['@', '\0']) || reference.starts_with("VoiceTerminal/") {
+            return Err("旧模型凭据引用无效，原配置已保留。".into());
+        }
+        if target.get(reference)?.map(Zeroizing::new).is_some() { continue; }
+        if let Some(secret) = read_old(reference)?.map(Zeroizing::new) {
+            target.put(reference, &secret)?;
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn retire_device_key(reference: &str) -> Result<(), String> {
+    if let Some(tail) = reference.strip_prefix("VoiceTerminal/") {
+        if valid_device_key_reference(&format!("Asonai/{tail}")) {
+            #[cfg(windows)]
+            windows_vault::remove_retired_key(reference)?;
+        }
+    }
+    Ok(())
+}
+
 struct SystemVault; // SystemVault（系统凭据存储）：仅密钥引用写入配置文件。
 
 #[cfg(windows)]
 mod windows_vault {
     use super::*;
     use windows_sys::Win32::Security::Credentials::*;
-    const SERVICE: &str = "Voice Terminal"; // SERVICE（凭据服务名称）：与 Python（业务后端）保持一致。
+    const SERVICE: &str = "Asonai"; // SERVICE（凭据服务名称）：与 Python（业务后端）保持一致。
     fn wide(text: &str) -> Vec<u16> {
         text.encode_utf16().chain(Some(0)).collect()
     }
@@ -719,7 +763,7 @@ mod windows_vault {
             }
         }
     }
-    fn read(target: &str, reference: &str) -> Result<Option<String>, String> {
+    pub(super) fn read(target: &str, reference: &str) -> Result<Option<String>, String> {
         let mut pointer = std::ptr::null_mut();
         if unsafe { CredReadW(wide(target).as_ptr(), CRED_TYPE_GENERIC, 0, &mut pointer) } == 0 {
             if std::io::Error::last_os_error().raw_os_error() == Some(1168) {
@@ -788,6 +832,16 @@ mod windows_vault {
         }
         Ok(())
     }
+    pub(super) fn remove_retired_key(reference: &str) -> Result<(), String> {
+        for target in ["Voice Terminal".to_string(), format!("{reference}@Voice Terminal")] {
+            if read(&target, reference)?.map(Zeroizing::new).is_some()
+                && unsafe { CredDeleteW(wide(&target).as_ptr(), CRED_TYPE_GENERIC, 0) } == 0
+            {
+                return Err("旧配对凭据未清理，原事务已保留。".into());
+            }
+        }
+        Ok(())
+    }
     impl Vault for SystemVault {
         fn get(&self, reference: &str) -> Result<Option<String>, String> {
             // Python keyring（凭据库）先读服务名，再读 reference@service（引用与服务组合名称）。
@@ -846,7 +900,7 @@ mod tests {
         ));
         fs::create_dir_all(&root).unwrap();
         let reference = format!(
-            "VoiceTerminal/device/{:x}",
+            "Asonai/device/{:x}",
             Sha256::digest(root.to_string_lossy().as_bytes())
         );
         let secret = "isolated-test-private-key-never-in-plaintext-file";
@@ -889,22 +943,36 @@ mod tests {
         }
     }
     #[test]
+    fn import_model_keys_is_idempotent_and_does_not_touch_device_keys() {
+        let vault = MemoryVault::default();
+        let value = json!({"fixed_credentials":{"deepseek":"model-a","minimax":"model-b"}});
+        vault.put("model-b","current").unwrap();
+        copy_model_keys(&value,&vault,|reference| {
+            assert_eq!(reference,"model-a");
+            Ok(Some("previous".to_owned()))
+        }).unwrap();
+        copy_model_keys(&value,&vault,|_| panic!("不应重复导入")).unwrap();
+        assert_eq!(vault.get("model-a").unwrap().as_deref(),Some("previous"));
+        assert_eq!(vault.get("model-b").unwrap().as_deref(),Some("current"));
+    }
+
+    #[test]
     fn device_ssh_credentials_accept_only_local_device_reference_shapes() {
         assert!(valid_device_key_reference(
-            "VoiceTerminal/device/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+            "Asonai/device/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
         ));
         assert!(valid_device_key_reference(
-            "VoiceTerminal/ssh-transport/abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789"
+            "Asonai/ssh-transport/abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789"
         ));
         assert!(!valid_device_key_reference(
-            "VoiceTerminal/device/../../model"
+            "Asonai/device/../../model"
         ));
         assert!(!valid_device_key_reference(
-            "VoiceTerminal/model/0123456789abcdef"
+            "Asonai/model/0123456789abcdef"
         ));
-        assert!(!valid_device_key_reference("VoiceTerminal/device/"));
+        assert!(!valid_device_key_reference("Asonai/device/"));
         assert!(!valid_device_key_reference(
-            "VoiceTerminal/ssh-transport/not-a-fingerprint"
+            "Asonai/ssh-transport/not-a-fingerprint"
         ));
     }
 
@@ -1137,12 +1205,12 @@ mod tests {
     #[cfg(windows)]
     #[ignore = "手动验收：使用指定项目解释器验证原生与 Python（业务后端）凭据互通，随后删除临时凭据"]
     fn native_credentials_interoperate_with_python_keyring() {
-        let python = std::env::var_os("VOICE_CREDENTIAL_TEST_PYTHON")
-            .expect("请提供 VOICE_CREDENTIAL_TEST_PYTHON（测试解释器路径）");
+        let python = std::env::var_os("ASONAI_CREDENTIAL_TEST_PYTHON")
+            .expect("请提供 ASONAI_CREDENTIAL_TEST_PYTHON（测试解释器路径）");
         let reference = format!("credential-test-{}", crate::workspace::new_id());
         SystemVault.put(&reference, "临时互通测试-secret").unwrap();
         let result=std::process::Command::new(python).args(["-B","-X","utf8","-c",
-            "import sys; from keyring.backends.Windows import WinVaultKeyring; v=WinVaultKeyring(); r=sys.argv[1]; assert v.get_password('Voice Terminal',r)=='临时互通测试-secret'; v._set_password(r+'@Voice Terminal',r,'业务后端更新-secret')",&reference]).output();
+            "import sys; from keyring.backends.Windows import WinVaultKeyring; v=WinVaultKeyring(); r=sys.argv[1]; assert v.get_password('Asonai',r)=='临时互通测试-secret'; v._set_password(r+'@Asonai',r,'业务后端更新-secret')",&reference]).output();
         let read = SystemVault.get(&reference);
         let cleanup = SystemVault.delete(&reference);
         let output = result.unwrap();

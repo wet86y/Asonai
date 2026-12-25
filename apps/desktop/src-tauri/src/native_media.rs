@@ -1,6 +1,6 @@
 //! Event-driven native capture uplink. The worker and network writer share one 64-frame budget.
 use super::*;
-use voice_desktop_common::device_worker::{CaptureEvent, WorkerCaptureFrame};
+use asonai_desktop_common::device_worker::{CaptureEvent, WorkerCaptureFrame};
 
 pub(super) struct NativeCapturePacket {
     pub stream_id: String,
@@ -70,11 +70,11 @@ fn encode_capture_packet(
     identity: &client_tts_relay::MediaIdentity,
     capture_stream_id: &str,
     frame: &WorkerCaptureFrame,
-    audio_codec: voice_desktop_common::device_protocol::AudioCodec,
+    audio_codec: asonai_desktop_common::device_protocol::AudioCodec,
     payload: &[u8],
     source_pcm_all_zero: bool,
 ) -> Result<Vec<u8>, String> {
-    use voice_desktop_common::device_protocol::{
+    use asonai_desktop_common::device_protocol::{
         AudioProcessingHealth, AudioProcessingMetadata, MediaHeader, NullableMetadata,
     };
     let state = match frame.audio_processing.state.as_str() {
@@ -84,7 +84,7 @@ fn encode_capture_packet(
         _ => AudioProcessingHealth::Unavailable,
     };
     let header = MediaHeader {
-        protocol_version: voice_desktop_common::device_protocol::MEDIA_PROTOCOL_VERSION,
+        protocol_version: asonai_desktop_common::device_protocol::MEDIA_PROTOCOL_VERSION,
         device_id: identity.device_id.clone(),
         core_session_id: identity.core_session_id.clone(),
         connection_generation: identity.connection_generation,
@@ -109,7 +109,7 @@ fn encode_capture_packet(
             fields: Default::default(),
         },
     };
-    voice_desktop_common::device_protocol::encode_frame(&header, payload)
+    asonai_desktop_common::device_protocol::encode_frame(&header, payload)
 }
 
 pub(super) async fn run_remote_capture_uplink(
@@ -118,7 +118,7 @@ pub(super) async fn run_remote_capture_uplink(
     audio_sender: tokio::sync::mpsc::Sender<NativeCapturePacket>,
     physical_capture: Arc<AtomicBool>,
     identity: client_tts_relay::MediaIdentity,
-    uplink_codec: voice_desktop_common::device_protocol::AudioCodec,
+    uplink_codec: asonai_desktop_common::device_protocol::AudioCodec,
     encoder_pre_skip_samples: u32,
 ) -> Result<(), String> {
     let events = {
@@ -132,8 +132,8 @@ pub(super) async fn run_remote_capture_uplink(
     };
     #[cfg(feature = "native-audio")]
     let mut encoder = match uplink_codec {
-        voice_desktop_common::device_protocol::AudioCodec::Pcm => None,
-        voice_desktop_common::device_protocol::AudioCodec::Opus => {
+        asonai_desktop_common::device_protocol::AudioCodec::Pcm => None,
+        asonai_desktop_common::device_protocol::AudioCodec::Opus => {
             Some(OpusEncoderWorker::start(encoder_pre_skip_samples)?)
         }
     };
@@ -157,7 +157,7 @@ pub(super) async fn run_remote_capture_uplink(
                 }
                 if changed {
                     #[cfg(feature = "native-audio")]
-                    if desired && uplink_codec == voice_desktop_common::device_protocol::AudioCodec::Opus {
+                    if desired && uplink_codec == asonai_desktop_common::device_protocol::AudioCodec::Opus {
                         encoder = Some(OpusEncoderWorker::start(encoder_pre_skip_samples)?);
                     }
                     cursor.reset_stream();
@@ -253,7 +253,7 @@ pub(super) async fn run_remote_capture_uplink(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use voice_desktop_common::{
+    use asonai_desktop_common::{
         device_protocol::{decode_frame, AudioCodec, AudioProcessingHealth},
         device_worker::ProcessingEvidence,
     };
@@ -430,7 +430,7 @@ mod tests {
     #[cfg(feature = "native-audio")]
     #[tokio::test]
     async fn typed_opus_packet_uses_the_owned_encoder_and_keeps_exact_frame_metadata() {
-        use voice_desktop_common::native_opus::{OpusDecoder, OpusEncoder};
+        use asonai_desktop_common::native_opus::{OpusDecoder, OpusEncoder};
         let pre_skip = OpusEncoder::new(16_000, None).unwrap().lookahead_samples();
         let encoder = OpusEncoderWorker::start(pre_skip).unwrap();
         let mut decoder = OpusDecoder::new(16_000).unwrap();
@@ -463,7 +463,7 @@ mod tests {
     #[cfg(feature = "native-audio")]
     #[tokio::test]
     async fn opus_zero_fact_is_from_original_pcm_and_never_from_voice_classification() {
-        use voice_desktop_common::native_opus::OpusEncoder;
+        use asonai_desktop_common::native_opus::OpusEncoder;
         let encoder = OpusEncoderWorker::start(OpusEncoder::new(16_000,None).unwrap().lookahead_samples()).unwrap();
         for (pcm,expected) in [(vec![0;640],true),([1_i16,-1].repeat(160).into_iter().flat_map(i16::to_le_bytes).collect(),false)] {
             let mut source=frame(1,0);

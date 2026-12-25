@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Voice Terminal Setup",
+  "productName": "Asonai Setup",
   "version": "1.1.1",
-  "identifier": "com.voiceterminal.installer",
+  "identifier": "com.asonai.installer",
   "build": {"frontendDist": "../boot"},
   "app": {"windows": [], "withGlobalTauri": true, "security": {"capabilities": ["installer"]}},
   "bundle": {"active": false, "icon": ["../src-tauri/icons/icon.ico", "../src-tauri/icons/icon.png"]}

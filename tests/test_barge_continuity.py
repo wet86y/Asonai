@@ -6,12 +6,12 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from voice_terminal.controller.episode_controller import EpisodeController
-from voice_terminal.controller.turn_controller import InputController
-from voice_terminal.controller.turn_workspace import AudioFrame
-from voice_terminal.devices.media_protocol import AudioProcessingStatus
-from voice_terminal.vad.barge_in import BargeInGate
-from voice_terminal.vad.detector import VadActivity
+from asonai.controller.episode_controller import EpisodeController
+from asonai.controller.turn_controller import InputController
+from asonai.controller.turn_workspace import AudioFrame
+from asonai.devices.media_protocol import AudioProcessingStatus
+from asonai.vad.barge_in import BargeInGate
+from asonai.vad.detector import VadActivity
 
 
 SPEECH = VadActivity(True, False, False)

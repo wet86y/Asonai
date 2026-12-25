@@ -3,7 +3,7 @@ export function deviceDisplayName(name: string | null | undefined, deviceId: str
   const value = name?.trim()
   if (value && value !== deviceId) return value
   const suffix = Array.from(deviceId).slice(-6).join('')
-  return suffix ? `Voice Terminal ${suffix}` : 'Voice Terminal'
+  return suffix ? `Asonai ${suffix}` : 'Asonai'
 }
 
 /** DeviceNameEntry（连接列表名称）：编号只用于稳定区分条目，不参与用户重命名。 */

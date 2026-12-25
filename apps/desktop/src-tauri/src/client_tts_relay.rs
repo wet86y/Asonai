@@ -8,7 +8,7 @@ use std::{
     time::{Duration, Instant},
 };
 use tokio::sync::{mpsc, oneshot, OwnedSemaphorePermit, Semaphore};
-use voice_desktop_common::{
+use asonai_desktop_common::{
     client_tts::{
         ClientTtsEvent, ClientTtsPcmFramer, MiniMaxTtsAuthorization, MiniMaxTtsCancellation,
         MiniMaxTtsCredential, MiniMaxTtsHandle, MiniMaxTtsRequest,
@@ -1443,7 +1443,7 @@ mod tests {
         let (writer,mut outgoing)=mpsc::channel(4);
         let identity=identity();
         let error=send_control(&writer,&identity,"media.tts.segment_finished",
-            json!({"alignment":"x".repeat(voice_desktop_common::device_protocol::MAX_CONTROL_BYTES)}),
+            json!({"alignment":"x".repeat(asonai_desktop_common::device_protocol::MAX_CONTROL_BYTES)}),
             BTreeMap::new()).await.unwrap_err();
         assert!(error.contains("16 KiB"));
         assert!(matches!(outgoing.try_recv(),Err(mpsc::error::TryRecvError::Empty)));

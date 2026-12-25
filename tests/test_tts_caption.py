@@ -1,5 +1,5 @@
 """Floating caption（悬浮字幕）：只按实际播放时钟和可信文字边界定位。"""
-from voice_terminal.tts.alignment import DeliveryResolver
+from asonai.tts.alignment import DeliveryResolver
 
 
 def _snapshot(position, *, started=True, callback=None):

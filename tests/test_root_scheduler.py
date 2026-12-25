@@ -3,8 +3,8 @@ import asyncio
 import time
 from types import SimpleNamespace
 
-from voice_terminal.agent.root_scheduler import RootMailbox
-from voice_terminal.shadow_agent.contracts import ShadowContextFrame, parse_shadow_wake
+from asonai.agent.root_scheduler import RootMailbox
+from asonai.shadow_agent.contracts import ShadowContextFrame, parse_shadow_wake
 
 
 def mailbox(*, blocked=lambda: False, delivery=None):
@@ -41,7 +41,7 @@ async def settled(box):
 
 
 def test_formal_diary_completion_wakes_after_same_finding_was_already_confirmed(tmp_path):
-    from voice_terminal.session.ledger import SessionLedger
+    from asonai.session.ledger import SessionLedger
     from tests.test_observation_diary import submission
 
     async def scenario():
@@ -268,7 +268,7 @@ def test_host_driven_tool_supersedes_pending_wake_without_claiming_result():
 
 
 def test_old_observation_receipts_restore_only_unconsumed_business_notice(tmp_path):
-    from voice_terminal.session.ledger import SessionLedger
+    from asonai.session.ledger import SessionLedger
 
     async def scenario():
         ledger = SessionLedger()
@@ -381,7 +381,7 @@ def test_cancelled_background_execution_drops_old_pending_checkpoint_before_wake
 
 
 def test_root_checkpoint_consumes_exchange_independently_of_voice_activity():
-    from voice_terminal.server.websocket import SessionRuntime
+    from asonai.server.websocket import SessionRuntime
 
     async def scenario():
         root = SimpleNamespace(available=True, activation_id=None, _visible_status="idle")
@@ -489,8 +489,8 @@ def test_root_caused_speech_does_not_trigger_exchange_loop():
 
 
 def test_shared_heartbeat_survives_voice_unsubscribe():
-    from voice_terminal.agent.root_scheduler import SessionHeartbeat
-    from voice_terminal.agent.runtime_events import HeartbeatPulse
+    from asonai.agent.root_scheduler import SessionHeartbeat
+    from asonai.agent.runtime_events import HeartbeatPulse
     from tests.test_scheduler_staircase import _speaking_runtime, _BlockingProvider
 
     async def scenario():
@@ -530,8 +530,8 @@ def test_startup_transaction_holds_direct_events_until_session_ready():
 
 def test_voice_request_recovery_reuses_logical_delivery_identity():
     from tests.test_scheduler_staircase import _speaking_runtime, _BlockingProvider
-    from voice_terminal.server.websocket import SessionRuntime
-    from voice_terminal.agent.decision_envelope import Action
+    from asonai.server.websocket import SessionRuntime
+    from asonai.agent.decision_envelope import Action
 
     async def scenario():
         box, calls = mailbox()
@@ -550,8 +550,8 @@ def test_voice_request_recovery_reuses_logical_delivery_identity():
 
 
 def test_child_status_updates_secondary_mailbox_without_root_wake():
-    from voice_terminal.dsh.checklists import VoiceChecklists
-    from voice_terminal.session.ledger import SessionLedger
+    from asonai.dsh.checklists import VoiceChecklists
+    from asonai.session.ledger import SessionLedger
 
     async def scenario():
         box, calls = mailbox()
@@ -576,8 +576,8 @@ def test_child_status_updates_secondary_mailbox_without_root_wake():
 
 
 def test_child_status_does_not_interfere_with_independent_completion_delivery():
-    from voice_terminal.dsh.checklists import VoiceChecklists
-    from voice_terminal.session.ledger import SessionLedger
+    from asonai.dsh.checklists import VoiceChecklists
+    from asonai.session.ledger import SessionLedger
 
     async def scenario():
         busy = [True]
@@ -693,10 +693,10 @@ def test_lost_confirmation_recovers_without_waking_again():
 
 def test_cold_restore_resends_only_missing_exchange_without_unheard_text(tmp_path):
     """落盘再建根信箱，确认缺口时不得读出本地保留的未播正文。"""
-    from voice_terminal.dsh.bridge import DshShadowAgentSession
-    from voice_terminal.server.websocket import SessionRuntime
-    from voice_terminal.session import DeliveryReport, SessionLedger
-    from voice_terminal.shadow_agent.context import ShadowContextProjector
+    from asonai.dsh.bridge import DshShadowAgentSession
+    from asonai.server.websocket import SessionRuntime
+    from asonai.session import DeliveryReport, SessionLedger
+    from asonai.shadow_agent.context import ShadowContextProjector
 
     def open_session():
         ledger = SessionLedger()
@@ -788,7 +788,7 @@ def test_off_switch_cannot_suppress_independent_notice_or_replay_passive_content
 
 
 def test_unavailable_uses_one_retry_and_ambiguous_wake_never_replays():
-    from voice_terminal.dsh.bridge import DshBridgeError
+    from asonai.dsh.bridge import DshBridgeError
     async def scenario():
         box, calls = mailbox()
         box._now = time.monotonic

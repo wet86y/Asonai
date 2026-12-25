@@ -3,7 +3,7 @@ import hashlib
 import json
 from pathlib import Path
 import pytest
-from voice_terminal import storage_cleanup as cleanup
+from asonai import storage_cleanup as cleanup
 
 
 def setup(tmp_path):

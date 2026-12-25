@@ -9,16 +9,16 @@ from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
 
-from voice_terminal.config import AppConfig
-from voice_terminal.inference import InferenceRuntimeMixin, inference_config
-from voice_terminal.providers.deepseek import DeepSeekClient
-from voice_terminal.server.product import ProductSettingsStore
-from voice_terminal.agent.episode import AgentEpisodeRuntime
-from voice_terminal.agent.decision_envelope import Action, ActionContractError, DecisionEnvelope, SpeechDecision
-from voice_terminal.agent.shadow_registry import VoiceShadowRegistry
-from voice_terminal.agent.context_builder import AgentContextMixin
-from voice_terminal.session.ledger import SessionLedger
-from voice_terminal.session.runtime import ConversationRuntime
+from asonai.config import AppConfig
+from asonai.inference import InferenceRuntimeMixin, inference_config
+from asonai.providers.deepseek import DeepSeekClient
+from asonai.server.product import ProductSettingsStore
+from asonai.agent.episode import AgentEpisodeRuntime
+from asonai.agent.decision_envelope import Action, ActionContractError, DecisionEnvelope, SpeechDecision
+from asonai.agent.shadow_registry import VoiceShadowRegistry
+from asonai.agent.context_builder import AgentContextMixin
+from asonai.session.ledger import SessionLedger
+from asonai.session.runtime import ConversationRuntime
 
 
 class RuntimeHarness(InferenceRuntimeMixin):
@@ -107,7 +107,7 @@ def test_switch_failure_retains_effective_client_and_saved_selection(tmp_path, f
     async def scenario():
         runtime = RuntimeHarness(tmp_path)
         old = runtime.llm
-        target = "voice_terminal.providers.deepseek.DeepSeekClient" if failure == "construct" else None
+        target = "asonai.providers.deepseek.DeepSeekClient" if failure == "construct" else None
         context = patch(target, side_effect=ValueError("构造失败")) if target else patch.object(runtime.product_settings, "save_inference", side_effect=OSError("保存失败"))
         with context, pytest.raises((ValueError, OSError)):
             await runtime.switch_inference("minimax")
@@ -185,7 +185,7 @@ def test_request_credentials_freeze_until_request_finishes_and_new_request_uses_
 
 def test_two_neutral_images_survive_provider_file_transport_and_switch():
     from tests.test_screen_capture import packet
-    from voice_terminal.agent.decision_schema import decision_schema
+    from asonai.agent.decision_schema import decision_schema
     async def scenario():
         ledger = SessionLedger()
         capture = ledger.store_screen_capture(packet(), "conversation", "turn")
@@ -234,7 +234,7 @@ def test_dsh_bootstrap_marker_written_only_after_ack_then_key_only(tmp_path):
 
 
 def test_tts_key_rotation_keeps_active_generation_and_drops_idle_connections():
-    from voice_terminal.providers.minimax_tts import MiniMaxTtsClient
+    from asonai.providers.minimax_tts import MiniMaxTtsClient
     async def scenario():
         client = MiniMaxTtsClient(base_url="https://api.minimaxi.com", websocket_path="/ws/v1/t2a_v2", model="speech-2.8-hd", api_key="old")
         active = SimpleNamespace(generation_active=True, close=AsyncMock())
@@ -268,7 +268,7 @@ def test_switch_waiting_retry_retains_original_turn_when_new_input_arrives():
 def test_invalid_action_recovers_with_typed_field_feedback_and_bounded_budget(invalid_arguments):
     import json
     from tests.test_json_schema_shadow import _runtime
-    from voice_terminal.agent.decision_schema import ACTION_SHAPE_GUIDANCE
+    from asonai.agent.decision_schema import ACTION_SHAPE_GUIDANCE
     async def scenario():
         requests = []
         class Provider:
@@ -318,7 +318,7 @@ def test_dsh_sync_retry_uses_all_five_delays_when_failures_remain(tmp_path):
         runtime.dsh = SimpleNamespace(_closing=False)
         runtime._minimax_dsh_sync_pending = True
         runtime.sync_minimax_dsh = AsyncMock()  # 保持待处理，模拟每次同步仍失败。
-        with patch("voice_terminal.inference.asyncio.sleep", new_callable=AsyncMock) as sleep:
+        with patch("asonai.inference.asyncio.sleep", new_callable=AsyncMock) as sleep:
             await runtime._retry_minimax_sync()
             assert [call.args[0] for call in sleep.await_args_list] == [1, 2, 5, 15, 30]
         assert runtime.sync_minimax_dsh.await_count == 5

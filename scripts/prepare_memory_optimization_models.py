@@ -112,7 +112,7 @@ def download_verified(name: str, size: int, expected: str, destination: Path) ->
     temporary = destination.with_suffix(destination.suffix + ".download")
     digest = hashlib.sha256()
     actual_size = 0
-    request = Request(url, headers={"User-Agent": "voice-terminal-memory-candidate/1.0"})
+    request = Request(url, headers={"User-Agent": "asonai-memory-candidate/1.0"})
     try:
         with urlopen(request, timeout=60) as response, temporary.open("wb") as stream:
             while block := response.read(1024 * 1024):

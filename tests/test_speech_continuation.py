@@ -6,14 +6,14 @@ from types import SimpleNamespace
 
 import pytest
 
-from voice_terminal.agent.decision_envelope import DecisionEnvelope, SpeechDecision
-from voice_terminal.agent.episode import AgentEpisodeRuntime
-from voice_terminal.agent.streamed_speech import StreamedSpeechAdmissionState, queue_streamed_speech
-from voice_terminal.audio.player import PcmPlayer
-from voice_terminal.controller.episode_output import EpisodeSpeechOutput
-from voice_terminal.devices.contracts import PlaybackOutcomeUnknown
-from voice_terminal.session.ledger import SessionLedger
-from voice_terminal.session.runtime import ConversationRuntime
+from asonai.agent.decision_envelope import DecisionEnvelope, SpeechDecision
+from asonai.agent.episode import AgentEpisodeRuntime
+from asonai.agent.streamed_speech import StreamedSpeechAdmissionState, queue_streamed_speech
+from asonai.audio.player import PcmPlayer
+from asonai.controller.episode_output import EpisodeSpeechOutput
+from asonai.devices.contracts import PlaybackOutcomeUnknown
+from asonai.session.ledger import SessionLedger
+from asonai.session.runtime import ConversationRuntime
 
 
 READY_TIMEOUT_SECONDS = 2.0  # READY_TIMEOUT_SECONDS（测试准备阶段超时秒数）。
@@ -247,8 +247,8 @@ def test_unconfirmed_remote_stop_does_not_rewrite_immediate_business_delivery():
 def test_local_interruption_commits_v1_facts_before_stop_acknowledgement(aligned):
     async def scenario():
         from unittest.mock import AsyncMock, Mock
-        from voice_terminal.controller.episode_controller import EpisodeController
-        from voice_terminal.session.contracts import DeliveryReport
+        from asonai.controller.episode_controller import EpisodeController
+        from asonai.session.contracts import DeliveryReport
 
         harness = ContinuationHarness()
         runtime = _agent(harness)
@@ -307,7 +307,7 @@ def test_local_interruption_commits_v1_facts_before_stop_acknowledgement(aligned
 def test_interruption_commits_history_and_next_speech_before_fade_and_provider_close(monkeypatch):
     async def scenario():
         from unittest.mock import AsyncMock, Mock
-        from voice_terminal.controller.episode_controller import EpisodeController
+        from asonai.controller.episode_controller import EpisodeController
 
         harness = ContinuationHarness()
         runtime = _agent(harness)
@@ -395,12 +395,12 @@ def test_interruption_commits_history_and_next_speech_before_fade_and_provider_c
 def test_media_receipt_after_interruption_only_retires_device_resources(unknown_reply, explicit_reset):
     async def scenario():
         from unittest.mock import AsyncMock, Mock
-        from voice_terminal.controller.episode_controller import EpisodeController
-        from voice_terminal.core.event_bus import EventBus
-        from voice_terminal.devices.media_playback import MediaPlaybackControl
-        from voice_terminal.server.http_api import _forward_events
-        from voice_terminal.server.snapshot import ProtocolSequencer
-        from voice_terminal.server.websocket import SessionRuntime
+        from asonai.controller.episode_controller import EpisodeController
+        from asonai.core.event_bus import EventBus
+        from asonai.devices.media_playback import MediaPlaybackControl
+        from asonai.server.http_api import _forward_events
+        from asonai.server.snapshot import ProtocolSequencer
+        from asonai.server.websocket import SessionRuntime
         from tests.test_media_playback_control import stopped
 
         harness = ContinuationHarness()
@@ -603,7 +603,7 @@ def test_settlement_stays_busy_and_rejected_request_is_never_replayed():
 def test_cancel_with_text_replaces_busy_output_and_rejects_old_audio(monkeypatch):
     # 固定播放器时钟，避免机器负载决定本例是提前衔接还是旧音已自然到期。
     player_clock = [100.0]
-    monkeypatch.setattr("voice_terminal.audio.player.time", SimpleNamespace(
+    monkeypatch.setattr("asonai.audio.player.time", SimpleNamespace(
         monotonic=lambda: player_clock[0], perf_counter=lambda: player_clock[0]))
     async def scenario():
         harness = ContinuationHarness()

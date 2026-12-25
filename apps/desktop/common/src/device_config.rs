@@ -134,7 +134,7 @@ fn valid_identifier(value: &str, limit: usize) -> bool {
 
 fn valid_transport_credential_reference(value: &str) -> bool {
     value
-        .strip_prefix("VoiceTerminal/ssh-transport/")
+        .strip_prefix("Asonai/ssh-transport/")
         .is_some_and(|suffix| {
             suffix.len() == 64
                 && suffix
@@ -166,7 +166,7 @@ pub fn credential_reference_for_device(device_id: &str) -> Result<String, String
         .iter()
         .map(|byte| format!("{byte:02x}"))
         .collect::<String>();
-    Ok(format!("VoiceTerminal/device/{suffix}"))
+    Ok(format!("Asonai/device/{suffix}"))
 }
 
 /// credential_reference_for_pair（每对设备独立凭据）：同一系统账户上的多个服务端分别登记公钥。
@@ -174,8 +174,8 @@ pub fn credential_reference_for_pair(device_id: &str, host_id: &str) -> Result<S
     if !valid_identifier(device_id, 128) || !valid_identifier(host_id, 128) {
         return Err("配对设备编号无效。".into());
     }
-    let digest = Sha256::digest(format!("VoiceTerminal/pair\0{device_id}\0{host_id}").as_bytes());
-    Ok(format!("VoiceTerminal/device/{digest:x}"))
+    let digest = Sha256::digest(format!("Asonai/pair\0{device_id}\0{host_id}").as_bytes());
+    Ok(format!("Asonai/device/{digest:x}"))
 }
 
 impl HostTrust {
@@ -225,7 +225,7 @@ impl DeviceConfig {
         }
         let suffix = self.device_id.chars().rev().take(6).collect::<String>()
             .chars().rev().collect::<String>();
-        format!("Voice Terminal {suffix}")
+        format!("Asonai {suffix}")
     }
 
     /// validate（校验）：不尝试修复、不接收未知版本或隐式改变角色。
@@ -312,7 +312,7 @@ impl DeviceConfig {
                 || !host.valid_identity_reference(&self.device_id)?
                 || !host
                     .credential_ref
-                    .strip_prefix("VoiceTerminal/device/")
+                    .strip_prefix("Asonai/device/")
                     .is_some_and(|suffix| {
                         suffix.len() == 64 && suffix.bytes().all(|byte| byte.is_ascii_hexdigit())
                     })
@@ -733,7 +733,7 @@ mod tests {
         let old_host = serde_json::json!({
             "address":"old-host.local","port":22,"username":"old_user",
             "host_key_sha256":format!("SHA256:{}", base64::engine::general_purpose::STANDARD_NO_PAD.encode([4_u8;32])),
-            "credential_ref":"VoiceTerminal/device/0000000000000000000000000000000000000000000000000000000000000000"
+            "credential_ref":"Asonai/device/0000000000000000000000000000000000000000000000000000000000000000"
         });
         let source = serde_json::json!({
             "schema_version":2,"device_id":"legacy-device","desired_role":"remote_client",
@@ -772,7 +772,7 @@ mod tests {
             addresses: vec!["192.168.1.2".into()],
             address: "192.168.1.2".into(),
             port: 22,
-            username: "voice_terminal".into(),
+            username: "asonai".into(),
             host_key_sha256: format!(
                 "SHA256:{}",
                 base64::engine::general_purpose::STANDARD_NO_PAD.encode([7_u8; 32])
@@ -782,10 +782,10 @@ mod tests {
         });
         assert!(config.validate().is_ok());
         config.host.as_mut().unwrap().transport_credential_ref =
-            Some(format!("VoiceTerminal/ssh-transport/{}", "b".repeat(64)));
+            Some(format!("Asonai/ssh-transport/{}", "b".repeat(64)));
         assert!(config.validate().is_ok());
         config.host.as_mut().unwrap().transport_credential_ref =
-            Some("VoiceTerminal/device/not-a-transport-key".into());
+            Some("Asonai/device/not-a-transport-key".into());
         assert!(config.validate().is_err());
         config.host.as_mut().unwrap().transport_credential_ref = None;
         config.host.as_mut().unwrap().credential_ref = "actual-password".into();
@@ -800,7 +800,7 @@ mod tests {
             "desired_role": "standalone", "audio_mode": "pcm", "paired_host": null
         });
         let mut config: DeviceConfig = serde_json::from_value(raw).unwrap();
-        assert_eq!(config.server_display_name(), "Voice Terminal 123456");
+        assert_eq!(config.server_display_name(), "Asonai 123456");
         assert!(serde_json::to_value(&config).unwrap().get("server_name").is_none());
         config.server_name = "书房语音服务端🎙".into();
         assert!(config.validate().is_ok());
@@ -870,7 +870,7 @@ mod tests {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../../.local/tmp").join(format!("pairing-remove-{}", crate::workspace::new_id()));
         let identity = credential_reference_for_device("client-remove").unwrap();
-        let transport = format!("VoiceTerminal/ssh-transport/{}", "b".repeat(64));
+        let transport = format!("Asonai/ssh-transport/{}", "b".repeat(64));
         let config = DeviceConfig {
             other_paired_hosts: Vec::new(),
             schema_version: SCHEMA_VERSION, device_id: "client-remove".into(), server_name: String::new(),
@@ -974,7 +974,7 @@ mod tests {
                 addresses: vec!["192.168.1.2".into()],
                 address: "192.168.1.2".into(),
                 port: 22,
-                username: "voice_terminal".into(),
+                username: "asonai".into(),
                 host_key_sha256: format!(
                     "SHA256:{}",
                     base64::engine::general_purpose::STANDARD_NO_PAD.encode([8_u8; 32])

@@ -13,7 +13,7 @@ use std::{
     thread::{self, JoinHandle},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
-use voice_desktop_common::{
+use asonai_desktop_common::{
     device_management_contract::{
         valid_host_id, valid_request_id, DeviceBridgePrelude, RemoteManagementOpenRequest,
         RemoteManagementOpenResponse, RemoteManagementRequest, RemoteManagementResponse,
@@ -204,7 +204,7 @@ impl RemoteManagementService {
                                     .spawn(move || {
                                         if let Err(error) = connection_service.serve_connection(stream, None, connection_stop.clone()) {
                                             if !connection_stop.load(Ordering::Acquire) {
-                                                let _ = voice_desktop_common::logs::record_device_channel_error(
+                                                let _ = asonai_desktop_common::logs::record_device_channel_error(
                                                     &connection_service.manager.context().install,
                                                     "management", &error,
                                                 );
@@ -320,10 +320,10 @@ impl RemoteManagementService {
             if fresh.snapshot().state == "invalid" { return Err("设备信任登记无效，连接已关闭。".into()); }
             if fresh.record_token(&prelude.client_device_id).as_deref() != Some(initial_identity.as_str()) {
                 // 仅此前已认证的固定 SSH 连接能收到此回执；发现广播及普通认证错误无权触发清理。
-                let notice = voice_desktop_common::device_management_contract::ConnectionNotice {
+                let notice = asonai_desktop_common::device_management_contract::ConnectionNotice {
                     control_id: rand::random::<[u8; 16]>().iter().map(|byte| format!("{byte:02x}")).collect(), host_id: self.target_host_id.clone(),
                     client_device_id: prelude.client_device_id.clone(),
-                    action: voice_desktop_common::device_management_contract::ConnectionAction::Remove,
+                    action: asonai_desktop_common::device_management_contract::ConnectionAction::Remove,
                 };
                 write_json_line(&mut writer.try_clone().map_err(|_| "无法写入配对失效通知。")?,
                     &response(&request, 410, connection_notice_body(&notice)), MAX_RESPONSE_LINE_BYTES)?;
@@ -357,10 +357,10 @@ impl RemoteManagementService {
         if prelude.workspace_id != context.workspace_id {
             return Err("SSH 桥接工作区编号与当前正式程序不匹配。".into());
         }
-        if voice_desktop_common::system_feature::current_user_sid()? != prelude.owner_sid {
+        if asonai_desktop_common::system_feature::current_user_sid()? != prelude.owner_sid {
             return Err("SSH 桥接账户 SID 与当前 Windows 登录账户不匹配。".into());
         }
-        let release = voice_desktop_common::resources::load(&context.installed_program().join("release.json"))?;
+        let release = asonai_desktop_common::resources::load(&context.installed_program().join("release.json"))?;
         let build = release["build"]
             .as_str()
             .ok_or("当前正式程序缺少有效构建编号。")?;
@@ -416,7 +416,7 @@ impl RemoteManagementService {
             session_generation: generation,
             expires_at_ms,
             product_version: env!("CARGO_PKG_VERSION").into(),
-            build: voice_desktop_common::resources::load(&self.manager.context().installed_program().join("release.json"))?["build"]
+            build: asonai_desktop_common::resources::load(&self.manager.context().installed_program().join("release.json"))?["build"]
                 .as_str().filter(|value| !value.is_empty()).ok_or("正式程序缺少构建身份。")?.into(),
             native_instance_id: self.native_instance_id.clone(),
             fields: open_response_fields(),
@@ -446,7 +446,7 @@ impl RemoteManagementService {
     ) -> (u16, Value) {
         let args = &request.arguments;
         if request.operation == "management.connection.ack" {
-            let notice = serde_json::from_value::<voice_desktop_common::device_management_contract::ConnectionNotice>(args.clone());
+            let notice = serde_json::from_value::<asonai_desktop_common::device_management_contract::ConnectionNotice>(args.clone());
             return match notice.and_then(|notice| {
                 notice.validate(&self.target_host_id, authenticated_client_device_id).map_err(serde::de::Error::custom)?;
                 self.controls.acknowledge(authenticated_client_device_id, &notice, request.session_generation).map_err(serde::de::Error::custom)
@@ -456,14 +456,14 @@ impl RemoteManagementService {
             };
         }
         if let Some(notice) = self.controls.pending(authenticated_client_device_id, request.session_generation) {
-            return (if notice.action == voice_desktop_common::device_management_contract::ConnectionAction::Remove { 410 } else { 409 }, connection_notice_body(&notice));
+            return (if notice.action == asonai_desktop_common::device_management_contract::ConnectionAction::Remove { 410 } else { 409 }, connection_notice_body(&notice));
         }
         match request.operation.as_str() {
             "management.status" if exact_keys(args, &[], &[]) => {
                 let mut status = self.manager.remote_management_status();
                 status["product_version"] = json!(env!("CARGO_PKG_VERSION"));
                 status["native_instance_id"] = json!(self.native_instance_id);
-                status["build"] = json!(voice_desktop_common::resources::load(
+                status["build"] = json!(asonai_desktop_common::resources::load(
                     &self.manager.context().installed_program().join("release.json")).ok()
                     .and_then(|release| release["build"].as_str().map(str::to_owned)));
                 status["fields"]["product_version"] = json!("当前正式产品版本");
@@ -723,8 +723,8 @@ impl RemoteManagementService {
                     return (400, error_body("resource_id 必须是字符串。"));
                 };
                 if resource_id != "voice-server"
-                    && resource_id != voice_desktop_common::runtime::CPU_RESOURCE
-                    && resource_id != voice_desktop_common::runtime::GPU_RESOURCE
+                    && resource_id != asonai_desktop_common::runtime::CPU_RESOURCE
+                    && resource_id != asonai_desktop_common::runtime::GPU_RESOURCE
                     && !valid_resource_id(resource_id)
                 {
                     return (400, error_body("资源编号格式无效。"));
@@ -827,7 +827,7 @@ fn ssh_status_payload(status: Value, job: Option<Value>) -> Value {
 }
 
 fn ssh_server_job(manager: &ResourceManager) -> Option<Value> {
-    let job_id = voice_desktop_common::system_feature::OPENSSH_SERVER_JOB_ID;
+    let job_id = asonai_desktop_common::system_feature::OPENSSH_SERVER_JOB_ID;
     manager
         .snapshots()
         .into_iter()
@@ -1102,7 +1102,7 @@ fn error_body(error: impl Into<String>) -> Value {
     })
 }
 
-fn connection_notice_body(notice: &voice_desktop_common::device_management_contract::ConnectionNotice) -> Value {
+fn connection_notice_body(notice: &asonai_desktop_common::device_management_contract::ConnectionNotice) -> Value {
     json!({"connection_notice":notice,"persistent_management":true,"fields":{"connection_notice":"已认证服务端对当前客户端的连接控制通知",
         "persistent_management":"保留已认证管理通道以确认本次连接通知",
         "control_id":"本次通知编号","host_id":"已配对服务端编号","client_device_id":"当前客户端编号","action":"断开暂停或移除配对"}})
@@ -1164,8 +1164,8 @@ fn unix_millis() -> u64 {
 fn prepare_management_stream(
     stream: TcpStream,
     stop: Arc<AtomicBool>,
-) -> Result<voice_desktop_common::device_socket::CancellableSocket, String> {
-    voice_desktop_common::device_socket::CancellableSocket::new(
+) -> Result<asonai_desktop_common::device_socket::CancellableSocket, String> {
+    asonai_desktop_common::device_socket::CancellableSocket::new(
         stream,
         stop,
         Duration::from_secs(60),

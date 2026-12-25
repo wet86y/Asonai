@@ -9,7 +9,7 @@ from pathlib import Path
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-from voice_terminal.devices.trust import (
+from asonai.devices.trust import (
     DevicePairingManager,
     DeviceRequestAuthenticator,
     DeviceTrustError,
@@ -46,7 +46,7 @@ class DeviceTrustStoreTests(unittest.TestCase):
         private_key = Ed25519PrivateKey.generate()
         public_key = ssh_public_key(private_key)
         record = store.approve("desktop-a", public_key, trusted_at_ms=100)
-        message = b"voice-terminal-device-channel-v1\x00desktop-a\x00nonce"
+        message = b"asonai-device-channel-v1\x00desktop-a\x00nonce"
         signature = private_key.sign(message)
 
         self.assertTrue(store.authorize("desktop-a", public_key, message, signature))
@@ -142,7 +142,7 @@ class DeviceTrustStoreTests(unittest.TestCase):
                 private_key = Ed25519PrivateKey.generate()
                 public_key = ssh_public_key(private_key)
                 writer.approve("desktop-a", public_key, trusted_at_ms=100)
-                message = b"voice-terminal-device-channel-v1\x00desktop-a\x00nonce"
+                message = b"asonai-device-channel-v1\x00desktop-a\x00nonce"
                 signature = private_key.sign(message)
                 path = root / "state" / "device-trust.json"
                 original = path.read_bytes()
@@ -403,7 +403,7 @@ class DeviceRequestAuthenticatorTests(unittest.TestCase):
         )
         self.assertEqual(
             message.hex(),
-            "766f6963652d7465726d696e616c2d6465766963652d726571756573742d76310000000004504f53540000000b2f76312f6465766963657300000008636c69656e742d610000002030313233343536373839616263646566303132333435363738396162636465660000002b616161616161616161616161616161616161616161616161616161616161616161616161616161616161610000000d313730303030303030303132330000002000aa4c2c857995eb8e19cb0fade07e4b49aac774e37a99c37a0c9f549204d9de",
+            "61736f6e61692d6465766963652d726571756573742d76310000000004504f53540000000b2f76312f6465766963657300000008636c69656e742d610000002030313233343536373839616263646566303132333435363738396162636465660000002b616161616161616161616161616161616161616161616161616161616161616161616161616161616161610000000d313730303030303030303132330000002000aa4c2c857995eb8e19cb0fade07e4b49aac774e37a99c37a0c9f549204d9de",
         )
 
 

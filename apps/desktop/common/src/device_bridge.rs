@@ -11,10 +11,10 @@ use std::{
     net::{IpAddr, TcpStream},
 };
 
-const CONTROL_MARKER: &str = "voice-terminal-v1-control"; // CONTROL_MARKER（固定控制通道标记）。
-const MEDIA_MARKER: &str = "voice-terminal-v1-media"; // MEDIA_MARKER（固定媒体通道标记）。
-const MANAGEMENT_MARKER: &str = "voice-terminal-v1-management"; // MANAGEMENT_MARKER（固定独立管理通道标记）。
-const FILE_MARKER: &str = "voice-terminal-v1-file"; // FILE_MARKER（固定文件通道标记）。
+const CONTROL_MARKER: &str = "asonai-v1-control"; // CONTROL_MARKER（固定控制通道标记）。
+const MEDIA_MARKER: &str = "asonai-v1-media"; // MEDIA_MARKER（固定媒体通道标记）。
+const MANAGEMENT_MARKER: &str = "asonai-v1-management"; // MANAGEMENT_MARKER（固定独立管理通道标记）。
+const FILE_MARKER: &str = "asonai-v1-file"; // FILE_MARKER（固定文件通道标记）。
 
 #[derive(Debug)]
 struct BridgeArguments {
@@ -43,9 +43,9 @@ fn run(args: &[String]) -> Result<(), String> {
         return Err("SSH 桥接程序路径不是受管普通文件。".into());
     }
     let context = LaunchContext::from_executable(&executable, &[])?;
-    let expected_executable = context.program.join("VoiceTerminalDesktop.exe");
+    let expected_executable = context.program.join("AsonaiDesktop.exe");
     if crate::canonical_path(&expected_executable)? != crate::canonical_path(&executable)? {
-        return Err("SSH 桥接只允许从正式 VoiceTerminalDesktop.exe 运行。".into());
+        return Err("SSH 桥接只允许从正式 AsonaiDesktop.exe 运行。".into());
     }
     if context.workspace_id != arguments.workspace_id {
         return Err("SSH 密钥绑定的工作区身份与当前安装不匹配。".into());
@@ -59,7 +59,7 @@ fn run(args: &[String]) -> Result<(), String> {
         .as_array()
         .ok_or("正式程序文件清单不可用。")?
         .iter()
-        .filter(|record| record["path"] == "VoiceTerminalDesktop.exe")
+        .filter(|record| record["path"] == "AsonaiDesktop.exe")
         .cloned()
         .collect::<Vec<_>>();
     if executable_records.len() != 1 {

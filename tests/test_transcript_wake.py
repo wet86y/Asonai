@@ -1,7 +1,7 @@
 """持续转写专用唤醒候选，不接入真实设备或模型。"""
 import pytest
 
-from voice_terminal.asr.wake_match import TranscriptWake
+from asonai.asr.wake_match import TranscriptWake
 
 
 @pytest.mark.parametrize("phrase", ["七三", "妻三", "七，三"])

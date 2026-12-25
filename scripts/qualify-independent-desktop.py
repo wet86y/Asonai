@@ -35,7 +35,7 @@ def main():
     if base.exists() and not args.resume:
         raise FileExistsError('验收子目录已存在，请先阅读记录；本脚本不会自动删除已有工作区。')
     base.mkdir(exist_ok=args.resume)
-    executable = base / 'VoiceTerminal.exe'
+    executable = base / 'Asonai.exe'
     shutil.copy2(args.exe, executable)
     workspace = base / '工作区 中文和空格'
     config = base / 'qualification.json'
@@ -185,7 +185,7 @@ def main():
         python=workspace/'runtimes/python/python.exe'
         identity=native('移动后解释器运行',{'operation':'worker','python':str(python),'worker_operation':'interpreter'})
         checked('移动后解释器使用目标位置',Path(identity['prefix']).resolve()==python.parent.resolve())
-        moved_exe=base/'入口移动位置/VoiceTerminal.exe'; moved_exe.parent.mkdir();shutil.copy2(executable,moved_exe);executable=moved_exe
+        moved_exe=base/'入口移动位置/Asonai.exe'; moved_exe.parent.mkdir();shutil.copy2(executable,moved_exe);executable=moved_exe
         snapshot=native('入口移动后仍读取相同定位',{'operation':'snapshot'})
         checked('入口与工作区路径独立',Path(snapshot['data']).resolve()==(workspace/'data').resolve())
         # 保留样本供复查，但恢复真实锁定清单；最小样本此后不会被误报为完整语音环境。
@@ -199,7 +199,7 @@ def main():
 def verify_program(workspace):
     import sys
     sys.path.insert(0,str(PROJECT))
-    from voice_terminal.distribution import verify
+    from asonai.distribution import verify
     record=json.loads((workspace/'app/release.json').read_text('utf-8'))
     verify(workspace/'app',record)
     return True

@@ -6,12 +6,12 @@ from types import SimpleNamespace
 
 import pytest
 
-from voice_terminal.agent.decision_envelope import SpeechDecisionEnvelopeStream, EnvelopeError
-from voice_terminal.agent.decision_schema import decision_schema
-from voice_terminal.screen_observation.attention import full_time, observation_frames
-from voice_terminal.screen_observation.coordinator import ObservationCycle
-from voice_terminal.screen_observation.service import ScreenObservationService
-from voice_terminal.session.ledger import SessionLedger
+from asonai.agent.decision_envelope import SpeechDecisionEnvelopeStream, EnvelopeError
+from asonai.agent.decision_schema import decision_schema
+from asonai.screen_observation.attention import full_time, observation_frames
+from asonai.screen_observation.coordinator import ObservationCycle
+from asonai.screen_observation.service import ScreenObservationService
+from asonai.session.ledger import SessionLedger
 from tests.test_observation_coordinator import Transport
 from tests.test_observation_coordinator import material
 from tests.test_observation_main_voice_requests import main_voice, provider
@@ -90,7 +90,7 @@ def test_reference_replacement_clear_and_note_retention_across_cycle(tmp_path):
             service.consume(batches)
             assert not images(runtime.messages(set()))
             def publish(key, view, text):
-                from voice_terminal.screen_observation.worker import ObservationWorker
+                from asonai.screen_observation.worker import ObservationWorker
                 images = view["assets"] + view["recalled"]
                 return ledger.publish_diary(dict(instance="a", worker_id="agent", task_id="1",
                     revision=1, finding_id=key, text=text, ranges=ObservationWorker._ranges(images)))
@@ -242,7 +242,7 @@ def test_reference_capacity_rejects_addition_without_evicting_existing_points(tm
         service = ScreenObservationService(SimpleNamespace(history=ledger), tmp_path);service.cycle = cycle
         try:
             await cycle.start();cycle.archive.add_batch([material(1), material(2), material(3)])
-            monkeypatch.setattr('voice_terminal.providers.request_limits.MAX_IMAGES', 11)
+            monkeypatch.setattr('asonai.providers.request_limits.MAX_IMAGES', 11)
             service.record_point(point_key='A', at=full_time(1), focus='关注A')
             service.record_point(point_key='B', at=full_time(2), focus='关注B')
             with pytest.raises(ValueError, match='容量'):

@@ -24,8 +24,8 @@ import uuid
 
 
 TEST_ROOT = (Path(__file__).resolve().parents[2] / "测试").resolve()
-DESKTOP_EXE = "VoiceTerminalDesktop.exe"
-LAUNCHER_EXE = "VoiceTerminal.exe"
+DESKTOP_EXE = "AsonaiDesktop.exe"
+LAUNCHER_EXE = "Asonai.exe"
 UNMANAGED_LINK_NAME = "qualification-unmanaged-junction"
 
 
@@ -338,7 +338,7 @@ def _read_ready(root: Path) -> dict | None:
 
 
 def _wait_ready(root: Path, timeout: int) -> tuple[dict, object, float]:
-    expected_exe = _safe_file(root / "app" / DESKTOP_EXE, root, "VoiceTerminalDesktop.exe（桌面程序）")
+    expected_exe = _safe_file(root / "app" / DESKTOP_EXE, root, "AsonaiDesktop.exe（桌面程序）")
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         ready = _read_ready(root)
@@ -420,7 +420,7 @@ def _stop_ready_desktop(root: Path, ready: dict, process: object,
     if process is None:
         raise QualificationError("没有可安全验证的 workspace-ready PID（就绪进程编号），拒绝停止未知进程。")
     psutil = _psutil()
-    expected_exe = _safe_file(root / "app" / DESKTOP_EXE, root, "VoiceTerminalDesktop.exe（桌面程序）")
+    expected_exe = _safe_file(root / "app" / DESKTOP_EXE, root, "AsonaiDesktop.exe（桌面程序）")
     qualification_config = _safe_file(config, TEST_ROOT, "qualification-config（验收配置）")
     ready_path = root / "data/state/workspace-ready.json"
     if ready_path.exists() and not _current_ready_matches(root, ready):
@@ -485,7 +485,7 @@ def _assert_inactive(root: Path) -> None:
     try:
         process = psutil.Process(pid)
         if abs(float(process.create_time()) - float(created_at)) <= 2.0:
-            raise QualificationError("源工作区仍有活跃 Voice Terminal（语音终端）实例；拒绝迁移。")
+            raise QualificationError("源工作区仍有活跃 Asonai（呼应）实例；拒绝迁移。")
     except psutil.NoSuchProcess:
         return
     except psutil.AccessDenied as exc:
@@ -524,7 +524,7 @@ def _preflight(source: Path) -> tuple[Path, Path]:
     app_release = _json(source / "app/release.json")
     if app_release.get("channel") != "distribution":
         raise QualificationError("源工作区不是分发渠道安装。")
-    launcher = _safe_file(source / LAUNCHER_EXE, source, "VoiceTerminal.exe（受管启动入口）")
+    launcher = _safe_file(source / LAUNCHER_EXE, source, "Asonai.exe（受管启动入口）")
     required = (
         source / "app" / DESKTOP_EXE,
         source / "app/release.json",
@@ -669,7 +669,7 @@ def _verify_migrated(source: Path, target: Path, locator: Path,
     if any(probe["path_probe_source"] in allowed_roots for probe in probes):
         raise QualificationError("迁移后的本机配置仍保留旧工作区路径。")
     managed_items = ("app", "runtimes", "models", "data", "cache", "tmp",
-                     "backups", "releases", "portable.json", "VoiceTerminal.exe")
+                     "backups", "releases", "portable.json", "Asonai.exe")
     managed_removed = not any((source / relative).exists() for relative in managed_items)
     if not managed_removed:
         raise QualificationError("迁移提交后，旧工作区的受管组件未按预期清理。")
@@ -732,7 +732,7 @@ def _stop_ready_if_present(root: Path, timeout: int, config: Path) -> bool:
     ready = _read_ready(root)
     if ready is None:
         raise QualificationError("存在无法验证的工作区就绪记录；拒绝停止未知进程。")
-    expected_exe = _safe_file(root / "app" / DESKTOP_EXE, root, "VoiceTerminalDesktop.exe（桌面程序）")
+    expected_exe = _safe_file(root / "app" / DESKTOP_EXE, root, "AsonaiDesktop.exe（桌面程序）")
     try:
         process, created_at = _process_identity(ready["pid"], expected_exe)
     except QualificationError:
@@ -881,7 +881,7 @@ def _run(args: argparse.Namespace) -> tuple[dict, int]:
         test_workspace_roots.append(recovery_target)
         test_workspace_configs[recovery_target] = recovery_config
         recovery_launcher = _safe_file(success_target / LAUNCHER_EXE, success_target,
-                                       "VoiceTerminal.exe（受管启动入口）")
+                                       "Asonai.exe（受管启动入口）")
         recovery_journal = _prepare_task(recovery_launcher, recovery_config, success_target,
                                          recovery_target, "migrate")
         recovery_helper = _safe_file(recovery_target / "tmp/workspace-helper.exe", recovery_target,
@@ -912,7 +912,7 @@ def _run(args: argparse.Namespace) -> tuple[dict, int]:
         resumed_entry_dir.mkdir(parents=True, exist_ok=False)
         resumed_entry = resumed_entry_dir / LAUNCHER_EXE
         shutil.copyfile(recovery_launcher, resumed_entry)
-        _safe_file(resumed_entry, TEST_ROOT, "VoiceTerminal.exe（移出的恢复入口）")
+        _safe_file(resumed_entry, TEST_ROOT, "Asonai.exe（移出的恢复入口）")
         resumed = _run_task(resumed_entry, recovery_config, recovery_journal,
                             timeout=args.copy_timeout_seconds, normal_startup=True)
         final_journal = _journal_snapshot(recovery_journal)

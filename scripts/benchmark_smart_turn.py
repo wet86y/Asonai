@@ -90,9 +90,9 @@ async def main():
     import torch
     import uvicorn
     import onnxruntime as ort
-    from voice_terminal.analysis.smart_turn import SmartTurn
-    from voice_terminal.analysis.worker import AnalysisLane, create_analysis_app
-    from voice_terminal.analysis.client import AnalysisClient
+    from asonai.analysis.smart_turn import SmartTurn
+    from asonai.analysis.worker import AnalysisLane, create_analysis_app
+    from asonai.analysis.client import AnalysisClient
     torch.set_num_threads(args.torch_threads)
     audio, rate = soundfile.read(args.audio, dtype="int16")
     if rate != 16000 or audio.ndim != 1:

@@ -19,11 +19,11 @@ function host(id = 'host-a', core = 'core-a', generation = 3) {
     management:{session_generation:5,body:{native_instance_id:'native-a'}},
     task:{state:'running',device_id:'client-a',core_session_id:core,connection_generation:generation,executor_generation:generation},
   } as unknown as RemoteConnectionSnapshot
-  window.__VOICE_APPLICATION__ = {managed:true,origin:'http://127.0.0.1:42123',remote_mode:true,business_ready:true,host_id:id,
+  window.__ASONAI_APPLICATION__ = {managed:true,origin:'http://127.0.0.1:42123',remote_mode:true,business_ready:true,host_id:id,
     voice_api_url:'http://127.0.0.1:42123',voice_ws_url:'ws://127.0.0.1:42123/ws'}
 }
 beforeEach(() => { connection.value=null; deviceState.value=null; vi.restoreAllMocks() })
-afterEach(() => { vi.unstubAllGlobals(); delete window.__VOICE_APPLICATION__ })
+afterEach(() => { vi.unstubAllGlobals(); delete window.__ASONAI_APPLICATION__ })
 
 it('真实编号解析服务端和实际监听引用，待用设备不会成为默认', () => {
   deviceState.value = {server_device_id:'program-host',interaction_device_id:null,voice_device_id:'client-a',devices:[
@@ -54,7 +54,7 @@ it('冻结的业务工厂在换主机后拒绝发送，参数不会进入新主�
 
 it('独立管理不依赖语音核心，原生程序重启后旧管理绑定失效', () => {
   host(); connection.value={...connection.value!,task:null}
-  window.__VOICE_APPLICATION__!.business_ready=false
+  window.__ASONAI_APPLICATION__!.business_ready=false
   const target=devices.bind('management')
   expect(target.core_session_id).toBeNull()
   expect(() => devices.bind()).toThrow('未就绪')
@@ -70,7 +70,7 @@ it('未配对投影不能借旧窗口主机和实时核心继续写入', () => {
 })
 
 it('本机宿主动作与普通业务固定各自入口', async () => {
-  window.__VOICE_APPLICATION__={managed:true,origin:'http://127.0.0.1:42123',voice_api_url:'http://127.0.0.1:43876',
+  window.__ASONAI_APPLICATION__={managed:true,origin:'http://127.0.0.1:42123',voice_api_url:'http://127.0.0.1:43876',
     voice_ws_url:'ws://127.0.0.1:43876/ws',business_ready:true}
   const fetcher=vi.fn().mockImplementation(async () => new Response('{}',{status:200}))
   vi.stubGlobal('fetch',fetcher)

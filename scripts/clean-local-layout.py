@@ -7,10 +7,10 @@ import sys
 
 ROOT = next(p for p in Path(__file__).resolve().parents if (p / 'pyproject.toml').is_file())
 sys.path.insert(0, str(ROOT))
-from voice_terminal.distribution import digest, require_stopped, verify_install
-from voice_terminal.local_files import backup_user_data, persistent_files, remove_tree, reparse
-from voice_terminal.paths import atomic_json
-from voice_terminal.local_update import update_lock
+from asonai.distribution import digest, require_stopped, verify_install
+from asonai.local_files import backup_user_data, persistent_files, remove_tree, reparse
+from asonai.paths import atomic_json
+from asonai.local_update import update_lock
 
 LEGACY = ['.runtime', 'archive', '.pytest_cache', 'logs', 'reports', 'workspace', 'apps/desktop/target', 'apps/frontend/node_modules',
           'runtime-v05.log', 'runtime-v05.error.log', '.env.local', 'config/local.yaml', 'config/model-registry.json',

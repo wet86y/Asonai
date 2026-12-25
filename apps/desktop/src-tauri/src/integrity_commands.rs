@@ -1,6 +1,6 @@
 //! 完整性维护：指定本地构建，与查询最新发行及更新分别操作，共用下载与安全交接。
 use super::*;
-use voice_desktop_common::app_update;
+use asonai_desktop_common::app_update;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum MaintenanceAction {
@@ -34,7 +34,7 @@ pub(super) fn maintenance_payload(
     value
 }
 pub(super) fn local_build(context: &LaunchContext) -> Result<String, String> {
-    voice_desktop_common::app_update::installed_build(&context.install, env!("CARGO_PKG_VERSION"))
+    asonai_desktop_common::app_update::installed_build(&context.install, env!("CARGO_PKG_VERSION"))
 }
 #[tauri::command]
 pub fn app_integrity_status(

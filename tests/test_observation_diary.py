@@ -1,5 +1,5 @@
 """观察日记读取、重试去重、保存恢复与历史导出。"""
-from voice_terminal.session.ledger import SessionLedger
+from asonai.session.ledger import SessionLedger
 from types import SimpleNamespace
 
 

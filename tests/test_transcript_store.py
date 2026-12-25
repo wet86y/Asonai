@@ -1,7 +1,7 @@
 """现场转写与正式对话分开，测试只使用独立临时目录。"""
 import pytest
 
-from voice_terminal.session.transcripts import DAY_MS, SourceTranscript, Transcript, TranscriptStore
+from asonai.session.transcripts import DAY_MS, SourceTranscript, Transcript, TranscriptStore
 
 
 def test_reconcile_ahead_of_capture_and_echo_outside_user_turn():

@@ -5,7 +5,7 @@ import json
 
 import pytest
 
-from voice_terminal.devices.media_protocol import (
+from asonai.devices.media_protocol import (
     PROTOCOL_VERSION,
     ClientTtsAudioFrame,
     MediaProtocolError,

@@ -22,9 +22,9 @@ pub enum BridgeChannel {
 impl BridgeChannel {
     pub fn from_marker(marker: &str) -> Result<(Self, bool), String> {
         match marker {
-            "voice-terminal-v1-control" | "voice-terminal-v1-media" => Ok((Self::Gateway, false)),
-            "voice-terminal-v1-management" => Ok((Self::Management, true)),
-            "voice-terminal-v1-file" => Ok((Self::File, true)),
+            "asonai-v1-control" | "asonai-v1-media" => Ok((Self::Gateway, false)),
+            "asonai-v1-management" => Ok((Self::Management, true)),
+            "asonai-v1-file" => Ok((Self::File, true)),
             _ => Err("SSH 请求了未登记的桥接通道。".into()),
         }
     }
@@ -315,7 +315,7 @@ mod local_pipe {
             let root = crate::canonical_path(root)?;
             let sid = crate::system_feature::current_user_sid()?;
             let name = format!(
-                r"\\.\pipe\VoiceTerminal-Services-{:x}",
+                r"\\.\pipe\Asonai-Services-{:x}",
                 Sha256::digest(format!("{sid}\n{}", root.to_string_lossy().to_lowercase()))
             );
             Ok(Self {

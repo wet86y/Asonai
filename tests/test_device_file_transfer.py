@@ -6,7 +6,7 @@ import hashlib
 
 import pytest
 
-from voice_terminal.devices.file_transfer import (
+from asonai.devices.file_transfer import (
     MAX_CHUNK_BYTES, DeviceFileTransferError, DeviceFileTransferStore,
 )
 
@@ -100,7 +100,7 @@ def test_local_large_file_is_stream_staged_with_source_identity_and_chunk_hash(t
 
 
 def test_cancelled_binary_response_releases_staged_handle_and_ticket(tmp_path):
-    from voice_terminal.server.dsh_attachment_transport import FILE_READ_SIZE, StagedAttachmentResponse
+    from asonai.server.dsh_attachment_transport import FILE_READ_SIZE, StagedAttachmentResponse
 
     async def scenario():
         store = DeviceFileTransferStore(tmp_path / "data")

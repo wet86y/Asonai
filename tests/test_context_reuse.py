@@ -5,9 +5,9 @@ from pathlib import Path
 import json
 import threading
 
-from voice_terminal.context_reuse import ContextReuse, _prepare
-from voice_terminal.session.ledger import SessionLedger
-from voice_terminal.session.contracts import ToolExchange
+from asonai.context_reuse import ContextReuse, _prepare
+from asonai.session.ledger import SessionLedger
+from asonai.session.contracts import ToolExchange
 
 
 def ready(engine, identity, value, **kwargs):
@@ -67,7 +67,7 @@ def test_pending_preparation_never_waits_or_rewrites_a_full_position():
 
 
 def test_preparation_runs_outside_the_dispatch_thread(monkeypatch):
-    from voice_terminal import context_reuse
+    from asonai import context_reuse
     observed = []
     original = context_reuse._prepare
     def prepare(*args):
@@ -127,7 +127,7 @@ def test_tool_projection_persists_without_changing_originals(tmp_path):
 
 
 def test_compaction_keeps_raw_text_and_reloads_selected_reference():
-    from voice_terminal.session.context_generation import ContextGeneration, HistoryItem
+    from asonai.session.context_generation import ContextGeneration, HistoryItem
     manager = ContextGeneration()
     manager.append(HistoryItem(1, 'system', '完整原件'))
     manager.append(HistoryItem(2, 'system', '第二份完整原件', request_projection={'epoch': 1, 'anchors': [1], 'text': '旧引用'}))
@@ -178,7 +178,7 @@ def test_cold_restore_first_new_duplicate_uses_selected_original(tmp_path):
 
 
 def test_image_identity_keeps_capture_scope_and_latest_facts():
-    from voice_terminal.session.ledger import SessionLedgerEntry
+    from asonai.session.ledger import SessionLedgerEntry
     ledger = SessionLedger()
     def append(sequence, scope, digest='a' * 64):
         entry = SessionLedgerEntry('observation', {'parts': [
@@ -198,7 +198,7 @@ def test_image_identity_keeps_capture_scope_and_latest_facts():
 
 
 def test_hidden_attention_point_cannot_suppress_recall_without_visible_original():
-    from voice_terminal.screen_observation.attention import observation_frames
+    from asonai.screen_observation.attention import observation_frames
     asset = {'asset_id': 'same-id', 'from': 1, 'to': 2, 'bytes': 1000, 'width': 10, 'height': 10,
              'data': 'synthetic', 'sha256': 'a' * 64, 'device_id': 'device', 'capture_cycle_id': 'segment',
              'frames': [{'captured_at': 1, 'sequence': 1}]}
@@ -211,7 +211,7 @@ def test_hidden_attention_point_cannot_suppress_recall_without_visible_original(
 
 
 def test_digest_collision_still_requires_exact_equality(monkeypatch):
-    from voice_terminal import context_reuse
+    from asonai import context_reuse
     class Digest:
         def hexdigest(self): return 'synthetic-collision'
     monkeypatch.setattr(context_reuse.hashlib, 'sha256', lambda _data: Digest())
@@ -222,8 +222,8 @@ def test_digest_collision_still_requires_exact_equality(monkeypatch):
 
 
 def test_restore_index_over_queue_capacity_is_prepared_outside_assembly(monkeypatch):
-    from voice_terminal import context_reuse
-    from voice_terminal.session.ledger import SessionLedgerEntry
+    from asonai import context_reuse
+    from asonai.session.ledger import SessionLedgerEntry
     pending = Future()
     monkeypatch.setattr(context_reuse, 'submit_existing', lambda *_args: pending)
     ledger = SessionLedger()
@@ -250,7 +250,7 @@ def test_uncommitted_producer_pages_are_not_held_by_the_ledger():
 
 
 def test_invalid_saved_projection_keeps_full_content():
-    from voice_terminal.session.context_generation import ContextGeneration, HistoryItem
+    from asonai.session.context_generation import ContextGeneration, HistoryItem
     for projection in ({'epoch': 1, 'anchors': [], 'text': '无原件的提示'},
                        {'epoch': 1, 'anchors': ['bad'], 'text': '错误序号'},
                        {'epoch': 1, 'anchors': [1], 'images': ['不是图片引用表']}):

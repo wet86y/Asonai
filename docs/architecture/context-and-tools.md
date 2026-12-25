@@ -31,7 +31,7 @@
 
 DSH（后台执行宿主）与 LLM（大语言模型）语音交互链路向用户呈现同一助手，统一使用“我”。
 内部工具名、会话和通道仍按现有协议管理，不要求用户区分执行端、转述任务或向另一端重复下达要求。
-内置规则由 `voice_terminal/agent/prompts.py`（语音提示词）、`config/shadow_agent/instructions.md`（公共执行规则）
+内置规则由 `asonai/agent/prompts.py`（语音提示词）、`config/shadow_agent/instructions.md`（公共执行规则）
 和 `config/dsh/shadow-agent.rules.md`（后台专属规则）维护；后台预设身份及动作说明采用相同原则。
 
 用户要求实际操作、外部资料查询或任何定时任务操作时，语音环节必须提交一次
@@ -101,7 +101,7 @@ Paraformer（语音识别模型）离线精修按原音频片段回填，按需�
 
 ### Shadow
 
-根代理通过 `ShadowContextProjector`（根上下文投影器）读取 `SessionLedger`（会话事实账本）。[根交流模块](../../voice_terminal/session/root_exchange.py)统一生成稳定交流，主动唤醒不携带临时转写。各来源的内容如下。
+根代理通过 `ShadowContextProjector`（根上下文投影器）读取 `SessionLedger`（会话事实账本）。[根交流模块](../../asonai/session/root_exchange.py)统一生成稳定交流，主动唤醒不携带临时转写。各来源的内容如下。
 
 - `user`（用户）提供正式入账的转写及有效精修。
 - `main_agent`（主语音）提供已播报正文或精简的播报中断事实。
@@ -126,7 +126,7 @@ VOICE AUTHORITATIVE CONTEXT r7 (delta)
 用户[原轮次标识]："用户原话。"
 ```
 
-`r7` 表示桥接上下文修订号，供补读时的 `since_revision` 使用；用户引用保留原 `turn_id`（轮次标识），不会将上下文修订误作新用户轮次，也不另建引用映射。渲染实现见[语义文本渲染](../../integrations/dsh/voice-terminal/src/shared/voice-context-rendering.ts)，合并和精修边界见[上下文回归](../../integrations/dsh/voice-terminal/test/bridge/context-merge.test.mjs)。原生图片块和观察引用仍在原位置交付，既有 DSH 消息不因新格式回写。
+`r7` 表示桥接上下文修订号，供补读时的 `since_revision` 使用；用户引用保留原 `turn_id`（轮次标识），不会将上下文修订误作新用户轮次，也不另建引用映射。渲染实现见[语义文本渲染](../../integrations/dsh/asonai/src/shared/voice-context-rendering.ts)，合并和精修边界见[上下文回归](../../integrations/dsh/asonai/test/bridge/context-merge.test.mjs)。原生图片块和观察引用仍在原位置交付，既有 DSH 消息不因新格式回写。
 
 项目绑定的 DSH 根代理调用 `read_interaction_originals`（读取交互原文），或从语音快照读到这项查询的结果时，至少 8 条且字段齐全一致的原文页在模型文本中使用 `items.columns`（列名）与 `items.rows`（逐行原值）。列顺序为 `sequence`、`item_id`、`role`、`at`、`start_offset`、`end_offset`、`text`。原文逐字保留，续读使用与 `items` 同级的 `next_cursor`。小页、缺列或带额外字段的页沿用对象列表。
 
@@ -305,7 +305,7 @@ Shadow 的活动状态只保留当前运行的有限产品投影；完整 trace 
 
 ### DSH 受管会话的节点压缩
 
-`shadow-agent`（后台代理）预设的 `./compaction`（节点压缩器）供语音根会话和每个调研卡片会话共用。各会话独立计量，按 `thresholdRatio`（压缩阈值比例，默认 0.8）向下取整触发。预设默认值如下。[预设定义](../../integrations/dsh/voice-terminal/preset/shadow-agent/agent.cordis.yml)
+`shadow-agent`（后台代理）预设的 `./compaction`（节点压缩器）供语音根会话和每个调研卡片会话共用。各会话独立计量，按 `thresholdRatio`（压缩阈值比例，默认 0.8）向下取整触发。预设默认值如下。[预设定义](../../integrations/dsh/asonai/preset/shadow-agent/agent.cordis.yml)
 
 | 会话角色 | 预设配置项 | 输入软预算 | 后台摘要触发用量 |
 | --- | --- | ---: | ---: |
@@ -314,7 +314,7 @@ Shadow 的活动状态只保留当前运行的有限产品投影；完整 trace 
 
 宿主提供模型窗口时，还会考虑物理容量、输出预算和预留空间，空间较紧时提前压缩。独立 DSH 会话沿用宿主策略。主语音请求使用自己的历史预算与检查点。[主语音压缩与检查点](llm-context-cache-contract.md#压缩准备与检查点发布)
 
-压缩器只选取已闭合的历史前缀，切分点保留完整的工具调用与结果。生成摘要期间，新输入和模型步骤可以继续使用当前上下文。摘要就绪后，后续步骤开始时核对本会话的语音代次、历史版本、工具目录和模型路由，再将摘要与原文尾段拼接。失败时继续使用当前历史。原始事件仍可导出，手动压缩、实际超窗和显式切换模型沿用宿主的容量保护。[项目压缩器](../../integrations/dsh/voice-terminal/src/shared/compaction.ts)
+压缩器只选取已闭合的历史前缀，切分点保留完整的工具调用与结果。生成摘要期间，新输入和模型步骤可以继续使用当前上下文。摘要就绪后，后续步骤开始时核对本会话的语音代次、历史版本、工具目录和模型路由，再将摘要与原文尾段拼接。失败时继续使用当前历史。原始事件仍可导出，手动压缩、实际超窗和显式切换模型沿用宿主的容量保护。[项目压缩器](../../integrations/dsh/asonai/src/shared/compaction.ts)
 
 ## 语音控制唯一入口
 

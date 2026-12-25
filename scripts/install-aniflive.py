@@ -6,8 +6,8 @@ import sys
 
 PROGRAM = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROGRAM))
-from voice_terminal.tts.aniflive_install import AnifLiveInstallTask
-from voice_terminal.tts.aniflive_transactions import task_guard
+from asonai.tts.aniflive_install import AnifLiveInstallTask
+from asonai.tts.aniflive_transactions import task_guard
 
 
 def main():
@@ -27,7 +27,7 @@ def main():
     args = parser.parse_args()
     try:
         if args.cleanup_aliases:
-            from voice_terminal.tts.aniflive_aliases import cleanup_aliases
+            from asonai.tts.aniflive_aliases import cleanup_aliases
             print(json.dumps({'ok': True, 'result': cleanup_aliases(args.root)}, ensure_ascii=False))
             return
         with task_guard(args.root):

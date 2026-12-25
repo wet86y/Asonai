@@ -25,7 +25,7 @@ export const DEFAULT_SETTINGS: ProductSettingsSnapshot = {
   screen_observation: { enabled: true, memory_window_seconds: 600, memory_limit_mib: 50, archive_limit_mib: 1024 },
   inference: { backend: 'deepseek' },
   tts: { backend: 'minimax', speech_control_enabled: true, local_model: 'minimax-female-shaonv-zh', online_model: 'speech-2.8-hd', online_voice_id: 'female-shaonv', gpu_max_performance: false, aniflive_chunk_optimization: true, aniflive_first_audio_wait_ms: 0 },
-  wake: { enabled: false, keyword: 'hei claw', keyword_label: '', keywords: ['hei claw'], sensitivity: 75 },
+  wake: { enabled: false, keyword: '呼应', keyword_label: '', keywords: ['呼应'], sensitivity: 75 },
   silence: { seconds: 30, smart_turn_hard_silence_ms: 1000 },
   quiet_hours: { enabled: false, start: '23:00', end: '07:00' },
   speaker: { ...SPEAKER_DEFAULTS, mode: 'off', confirm_threshold: 0.6, continuity_threshold: 0.5, continuity_relaxation: 0.1, owner_only_barge_in: false },

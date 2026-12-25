@@ -9,9 +9,9 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from voice_terminal.devices.media_protocol import PROTOCOL_VERSION, MediaProtocolError
-from voice_terminal.devices.opus_codec import OpusDecoder, OpusEncoder, find_opus_library
-from voice_terminal.devices.remote_playback import (
+from asonai.devices.media_protocol import PROTOCOL_VERSION, MediaProtocolError
+from asonai.devices.opus_codec import OpusDecoder, OpusEncoder, find_opus_library
+from asonai.devices.remote_playback import (
     MAX_DEVICE_PLAYBACK_BUFFER_MS,
     PlaybackMediaFrame,
     PlaybackProgress,
@@ -20,9 +20,9 @@ from voice_terminal.devices.remote_playback import (
     decode_playback_frame,
     encode_playback_frame,
 )
-from voice_terminal.devices.manager import InteractionLease
-from voice_terminal.server.websocket import SessionRuntime
-from voice_terminal.devices.contracts import PlaybackOutcomeUnknown
+from asonai.devices.manager import InteractionLease
+from asonai.server.websocket import SessionRuntime
+from asonai.devices.contracts import PlaybackOutcomeUnknown
 
 
 def native_samples(key, *, accepted=320, played=320, input_finished=True, output_complete=True,
@@ -37,8 +37,8 @@ def native_samples(key, *, accepted=320, played=320, input_finished=True, output
 @pytest.mark.parametrize("operation", ["wait", "abort"])
 @pytest.mark.parametrize("successor", ["none", "reserved", "active"])
 def test_settled_remote_tail_retires_only_its_old_player_owner(operation, successor):
-    from voice_terminal.audio.player import PcmPlayer, PlaybackSnapshot
-    from voice_terminal.devices.contracts import PlaybackReplacementResult, PlaybackReplacementTicket
+    from asonai.audio.player import PcmPlayer, PlaybackSnapshot
+    from asonai.devices.contracts import PlaybackReplacementResult, PlaybackReplacementTicket
 
     async def scenario():
         player = PcmPlayer(sample_rate=16000, channels=1, output_device=None)
@@ -65,8 +65,8 @@ def test_settled_remote_tail_retires_only_its_old_player_owner(operation, succes
 
 
 def test_unconfirmed_remote_tail_does_not_claim_old_player_owner_stopped():
-    from voice_terminal.audio.player import PcmPlayer, PlaybackSnapshot
-    from voice_terminal.devices.contracts import PlaybackReplacementTicket
+    from asonai.audio.player import PcmPlayer, PlaybackSnapshot
+    from asonai.devices.contracts import PlaybackReplacementTicket
 
     async def scenario():
         player = PcmPlayer(sample_rate=16000, channels=1, output_device=None)
@@ -86,9 +86,9 @@ def test_unconfirmed_remote_tail_does_not_claim_old_player_owner_stopped():
 
 
 def test_confirmed_remote_preview_cancel_releases_output_barrier_without_erasing_history():
-    from voice_terminal.audio.player import PcmPlayer, PlaybackSnapshot
-    from voice_terminal.server.runtime_operations import runtime_operations
-    from voice_terminal.server.tts_voice_runtime import TtsVoiceOperationManager
+    from asonai.audio.player import PcmPlayer, PlaybackSnapshot
+    from asonai.server.runtime_operations import runtime_operations
+    from asonai.server.tts_voice_runtime import TtsVoiceOperationManager
 
     async def scenario():
         runtime = object.__new__(SessionRuntime)
@@ -106,7 +106,7 @@ def test_confirmed_remote_preview_cancel_releases_output_barrier_without_erasing
         runtime._remote_playback_lock = asyncio.Lock()
         outbox = RemotePlaybackOutbox(device_id="device-a", core_session_id="core-a",
             connection_generation=2, executor_generation=3, interaction_generation=4, stream_id="media-a")
-        from voice_terminal.devices.manager import Devices
+        from asonai.devices.manager import Devices
         runtime.devices = Devices(core_session_id="core-a")
         runtime.devices.connect("server")
         runtime.devices.connect("device-a")
@@ -176,7 +176,7 @@ def test_confirmed_remote_preview_cancel_releases_output_barrier_without_erasing
 
 @pytest.mark.parametrize("boundary", ["confirmed_stop", "unknown_stop", "successor"])
 def test_delayed_remote_enqueue_cannot_restore_a_revoked_player_owner(boundary):
-    from voice_terminal.audio.player import PcmPlayer, PlaybackSnapshot
+    from asonai.audio.player import PcmPlayer, PlaybackSnapshot
 
     async def scenario():
         entered, release = asyncio.Event(), asyncio.Event()
@@ -274,7 +274,7 @@ def test_device_acceptance_does_not_free_playback_buffer_credit() -> None:
 def test_remote_preview_slices_at_frame_aligned_chunk_boundaries() -> None:
     runtime = object.__new__(SessionRuntime)
     runtime._remote_playback_bindings = {}
-    from voice_terminal.devices.manager import Devices
+    from asonai.devices.manager import Devices
     runtime.devices = Devices(core_session_id="test-core")
     runtime.devices.connect("server")
     runtime.devices.connect("device-a")
@@ -492,7 +492,7 @@ def test_remote_pcm_tails_stay_with_their_key_and_cancel_never_flushes_old_audio
 
 
 def test_player_abort_retires_remote_pcm_tail_without_waiting_for_output_or_losing_binding() -> None:
-    from voice_terminal.audio.player import PcmPlayer
+    from asonai.audio.player import PcmPlayer
 
     async def scenario() -> None:
         outbox = RemotePlaybackOutbox(
@@ -943,7 +943,7 @@ def test_remote_output_waiter_does_not_finish_while_network_frames_are_unacknowl
 
 def test_empty_remote_playback_finishes_without_receipt_and_releases_binding() -> None:
     async def scenario() -> None:
-        from voice_terminal.devices.manager import InteractionLease
+        from asonai.devices.manager import InteractionLease
 
         lease = InteractionLease(
             device_id="device-a", connection_generation=2,
@@ -999,7 +999,7 @@ def test_remote_playback_outbox_keeps_only_monotonic_device_clock_progress() -> 
 
 def test_native_progress_keeps_submillisecond_tail_and_is_decoded_once(monkeypatch) -> None:
     async def scenario():
-        import voice_terminal.devices.remote_playback as playback
+        import asonai.devices.remote_playback as playback
         outbox = RemotePlaybackOutbox(device_id="device-a", core_session_id="core-a",
             connection_generation=2, executor_generation=3, interaction_generation=4, stream_id="media-a")
         await outbox.enqueue("speech-a", 16000, bytes(642))
@@ -1040,7 +1040,7 @@ def test_native_progress_keeps_submillisecond_tail_and_is_decoded_once(monkeypat
 
 
 def test_wire_progress_requires_native_facts_and_uses_the_original_media_lease() -> None:
-    from voice_terminal.server.http_api import _device_media_playback_progress
+    from asonai.server.http_api import _device_media_playback_progress
     lease = SimpleNamespace(device_id="device-a", connection_generation=2,
                             executor_generation=3, interaction_generation=4)
     raw = {"type": "playback.progress", "protocol_version": PROTOCOL_VERSION, "device_id": "device-a",
@@ -1157,7 +1157,7 @@ def test_remote_waiter_preserves_44583_samples_and_wakes_on_the_final_fact() -> 
         # distinguishes a consumed tail from seven samples still pending.
         partial = native_samples("speech-a", accepted=44_583, played=44_576,
             output_complete=False, sample_rate=32_000)
-        from voice_terminal.devices.playback_samples import decode_playback_samples
+        from asonai.devices.playback_samples import decode_playback_samples
         runtime._remote_playback_progress["speech-a"] = decode_playback_samples(partial, "speech-a").progress()
         waiter = asyncio.create_task(runtime.wait_remote_playback_output("speech-a", 1))
         await asyncio.sleep(0)

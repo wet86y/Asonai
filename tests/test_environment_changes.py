@@ -7,9 +7,9 @@ from unittest.mock import AsyncMock
 import pytest
 
 from tests.test_voice_interaction import runtime, packet
-from voice_terminal.agent.decision_envelope import Action, DecisionEnvelope, SpeechDecision
-from voice_terminal.shadow_agent.contracts import ShadowEvent
-from voice_terminal.server.websocket import SessionRuntime
+from asonai.agent.decision_envelope import Action, DecisionEnvelope, SpeechDecision
+from asonai.shadow_agent.contracts import ShadowEvent
+from asonai.server.websocket import SessionRuntime
 
 
 def test_only_new_utterances_and_distinct_sources_enter_request():
@@ -141,7 +141,7 @@ async def test_playback_completion_only_follows_up_when_requested(kind, follow_u
     from tests.test_secondary_mailbox import CapturingProvider, wait_for_calls, _finish_blocking_request
     from tests.test_speech_continuation import ContinuationHarness
     from tests.test_speech_continuation_window import complete, expire
-    from voice_terminal.shadow_agent.contracts import DurableVoiceEvent
+    from asonai.shadow_agent.contracts import DurableVoiceEvent
 
     class Provider(CapturingProvider):
         async def stream_events(self, messages, **kwargs):
@@ -289,7 +289,7 @@ def test_late_accepted_result_is_historical_and_does_not_clear_new_state():
 
 @pytest.mark.asyncio
 async def test_result_is_not_redelivered_when_receipt_is_retried():
-    from voice_terminal.shadow_agent.contracts import DurableVoiceEvent
+    from asonai.shadow_agent.contracts import DurableVoiceEvent
     ep = runtime()
     event = DurableVoiceEvent("durable-1", "触发一次", "agent")
     await ep.accept_durable_voice_event(event)
@@ -302,7 +302,7 @@ async def test_result_is_not_redelivered_when_receipt_is_retried():
 
 @pytest.mark.asyncio
 async def test_final_cites_the_actual_heard_record_not_an_unrelated_reply():
-    from voice_terminal.session.contracts import DeliveryReport
+    from asonai.session.contracts import DeliveryReport
 
     ep = runtime()
     ep.inputs.clear()
@@ -346,7 +346,7 @@ async def test_final_cites_the_actual_heard_record_not_an_unrelated_reply():
 @pytest.mark.asyncio
 @pytest.mark.parametrize("with_secondary", [False, True])
 async def test_new_result_records_are_referenced_once_even_before_an_unrelated_delivery(with_secondary):
-    from voice_terminal.session.contracts import DeliveryReport
+    from asonai.session.contracts import DeliveryReport
 
     ep = runtime()
     seen = []

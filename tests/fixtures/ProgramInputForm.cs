@@ -22,7 +22,7 @@ sealed class ProgramInputForm : Form
 
     ProgramInputForm()
     {
-        Text="VoxLock 输入就绪测试";
+        Text="Asonai 输入就绪测试";
         ClientSize=new Size(320,96);
         StartPosition=FormStartPosition.Manual;
         var area=Screen.PrimaryScreen.WorkingArea;
@@ -77,7 +77,7 @@ sealed class ProgramInputForm : Form
     {
         var name=new StringBuilder(128);
         int needed;
-        if(args.Length!=1||!args[0].StartsWith("VoxLockWait",StringComparison.Ordinal)||
+        if(args.Length!=1||!args[0].StartsWith("AsonaiWait",StringComparison.Ordinal)||
            !GetUserObjectInformation(GetThreadDesktop(GetCurrentThreadId()),2,name,name.Capacity*2,out needed)||
            name.ToString()!=args[0])return;
         Application.ThreadException+=delegate(object sender,System.Threading.ThreadExceptionEventArgs error){

@@ -2,7 +2,7 @@
 use super::{Frame, detector::Detector, local::LocalDetector};
 use crate::{native_screen::OriginalFrame, observation_client::parse_focus};
 use serde_json::{json, Value};
-use voxlock_overlay_filter::{AutoFilter, MAX_PIXELS};
+use asonai_overlay_filter::{AutoFilter, MAX_PIXELS};
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct WatchRegion {

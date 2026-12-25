@@ -8,12 +8,12 @@ import numpy as np
 import pytest
 import soundfile as sf
 
-from voice_terminal.devices.file_transfer import (
+from asonai.devices.file_transfer import (
     MAX_CHUNK_BYTES,
     DeviceFileTransferError,
     DeviceFileTransferStore,
 )
-from voice_terminal.tts.voices import MAX_IMPORT_BYTES, VoiceLibrary, VoiceLibraryError
+from asonai.tts.voices import MAX_IMPORT_BYTES, VoiceLibrary, VoiceLibraryError
 
 
 def _reference_wav() -> bytes:

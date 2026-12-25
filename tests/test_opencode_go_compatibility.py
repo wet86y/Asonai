@@ -3,14 +3,14 @@ from __future__ import annotations
 import asyncio
 import json
 
-from voice_terminal.agent.decision_envelope import SpeechDecisionEnvelopeStream
-from voice_terminal.agent.decision_schema import decision_schema
-from voice_terminal.config import AppConfig, LlmConfig
-from voice_terminal.providers.deepseek import DeepSeekClient
-from voice_terminal.session.context_frames import ContextFrame, ContextLane
-from voice_terminal.server.websocket import SessionRuntime
-from voice_terminal.session.ledger import SessionLedger
-from voice_terminal.session.runtime import ConversationRuntime
+from asonai.agent.decision_envelope import SpeechDecisionEnvelopeStream
+from asonai.agent.decision_schema import decision_schema
+from asonai.config import AppConfig, LlmConfig
+from asonai.providers.deepseek import DeepSeekClient
+from asonai.session.context_frames import ContextFrame, ContextLane
+from asonai.server.websocket import SessionRuntime
+from asonai.session.ledger import SessionLedger
+from asonai.session.runtime import ConversationRuntime
 
 
 def test_provider_profiles_and_process_override(monkeypatch):
@@ -32,7 +32,7 @@ def test_provider_profiles_and_process_override(monkeypatch):
     assert deepseek.model == "deepseek-flash"
     assert deepseek.api_key_env == "DEEPSEEK_API_KEY"
 
-    monkeypatch.setenv("VOICE_LLM_PROVIDER", "opencode_go")
+    monkeypatch.setenv("ASONAI_LLM_PROVIDER", "opencode_go")
     overridden = AppConfig.from_mapping({
         "llm": {
             "provider": "deepseek",
@@ -69,7 +69,7 @@ def test_opencode_go_headers_are_session_bound_and_do_not_change_payload_protoco
     )
     headers = client._request_headers(streaming=True)
     assert headers["Authorization"] == "Bearer secret-value"
-    assert headers["User-Agent"] == "voice-terminal-backend/0.6"
+    assert headers["User-Agent"] == "asonai-backend/0.6"
     assert headers["x-opencode-session"] == "conversation_a"
     assert headers["Accept"] == "text/event-stream"
     assert client._responses_payload(
@@ -147,7 +147,7 @@ def test_opencode_go_responses_sse_maps_to_existing_decision_envelope():
         assert captured["method"] == "POST"
         assert captured["url"].endswith("/responses")
         assert captured["headers"]["x-opencode-session"] == "conversation_a"
-        assert captured["headers"]["User-Agent"] == "voice-terminal-backend/0.6"
+        assert captured["headers"]["User-Agent"] == "asonai-backend/0.6"
         assert captured["json"]["model"] == "deepseek-flash"
         assert captured["json"]["text"]["format"]["strict"] is True
         assert decision.speak.state == "wait"

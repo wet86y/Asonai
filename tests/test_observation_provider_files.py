@@ -7,8 +7,8 @@ import hashlib
 import httpx
 import pytest
 
-from voice_terminal.providers.deepseek import DeepSeekClient
-from voice_terminal.screen_observation import ObservationExpired
+from asonai.providers.deepseek import DeepSeekClient
+from asonai.screen_observation import ObservationExpired
 
 
 def image(cycle=None):

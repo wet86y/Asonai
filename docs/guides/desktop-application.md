@@ -2,7 +2,7 @@
 
 开发和用户日常运行同一正式程序；分发入口是独立安装器。架构、目录、重装与迁移规则见[统一正式程序与分发安装器](unified-product-installer.md)，成品与验收记录见[当前交付](../releases/current-release.md)。
 
-本地正式入口为 `.local/VoiceTerminal.exe`（正式程序），安装器为 `.local/releases/installer/VoiceTerminalSetup.exe`（分发安装程序）。组件路径读取工作区 `portable.json`（第二版布局配置），均使用系统 WebView2（网页运行引擎）。`.local/VoiceTerminalUIDemo.exe`（前端演示入口）继续使用独立缓存。在项目根目录运行：
+本地正式入口为 `.local/Asonai.exe`（正式程序），安装器为 `.local/releases/installer/AsonaiSetup.exe`（分发安装程序）。组件路径读取工作区 `portable.json`（第二版布局配置），均使用系统 WebView2（网页运行引擎）。`.local/AsonaiUIDemo.exe`（前端演示入口）继续使用独立缓存。在项目根目录运行：
 
 ```powershell
 npm run desktop:start        # 与双击同一正式入口，读取已发布静态本体

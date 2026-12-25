@@ -7,8 +7,8 @@ from pathlib import Path
 from unittest.mock import AsyncMock, patch
 from types import SimpleNamespace
 
-from voice_terminal.config import load_config
-from voice_terminal.providers.minimax_tts import (
+from asonai.config import load_config
+from asonai.providers.minimax_tts import (
     MiniMaxEmotionUnsupported, MiniMaxTtsError, MiniMaxTtsSession, MiniMaxTtsClient,
 )
 
@@ -310,7 +310,7 @@ class MiniMaxTtsProtocolTests(unittest.IsolatedAsyncioTestCase):
         store_audio = session._store_audio
         try:
             self.assertIsNone(session.first_audio_ready_at)
-            with patch("voice_terminal.providers.minimax_tts.time") as clock:
+            with patch("asonai.providers.minimax_tts.time") as clock:
                 clock.monotonic.return_value = 10.0
 
                 def delayed_store(pcm):
@@ -386,7 +386,7 @@ class MiniMaxTtsProtocolTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_cache_failure_is_reported(self):
         session = self.session_with_events([{"data": {"audio": "0100"}}])
-        with patch("voice_terminal.providers.minimax_tts.tempfile.SpooledTemporaryFile", side_effect=OSError("disk full")):
+        with patch("asonai.providers.minimax_tts.tempfile.SpooledTemporaryFile", side_effect=OSError("disk full")):
             await session._receive_loop()
         with self.assertRaisesRegex(MiniMaxTtsError, "缓存写入失败"):
             await anext(session.audio_chunks())

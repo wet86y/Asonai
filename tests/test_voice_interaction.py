@@ -6,13 +6,13 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from voice_terminal.agent.episode import AgentEpisodeRuntime
-from voice_terminal.agent.shadow_registry import VoiceShadowRegistry
-from voice_terminal.agent.decision_envelope import Action, DecisionEnvelope, SpeechDecision, provider_schema_diagnostics
-from voice_terminal.agent.root_scheduler import RootMailbox
-from voice_terminal.session.ledger import SessionLedger
-from voice_terminal.session.runtime import ConversationRuntime
-from voice_terminal.providers.deepseek import DeepSeekClient
+from asonai.agent.episode import AgentEpisodeRuntime
+from asonai.agent.shadow_registry import VoiceShadowRegistry
+from asonai.agent.decision_envelope import Action, DecisionEnvelope, SpeechDecision, provider_schema_diagnostics
+from asonai.agent.root_scheduler import RootMailbox
+from asonai.session.ledger import SessionLedger
+from asonai.session.runtime import ConversationRuntime
+from asonai.providers.deepseek import DeepSeekClient
 
 
 def runtime():
@@ -284,7 +284,7 @@ async def test_device_pending_read_is_shared_and_next_page_uses_frozen_revision(
 
 @pytest.mark.asyncio
 async def test_new_root_activation_does_not_reuse_old_receipt():
-    from voice_terminal.shadow_agent.contracts import ShadowEvent
+    from asonai.shadow_agent.contracts import ShadowEvent
     ledger = SessionLedger()
     ledger.action_fact("old","请求根代理","已同步",source="甲",pending=True,activation="A")
     ledger.action_fact("new","请求根代理","已同步",source="乙",pending=True,activation="B")
@@ -344,7 +344,7 @@ async def test_diary_preview_and_formal_read_share_one_body_and_confirm_on_succe
 
 @pytest.mark.asyncio
 async def test_root_delivery_identity_survives_repair_but_playback_cause_is_independent():
-    from voice_terminal.agent.runtime_events import RecoverySignal
+    from asonai.agent.runtime_events import RecoverySignal
 
     ep = runtime()
     ep.root_request_valid = lambda epoch: epoch == ep.ledger.shadow_context_epoch

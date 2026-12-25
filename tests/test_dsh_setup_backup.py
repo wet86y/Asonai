@@ -2,7 +2,7 @@
 from pathlib import Path
 import json
 import pytest
-from voice_terminal.dsh.profile import migrate_plugin_patch, migrate_schedule_patch
+from asonai.dsh.profile import migrate_plugin_patch, migrate_schedule_patch
 
 
 def test_setup_no_longer_copies_environment_or_creates_source_archives():
@@ -10,13 +10,13 @@ def test_setup_no_longer_copies_environment_or_creates_source_archives():
     assert 'Save-RuntimeBackup' not in script
     assert 'source.backup' not in script
     assert 'Get-LocalContext' in script
-    assert 'voice_terminal.dsh.install' in script
+    assert 'asonai.dsh.install' in script
 
 
 @pytest.mark.parametrize('native_enabled', [False, True])
 def test_patch_respects_native_task_selection(tmp_path, native_enabled):
     selected = '- id: schedule\n  disabled: true\n- id: ui-schedule\n  disabled: true\n'
-    preserved = '- id: llm\n  config:\n    model: saved-model\n- id: voice-terminal-shadow-bridge\n  name: "@voice-terminal/dsh-shadow-bridge"\n  config:\n    workspaceId: saved-workspace\n'
+    preserved = '- id: llm\n  config:\n    model: saved-model\n- id: asonai-shadow-bridge\n  name: "@asonai/dsh-shadow-bridge"\n  config:\n    workspaceId: saved-workspace\n'
     patch = tmp_path / 'cordis.patch.yml'
     patch.write_text(preserved + selected, encoding='utf-8')
     for _ in range(2):

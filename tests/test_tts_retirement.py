@@ -9,10 +9,10 @@ from unittest.mock import AsyncMock
 
 import httpx
 
-from voice_terminal.config import AppConfig, PersonaConfig
-from voice_terminal.server.product import ProductSettingsStore
-from voice_terminal.server.websocket import SessionRuntime, create_app
-from voice_terminal.tts.router import TtsBackendRouter
+from asonai.config import AppConfig, PersonaConfig
+from asonai.server.product import ProductSettingsStore
+from asonai.server.websocket import SessionRuntime, create_app
+from asonai.tts.router import TtsBackendRouter
 
 
 def test_legacy_local_settings_migrate_without_starting_a_worker():

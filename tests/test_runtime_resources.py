@@ -11,17 +11,17 @@ from unittest.mock import patch
 
 import pytest
 
-from voice_terminal.resources import ResourcePolicy, ResourceRegistry, aggregate_resource_status, model_thread_budget, registry
-from voice_terminal.analysis.worker import AnalysisLane
-from voice_terminal.audio.shared import SharedAudio, SharedAudioReader, capabilities
+from asonai.resources import ResourcePolicy, ResourceRegistry, aggregate_resource_status, model_thread_budget, registry
+from asonai.analysis.worker import AnalysisLane
+from asonai.audio.shared import SharedAudio, SharedAudioReader, capabilities
 
 
 def test_analysis_reuses_initialized_policy_without_reopening_it(tmp_path, monkeypatch):
     from unittest.mock import AsyncMock
-    from voice_terminal.analysis.client import AnalysisClient
+    from asonai.analysis.client import AnalysisClient
     path = tmp_path / "policy.json"
     path.write_text('{"shared_audio":false}')
-    monkeypatch.setenv("VOICE_RESOURCE_POLICY", str(path))
+    monkeypatch.setenv("ASONAI_RESOURCE_POLICY", str(path))
     client = AnalysisClient("unused")
     client._analyze = AsyncMock(return_value={})
     with patch.object(ResourcePolicy, "load", side_effect=AssertionError("分析请求重读策略")):
@@ -42,26 +42,26 @@ def test_policy_does_not_change_legacy_threads_and_overrides_only_selected_role(
 
 def test_explicit_model_thread_budget_matches_native_libraries(monkeypatch):
     env = ResourcePolicy({"asr": 2}).environment("asr", parent={})
-    monkeypatch.setenv("VOICE_MODEL_THREADS", env["VOICE_MODEL_THREADS"])
+    monkeypatch.setenv("ASONAI_MODEL_THREADS", env["ASONAI_MODEL_THREADS"])
     assert model_thread_budget() == 2
     assert all(env[name] == "2" for name in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS"))
 
 
 def test_invalid_model_thread_budget_keeps_original_default(monkeypatch):
     for value in ("0", "bad", "1000"):
-        monkeypatch.setenv("VOICE_MODEL_THREADS", value)
+        monkeypatch.setenv("ASONAI_MODEL_THREADS", value)
         assert model_thread_budget() == 4
 
 
 def test_vad_backend_defaults_to_auto_and_managed_pre_schema_policy_uses_it_without_writing(tmp_path, monkeypatch):
-    import voice_terminal.resources as resources
+    import asonai.resources as resources
 
     path = tmp_path / "runtime-resources.json"
     legacy = {"native_threads": {"voice": 4}, "vad_backend": "funasr", "shared_audio": True,
               "disk_history": False, "history_cache_bytes": 8 * 1024 * 1024}
     path.write_text(json.dumps(legacy), encoding="utf-8")
     monkeypatch.setattr(resources.AppPaths, "resolve", lambda root=None: SimpleNamespace(config=tmp_path))
-    monkeypatch.setenv("VOICE_RESOURCE_POLICY", str(path))
+    monkeypatch.setenv("ASONAI_RESOURCE_POLICY", str(path))
 
     assert ResourcePolicy({}).vad_backend == "auto"
     loaded = ResourcePolicy.load()
@@ -72,7 +72,7 @@ def test_vad_backend_defaults_to_auto_and_managed_pre_schema_policy_uses_it_with
 
 @pytest.mark.parametrize("backend", ["funasr", "onnx"])
 def test_current_managed_policy_schema_preserves_explicit_backend(tmp_path, monkeypatch, backend):
-    import voice_terminal.resources as resources
+    import asonai.resources as resources
 
     managed = tmp_path / "managed"
     managed.mkdir()
@@ -81,13 +81,13 @@ def test_current_managed_policy_schema_preserves_explicit_backend(tmp_path, monk
               "disk_history": False, "history_cache_bytes": 8 * 1024 * 1024}
     path.write_text(json.dumps(current), encoding="utf-8")
     monkeypatch.setattr(resources.AppPaths, "resolve", lambda root=None: SimpleNamespace(config=managed))
-    monkeypatch.setenv("VOICE_RESOURCE_POLICY", str(path))
+    monkeypatch.setenv("ASONAI_RESOURCE_POLICY", str(path))
 
     assert ResourcePolicy.load().vad_backend == backend
 
 
 def test_custom_policy_path_without_schema_preserves_explicit_backend(tmp_path, monkeypatch):
-    import voice_terminal.resources as resources
+    import asonai.resources as resources
 
     managed = tmp_path / "managed"
     custom = tmp_path / "custom"
@@ -95,7 +95,7 @@ def test_custom_policy_path_without_schema_preserves_explicit_backend(tmp_path, 
     path = custom / "runtime-resources.json"
     path.write_text(json.dumps({"vad_backend": "funasr", "native_threads": {"voice": 3}}), encoding="utf-8")
     monkeypatch.setattr(resources.AppPaths, "resolve", lambda root=None: SimpleNamespace(config=managed))
-    monkeypatch.setenv("VOICE_RESOURCE_POLICY", str(path))
+    monkeypatch.setenv("ASONAI_RESOURCE_POLICY", str(path))
 
     assert ResourcePolicy.load().vad_backend == "funasr"
 
@@ -167,10 +167,10 @@ def test_shared_audio_signature_generation_and_native_lifetime(tmp_path, monkeyp
     if os.name != "nt":
         pytest.skip("共享音频默认只对 Windows（操作系统）管理进程启用")
     path = tmp_path / "policy.json"; path.write_text('{"shared_audio":true}')
-    monkeypatch.setenv("VOICE_RESOURCE_POLICY", str(path))
-    monkeypatch.setenv("VOICE_APP_INSTANCE_ID", "test-instance")
-    monkeypatch.setenv("VOICE_APP_INTERNAL_TOKEN", "test-secret")
-    monkeypatch.setenv("VOICE_APP_SERVICE_GENERATION", "test-generation")
+    monkeypatch.setenv("ASONAI_RESOURCE_POLICY", str(path))
+    monkeypatch.setenv("ASONAI_APP_INSTANCE_ID", "test-instance")
+    monkeypatch.setenv("ASONAI_APP_INTERNAL_TOKEN", "test-secret")
+    monkeypatch.setenv("ASONAI_APP_SERVICE_GENERATION", "test-generation")
     owner = SharedAudio(b"\x01\0" * 160, capabilities(), "request")
     try:
         bad = {**owner.reference, "size": 100}
@@ -191,8 +191,8 @@ def test_shared_audio_signature_generation_and_native_lifetime(tmp_path, monkeyp
 
 def test_thread_policy_is_applied_before_numpy_import(tmp_path):
     path = tmp_path / "policy.json"; path.write_text('{"native_threads":{"voice":4}}')
-    code = "from voice_terminal.resources import bootstrap_resources; bootstrap_resources('voice'); import numpy; import os; print(os.environ['OPENBLAS_NUM_THREADS'])"
-    result = subprocess.run([sys.executable, "-c", code], env={**os.environ, "VOICE_RESOURCE_POLICY": str(path)},
+    code = "from asonai.resources import bootstrap_resources; bootstrap_resources('voice'); import numpy; import os; print(os.environ['OPENBLAS_NUM_THREADS'])"
+    result = subprocess.run([sys.executable, "-c", code], env={**os.environ, "ASONAI_RESOURCE_POLICY": str(path)},
                             capture_output=True, text=True, check=True, timeout=30)
     assert result.stdout.strip() == "4"
 
@@ -208,18 +208,18 @@ def checked(name, *args, **kwargs):
     return original(name, *args, **kwargs)
 builtins.__import__ = checked
 """, encoding="utf-8")
-    env = {**os.environ, "VOICE_RESOURCE_POLICY": str(path),
+    env = {**os.environ, "ASONAI_RESOURCE_POLICY": str(path),
            "PYTHONPATH": os.pathsep.join((str(tmp_path), str(Path.cwd()), os.environ.get("PYTHONPATH", "")))}
-    result = subprocess.run([sys.executable, "-m", "voice_terminal.speaker.worker", "--help"],
+    result = subprocess.run([sys.executable, "-m", "asonai.speaker.worker", "--help"],
                             env=env, capture_output=True, text=True, timeout=30)
     assert result.returncode == 0, result.stderr
 
 
 def test_voice_hardware_status_never_imports_torch(monkeypatch):
-    from voice_terminal import compute
+    from asonai import compute
     cached = {"models": {}, "gpu": {}, "backends": {}, "system_memory": {}}
-    monkeypatch.setenv("VOICE_RESOURCE_ROLE", "voice")
-    monkeypatch.setenv("VOICE_HARDWARE_CAPABILITIES", json.dumps(cached))
+    monkeypatch.setenv("ASONAI_RESOURCE_ROLE", "voice")
+    monkeypatch.setenv("ASONAI_HARDWARE_CAPABILITIES", json.dumps(cached))
     monkeypatch.setattr(compute, "_capabilities", None)
     with patch.object(compute, "_backend_hardware_status", side_effect=AssertionError("不应在主服务加载后端")):
         assert compute.hardware_status()["models"] == {}
@@ -227,7 +227,7 @@ def test_voice_hardware_status_never_imports_torch(monkeypatch):
 
 def test_conversion_keys_preserve_amplitude_precision_and_sample_range():
     import numpy as np
-    from voice_terminal.audio.allocation import AudioAllocation
+    from asonai.audio.allocation import AudioAllocation
     pcm = np.array([-32768, -120, 0, 150, 32767], dtype="<i2").tobytes()
     allocation = AudioAllocation(pcm)
     raw = allocation.samples(sample_rate=16000, precision="float64", amplitude="int16")
@@ -244,10 +244,10 @@ def test_conversion_keys_preserve_amplitude_precision_and_sample_range():
 
 
 def test_audio_range_reuse_remains_bounded_and_invalidates_on_append(tmp_path, monkeypatch):
-    from voice_terminal.audio.ring_buffer import PcmRingBuffer
-    from voice_terminal.controller.turn_workspace import CurrentTurnAudioBuffer, AudioFrame
+    from asonai.audio.ring_buffer import PcmRingBuffer
+    from asonai.controller.turn_workspace import CurrentTurnAudioBuffer, AudioFrame
     path = tmp_path / "policy.json"; path.write_text('{"shared_audio":true}')
-    monkeypatch.setenv("VOICE_RESOURCE_POLICY", str(path))
+    monkeypatch.setenv("ASONAI_RESOURCE_POLICY", str(path))
     ring = PcmRingBuffer(12)
     for chunk in (b"abcd", b"efgh", b"ijkl"):
         ring.append(chunk)
@@ -267,17 +267,17 @@ def test_audio_range_reuse_remains_bounded_and_invalidates_on_append(tmp_path, m
 
 @pytest.mark.parametrize("crash", [False, True])
 def test_shared_mapping_survives_owner_close_until_receiver_finishes_or_dies(tmp_path, monkeypatch, crash):
-    monkeypatch.setenv('VOICE_TEST_REPO_ROOT', str(Path(__file__).resolve().parents[1]))
+    monkeypatch.setenv('ASONAI_TEST_REPO_ROOT', str(Path(__file__).resolve().parents[1]))
     if os.name != "nt":
         pytest.skip("Windows（操作系统）共享映射生命周期")
     path = tmp_path / "policy.json"; path.write_text('{"shared_audio":true}')
-    for key, value in {"VOICE_RESOURCE_POLICY": str(path), "VOICE_APP_INSTANCE_ID": "test-instance",
-                       "VOICE_APP_INTERNAL_TOKEN": "test-secret", "VOICE_APP_SERVICE_GENERATION": "host"}.items():
+    for key, value in {"ASONAI_RESOURCE_POLICY": str(path), "ASONAI_APP_INSTANCE_ID": "test-instance",
+                       "ASONAI_APP_INTERNAL_TOKEN": "test-secret", "ASONAI_APP_SERVICE_GENERATION": "host"}.items():
         monkeypatch.setenv(key, value)
     child_code = """
 import json, sys
-sys.path.insert(0, __import__('os').environ['VOICE_TEST_REPO_ROOT'])
-from voice_terminal.audio.shared import SharedAudioReader, capabilities
+sys.path.insert(0, __import__('os').environ['ASONAI_TEST_REPO_ROOT'])
+from asonai.audio.shared import SharedAudioReader, capabilities
 print(json.dumps(capabilities()), flush=True)
 reader = SharedAudioReader(json.loads(sys.stdin.readline()), 'request', 1024)
 print('opened', flush=True)
@@ -291,7 +291,7 @@ print('finished', flush=True)
         from multiprocessing.shared_memory import SharedMemory
         process = await asyncio.create_subprocess_exec(sys.executable, "-c", child_code,
             stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
-            env={**os.environ, "VOICE_APP_SERVICE_GENERATION": "receiver"})
+            env={**os.environ, "ASONAI_APP_SERVICE_GENERATION": "receiver"})
         owner = None
         try:
             # Windows（操作系统）的虚拟环境启动器可能另起业务进程；必须用工作进程报告的身份。

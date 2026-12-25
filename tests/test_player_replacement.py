@@ -5,18 +5,18 @@ import asyncio
 import numpy as np
 import pytest
 
-from voice_terminal.audio.player import PcmPlayer
-from voice_terminal.devices.contracts import PlaybackOutcomeUnknown
-from voice_terminal.agent.options import AgentOptions
-from voice_terminal.tts.alignment import DeliveryResolver
-from voice_terminal.controller.episode_output import EpisodeSpeechOutput, SpeechHandle
-from voice_terminal.agent.decision_application import apply_decision_v06
-from voice_terminal.agent.decision_envelope import DecisionEnvelope, SpeechDecision
+from asonai.audio.player import PcmPlayer
+from asonai.devices.contracts import PlaybackOutcomeUnknown
+from asonai.agent.options import AgentOptions
+from asonai.tts.alignment import DeliveryResolver
+from asonai.controller.episode_output import EpisodeSpeechOutput, SpeechHandle
+from asonai.agent.decision_application import apply_decision_v06
+from asonai.agent.decision_envelope import DecisionEnvelope, SpeechDecision
 
 
 def harness(monkeypatch, rate=1000, channels=1, remaining_ms=1000):
     clock = SimpleNamespace(now=10.0)
-    monkeypatch.setattr("voice_terminal.audio.player.time.monotonic", lambda: clock.now)
+    monkeypatch.setattr("asonai.audio.player.time.monotonic", lambda: clock.now)
     rendered, started = [], []
     player = PcmPlayer(sample_rate=rate, channels=channels, output_device=None,
                        on_audio_rendered=rendered.append, on_playback_started=started.append)
@@ -38,7 +38,7 @@ def render(player, clock, milliseconds=20):
 
 def transaction_harness(monkeypatch):
     clock = SimpleNamespace(now=10.0)
-    monkeypatch.setattr("voice_terminal.audio.player.time.monotonic", lambda: clock.now)
+    monkeypatch.setattr("asonai.audio.player.time.monotonic", lambda: clock.now)
     player = PcmPlayer(sample_rate=1000, channels=1, output_device=None)
     player.allow("old")
     player.enqueue("old", np.full(1020, 10000, dtype="<i2").tobytes())
@@ -228,7 +228,7 @@ def test_delayed_old_settlement_cannot_replace_new_delivery_frontier():
 def test_stop_receipt_does_not_block_new_speech_or_change_its_fixed_prefix(monkeypatch):
     async def scenario():
         from tests.test_speech_continuation import ContinuationHarness, FIRST_TEXT
-        from voice_terminal.agent.episode import AgentEpisodeRuntime
+        from asonai.agent.episode import AgentEpisodeRuntime
         harness = ContinuationHarness()
         release = asyncio.Event()
         calls = []
@@ -283,7 +283,7 @@ def test_stop_receipt_does_not_block_new_speech_or_change_its_fixed_prefix(monke
 
 def test_model_dispatch_runs_while_captured_stop_receipt_is_pending():
     async def scenario():
-        from voice_terminal.agent.episode import AgentEpisodeRuntime
+        from asonai.agent.episode import AgentEpisodeRuntime
         receipt = asyncio.get_running_loop().create_future()
         async def dispatch(*_args, **_kwargs):
             assert runtime._dispatch_starting

@@ -20,7 +20,7 @@ export function projectDevices({ hostId = 'program-host', remote = false, ready 
     self_device_id: deviceId, interaction_device_id: null, voice_device_id: hostId, interaction_generation: 1,
     devices: [{ device_id: hostId, name: '书房', connected: true, connection_generation: 1, executor_generation: 1,
       capabilities: [], workspaces: [] }] } as unknown as DeviceState
-  window.__VOICE_APPLICATION__ = { managed: true, origin: 'http://127.0.0.1:42123',
+  window.__ASONAI_APPLICATION__ = { managed: true, origin: 'http://127.0.0.1:42123',
     voice_api_url: 'http://127.0.0.1:43876', voice_ws_url: 'ws://127.0.0.1:43876/ws',
-    ...window.__VOICE_APPLICATION__, remote_mode: remote, host_id: hostId, business_ready: ready }
+    ...window.__ASONAI_APPLICATION__, remote_mode: remote, host_id: hostId, business_ready: ready }
 }

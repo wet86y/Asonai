@@ -386,9 +386,9 @@ fn is_log_file(name: &str) -> bool {
 fn create_archive_file(destination: &Path, timestamp: u64) -> Result<(PathBuf, File), String> {
     for suffix in 0..1000u32 {
         let file_name = if suffix == 0 {
-            format!("VoiceTerminal-logs-{timestamp}.zip")
+            format!("Asonai-logs-{timestamp}.zip")
         } else {
-            format!("VoiceTerminal-logs-{timestamp}-{suffix}.zip")
+            format!("Asonai-logs-{timestamp}-{suffix}.zip")
         };
         let path = destination.join(file_name);
         match OpenOptions::new().write(true).create_new(true).open(&path) {

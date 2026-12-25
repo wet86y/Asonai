@@ -7,16 +7,16 @@ from pathlib import Path
 from unittest.mock import patch
 from dataclasses import replace
 
-from voice_terminal.speaker.contracts import SpeakerObservation, SpeakerState
-from voice_terminal.speaker.enrollment import (
+from asonai.speaker.contracts import SpeakerObservation, SpeakerState
+from asonai.speaker.enrollment import (
     EnrollmentRejectedError,
     centroid_of,
     check_segments,
 )
-from voice_terminal.speaker.protocol import decode_pcm, encode_pcm
-from voice_terminal.speaker.registry import SpeakerProfileStore
-from voice_terminal.speaker.state import SpeakerStateMachine
-from voice_terminal.speaker.worker import SpeakerWorkerEngine
+from asonai.speaker.protocol import decode_pcm, encode_pcm
+from asonai.speaker.registry import SpeakerProfileStore
+from asonai.speaker.state import SpeakerStateMachine
+from asonai.speaker.worker import SpeakerWorkerEngine
 
 
 def observation(score: float | None, *, turn_id: str = "turn", generation: int = 1,
@@ -57,22 +57,22 @@ class SpeakerStateTests(unittest.TestCase):
         self.assertIsNone(self.machine._last_owner_confirmed_at)
 
     def test_continuity_clock_only_refreshes_for_new_eligible_evidence(self) -> None:
-        with patch("voice_terminal.speaker.state.time.monotonic", return_value=100.0):
+        with patch("asonai.speaker.state.time.monotonic", return_value=100.0):
             self.machine.observe(observation(0.8))
-        with patch("voice_terminal.speaker.state.time.monotonic", return_value=103.0):
+        with patch("asonai.speaker.state.time.monotonic", return_value=103.0):
             self.machine.decision()
             self.machine.observe(observation(None, quality="insufficient_speech"))
         self.assertEqual(self.machine._last_owner_confirmed_at, 100.0)
         self.machine.reset(turn_id="next", generation=2)
-        with patch("voice_terminal.speaker.state.time.monotonic", return_value=106.0):
+        with patch("asonai.speaker.state.time.monotonic", return_value=106.0):
             self.machine.observe(observation(0.55, turn_id="next", generation=2))
             self.assertEqual(self.machine.decision().state, SpeakerState.NON_OWNER_CONFIRMED)
 
     def test_new_valid_evidence_refreshes_after_observation_tail_is_full(self) -> None:
-        with patch("voice_terminal.speaker.state.time.monotonic", return_value=100.0):
+        with patch("asonai.speaker.state.time.monotonic", return_value=100.0):
             for index in range(64):
                 self.machine.observe(replace(observation(0.8), window_ended_sample=24000 + index * 8000))
-        with patch("voice_terminal.speaker.state.time.monotonic", return_value=103.0):
+        with patch("asonai.speaker.state.time.monotonic", return_value=103.0):
             self.machine.observe(replace(observation(0.8), window_ended_sample=600000))
         self.assertEqual(len(self.machine.observations), 64)
         self.assertEqual(self.machine._last_owner_confirmed_at, 103.0)
@@ -276,7 +276,7 @@ class SpeakerWorkerTests(unittest.TestCase):
 
 class SpeakerStorageTests(unittest.TestCase):
     def test_scoring_and_status_use_committed_vectors_until_the_next_review(self):
-        from voice_terminal.speaker.router import SpeakerRouter
+        from asonai.speaker.router import SpeakerRouter
         with tempfile.TemporaryDirectory() as directory:
             store = SpeakerProfileStore(Path(directory), model_id="test")
             store.replace_templates([("一", (1., 0.), {}), ("二", (0., 1.), {})],
@@ -301,21 +301,21 @@ class SpeakerStorageTests(unittest.TestCase):
             self.assertIsNone(router.score_embedding((0., 1.)))
 
     def test_scoring_error_uses_next_included_template_but_a_normal_low_score_is_final(self):
-        from voice_terminal.config import SpeakerConfig
-        from voice_terminal.speaker.router import SpeakerRouter
-        from voice_terminal.speaker.session import SessionSpeakerPolicy
+        from asonai.config import SpeakerConfig
+        from asonai.speaker.router import SpeakerRouter
+        from asonai.speaker.session import SessionSpeakerPolicy
         with tempfile.TemporaryDirectory() as directory:
             store = SpeakerProfileStore(Path(directory), model_id="test")
             store.replace_templates([("一", (1., 0.), {}), ("二", (0., 1.), {}), ("三", (1., 0.), {})])
             store.set_template_centroid(next(iter(store.templates)), False)
             router = SpeakerRouter(store)
-            with patch("voice_terminal.speaker.router.cosine_score", side_effect=[ValueError(), None, .75]) as score:
+            with patch("asonai.speaker.router.cosine_score", side_effect=[ValueError(), None, .75]) as score:
                 self.assertEqual(router.score_embedding((1., 0.)), .75)
                 self.assertEqual([call.args[1] for call in score.call_args_list[1:]], [(0., 1.), (1., 0.)])
-            with patch("voice_terminal.speaker.router.cosine_score", return_value=-1.) as score:
+            with patch("asonai.speaker.router.cosine_score", return_value=-1.) as score:
                 self.assertEqual(router.score_embedding((1., 0.)), -1.)
                 score.assert_called_once()
-            with patch("voice_terminal.speaker.router.cosine_score", side_effect=RuntimeError()):
+            with patch("asonai.speaker.router.cosine_score", side_effect=RuntimeError()):
                 self.assertEqual(router.score_embedding((1., 0.)), -1.)
                 policy = SessionSpeakerPolicy(SpeakerConfig(session_weight=.8), router.score_embedding)
                 policy.session_centroid = (1., 0.)
@@ -332,7 +332,7 @@ class SpeakerStorageTests(unittest.TestCase):
             store.set_runtime_fingerprint(fingerprint, probe=(1., 0.))
             original = store.path.read_bytes(), store.probe_path.read_bytes(), store.vectors(scoring=True)
             prepared = store.prepare()
-            with patch("voice_terminal.speaker.registry._SpeakerProfile._write_json", side_effect=OSError("write failed")):
+            with patch("asonai.speaker.registry._SpeakerProfile._write_json", side_effect=OSError("write failed")):
                 with self.assertRaises(OSError):
                     store.replace_templates([("新", (0., 1.), {})], fingerprint=fingerprint, probe=(0., 1.))
             self.assertFalse(store.publish(prepared))

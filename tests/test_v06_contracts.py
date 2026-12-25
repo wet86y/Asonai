@@ -5,32 +5,32 @@ from types import SimpleNamespace
 
 import pytest
 
-import voice_terminal.agent.episode as episode_module
-from voice_terminal.agent.decision_envelope import (
+import asonai.agent.episode as episode_module
+from asonai.agent.decision_envelope import (
     DecisionEnvelope,
     EnvelopeError,
     SpeechDecision,
     SpeechDecisionEnvelopeStream,
 )
-from voice_terminal.agent.episode import AgentDecisionScheduler, AgentEpisodeRuntime
-from voice_terminal.agent.options import AgentOptions
-from voice_terminal.agent.region_input import RegionInput
-from voice_terminal.agent.sentences import SentenceStore, map_refinement
-from voice_terminal.config import AppConfig, load_config
-from voice_terminal.controller.episode_output import EpisodeSpeechOutput, SpeechHandle
-from voice_terminal.controller.episode_controller import EpisodeController
-from voice_terminal.controller.realtime_controller import RealtimeController
-from voice_terminal.controller.speech_pipeline import SpeechPipeline
-from voice_terminal.core.state import RuntimeState
-from voice_terminal.audio.player import PlaybackSnapshot
-from voice_terminal.core.events import event
-from voice_terminal.providers.deepseek import DeepSeekClient
-from voice_terminal.server.snapshot import ProtocolSequencer
-from voice_terminal.server.websocket import SessionRuntime
-from voice_terminal.session.contracts import DeliveryReport
-from voice_terminal.session.conversation_log import ASSISTANT_SPEECH, SYSTEM_SPEECH, USER_TURN
-from voice_terminal.session.ledger import SessionLedger
-from voice_terminal.session.runtime import ConversationRuntime
+from asonai.agent.episode import AgentDecisionScheduler, AgentEpisodeRuntime
+from asonai.agent.options import AgentOptions
+from asonai.agent.region_input import RegionInput
+from asonai.agent.sentences import SentenceStore, map_refinement
+from asonai.config import AppConfig, load_config
+from asonai.controller.episode_output import EpisodeSpeechOutput, SpeechHandle
+from asonai.controller.episode_controller import EpisodeController
+from asonai.controller.realtime_controller import RealtimeController
+from asonai.controller.speech_pipeline import SpeechPipeline
+from asonai.core.state import RuntimeState
+from asonai.audio.player import PlaybackSnapshot
+from asonai.core.events import event
+from asonai.providers.deepseek import DeepSeekClient
+from asonai.server.snapshot import ProtocolSequencer
+from asonai.server.websocket import SessionRuntime
+from asonai.session.contracts import DeliveryReport
+from asonai.session.conversation_log import ASSISTANT_SPEECH, SYSTEM_SPEECH, USER_TURN
+from asonai.session.ledger import SessionLedger
+from asonai.session.runtime import ConversationRuntime
 
 
 def request_snapshot(messages):
@@ -711,7 +711,7 @@ def test_explicit_barge_in_cancels_audio_only_after_passive_onset():
 
 def test_post_request_token_count_does_not_block_the_realtime_event_loop(monkeypatch):
     from threading import Event, get_ident
-    from voice_terminal.agent import context_budget
+    from asonai.agent import context_budget
 
     async def scenario():
         entered, release = Event(), Event()
@@ -747,8 +747,8 @@ def test_post_request_token_count_does_not_block_the_realtime_event_loop(monkeyp
 
 
 def test_post_request_budget_falls_back_when_tokenizer_is_unavailable(monkeypatch):
-    from voice_terminal.agent import context_budget
-    from voice_terminal.session.context_frames import ContextFrame, ContextLane
+    from asonai.agent import context_budget
+    from asonai.session.context_frames import ContextFrame, ContextLane
 
     monkeypatch.setattr(context_budget, "_encoding", lambda: None)
     messages = [ContextFrame.make(ContextLane.HISTORY, "user", "中文 hello")]
@@ -1188,9 +1188,9 @@ def test_tts_session_started_before_first_pcm_waits_for_user_release():
 @pytest.mark.parametrize("display_state", ["untouched", "show", "invalid", "inactive", "stale"])
 def test_runtime_uses_json_mode_and_promotes_only_valid_envelope(display_state):
     async def scenario():
-        from voice_terminal.core.event_bus import EventBus
-        from voice_terminal.server.floating_display import FloatingDisplaySession
-        from voice_terminal.devices.manager import Devices
+        from asonai.core.event_bus import EventBus
+        from asonai.server.floating_display import FloatingDisplaySession
+        from asonai.devices.manager import Devices
 
         seen = {}
         delivered = []

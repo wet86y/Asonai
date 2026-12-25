@@ -15,20 +15,20 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from unittest.mock import AsyncMock, PropertyMock, patch, ANY
 
-from voice_terminal.config import AppConfig, PersonaConfig
-from voice_terminal.config import COMPUTE_MODEL_IDS
-from voice_terminal.devices.capture_router import SelectableCapturePort
-from voice_terminal.devices.media_protocol import MediaFrame, MediaProtocolError
-from voice_terminal.devices.pcm_stream import PcmInputStream
-from voice_terminal.devices.remote_capture import RemoteAudioCapture, RemoteAudioCaptureError
-from voice_terminal.devices.router import DeviceOutcomeUnknown
-from voice_terminal.model_registry.service import ModelRegistryService
-from voice_terminal.server.product import ProductSettingsStore
-from voice_terminal.server.websocket import SessionRuntime, create_app
-from voice_terminal.devices.trust import (
+from asonai.config import AppConfig, PersonaConfig
+from asonai.config import COMPUTE_MODEL_IDS
+from asonai.devices.capture_router import SelectableCapturePort
+from asonai.devices.media_protocol import MediaFrame, MediaProtocolError
+from asonai.devices.pcm_stream import PcmInputStream
+from asonai.devices.remote_capture import RemoteAudioCapture, RemoteAudioCaptureError
+from asonai.devices.router import DeviceOutcomeUnknown
+from asonai.model_registry.service import ModelRegistryService
+from asonai.server.product import ProductSettingsStore
+from asonai.server.websocket import SessionRuntime, create_app
+from asonai.devices.trust import (
     device_request_proof_message, pairing_proof_message, parse_ed25519_public_key,
 )
-from voice_terminal.session.conversation_log import SYSTEM_SPEECH, USER_TURN
+from asonai.session.conversation_log import SYSTEM_SPEECH, USER_TURN
 
 
 class FakeVault:
@@ -53,7 +53,7 @@ class FakeVault:
 class ProductApiTests(unittest.TestCase):
     async def _mock_compute_operation(self, body, *, ticket, result=None, failure=None):
         """模拟已接纳的后台事务，保留真实运行状态及失败记录。"""
-        from voice_terminal.server.runtime_operations import runtime_operation
+        from asonai.server.runtime_operations import runtime_operation
         async with runtime_operation(self.runtime, f"compute_device:{body['model_id']}", "测试设备切换", ticket=ticket):
             if failure:
                 raise failure
@@ -92,7 +92,7 @@ class ProductApiTests(unittest.TestCase):
             registry_path=self.root / "config" / "model-registry.json",
             vault=FakeVault(),
         )
-        with patch.dict(os.environ, {"VOICE_WEB_ORIGINS": "http://127.0.0.1:9123"}):
+        with patch.dict(os.environ, {"ASONAI_WEB_ORIGINS": "http://127.0.0.1:9123"}):
             self.app = create_app(runtime, model_registry=registry, product_settings=settings)
 
     def tearDown(self) -> None:
@@ -152,11 +152,11 @@ class ProductApiTests(unittest.TestCase):
             timestamp_ms=timestamp_ms, payload=payload,
         )
         headers = {
-            "X-Voice-Terminal-Device-ID": device_id,
-            "X-Voice-Terminal-Core-Session-ID": challenge["core_session_id"],
-            "X-Voice-Terminal-Challenge": challenge["challenge"],
-            "X-Voice-Terminal-Timestamp-Ms": str(timestamp_ms),
-            "X-Voice-Terminal-Signature": base64.b64encode(private_key.sign(message)).decode("ascii"),
+            "X-Asonai-Device-ID": device_id,
+            "X-Asonai-Core-Session-ID": challenge["core_session_id"],
+            "X-Asonai-Challenge": challenge["challenge"],
+            "X-Asonai-Timestamp-Ms": str(timestamp_ms),
+            "X-Asonai-Signature": base64.b64encode(private_key.sign(message)).decode("ascii"),
         }
         return await self._gateway_request("POST", path, json=payload, headers=headers), headers
 
@@ -220,7 +220,7 @@ class ProductApiTests(unittest.TestCase):
         asyncio.run(scenario())
 
     def test_signed_fixed_file_gateway_uses_existing_dsh_ticket_and_bounded_chunks(self) -> None:
-        from voice_terminal.server.http_api import device_file_transfer_id
+        from asonai.server.http_api import device_file_transfer_id
 
         async def scenario():
             private_key = Ed25519PrivateKey.generate()
@@ -383,10 +383,10 @@ class ProductApiTests(unittest.TestCase):
                 challenge=challenge["challenge"], timestamp_ms=timestamp, payload={"protocol_version": 1, **query},
             )
             headers = {
-                "host": f"127.0.0.1:{self.gateway_port}", "x-voice-terminal-device-id": device_id,
-                "x-voice-terminal-core-session-id": challenge["core_session_id"],
-                "x-voice-terminal-challenge": challenge["challenge"], "x-voice-terminal-timestamp-ms": str(timestamp),
-                "x-voice-terminal-signature": base64.b64encode(key.sign(proof)).decode("ascii"),
+                "host": f"127.0.0.1:{self.gateway_port}", "x-asonai-device-id": device_id,
+                "x-asonai-core-session-id": challenge["core_session_id"],
+                "x-asonai-challenge": challenge["challenge"], "x-asonai-timestamp-ms": str(timestamp),
+                "x-asonai-signature": base64.b64encode(key.sign(proof)).decode("ascii"),
             }
             incoming = asyncio.Queue()
             outgoing = asyncio.Queue()
@@ -517,7 +517,7 @@ class ProductApiTests(unittest.TestCase):
                 "text": "远程服务端提醒", "at": "2026-11-17T12:00:00+08:00",
                 "target": "shadow_agent", "reference": "", "creation_source": "manual",
             }
-            with patch.dict(os.environ, {"VOICE_APP_INTERNAL_TOKEN": "test-host-token"}):
+            with patch.dict(os.environ, {"ASONAI_APP_INTERNAL_TOKEN": "test-host-token"}):
                 with patch.object(
                     self.runtime.dsh.bridge, "task_api",
                     new=AsyncMock(return_value={"task_id": "server-task-1", "result": "accepted"}),
@@ -682,7 +682,7 @@ class ProductApiTests(unittest.TestCase):
         asyncio.run(scenario())
 
     def test_remote_management_maps_typed_tts_and_hotword_operations_without_file_paths(self) -> None:
-        from voice_terminal.server.http_api import _remote_management_request_spec
+        from asonai.server.http_api import _remote_management_request_spec
 
         assert _remote_management_request_spec("hotwords.preview", {"value": {"text": "测试"}}) == (
             "POST", "/api/v1/product/hotwords/preview", {"text": "测试"},
@@ -840,8 +840,8 @@ class ProductApiTests(unittest.TestCase):
                     private_key, device_id, "/v1/management", payload,
                 ))[0]
 
-            with patch("voice_terminal.server.http_api.DshShadowAgentSession", FakeDshShadowSession):
-                with patch.dict(os.environ, {"VOICE_APP_INTERNAL_TOKEN": "isolated-host-token"}):
+            with patch("asonai.server.http_api.DshShadowAgentSession", FakeDshShadowSession):
+                with patch.dict(os.environ, {"ASONAI_APP_INTERNAL_TOKEN": "isolated-host-token"}):
                     legacy = await management("approval.decide", {
                         "approval_id": "approval-9", "decision": "allowed-until-silence", "run_seq": 12,
                     })
@@ -868,7 +868,7 @@ class ProductApiTests(unittest.TestCase):
                         invalid_response = await management("dsh.permissions.set", invalid)
                         assert invalid_response.status_code == 422, invalid_response.text
                     assert len(session.permission_writes) == 1
-                    with patch.dict(os.environ, {"VOICE_APP_INTERNAL_TOKEN": "isolated-host-token"}):
+                    with patch.dict(os.environ, {"ASONAI_APP_INTERNAL_TOKEN": "isolated-host-token"}):
                         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=self.app), base_url="http://test") as client:
                             unauthenticated = await client.post("/internal/application/dsh-permissions", json=permission_write)
                     assert unauthenticated.status_code == 403
@@ -895,7 +895,7 @@ class ProductApiTests(unittest.TestCase):
                     assert stale_session.status_code == 409
                     assert session.decisions == [("approval-9", "同意", 12)]
 
-                with patch.dict(os.environ, {"VOICE_APP_INTERNAL_TOKEN": ""}):
+                with patch.dict(os.environ, {"ASONAI_APP_INTERNAL_TOKEN": ""}):
                     unavailable = await management("dsh.approval.decide", {
                         "kind": "root_proposal", "approval_id": "approval-9", "decision": "rejected", "run_seq": 12,
                     })
@@ -905,7 +905,7 @@ class ProductApiTests(unittest.TestCase):
         asyncio.run(scenario())
 
     def test_remote_management_wake_task_create_preserves_host_authorization_and_payload(self) -> None:
-        from voice_terminal.server.http_api import _remote_management_request_spec
+        from asonai.server.http_api import _remote_management_request_spec
 
         value = {"text": "测试提醒", "at": "2026-11-17T12:00:00+08:00"}
         assert _remote_management_request_spec("wake_task.create", {"value": value}) == (
@@ -921,8 +921,8 @@ class ProductApiTests(unittest.TestCase):
             import io
             import numpy as np
             import soundfile as sf
-            from voice_terminal.server.http_api import device_file_transfer_id
-            from voice_terminal.devices.file_transfer import MAX_CHUNK_BYTES
+            from asonai.server.http_api import device_file_transfer_id
+            from asonai.devices.file_transfer import MAX_CHUNK_BYTES
 
             private_key = Ed25519PrivateKey.generate()
             device_id = "tts-import-client"
@@ -1051,7 +1051,7 @@ class ProductApiTests(unittest.TestCase):
             assert closed.status_code == 200
 
         token = "test-tts-import-internal-token"
-        with patch.dict(os.environ, {"VOICE_APP_INTERNAL_TOKEN": token}):
+        with patch.dict(os.environ, {"ASONAI_APP_INTERNAL_TOKEN": token}):
             asyncio.run(scenario())
 
     def test_remote_tts_reference_uses_current_audio_output_without_file_transfer(self) -> None:
@@ -1397,7 +1397,7 @@ class ProductApiTests(unittest.TestCase):
 
     def test_dsh_file_transfer_routes_stream_large_reads_and_approved_attachment_writes(self) -> None:
         from types import SimpleNamespace
-        from voice_terminal.server.http_api import device_file_subtask_id
+        from asonai.server.http_api import device_file_subtask_id
 
         async def scenario():
             private_key = Ed25519PrivateKey.generate()
@@ -1559,7 +1559,7 @@ class ProductApiTests(unittest.TestCase):
             connection = SimpleNamespace(connected=True, connection_generation=3, executor_generation=4)
             token = "inbound-control-test-token"
             path = "/internal/application/device-inbound"
-            with patch.dict(os.environ, {"VOICE_APP_INTERNAL_TOKEN": token}), \
+            with patch.dict(os.environ, {"ASONAI_APP_INTERNAL_TOKEN": token}), \
                     patch.object(self.runtime.devices, "connection", return_value=connection), \
                     patch.object(self.runtime, "close_remote_device_session", new_callable=AsyncMock, return_value=True) as close:
                 status_args = {"action": "status", "device_id": "client-a"}
@@ -1587,7 +1587,7 @@ class ProductApiTests(unittest.TestCase):
     def test_device_pairing_requires_desktop_auth_and_explicit_host_approval(self) -> None:
         async def scenario():
             token = "test-device-pairing-token"
-            with patch.dict(os.environ, {"VOICE_APP_INTERNAL_TOKEN": token}):
+            with patch.dict(os.environ, {"ASONAI_APP_INTERNAL_TOKEN": token}):
                 unauthorized = await self._request(
                     "POST", "/internal/application/device-pairing", json={"operation": "status"},
                 )
@@ -1688,7 +1688,7 @@ class ProductApiTests(unittest.TestCase):
                 assert revoked.json()["trust"]["devices"][0]["state"] == "revoked"
                 connection = self.runtime.devices.connection("client-a")
                 assert connection is not None and connection.connected is False
-                from voice_terminal.devices.router import DeviceOutcomeUnknown
+                from asonai.devices.router import DeviceOutcomeUnknown
                 with self.assertRaises(DeviceOutcomeUnknown):
                     await pending_action
                 task_record = await self.runtime.device_router.query(
@@ -1776,7 +1776,7 @@ class ProductApiTests(unittest.TestCase):
             assert self.runtime.devices.active == lease
 
             token = "audio-only-revoke-token"
-            with patch.dict(os.environ, {"VOICE_APP_INTERNAL_TOKEN": token}):
+            with patch.dict(os.environ, {"ASONAI_APP_INTERNAL_TOKEN": token}):
                 revoked = await self._request(
                     "POST", "/internal/application/device-pairing",
                     json={"operation": "revoke", "device_id": device_id},
@@ -1818,7 +1818,7 @@ class ProductApiTests(unittest.TestCase):
         asyncio.run(scenario())
 
     def test_device_snapshot_does_not_report_expired_remote_session_as_connected(self) -> None:
-        from voice_terminal.devices.remote_session import REMOTE_SESSION_IDLE_SECONDS
+        from asonai.devices.remote_session import REMOTE_SESSION_IDLE_SECONDS
 
         async def scenario():
             hub = self.runtime.device_remote_sessions
@@ -1962,7 +1962,7 @@ class ProductApiTests(unittest.TestCase):
                           "device_id": "server", "connection_generation": connection.connection_generation,
                           "executor_generation": connection.executor_generation + 1, "operation": "click",
                           "arguments": {"x": 5, "y": 6, "hardware": False}, "timeout_ms": 30_000}
-                from voice_terminal.devices.desktop_transport import LocalDesktopHelperTransport
+                from asonai.devices.desktop_transport import LocalDesktopHelperTransport
                 from unittest.mock import ANY
                 rejected = await self._request("POST", "/api/internal/dsh-bridge/device.action", json=action, headers=headers)
                 self.assertEqual(rejected.status_code, 422)
@@ -2057,7 +2057,7 @@ class ProductApiTests(unittest.TestCase):
     def test_dsh_capture_explicit_local_target_is_not_redirected_by_voice_switch(self) -> None:
         from types import SimpleNamespace
         from unittest.mock import Mock
-        from voice_terminal.devices.screen import ScreenCaptureRouter
+        from asonai.devices.screen import ScreenCaptureRouter
         from tests.test_screen_capture import packet
 
         async def scenario():
@@ -2143,8 +2143,8 @@ class ProductApiTests(unittest.TestCase):
     def test_speaker_capture_commit_and_reload_keep_three_templates_without_raw_audio(self) -> None:
         """声纹完整接口链路：替代硬件采样和推理，实际提交、存储并重新加载资料。"""
         from types import SimpleNamespace
-        from voice_terminal.speaker.features import CAMPLUS_FRONTEND_VERSION
-        from voice_terminal.speaker.registry import SpeakerProfileStore
+        from asonai.speaker.features import CAMPLUS_FRONTEND_VERSION
+        from asonai.speaker.registry import SpeakerProfileStore
 
         pcm = b"\x00\x10" * (16000 * 8)
         fingerprint = {"frontend_version": CAMPLUS_FRONTEND_VERSION,
@@ -2175,7 +2175,7 @@ class ProductApiTests(unittest.TestCase):
             self.assertEqual({item.label for item in reloaded.templates.values()}, {"第 1 段", "第 2 段", "第 3 段"})
             self.assertFalse(any(p.suffix in {".wav", ".pcm"} for p in reloaded.root.rglob("*")))
 
-        with patch("voice_terminal.server.speaker_runtime.capture_segment", captured_segment), \
+        with patch("asonai.server.speaker_runtime.capture_segment", captured_segment), \
              patch.object(self.runtime, "_embed_speaker_audio", new=AsyncMock(return_value=(1.0, 0.0, 0.0))), \
              patch.object(self.runtime, "_speaker_fingerprint", new=AsyncMock(return_value=(fingerprint, (1.0, 0.0, 0.0)))):
             asyncio.run(run())
@@ -2298,7 +2298,7 @@ class ProductApiTests(unittest.TestCase):
             "mode": "off", "confirm_threshold": 0.5,
             "continuity_threshold": 0.4, "owner_only_barge_in": True,
         }
-        with patch("voice_terminal.speaker.registry.SpeakerProfileStore.available", new_callable=PropertyMock, return_value=True), \
+        with patch("asonai.speaker.registry.SpeakerProfileStore.available", new_callable=PropertyMock, return_value=True), \
              patch.object(self.runtime, "ensure_speaker_worker", new=AsyncMock(return_value=True)), \
              patch.object(self.runtime, "set_speaker_settings", new=AsyncMock(return_value={
                  "owner_only_barge_in_selected": True,
@@ -2491,8 +2491,8 @@ class ProductApiTests(unittest.TestCase):
 
         desktop_origin = "http://127.0.0.1:9123"
         self.assertEqual(asyncio.run(preflight(desktop_origin)).status_code, 400)
-        with patch.dict(os.environ, {"VOICE_WEB_ORIGINS": desktop_origin}), \
-                patch("voice_terminal.agent_debug.ENABLED", True):
+        with patch.dict(os.environ, {"ASONAI_WEB_ORIGINS": desktop_origin}), \
+                patch("asonai.agent_debug.ENABLED", True):
             self.app = create_app(self.runtime)
         allowed = asyncio.run(preflight(desktop_origin))
         self.assertEqual(allowed.status_code, 200)

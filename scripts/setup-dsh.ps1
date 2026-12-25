@@ -39,11 +39,11 @@ if (-not $ValidateOnly) {
       if ($LASTEXITCODE) { throw '宿主源码构建失败。' }
     } finally { Pop-Location; $env:CI = $PreviousCI }
   }
-  & $Context.Node (Join-Path $RepoRoot 'integrations/dsh/voice-terminal/build.mjs')
+  & $Context.Node (Join-Path $RepoRoot 'integrations/dsh/asonai/build.mjs')
   if ($LASTEXITCODE) { throw '统一插件构建失败。' }
 }
 if ($BuildOnly) { return }
 # 插件安装只同步现用生产宿主的受管配置，保留现有用户补丁，无第二套持久状态。
-& $Context.Python '-B' '-X' 'utf8' (Join-Path $PSScriptRoot 'backend-entry.py') 'voice_terminal.dsh.install' $(if ($ValidateOnly) { '--validate-only' })
+& $Context.Python '-B' '-X' 'utf8' (Join-Path $PSScriptRoot 'backend-entry.py') 'asonai.dsh.install' $(if ($ValidateOnly) { '--validate-only' })
 if ($LASTEXITCODE) { throw '生产代理宿主配置或版本验证失败。' }
 Write-Host '代理宿主使用唯一生产运行目录与数据目录；未制作环境或源码备份。' -ForegroundColor Green

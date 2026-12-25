@@ -1,20 +1,20 @@
 [package]
-name = "voice-terminal-desktop"
+name = "asonai-desktop"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 
 [[bin]]
-name = "VoiceTerminalDesktop"
+name = "AsonaiDesktop"
 path = "src/main.rs"
 
 [features]
 custom-protocol = ["tauri/custom-protocol"]
-distribution = ["voice-desktop-common/distribution"]
-qualification = ["distribution", "voice-desktop-common/qualification"]
-native-audio = ["voice-desktop-common/native-audio"] # native-audio（Windows 产品的静态 CRT 原生 AEC/VAD 与 Opus 编解码）。
-ssh-device = ["voice-desktop-common/ssh-device"] # ssh-device（产品内置 SSH 设备连接，不依赖外部 ssh.exe）。
-privilege-fixture = ["ssh-device", "voice-desktop-common/ssh-device-test-support"] # privilege-fixture（专用窗口隔离验收，仅测试构建）。
+distribution = ["asonai-desktop-common/distribution"]
+qualification = ["distribution", "asonai-desktop-common/qualification"]
+native-audio = ["asonai-desktop-common/native-audio"] # native-audio（Windows 产品的静态 CRT 原生 AEC/VAD 与 Opus 编解码）。
+ssh-device = ["asonai-desktop-common/ssh-device"] # ssh-device（产品内置 SSH 设备连接，不依赖外部 ssh.exe）。
+privilege-fixture = ["ssh-device", "asonai-desktop-common/ssh-device-test-support"] # privilege-fixture（专用窗口隔离验收，仅测试构建）。
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
@@ -27,11 +27,11 @@ serde_json = "1"
 base64 = "0.22" # base64（校验并解码受限的远程 TTS 音频预览）。
 sha2 = "0.10" # sha2（远程导入文件的 SHA-256（安全散列算法 256 位）完整性校验）。
 rand = { version = "=0.10.3", features = ["sys_rng"] } # rand（请求编号和临时标识的系统随机数生成）。
-voice-desktop-common = { path = "../common" }
+asonai-desktop-common = { path = "../common" }
 tokio = { version = "1", features = ["sync", "time", "io-util", "macros"] } # tokio（媒体及代理调试的有界异步通道）。
 
 [dev-dependencies]
-voice-desktop-common = { path = "../common", features = ["ssh-device-test-support"] } # voice-desktop-common（SSH（安全外壳协议）闭环集成测试支持，仅用于测试构建）。
+asonai-desktop-common = { path = "../common", features = ["ssh-device-test-support"] } # asonai-desktop-common（SSH（安全外壳协议）闭环集成测试支持，仅用于测试构建）。
 russh = { version = "=0.65.1", default-features = false, features = ["ring", "rsa", "flate2"] } # russh（固定指纹 SSH 回环测试服务）。
 tokio = { version = "1", features = ["rt-multi-thread", "net", "time", "sync", "io-util", "process"] } # tokio（异步 SSH 与产品网关集成测试运行时）。
 

@@ -2,7 +2,7 @@
 import asyncio
 from types import SimpleNamespace
 
-from voice_terminal.controller.episode_output import EpisodeSpeechOutput, SpeechHandle
+from asonai.controller.episode_output import EpisodeSpeechOutput, SpeechHandle
 
 
 async def tts_hold_before_first_pcm():

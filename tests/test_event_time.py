@@ -2,8 +2,8 @@ from datetime import datetime, timezone
 
 import pytest
 
-from voice_terminal.session.event_time import event_time
-from voice_terminal.session.context_generation import ContextGeneration
+from asonai.session.event_time import event_time
+from asonai.session.context_generation import ContextGeneration
 
 
 @pytest.mark.parametrize('value', [1, 1796048325.305, '2026-11-30T14:18:45.305Z'])

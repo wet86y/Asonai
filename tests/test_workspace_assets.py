@@ -107,7 +107,7 @@ def test_maintenance_failure_does_not_change_success_or_original_failure(workspa
 
 
 def test_cleanup_failure_and_missing_policy_do_not_block_tests(workspace, monkeypatch):
-    import voice_terminal.local_files as local_files
+    import asonai.local_files as local_files
     (workspace / 'config/development-assets.json').unlink()
     def held_open(*args):
         raise PermissionError('held open')

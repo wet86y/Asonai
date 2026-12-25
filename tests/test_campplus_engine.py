@@ -5,10 +5,10 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from voice_terminal.config import AppConfig, SpeakerConfig
-from voice_terminal.speaker.engine import SpeakerModelError
-from voice_terminal.speaker.factory import CAMPPLUS_MODEL_ID, create_speaker_engine
-from voice_terminal.speaker.features import probe_pcm
+from asonai.config import AppConfig, SpeakerConfig
+from asonai.speaker.engine import SpeakerModelError
+from asonai.speaker.factory import CAMPPLUS_MODEL_ID, create_speaker_engine
+from asonai.speaker.features import probe_pcm
 
 
 def _tone_pcm(seconds: float, sample_rate: int = 16000) -> bytes:
@@ -58,8 +58,8 @@ def test_campplus_cpu_embedding_is_finite_192d_unit_vector(seconds: float) -> No
 def test_real_worker_loads_campplus_and_emits_short_and_off_grid_windows() -> None:
     pytest.importorskip("onnxruntime")
     pytest.importorskip("torchaudio")
-    from voice_terminal.speaker.protocol import encode_pcm
-    from voice_terminal.speaker.worker import SpeakerWorkerEngine
+    from asonai.speaker.protocol import encode_pcm
+    from asonai.speaker.worker import SpeakerWorkerEngine
 
     model_path = Path(__file__).resolve().parents[1] / ".local" / "models" / "speaker" / CAMPPLUS_MODEL_ID / "campplus_cn_common.bin"
     if not model_path.is_file():

@@ -1,11 +1,11 @@
 """转换进度依据已完成导出阶段及实际引擎，不将日志中的开始当作完成。"""
-from voice_terminal.tts.aniflive_install import conversion_progress
+from asonai.tts.aniflive_install import conversion_progress
 import json
 
 
 def test_incremental_progress_reads_each_byte_once_including_split_utf8_and_final_line():
     from io import BytesIO
-    from voice_terminal.tts.aniflive_install import ConversionProgress
+    from asonai.tts.aniflive_install import ConversionProgress
     class CountedStream(BytesIO):
         total_read = 0
         def read(self, *args):
@@ -46,7 +46,7 @@ def test_engine_build_does_not_count_current_engine_until_written():
 
 
 def test_ordinary_conversion_reuses_matching_dependency_receipts_without_hashing(tmp_path, monkeypatch):
-    from voice_terminal.tts import aniflive_install as install
+    from asonai.tts import aniflive_install as install
     task = install.AnifLiveInstallTask.__new__(install.AnifLiveInstallTask)
     task.local = tmp_path
     task.runtime = tmp_path / 'runtimes/aniflive-tts'

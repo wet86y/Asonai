@@ -157,7 +157,7 @@ createApp({
         frame: { x: 12, y: 12, scale: 1, width: 256, height: APPROVAL_HEIGHT, origin_x: 0, origin_y: 0 },
         notifications: { busy: false, continuous: true, error: null, message: null, approvals: [{
           approvalId: 'fixture-proposal', kind: 'root_proposal', runSeq: 1, deviceId: 'device-6e073600-61df-42b6-8830-c4d5da461341',
-          text: '要在设备 device-6e073600-61df-42b6-8830-c4d5da461341 的窗口「语音终端布局验收」中打开详细的任务记录，并整理成一份摘要吗？',
+          text: '要在设备 device-6e073600-61df-42b6-8830-c4d5da461341 的窗口「呼应布局验收」中打开详细的任务记录，并整理成一份摘要吗？',
         }] }, onApproval: (...args) => approvalDecisions.push(args), dispatch: async () => null, resolveImage: String }),
       scene.value === 'caption' && h(FloatingDisplayWindow, { generation: 1, request: null, caption: caption.value,
         frame: { x: 12, y: 12, scale: 1, width: 256, height: 64, origin_x: 256, origin_y: 64 },

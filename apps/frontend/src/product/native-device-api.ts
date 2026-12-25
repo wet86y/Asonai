@@ -435,7 +435,7 @@ export const nativeDeviceApi = {
   enableOpenSshServer: (confirmed: boolean) => call<{ job_id: string; fields: Record<string, string> }>(
     'resource_system_feature_enable', { confirmed },
   ),
-  /** setOpenSshProjectAccess（设置项目局域网规则）：仅修改 Voice Terminal 专用规则。 */
+  /** setOpenSshProjectAccess（设置项目局域网规则）：仅修改 Asonai 专用规则。 */
   setOpenSshProjectAccess: (enabled: boolean) => call<OpenSshServerStatus>(
     'resource_system_feature_access', { enabled },
   ),

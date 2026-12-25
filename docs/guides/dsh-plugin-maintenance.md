@@ -1,14 +1,14 @@
 # 项目内 DSH 插件维护手册
 
-本手册维护项目内 DeepSeek Harness（DSH，代理执行宿主）集成。唯一安装包为 `@voice-terminal/dsh-plugin`（语音终端功能包），项目插件源码版本为 `0.3.0-rc.3`，桥接协议版本为 `2.0`。上游宿主锁定预发布版 `dsh-v0.3.0-rc.3`，提交号 `181d6850adc0aee018af2e4d66def7f42f23e3be`；三种版本分别管理，不以插件版本推断宿主或协议版本。源码版本不代表已经覆盖当前正式安装。
+本手册维护项目内 DeepSeek Harness（DSH，代理执行宿主）集成。唯一安装包为 `@asonai/dsh-plugin`（呼应功能包），项目插件源码版本为 `0.3.0-rc.3`，桥接协议版本为 `2.0`。上游宿主锁定预发布版 `dsh-v0.3.0-rc.3`，提交号 `181d6850adc0aee018af2e4d66def7f42f23e3be`；三种版本分别管理，不以插件版本推断宿主或协议版本。源码版本不代表已经覆盖当前正式安装。
 
-统一包入口是 [`integrations/dsh/voice-terminal/`](../../integrations/dsh/voice-terminal/README.md)。运行源码、产物和数据分别位于项目 `.local/build/dsh/rc3/source`（官方源码）、`.local/build/dsh/bundles/voice-terminal`（统一插件产物）及 `.local/data/dsh`（项目数据目录）。本流程不安装或维护用户级 DSH，不变更语音端的后端选择，也不发布桌面程序。
+统一包入口是 [`integrations/dsh/asonai/`](../../integrations/dsh/asonai/README.md)。运行源码、产物和数据分别位于项目 `.local/build/dsh/rc3/source`（官方源码）、`.local/build/dsh/bundles/asonai`（统一插件产物）及 `.local/data/dsh`（项目数据目录）。本流程不安装或维护用户级 DSH，不变更语音端的后端选择，也不发布桌面程序。
 
 ## 兼容性核对与登记
 
 新增、包装、替换、改名或移除代理功能时，先在[兼容性清单](../../config/dsh/plugin-compatibility.json)按**能力、官方模块名和工具名**查找。用户设置、提示词、后台任务或代理权限的变化也可能改变能力归属。仅修改显示文案或样式且不改变入口时，无需新增规则。
 
-1. **核对入口。** 对照[宿主组合补丁](../../integrations/dsh/voice-terminal/host.patch.yml)、[影子预设](../../integrations/dsh/voice-terminal/preset/shadow-agent/agent.cordis.yml)和锁定宿主的实际注册点。检查工具之外的技能、命令、提示词、事件、自动调度、管理页面和代理管理工具。分别判断标准语音根、所属子代理、未绑定的影子预设和普通预设会得到什么能力。
+1. **核对入口。** 对照[宿主组合补丁](../../integrations/dsh/asonai/host.patch.yml)、[影子预设](../../integrations/dsh/asonai/preset/shadow-agent/agent.cordis.yml)和锁定宿主的实际注册点。检查工具之外的技能、命令、提示词、事件、自动调度、管理页面和代理管理工具。分别判断标准语音根、所属子代理、未绑定的影子预设和普通预设会得到什么能力。
 2. **判断是否登记。** 已有规则覆盖时沿用原标识，行为变化就更新原规则。新增官方能力占用、替换、互斥，或需要长期保证两套功能共存时，按[策略表](#官方插件兼容管理)新增一条。无交集的普通功能和社区包不逐项登记。优先局部隔离，再考虑共享服务分流。全局禁用须写明无法局部处理的原因和影响范围。
 3. **同步实现。** 将规则写入 `rules`（能力规则）。核对下表涉及的来源及消费位置。新增处理逻辑须同步实现，单独填写中文说明不会改变运行行为。保留用户配置原值，局部冲突在语音侧忽略。严重冲突同时检查管理入口和实际装配。
 4. **验证和退出。** 按[插件兼容性验收](../testing/operations-and-quality.md#插件兼容性验收)选择测试。解除占用时，先验证官方能力能恢复、旧设置仍可用、原任务不会重复交付，再同步清理失效规则、适配和旧工具名。保留覆盖恢复行为的测试。
@@ -27,7 +27,7 @@
 
 ## 观察提示词回归
 
-以下路径相对 `integrations/dsh/voice-terminal`（语音终端插件目录）。后续增减观察能力或改变观察节奏时，按同一份[连续观察合同](../architecture/screen-observation-principles.md#后续批次与提示词维护)逐项核对。
+以下路径相对 `integrations/dsh/asonai`（呼应插件目录）。后续增减观察能力或改变观察节奏时，按同一份[连续观察合同](../architecture/screen-observation-principles.md#后续批次与提示词维护)逐项核对。
 
 1. 在 `src/subagents/dispatch-tools.ts`（根调度工具定义）说明目标、展示要求、结束条件和可选通知条件。核对 `src/subagents/dispatch-observer.ts`（观察交互适配）向 `src/device-control/computer-tools.ts`（底层采集入口）传递的实际字段。在 `src/bridge/screen-worker.ts`（观察角色与材料装配）区分常驻规则和当次委派。
 2. 在 `src/shared/tool-guidance.ts`（当步工具指引）按实际工具组合提供并行、正文引用和查证说明。在 `src/subagents/roles.ts`（角色能力）核对可见范围。新增动作独立注册，避免向正式提交追加动作参数。
@@ -69,8 +69,8 @@
 | 模型需要知道的内容 | 维护位置与写法 |
 | --- | --- |
 | 这个工具做什么、怎么填 | 在工具定义写一句用途。参数旁注明类型、单位、范围、默认值、互斥关系或时间格式。多个入口遵循同一格式时复用定义。 |
-| 何时选哪个工具、如何衔接 | 在[受管工具说明](../../integrations/dsh/voice-terminal/src/shared/tool-guidance.ts)按当步可用工具组合短句。只引用已提供的入口。单独开放其中一项时，仍保留该项独立用法。 |
-| 复杂对象、批次和恢复流程 | 参照[电脑控制指南](../../integrations/dsh/voice-terminal/computer-use.md)维护专项指南，优先从锁定接口生成签名。正文只补充项目差异、容易误用的条件和必要示例。 |
+| 何时选哪个工具、如何衔接 | 在[受管工具说明](../../integrations/dsh/asonai/src/shared/tool-guidance.ts)按当步可用工具组合短句。只引用已提供的入口。单独开放其中一项时，仍保留该项独立用法。 |
+| 复杂对象、批次和恢复流程 | 参照[电脑控制指南](../../integrations/dsh/asonai/computer-use.md)维护专项指南，优先从锁定接口生成签名。正文只补充项目差异、容易误用的条件和必要示例。 |
 | 谁负责、结果交给谁 | 角色职责由预设维护，语音协作与交付约定沿用[受管桥接规则](#一体化助手提示词)。独立研究适配器还要核对最终发送的任务人设。纯联网直答、文档提取和断网收尾分别检查。详细调研还需验证优先问题、显式发布、根代理读卡与最终结算，见[阶段交付](../architecture/presearch-cards.md#详细调研的阶段交付)。 |
 | 当前设备、时间、材料和状态 | 从所属运行时上下文或当轮消息取得。静态提示不写死某次会话的设备编号、日期、权限或能力。示例明确标为示例。 |
 
@@ -87,8 +87,8 @@
 
 电脑控制在[通用要求](#工具提示词同步要求)之外，还须核对原生助手、平台行为和程序内扩展。即使方法签名未变，也要核实实际行为和示例。
 
-1. **对照实现。** 从[统一操作指南](../../integrations/dsh/voice-terminal/computer-use.md)检查入口、对象层级、参数、默认值、坐标、焦点、按键释放、批次依赖和任务结果。新增能力补充适用条件及用法，退役能力同步清理旧示例和根代理规则中的引用。
-2. **复核上游。** 对照锁定版本的官方技能正文、通用接口和微软桌面平台说明。[生成器](../../integrations/dsh/voice-terminal/computer-guidance.mjs)自动提取公开签名，中文操作语义和项目差异由维护者复核。官方文件摘要变化时，先检查差异及对调用方式的影响，再更新[专项测试](../../integrations/dsh/voice-terminal/test/bridge/official-computer-api.test.mjs)中的摘要。
+1. **对照实现。** 从[统一操作指南](../../integrations/dsh/asonai/computer-use.md)检查入口、对象层级、参数、默认值、坐标、焦点、按键释放、批次依赖和任务结果。新增能力补充适用条件及用法，退役能力同步清理旧示例和根代理规则中的引用。
+2. **复核上游。** 对照锁定版本的官方技能正文、通用接口和微软桌面平台说明。[生成器](../../integrations/dsh/asonai/computer-guidance.mjs)自动提取公开签名，中文操作语义和项目差异由维护者复核。官方文件摘要变化时，先检查差异及对调用方式的影响，再更新[专项测试](../../integrations/dsh/asonai/test/bridge/official-computer-api.test.mjs)中的摘要。
 3. **验证模型收到的内容。** 在统一插件目录运行 `npm run test:source -- test/bridge/official-computer-api.test.mjs test/bridge/hybrid.test.mjs`（电脑接口与真实宿主专项回归）。检查构建后的完整指南和模拟模型请求，确认受管根只使用 `computer_run`（电脑程序入口），每个提供该工具的请求只含一份指南。涉及预设、技能隔离或安装包时，按下文复核普通预设与受管根的差异。
 4. **记录结论。** 在变更说明或验证记录中列出核对的行为、更新章节和验证结果。若无需改文，说明现有指南为何仍准确。
 
@@ -107,19 +107,19 @@
 
 受管启动在导入官方宿主前预加载 [宿主入口](../../config/dsh/managed-host.mjs)。当前锁定版没有覆盖所有管理操作及装配的统一扩展接口，[加载适配](../../config/dsh/compatibility-loader.mjs)只在进程内修改指定官方发布模块的加载结果，校验精确包名、版本和唯一代码位置。上游提交、许可见 [宿主版本锁](../../config/dsh/runtime.lock.json)与[许可记录](../../config/dsh/licenses/README.md)。独立运行官方命令行不会自动接入这些限制。该机制不能约束具备任意系统执行权限的程序。
 
-新增规则时核对官方模块、装配行、用户设置、代理入口和非工具副作用。新增行为需在适配器或相应服务实现并补测试。清单变化后重建统一包，随程序同时更新兼容文件。安装候选会检查适配点，接口变化需复核后更新，禁止修改缓存中的官方代码。测试用 `VOICE_DSH_TEST_RUNTIME`（隔离验收使用的宿主目录）指定本仓库 `.local/runtimes/dsh`，运行统一包的 `npm run test:package`（插件安装包回归）。电脑控制用例只检查工具注册、技能和预设切换，使用不存在的临时助手路径，禁止操作真实桌面。
+新增规则时核对官方模块、装配行、用户设置、代理入口和非工具副作用。新增行为需在适配器或相应服务实现并补测试。清单变化后重建统一包，随程序同时更新兼容文件。安装候选会检查适配点，接口变化需复核后更新，禁止修改缓存中的官方代码。测试用 `ASONAI_DSH_TEST_RUNTIME`（隔离验收使用的宿主目录）指定本仓库 `.local/runtimes/dsh`，运行统一包的 `npm run test:package`（插件安装包回归）。电脑控制用例只检查工具注册、技能和预设切换，使用不存在的临时助手路径，禁止操作真实桌面。
 
 新增、包装或扩展工具时，必须按[工具接入与分布式适配规范](../development/tool-integration.md)明确职责归属，并接入当前[统一设备执行合同](../architecture/device-execution.md)。会话、调度、授权与业务资料仍由服务端持有，设备能力复用统一作用域、权限及真实回执，不能只接核心主机实现。
 
 ## 本地插件部署与迁移
 
-项目插件以本地 `link:./bundles/voice-terminal`（本地功能包依赖）登记到 Web profile，实体位于该 profile 的 `bundles/voice-terminal`。启动前的配置准备同步编译产物，并在工作线程中将 `node_modules/@voice-terminal/dsh-plugin` 接到该实体；不在普通语音派发中安装依赖。正式程序中的模板也使用 `bundles/voice-terminal`，只包含普通文件，不携带开发机绝对联接。迁移保留用户补丁、其他插件及功能包选择，只替换本项目受管包的旧加载位置。该受管插件实体属于可重建产物，不进入滚动用户数据备份。
+项目插件以本地 `link:./bundles/asonai`（本地功能包依赖）登记到 Web profile，实体位于该 profile 的 `bundles/asonai`。启动前的配置准备同步编译产物，并在工作线程中将 `node_modules/@asonai/dsh-plugin` 接到该实体；不在普通语音派发中安装依赖。正式程序中的模板也使用 `bundles/asonai`，只包含普通文件，不携带开发机绝对联接。迁移保留用户补丁、其他插件及功能包选择，只替换本项目受管包的旧加载位置。该受管插件实体属于可重建产物，不进入滚动用户数据备份。
 
 不能把此私有包声明为普通 npm 版本并直接复制到 `node_modules`：官方插件入口会调用 pnpm，pnpm 可能将手工副本移入 `.ignored`，随后向注册表请求这个未公开的包，导致其他插件安装失败及桥接丢失。安装回归需覆盖经官方入口添加其他本地插件、正常及冻结重装、安装失败后桥接仍可解析，以及工作区搬迁后的重新接入。
 
 本地依赖来源遵循[锁定版本官方插件安装文档](https://github.com/deepseek-ai/deepseek-harness/blob/181d6850adc0aee018af2e4d66def7f42f23e3be/docs/user/develop/basic/publish.zh.md)。现有 profile 的普通版本依赖随程序的配置准备迁移为本地链接；仅切换 npm 镜像、重装宿主或把 `.ignored` 中的副本搬回去不能替代该迁移。首次迁移后如需生成完整 pnpm 锁，先通过官方入口正常执行 `install`，再使用冻结锁重装；链接单独丢失时，启动前配置准备会重新接入，也可在明确需要重建依赖时通过官方入口执行 `install --force`。不在正常语音请求中运行这些安装操作。
 
-正式模板、兼容记录和桌面辅助脚本均从 `config/dsh/profile/bundles/voice-terminal` 取文件；模板内不生成 `node_modules` 链接。运行配置档中的链接在本机创建，工作区搬迁后由配置准备重新绑定。修复在采用更新后的源码入口或正式程序包后生效，独立 DSH 验证不代表已经覆盖当前正式程序。
+正式模板、兼容记录和桌面辅助脚本均从 `config/dsh/profile/bundles/asonai` 取文件；模板内不生成 `node_modules` 链接。运行配置档中的链接在本机创建，工作区搬迁后由配置准备重新绑定。修复在采用更新后的源码入口或正式程序包后生效，独立 DSH 验证不代表已经覆盖当前正式程序。
 
 ## 组件职责与边界
 
@@ -150,32 +150,32 @@ graph LR
 
 一次安装只登记一个功能包。`host.patch.yml`（宿主组合补丁）先装配工具服务、执行宿主及子代理服务，再由 `./device-control`（设备控制子入口）提供根代理工具服务，根包入口随后加载桥接，`./wake-tasks`（任务子入口）加载任务组件，`./presearch`（研究子入口）随根绑定提供工具且可独立重载。构建再合入 `preset-shadow-agent`（预设加载行）。只有根包声明 `dsh.client`（浏览器模块元数据），避免子入口重复注册设置页。
 
-项目的 `shadow-agent` 预设默认禁用 Bash，适用于 Linux 和 WSL2。Windows 上默认启用 PowerShell。维护 Linux 或 WSL2 的自定义角色时，可在角色配置中显式启用 `tool-bash`。启用后沿用当前命令沙箱。[预设配置](../../integrations/dsh/voice-terminal/preset/shadow-agent/agent.cordis.yml) · [受管执行边界](../architecture/approvals.md#接入合同)
+项目的 `shadow-agent` 预设默认禁用 Bash，适用于 Linux 和 WSL2。Windows 上默认启用 PowerShell。维护 Linux 或 WSL2 的自定义角色时，可在角色配置中显式启用 `tool-bash`。启用后沿用当前命令沙箱。[预设配置](../../integrations/dsh/asonai/preset/shadow-agent/agent.cordis.yml) · [受管执行边界](../architecture/approvals.md#接入合同)
 
 ## 必须保持的兼容契约
 
 | 契约 | 保留值及维护要求 |
 | --- | --- |
-| 加载行 | `voice-terminal-device-control`（设备控制行）、`voice-terminal-shadow-bridge`（桥接行）、`voice-terminal-wake-tasks`（任务行）、`voice-terminal-presearch`（研究行）、`preset-shadow-agent`（预设行）；包名变化不能改变行标识 |
-| 设置命名空间 | `voice-terminal-shadow-bridge`（桥接设置）；保存工作区选择、默认工作区和回退提示。模型及推理强度使用宿主的 `agent-default-model` 设置 |
-| 消息来源 | `plugin:voice-terminal-shadow-bridge`（桥接消息来源）；语音端和客户端依赖此值 |
+| 加载行 | `asonai-device-control`（设备控制行）、`asonai-shadow-bridge`（桥接行）、`asonai-wake-tasks`（任务行）、`asonai-presearch`（研究行）、`preset-shadow-agent`（预设行）；包名变化不能改变行标识 |
+| 设置命名空间 | `asonai-shadow-bridge`（桥接设置）；保存工作区选择、默认工作区和回退提示。模型及推理强度使用宿主的 `agent-default-model` 设置 |
+| 消息来源 | `plugin:asonai-shadow-bridge`（桥接消息来源）；语音端和客户端依赖此值 |
 | 预设标识 | `shadow-agent`（影子代理预设）。工具选择、压缩、子代理及工作流以项目预设声明为准 |
 | 包导出 | `./device-control`（设备控制）、`./wake-tasks`（任务）、`./presearch`（研究）由宿主加载。`./compaction`（项目节点压缩器）由根预设配置，研究模块在各自的会话作用域挂载同一能力。构建收据记录各入口的运行路径 |
-| 网络接口 | `/api/voice-terminal-shadow/v1`（桥接接口）、`/api/voice-terminal-wake/v1`（任务接口）、`/api/internal/dsh-bridge/`（语音回调前缀，含 `screen.capture`（DSH 按需截屏）） |
-| 任务存储 | `storages/voice-terminal-wake-tasks.json`（项目任务文件）；`schema_version: 1`（存储格式版本）、`tasks`（任务记录）、`deleted_task_ids`（删除确认标识） |
+| 网络接口 | `/api/asonai-shadow/v1`（桥接接口）、`/api/asonai-wake/v1`（任务接口）、`/api/internal/dsh-bridge/`（语音回调前缀，含 `screen.capture`（DSH 按需截屏）） |
+| 任务存储 | `storages/asonai-wake-tasks.json`（项目任务文件）；`schema_version: 1`（存储格式版本）、`tasks`（任务记录）、`deleted_task_ids`（删除确认标识） |
 | 会话映射 | `所选数据目录/dsh/session-mappings-v3.json`（语音与 DSH 会话映射）；`schema_version: 2`（映射格式版本） |
 | 桥接信封 | `protocol_version`（协议版本）、`request_id`（幂等请求标识）、`voice_session_id`（语音会话标识）、`dsh_session_id`（DSH 会话标识）、`epoch`（会话世代） |
 | 激活与上下文 | `activation_id`（激活标识）、`context_revision`（上下文版本）；过期调用必须保持拒绝，不能用新激活替代旧请求水位 |
 | 实时运行轨迹 | `shadow.activity`（内部活动回调）的 `action_seq`（动作序号）在激活内递增，思考、工具和运行状态串行发送；`activity`（实时活动正文）只使用绑定根代理的公开实时流及工具事件，字段与拒收规则见 [桥接活动协议](../architecture/bridge-2.0-protocol.md) |
 
-桥接组件向当前绑定根代理登记观察点管理、观察回顾、交互原文读取、权威上下文、进度及信息发布、图文展示及清除、提前静默、用户澄清和两项终态工具。异步工具按原作业编号查询结果。[已注册工具的契约测试](../../integrations/dsh/voice-terminal/test/contracts.test.mjs) · [受管会话的工具作业](../architecture/approvals.md#受管会话的工具作业)
+桥接组件向当前绑定根代理登记观察点管理、观察回顾、交互原文读取、权威上下文、进度及信息发布、图文展示及清除、提前静默、用户澄清和两项终态工具。异步工具按原作业编号查询结果。[已注册工具的契约测试](../../integrations/dsh/asonai/test/contracts.test.mjs) · [受管会话的工具作业](../architecture/approvals.md#受管会话的工具作业)
 
 观察代理使用自己的受托动作工具，其确切注册对象声明 `observation-action`（观察动作能力）。注册范围沿原观察角色，普通预设保持原有工具选择和权限。模型实际收到的工具说明按本步声明生成，展示／唤醒正文可通过本步短标签复用为正式发现，展示与清除按宿主原生调用顺序执行。正式提交与独立动作的接口、回执和验收见[观察代理的动作和正式提交](../development/tool-integration.md#观察代理的动作和正式提交)。
 
 设备控制工具以正式注册入口为准，`device_terminal`（旧设备终端）和对应的六种设备任务均已退役。文件、搜索、命令和文档使用 DSH（代理执行宿主）统一设备执行。根代理通过 `device_materials`（设备资料）读设备快照，通过 `agent_checklists`（代理清单）读代理进度。设备资料独立于预搜索模块，窗口短引用、坐标映射与原任务查询沿用桌面执行合同。
 
 
-根代理的窗口截图经官方电脑对象交付。构建、源码测试和客户端打包须使用同一份[官方坐标与窗口观察实现](../../integrations/dsh/voice-terminal/official-computer-operations.mjs)。升级时核对锁定源码摘要、模型收到的图片尺寸以及窗口变化后的映射失效。独立观察业务仍按需生成结构化节点。参见[窗口控制指南](device-window-control.md)和[屏幕输入](screen-input.md)。
+根代理的窗口截图经官方电脑对象交付。构建、源码测试和客户端打包须使用同一份[官方坐标与窗口观察实现](../../integrations/dsh/asonai/official-computer-operations.mjs)。升级时核对锁定源码摘要、模型收到的图片尺寸以及窗口变化后的映射失效。独立观察业务仍按需生成结构化节点。参见[窗口控制指南](device-window-control.md)和[屏幕输入](screen-input.md)。
 
 所有新增工具遵守[运行链路变更规则](../architecture/approvals.md#运行链路变更规则)。未经用户事先明确同意，禁止加入可能阻塞运行的步骤或权限审批。升级时核对官方交互是否被重新引入受管路径。设备动作绑定原目标和连接代次，结果未知时按原任务编号查询。
 
@@ -256,20 +256,20 @@ graph LR
 
 提醒反映当前执行器实际采用的版本，不枚举所有已安装版本，也不改变执行器的选择策略。官方执行器缓存自动发现结果，新增 PowerShell 安装不会自动切换既有执行器；修改其选定路径配置或重新加载执行器后才会重新选择。远端客户端普通命令和桌面辅助进程独立选择解释器，核心主机声明不能用于推断它们的版本；需要版本专属能力时，应在实际目标设备只读查询 `$PSVersionTable`（引擎版本表）。
 
-实现入口为 [powershell-context.ts](../../integrations/dsh/voice-terminal/src/bridge/powershell-context.ts)，专项回归为 [powershell-context.test.mjs](../../integrations/dsh/voice-terminal/test/bridge/powershell-context.test.mjs)。
+实现入口为 [powershell-context.ts](../../integrations/dsh/asonai/src/bridge/powershell-context.ts)，专项回归为 [powershell-context.test.mjs](../../integrations/dsh/asonai/test/bridge/powershell-context.test.mjs)。
 
 ## 构建与项目安装
 
 以下命令在仓库根目录运行。首次准备宿主源码时使用 `scripts/setup-dsh.ps1 -BuildOnly`（仅构建）。升级前已在插件目录独立安装过开发依赖时，按插件自己的锁文件同步该目录。旧版 React（界面库）类型声明会与新版宿主的按钮组件冲突，不能通过关闭类型检查解决。仅在依赖缺失或版本不符时执行下列命令，沿用原有包缓存位置。
 
 ```powershell
-node .local/tools/pnpm/node_modules/pnpm/bin/pnpm.mjs --dir integrations/dsh/voice-terminal install --frozen-lockfile --ignore-scripts
+node .local/tools/pnpm/node_modules/pnpm/bin/pnpm.mjs --dir integrations/dsh/asonai install --frozen-lockfile --ignore-scripts
 ```
 
 `--frozen-lockfile`（冻结依赖锁）禁止改写版本，`--ignore-scripts`（不运行依赖安装脚本）仅用于插件开发目录。宿主源码仍按原构建入口准备。宿主及依赖就绪后，单独构建插件使用以下命令。
 
 ```powershell
-node integrations/dsh/voice-terminal/build.mjs
+node integrations/dsh/asonai/build.mjs
 ```
 
 插件自动化回归与隔离安装烟测见[测试、启动与现场验收入口](../testing/operations-and-quality.md#dsh-插件专项回归)。
@@ -289,8 +289,8 @@ node scripts/dsh-diagnose/compare-build-state-hashes.mjs
 
 ## 一体化助手提示词
 
-语音交互链路与 DSH（后台执行宿主）共同呈现同一 Voice Terminal（语音终端）助手。主语音模型的身份和动作路由写在
-`voice_terminal/agent/prompts.py`（语音系统提示词）；共享后台规则写在
+语音交互链路与 DSH（后台执行宿主）共同呈现同一 Asonai（呼应）助手。主语音模型的身份和动作路由写在
+`asonai/agent/prompts.py`（语音系统提示词）；共享后台规则写在
 `config/shadow_agent/instructions.md`（公共后台提示词），DSH 专属规则写在
 `config/dsh/shadow-agent.rules.md`（后台任务提示词）。
 `preset/shadow-agent/agent.cordis.yml`（后台代理预设）中的身份说明须保持一致；不得恢复“独立影子助手”或要求用户改向另一端下达任务。
@@ -306,10 +306,10 @@ node scripts/dsh-diagnose/compare-build-state-hashes.mjs
 公共提示词与 DSH 专属规则由构建脚本按这个顺序生成唯一受管桥接指令：
 `config/shadow_agent/instructions.md`（公共规则）后接 `config/dsh/shadow-agent.rules.md`（DSH 规则）。
 这条桥接指令与根代理系统提示（system prompt，系统提示）是不同路径；根代理的人设由
-`integrations/dsh/voice-terminal/preset/shadow-agent/agent.cordis.yml`（影子代理预设配置文件）维护。
+`integrations/dsh/asonai/preset/shadow-agent/agent.cordis.yml`（影子代理预设配置文件）维护。
 当前 `persona`（人设）启用 `complete: true`（完整人设模式），宿主只保留一个完整区段。
-[说明生成器](../../integrations/dsh/voice-terminal/managed-prompts.mjs)从同一预设读取 `prefix`（身份前缀），不执行预设表达式。
-[受管工具说明](../../integrations/dsh/voice-terminal/src/shared/tool-guidance.ts)在绑定根的会话作用域覆盖同名人设区段，
+[说明生成器](../../integrations/dsh/asonai/managed-prompts.mjs)从同一预设读取 `prefix`（身份前缀），不执行预设表达式。
+[受管工具说明](../../integrations/dsh/asonai/src/shared/tool-guidance.ts)在绑定根的会话作用域覆盖同名人设区段，
 按 `toolStep.declarations`（当前步骤的工具声明）组合说明。电脑指南还核对实际程序注册表，缺失组件的同名占位工具不带指南。
 观察和普通核查按各自角色选取说明。独立研究适配器保留任务人设，未绑定会话和其他预设不变。
 
@@ -329,8 +329,8 @@ node scripts/dsh-diagnose/compare-build-state-hashes.mjs
 
 ### 工作区指引与首请求
 
-影子预设的指引加载器识别 `.git` 与 `.voice-terminal-workspace`。程序自带工作区在原目录准备入口
-创建空的 `.voice-terminal-workspace/` 边界目录，保留工作区自身及嵌套指引，不向上继承承载程序的
+影子预设的指引加载器识别 `.git` 与 `.asonai-workspace`。程序自带工作区在原目录准备入口
+创建空的 `.asonai-workspace/` 边界目录，保留工作区自身及嵌套指引，不向上继承承载程序的
 源码仓库。用户选择的普通代码仓库仍按 `.git` 发现项目根，切换到其子目录后保留原指引继承。
 用户全局指引保持宿主规则。边界目录不存业务数据，不作为工具权限或执行作用域的替代依据。
 系统人设维护身份、显示通道、异步作业和语言；公共后台规则维护共享行为；附加规则仅维护 DSH 场景
@@ -346,10 +346,10 @@ node scripts/dsh-diagnose/compare-build-state-hashes.mjs
 和双机现场的端到端时延仍需测量。提示词字符数不等于供应商 token（词元）或费用；核对首请求时
 读取该次供应商用量，界面上的根会话累计缓存率不能替代单次请求或子代理的用量。
 
-源码回归由[上下文合并](../../integrations/dsh/voice-terminal/test/bridge/context-merge.test.mjs)、
-[请求生命周期](../../integrations/dsh/voice-terminal/test/bridge/request-lifecycle.test.mjs)和
-[工作区设置](../../integrations/dsh/voice-terminal/test/bridge/session-settings.test.mjs)覆盖；
-[真实加载器组合](../../integrations/dsh/voice-terminal/test/loader-composition.test.mjs)同时覆盖自带工作区
+源码回归由[上下文合并](../../integrations/dsh/asonai/test/bridge/context-merge.test.mjs)、
+[请求生命周期](../../integrations/dsh/asonai/test/bridge/request-lifecycle.test.mjs)和
+[工作区设置](../../integrations/dsh/asonai/test/bridge/session-settings.test.mjs)覆盖；
+[真实加载器组合](../../integrations/dsh/asonai/test/loader-composition.test.mjs)同时覆盖自带工作区
 边界、代码仓库子目录继承、首请求执行环境及独立控制台时钟行为。
 
 ### 语言与提示词生效范围

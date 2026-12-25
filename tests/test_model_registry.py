@@ -9,9 +9,9 @@ import unittest
 from unittest.mock import AsyncMock, patch
 from pathlib import Path
 
-from voice_terminal.config import AppConfig
-from voice_terminal.model_registry import WindowsCredentialVault
-from voice_terminal.model_registry.service import ModelRegistryError, ModelRegistryService
+from asonai.config import AppConfig
+from asonai.model_registry import WindowsCredentialVault
+from asonai.model_registry.service import ModelRegistryError, ModelRegistryService
 
 
 class FakeVault:
@@ -107,7 +107,7 @@ class ModelRegistryTests(unittest.TestCase):
 
         vault._backend = Mock(get_password=Mock(side_effect=read_secret))
         self.service.vault = vault
-        with self.assertLogs("voice_terminal.model_registry.service", level="WARNING") as log:
+        with self.assertLogs("asonai.model_registry.service", level="WARNING") as log:
             restored = asyncio.run(self.service.runtime_fixed_credentials())
         self.assertEqual(restored["MINIMAX_API_KEY"], "test-speech")
         self.assertNotIn("private-target-marker", str(log.output))
@@ -132,7 +132,7 @@ class ModelRegistryTests(unittest.TestCase):
                     self.assertFalse(snapshot["providers"][unavailable]["configured"])
                     with self.assertRaises(ModelRegistryError):
                         asyncio.run(self.service.fixed_provider_usage(unavailable))
-                    with self.assertLogs("voice_terminal.model_registry.service", level="WARNING") as log:
+                    with self.assertLogs("asonai.model_registry.service", level="WARNING") as log:
                         restored = asyncio.run(self.service.runtime_fixed_credentials())
                     self.assertEqual(restored[working_env], expected)
                     os.environ.update(restored)
@@ -300,7 +300,7 @@ class ModelRegistryTests(unittest.TestCase):
         registry = self.service._load()
         voice = next(row for row in scanned["models"] if row["name"] == "deepseek-flash")
         provider = next(row for row in registry["providers"] if row["id"] == voice["provider_id"])
-        from voice_terminal.model_registry.service import _stable_id
+        from asonai.model_registry.service import _stable_id
         model_id = _stable_id("model", f"runtime/shadow/{provider['base_url']}/previous-model")
         registry["models"].append({**voice, "id": model_id, "name": "Shadow · previous-model", "model_id": "previous-model"})
         registry["assignments"]["voice_llm_model_id"] = model_id

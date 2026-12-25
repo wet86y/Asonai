@@ -3,9 +3,9 @@ import asyncio
 from collections import deque
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
-from voice_terminal.controller.realtime_controller import RealtimeController
-from voice_terminal.controller.turn_workspace import AudioFrame, TurnWorkspace
-from voice_terminal.speaker.rolling import RollingSpeakerSensor, RollingSpeakerIdentity
+from asonai.controller.realtime_controller import RealtimeController
+from asonai.controller.turn_workspace import AudioFrame, TurnWorkspace
+from asonai.speaker.rolling import RollingSpeakerSensor, RollingSpeakerIdentity
 
 
 def make_frame(start,samples=320):
@@ -84,8 +84,8 @@ def test_resume_increments_generation_before_router_reset_and_preroll():
     controller.analysis_health = {}
     controller.state = SimpleNamespace(current={})
     controller.barge_in_gate = SimpleNamespace(reset=Mock())
-    from voice_terminal.config import SpeakerConfig
-    from voice_terminal.speaker.session import SessionSpeakerPolicy
+    from asonai.config import SpeakerConfig
+    from asonai.speaker.session import SessionSpeakerPolicy
     controller.speaker_config = SpeakerConfig()
     controller.speaker_policy = SessionSpeakerPolicy(controller.speaker_config, lambda _vector: .8)
     turn = controller.speaker_policy.begin_turn("resume", start_sample=320, generation=3, started_at=1)

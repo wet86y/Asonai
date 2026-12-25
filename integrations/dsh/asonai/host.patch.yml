@@ -1,0 +1,32 @@
+- id: tools
+  disabled: true
+- id: subagent
+  disabled: true
+- id: typert-loader
+  config:
+    packages: ['@deepseek-ai/dsh-subagent']
+- insert:
+    - id: asonai-tools
+      name: '@asonai/dsh-plugin/tools'
+    - id: asonai-exec-host
+      name: '@deepseek-ai/dsh-exec-host'
+    - id: asonai-subagents
+      name: '@asonai/dsh-plugin/subagents'
+      config: {}
+    - id: asonai-device-control
+      name: '@asonai/dsh-plugin/device-control'
+      config: {}
+    - id: asonai-shadow-bridge
+      name: '@asonai/dsh-plugin'
+      config:
+        routePrefix: /api/asonai-shadow/v1
+        maxBodyBytes: 2097152
+    - id: asonai-wake-tasks
+      name: '@asonai/dsh-plugin/wake-tasks'
+      config: {}
+    - id: asonai-presearch
+      name: '@asonai/dsh-plugin/presearch'
+      config:
+        enabled: false
+        baseUrl: https://api.deepseek.com
+        credentialRef: DEEPSEEK_API_KEY

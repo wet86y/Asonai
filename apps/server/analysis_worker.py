@@ -6,24 +6,24 @@ from urllib.parse import urlparse
 
 if __package__ in (None, ""):
     program = next(parent for parent in Path(__file__).resolve().parents
-                   if (parent / "pyproject.toml").is_file() and (parent / "voice_terminal").is_dir())
+                   if (parent / "pyproject.toml").is_file() and (parent / "asonai").is_dir())
     sys.path.insert(0, str(program))
 
-from voice_terminal.local_layout import project_root
+from asonai.local_layout import project_root
 
-from voice_terminal.startup_logging import initialize_worker_logging, worker_imports_ready, startup_stage
+from asonai.startup_logging import initialize_worker_logging, worker_imports_ready, startup_stage
 if __name__ == "__main__":
     initialize_worker_logging("analysis", "analysis-worker.log")
 
-from voice_terminal.config import load_config
-from voice_terminal.paths import AppPaths
-from voice_terminal.analysis.worker import AnalysisLane, create_analysis_app
-from voice_terminal.analysis.smart_turn import SmartTurn
-from voice_terminal.model_process import ModelProcess
-from voice_terminal.logging_setup import configure_logging
-from voice_terminal.server.product import ProductSettingsStore
-from voice_terminal.application.managed import report, report_endpoint, run_uvicorn
-from voice_terminal.application.ports import bind_loopback, endpoint_url, managed_bind_port
+from asonai.config import load_config
+from asonai.paths import AppPaths
+from asonai.analysis.worker import AnalysisLane, create_analysis_app
+from asonai.analysis.smart_turn import SmartTurn
+from asonai.model_process import ModelProcess
+from asonai.logging_setup import configure_logging
+from asonai.server.product import ProductSettingsStore
+from asonai.application.managed import report, report_endpoint, run_uvicorn
+from asonai.application.ports import bind_loopback, endpoint_url, managed_bind_port
 
 if __name__ == "__main__":
     worker_imports_ready("analysis")

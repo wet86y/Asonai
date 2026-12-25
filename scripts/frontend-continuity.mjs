@@ -17,14 +17,14 @@ export function frontendContinuity(session) {
         const desktopRecovery = async () => window.__TAURI_INTERNALS__?.invoke('desktop_status')
           .then(value => value.runtime_recovery).catch(() => undefined);
         let recovery = await desktopRecovery();
-        if (recovery?.suspended) window.__VOICE_DESKTOP_RECOVERY__ = true;
+        if (recovery?.suspended) window.__ASONAI_DESKTOP_RECOVERY__ = true;
         while (recovery?.suspended && recovery.operation?.state === 'running') {
           await new Promise(resolve => setTimeout(resolve, 200));
           recovery = await desktopRecovery();
         }
         await waitForSuccessfulPing(url.href);
-        if (window.__VOICE_DESKTOP_RECOVERY__) {
-          window.__VOICE_DESKTOP_RECOVERY__ = false;
+        if (window.__ASONAI_DESKTOP_RECOVERY__) {
+          window.__ASONAI_DESKTOP_RECOVERY__ = false;
           // 新进程重建原页面已加载的模块关系，再接回现有 HMR（源码热更新）上下文。
           await Promise.all([...hmrClient.hotModulesMap.keys()].map(path => fetch(path, { cache: 'no-store' })));
           await transport.disconnect();

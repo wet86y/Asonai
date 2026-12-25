@@ -3,7 +3,7 @@ import time
 
 import pytest
 
-from voice_terminal.devices.clock_sync import DeviceClockMapper, MediaClockSync, media_clock
+from asonai.devices.clock_sync import DeviceClockMapper, MediaClockSync, media_clock
 
 
 def test_clock_mapping_uses_low_latency_sample_and_tracks_uncertainty():

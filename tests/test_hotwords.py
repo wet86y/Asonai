@@ -7,10 +7,10 @@ from types import SimpleNamespace
 
 import pytest
 
-from voice_terminal.asr.hotwords import HotwordService, parse_hotword_text, validate_hotwords, to_hotword_text
-from voice_terminal.agent.sentences import SentenceStore
-from voice_terminal.config import AppConfig
-from voice_terminal.server.product import ProductSettingsStore
+from asonai.asr.hotwords import HotwordService, parse_hotword_text, validate_hotwords, to_hotword_text
+from asonai.agent.sentences import SentenceStore
+from asonai.config import AppConfig
+from asonai.server.product import ProductSettingsStore
 
 
 def settings(word="Claude", alias="克劳得"):
@@ -120,9 +120,9 @@ async def test_forced_split_and_timeout_get_final_correction():
 @pytest.mark.asyncio
 async def test_controller_projects_short_sentences_without_changing_source():
     from unittest.mock import AsyncMock
-    from voice_terminal.controller.realtime_controller import RealtimeController
-    from voice_terminal.controller.transcript_segmenter import TranscriptSegmenter
-    from voice_terminal.controller.turn_workspace import TurnWorkspace
+    from asonai.controller.realtime_controller import RealtimeController
+    from asonai.controller.transcript_segmenter import TranscriptSegmenter
+    from asonai.controller.turn_workspace import TurnWorkspace
     service = HotwordService()
     try:
         await service.configure(settings())
@@ -144,9 +144,9 @@ async def test_controller_projects_short_sentences_without_changing_source():
 async def test_speaker_filtered_segment_keeps_hotword_text_contract(admitted):
     """声纹过滤与热词同时开启：仅处理准入正文，停顿分段也保留文本字段。"""
     from unittest.mock import AsyncMock
-    from voice_terminal.controller.realtime_controller import RealtimeController
-    from voice_terminal.controller.transcript_segmenter import TranscriptSegmenter
-    from voice_terminal.controller.turn_workspace import TurnWorkspace
+    from asonai.controller.realtime_controller import RealtimeController
+    from asonai.controller.transcript_segmenter import TranscriptSegmenter
+    from asonai.controller.turn_workspace import TurnWorkspace
 
     service = HotwordService()
     try:
@@ -239,9 +239,9 @@ async def test_reset_keeps_busy_native_lane_until_worker_really_exits():
 @pytest.mark.asyncio
 async def test_late_refinement_keeps_sources_without_post_hotword_correction():
     from unittest.mock import AsyncMock
-    from voice_terminal.controller.episode_controller import EpisodeController
-    from voice_terminal.controller.turn_workspace import TurnWorkspace
-    from voice_terminal.session.ledger import SessionLedger
+    from asonai.controller.episode_controller import EpisodeController
+    from asonai.controller.turn_workspace import TurnWorkspace
+    from asonai.session.ledger import SessionLedger
     service = HotwordService()
     try:
         await service.configure(settings())
@@ -278,7 +278,7 @@ async def test_late_refinement_keeps_sources_without_post_hotword_correction():
 @pytest.mark.asyncio
 async def test_speaker_recovery_corrects_only_admitted_text_and_preserves_source():
     from unittest.mock import AsyncMock
-    from voice_terminal.controller.episode_controller import EpisodeController
+    from asonai.controller.episode_controller import EpisodeController
     service = HotwordService()
     try:
         await service.configure(settings())

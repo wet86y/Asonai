@@ -7,21 +7,21 @@ from pathlib import Path
 import pytest
 
 from types import SimpleNamespace
-from voice_terminal.agent.decision_envelope import Action, DecisionEnvelope, SpeechDecision
-from voice_terminal.agent.episode import AgentEpisodeRuntime
-from voice_terminal.agent.shadow_registry import VoiceShadowRegistry
-from voice_terminal.config import AppConfig, ShadowAgentConfig, load_config
-from voice_terminal.session.contracts import DeliveryReport
-from voice_terminal.session.context import CurrentInput, LLMContextProjector
-from voice_terminal.session.ledger import SessionLedger
-from voice_terminal.session.runtime import ConversationRuntime
-from voice_terminal.shadow_agent import (
+from asonai.agent.decision_envelope import Action, DecisionEnvelope, SpeechDecision
+from asonai.agent.episode import AgentEpisodeRuntime
+from asonai.agent.shadow_registry import VoiceShadowRegistry
+from asonai.config import AppConfig, ShadowAgentConfig, load_config
+from asonai.session.contracts import DeliveryReport
+from asonai.session.context import CurrentInput, LLMContextProjector
+from asonai.session.ledger import SessionLedger
+from asonai.session.runtime import ConversationRuntime
+from asonai.shadow_agent import (
     ShadowContextProjector, ShadowEvent, parse_shadow_wake,
     request_shadow_action_definition,
 )
-from voice_terminal.shadow_agent.events import ShadowEventBuffer
-from voice_terminal.server.product import ShadowProductProjection
-from voice_terminal.server.websocket import SessionRuntime
+from asonai.shadow_agent.events import ShadowEventBuffer
+from asonai.server.product import ShadowProductProjection
+from asonai.server.websocket import SessionRuntime
 
 
 def test_request_shadow_contract_is_content_free_and_strict():

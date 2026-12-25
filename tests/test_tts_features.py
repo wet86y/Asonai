@@ -7,16 +7,16 @@ from types import SimpleNamespace
 from unittest.mock import patch
 import unittest
 
-from voice_terminal.audio.player import PcmPlayer
-from voice_terminal.audio.processing import AudioPreprocessor
-from voice_terminal.config import AudioConfig
-from voice_terminal.controller.turn_controller import InputController
-from voice_terminal.providers.minimax_tts import MiniMaxTtsClient
-from voice_terminal.tts.alignment import DeliveryResolver, parse_alignment
-from voice_terminal.tts.scheduling import DirectStreamingPolicy, PlaybackProgress, PlaybackWindowPolicy, TtsGenerationScheduler
-from voice_terminal.tts.text_merger import BidiTextMerger
-from voice_terminal.vad.barge_in import BargeInGate
-from voice_terminal.vad.detector import VadActivity
+from asonai.audio.player import PcmPlayer
+from asonai.audio.processing import AudioPreprocessor
+from asonai.config import AudioConfig
+from asonai.controller.turn_controller import InputController
+from asonai.providers.minimax_tts import MiniMaxTtsClient
+from asonai.tts.alignment import DeliveryResolver, parse_alignment
+from asonai.tts.scheduling import DirectStreamingPolicy, PlaybackProgress, PlaybackWindowPolicy, TtsGenerationScheduler
+from asonai.tts.text_merger import BidiTextMerger
+from asonai.vad.barge_in import BargeInGate
+from asonai.vad.detector import VadActivity
 
 
 async def _record_async(target: list[str], value: str) -> None:
@@ -547,7 +547,7 @@ class DelayedBargeInEvidenceTests(unittest.TestCase):
 
 class PlayerAndProcessingTests(unittest.TestCase):
     def test_late_old_replacement_cannot_clear_new_playback(self):
-        from voice_terminal.devices.contracts import PlaybackOutcomeUnknown
+        from asonai.devices.contracts import PlaybackOutcomeUnknown
         player = PcmPlayer(sample_rate=1000, channels=1, output_device=None)
         player.allow("old")
         player.enqueue("old", b"\x10\x00" * 100)
@@ -562,7 +562,7 @@ class PlayerAndProcessingTests(unittest.TestCase):
         self.assertEqual(player._allowed_key, "new")
 
     def test_late_old_stop_preserves_allowed_unstarted_successor(self):
-        from voice_terminal.devices.contracts import PlaybackOutcomeUnknown
+        from asonai.devices.contracts import PlaybackOutcomeUnknown
         player = PcmPlayer(sample_rate=1000, channels=1, output_device=None)
         player.allow("old")
         player.stop_and_snapshot("old")
@@ -578,7 +578,7 @@ class PlayerAndProcessingTests(unittest.TestCase):
         async def scenario():
             player = PcmPlayer(sample_rate=1000, channels=1, output_device=None, device_latency_ms=80)
             now = [10.0]
-            with patch("voice_terminal.audio.player.time.monotonic", side_effect=lambda: now[0]):
+            with patch("asonai.audio.player.time.monotonic", side_effect=lambda: now[0]):
                 player.allow("old")
                 player.enqueue("old", b"\x10\x00" * 140)
                 player._callback(bytearray(40), 20, None, None)

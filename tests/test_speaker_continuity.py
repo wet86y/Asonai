@@ -10,9 +10,9 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
-from voice_terminal.config import SpeakerConfig
-from voice_terminal.speaker.contracts import SpeakerState
-from voice_terminal.speaker.session import SessionSpeakerPolicy
+from asonai.config import SpeakerConfig
+from asonai.speaker.contracts import SpeakerState
+from asonai.speaker.session import SessionSpeakerPolicy
 
 
 def make_policy(**values):
@@ -55,14 +55,14 @@ def test_baseline_intra_and_cross_amounts_have_distinct_consumers_without_stacki
 
 
 def test_runtime_audit_links_real_scope_values_start_snapshot_and_final_source(caplog):
-    caplog.set_level(logging.INFO, logger="voice_terminal.llm_context_audit")
+    caplog.set_level(logging.INFO, logger="asonai.llm_context_audit")
     p = make_policy()
     previous_owner(p, end_at=2)
     p.begin_turn("b", start_sample=32000, started_at=3)
     sample(p, "b", .65)
     sample(p, "b", .55, end=25600, first=False)
     finish(p, "b", 4)
-    records = [json.loads(row.message) for row in caplog.records if row.name == "voice_terminal.llm_context_audit"]
+    records = [json.loads(row.message) for row in caplog.records if row.name == "asonai.llm_context_audit"]
     scores = [row for row in records if row.get("turn_id") == "b" and row["kind"].startswith("inference_result")]
     assert [row["threshold_scope"] for row in scores] == ["cross_turn", "intra_turn"]
     assert [row["threshold_used"] for row in scores] == pytest.approx([.6, .5])
@@ -248,8 +248,8 @@ def test_abnormal_close_and_activation_reset_cannot_publish_qualification(filter
 @pytest.mark.parametrize("reason", ["smart_turn", "hard_silence", "max_duration", "vad_end"])
 @pytest.mark.parametrize("ongoing", [False, True])
 def test_real_freeze_records_audio_boundary_without_publishing_qualification_before_commit(reason, ongoing):
-    from voice_terminal.controller.realtime_controller import RealtimeController
-    from voice_terminal.controller.turn_workspace import TurnWorkspace, AudioFrame
+    from asonai.controller.realtime_controller import RealtimeController
+    from asonai.controller.turn_workspace import TurnWorkspace, AudioFrame
     async def scenario():
         p = make_policy()
         p.begin_turn("a", start_sample=0, started_at=0)
@@ -286,9 +286,9 @@ def test_hot_update_drops_candidate_old_owner_proof_as_well_as_inherited_qualifi
 
 
 def test_frozen_wait_crossing_max_duration_is_hard_boundary_before_new_input_cancel():
-    from voice_terminal.controller.realtime_controller import RealtimeController
-    from voice_terminal.controller.options import InputOptions
-    from voice_terminal.controller.turn_workspace import TurnWorkspace, AudioFrame
+    from asonai.controller.realtime_controller import RealtimeController
+    from asonai.controller.options import InputOptions
+    from asonai.controller.turn_workspace import TurnWorkspace, AudioFrame
     async def scenario():
         p = make_policy()
         p.begin_turn("a", start_sample=0, started_at=0)

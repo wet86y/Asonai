@@ -7,9 +7,9 @@ import json
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from scripts.probe_kws_recall import blocks, read_wav
-from voice_terminal.asr.streaming_model import StreamingParaformer
-from voice_terminal.asr.wake_match import TranscriptWake
-from voice_terminal.kws.detector import KwsDetector
+from asonai.asr.streaming_model import StreamingParaformer
+from asonai.asr.wake_match import TranscriptWake
+from asonai.kws.detector import KwsDetector
 
 
 def main():

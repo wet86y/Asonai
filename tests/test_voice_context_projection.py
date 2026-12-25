@@ -6,9 +6,9 @@ from types import SimpleNamespace
 import pytest
 
 from tests.test_voice_interaction import packet, runtime
-from voice_terminal.dsh.checklists import checklist_page
-from voice_terminal.session.contracts import ToolExchange
-from voice_terminal.shadow_agent.contracts import ShadowEvent
+from asonai.dsh.checklists import checklist_page
+from asonai.session.contracts import ToolExchange
+from asonai.shadow_agent.contracts import ShadowEvent
 
 
 def test_voice_history_keeps_business_data_and_original_receipts():
@@ -109,9 +109,9 @@ async def test_voice_checklist_redacts_before_pagination_without_changing_source
 
 
 def test_checklist_business_history_stays_free_of_routing_identifiers(tmp_path):
-    from voice_terminal.dsh.checklists import VoiceChecklists
-    from voice_terminal.session.ledger import SessionLedger, SessionLedgerEntry
-    from voice_terminal.providers.deepseek import DeepSeekClient
+    from asonai.dsh.checklists import VoiceChecklists
+    from asonai.session.ledger import SessionLedger, SessionLedgerEntry
+    from asonai.providers.deepseek import DeepSeekClient
 
     ep = runtime()
     ep.ledger.attach_storage(tmp_path, resume=True)
@@ -170,7 +170,7 @@ def test_mailbox_summary_references_only_visible_updates():
 
 @pytest.mark.parametrize("has_root", [False, True])
 def test_main_request_explains_answer_and_reservation_without_obsolete_routes(has_root):
-    from voice_terminal.providers.deepseek import DeepSeekClient
+    from asonai.providers.deepseek import DeepSeekClient
 
     ep = runtime()
     ep.registry.available = has_root

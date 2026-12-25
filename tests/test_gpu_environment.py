@@ -7,13 +7,13 @@ from unittest.mock import Mock, patch
 import numpy as np
 import pytest
 
-from voice_terminal import compute
-from voice_terminal.config import AppConfig, COMPUTE_MODEL_IDS
-from voice_terminal.gpu_memory import aggregate_gpu_counters, process_vram_bytes
+from asonai import compute
+from asonai.config import AppConfig, COMPUTE_MODEL_IDS
+from asonai.gpu_memory import aggregate_gpu_counters, process_vram_bytes
 
 
 def test_registered_gpu_uses_fixed_identity_without_tree_scans(tmp_path, monkeypatch):
-    from voice_terminal import gpu_environment
+    from asonai import gpu_environment
     runtime = tmp_path / 'runtimes/python-gpu'
     runtime.mkdir(parents=True)
     (runtime / 'python.exe').write_bytes(b'python')
@@ -87,8 +87,8 @@ def test_refresh_replaces_host_snapshot_through_an_isolated_probe(monkeypatch):
     cached = {'models': {'smart_turn': {'gpu_available': True}}, 'gpu': {}, 'backends': {}, 'system_memory': {}}
     fresh = {**cached, 'models': {'smart_turn': {'gpu_available': False, 'reason': '运行库缺失'}}}
     monkeypatch.setattr(compute, '_capabilities', cached)
-    monkeypatch.setenv('VOICE_RESOURCE_ROLE', 'voice')
-    monkeypatch.setenv('VOICE_HARDWARE_CAPABILITIES', json.dumps(cached))
+    monkeypatch.setenv('ASONAI_RESOURCE_ROLE', 'voice')
+    monkeypatch.setenv('ASONAI_HARDWARE_CAPABILITIES', json.dumps(cached))
     with (patch.object(compute, '_backend_hardware_status', side_effect=AssertionError('主服务不得加载显卡框架')),
           patch.object(compute.subprocess, 'run', return_value=SimpleNamespace(stdout=json.dumps(fresh))) as probe):
         assert compute.hardware_status()['models']['smart_turn']['gpu_available'] is True
@@ -97,7 +97,7 @@ def test_refresh_replaces_host_snapshot_through_an_isolated_probe(monkeypatch):
         probe.assert_called_once()
         command = probe.call_args.args[0]
         assert any(argument.endswith('backend-entry.py') for argument in command), '隔离解释器必须使用正式显式模块入口'
-        assert command[-1] == 'voice_terminal.hardware_probe'
+        assert command[-1] == 'asonai.hardware_probe'
         assert compute.hardware_status()['models']['smart_turn']['gpu_available'] is False
 
 
@@ -120,9 +120,9 @@ def test_migrated_private_gpu_preserves_backend_capabilities_with_current_lock(
     if explicit_registration:
         registration=tmp_path/'data/config/gpu-environment.json';registration.parent.mkdir(parents=True)
         registration.write_text('{}',encoding='utf-8')
-    monkeypatch.setenv('VOICE_INSTALL_ROOT',str(tmp_path));monkeypatch.setenv('VOICE_DATA_DIR',str(tmp_path/'data'))
-    monkeypatch.setenv('VOICE_PROGRAM_ROOT',str(program));monkeypatch.setenv('VOICE_LAUNCH_CHANNEL','product')
-    monkeypatch.delenv('VOICE_GPU_PROBE',raising=False);monkeypatch.delenv('VOICE_GPU_FALLBACK',raising=False)
+    monkeypatch.setenv('ASONAI_INSTALL_ROOT',str(tmp_path));monkeypatch.setenv('ASONAI_DATA_DIR',str(tmp_path/'data'))
+    monkeypatch.setenv('ASONAI_PROGRAM_ROOT',str(program));monkeypatch.setenv('ASONAI_LAUNCH_CHANNEL','product')
+    monkeypatch.delenv('ASONAI_GPU_PROBE',raising=False);monkeypatch.delenv('ASONAI_GPU_FALLBACK',raising=False)
     monkeypatch.setattr(compute,'_capabilities',{'models':{'smart_turn':{'gpu_available':True,'reason':None}}})
     with patch.object(compute,'_backend_hardware_status',side_effect=AssertionError('复用已有后端检查结果')):
         assert compute.hardware_status()['models']['smart_turn']['gpu_available'] is expected
@@ -200,19 +200,19 @@ def test_managed_gpu_uses_shared_interpreter_and_independent_current_locks(
         registration = tmp_path / 'data/config/gpu-environment.json'
         registration.parent.mkdir(parents=True)
         registration.write_text('{}', encoding='utf-8')
-    monkeypatch.setenv('VOICE_INSTALL_ROOT', str(tmp_path))
-    monkeypatch.setenv('VOICE_PROGRAM_ROOT', str(program))
-    monkeypatch.setenv('VOICE_DATA_DIR', str(tmp_path / 'data'))
-    monkeypatch.setenv('VOICE_LAUNCH_CHANNEL', 'product')
-    monkeypatch.delenv('VOICE_GPU_PROBE', raising=False)
-    monkeypatch.delenv('VOICE_GPU_FALLBACK', raising=False)
+    monkeypatch.setenv('ASONAI_INSTALL_ROOT', str(tmp_path))
+    monkeypatch.setenv('ASONAI_PROGRAM_ROOT', str(program))
+    monkeypatch.setenv('ASONAI_DATA_DIR', str(tmp_path / 'data'))
+    monkeypatch.setenv('ASONAI_LAUNCH_CHANNEL', 'product')
+    monkeypatch.delenv('ASONAI_GPU_PROBE', raising=False)
+    monkeypatch.delenv('ASONAI_GPU_FALLBACK', raising=False)
     monkeypatch.setattr(compute, '_capabilities', {'models': {'paraformer': {'gpu_available': True, 'reason': None}}})
     assert compute.hardware_status()['models']['paraformer']['gpu_available'] is expected
 
 
 def test_managed_shared_runtime_takes_priority_over_legacy_independent_gpu(tmp_path, monkeypatch):
     """Shared runtime（现用解释器）安装显卡能力后，不再被历史独立环境登记覆盖。"""
-    from voice_terminal import gpu_environment
+    from asonai import gpu_environment
     runtime = tmp_path / 'runtimes/python-gpu'
     runtime.mkdir(parents=True)
     (runtime / 'python.exe').write_bytes(b'legacy')

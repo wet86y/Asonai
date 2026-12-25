@@ -11,10 +11,10 @@ from uuid import uuid4
 import pytest
 from PIL import Image
 
-from voice_terminal.screen_observation.transport import NativeObservationTransport
+from asonai.screen_observation.transport import NativeObservationTransport
 
 
-@pytest.mark.skipif(os.name != "nt" or os.environ.get("VOXLOCK_TEST_NATIVE_SCOPE") not in {"1", "installed", "product"},
+@pytest.mark.skipif(os.name != "nt" or os.environ.get("ASONAI_TEST_NATIVE_SCOPE") not in {"1", "installed", "product"},
                     reason="需显式选择本仓库的构建、快捷方式或独立安装版宿主，使用临时窗口执行实屏专项")
 def test_native_companion_observes_static_covered_window_and_visible_desktop(tmp_path):
     from ctypes import wintypes as w
@@ -50,8 +50,8 @@ def test_native_companion_observes_static_covered_window_and_visible_desktop(tmp
     previous = user.SetThreadDpiAwarenessContext(w.HANDLE(-4))
     local = Path(__file__).resolve().parents[1] / ".local"
     host_dir = {"1": local / "build/desktop/product/release", "installed": local,
-                "product": local / "app"}[os.environ["VOXLOCK_TEST_NATIVE_SCOPE"]]
-    host = host_dir / "VoiceTerminalDesktop.exe"
+                "product": local / "app"}[os.environ["ASONAI_TEST_NATIVE_SCOPE"]]
+    host = host_dir / "AsonaiDesktop.exe"
     windows = []
     center = (user.GetSystemMetrics(0) // 2, user.GetSystemMetrics(1) // 2)
 
@@ -63,7 +63,7 @@ def test_native_companion_observes_static_covered_window_and_visible_desktop(tmp
 
     def box(white):
         # 系统主题的深色控件可能实际呈现灰色；使用固定黑白画刷保持同一像素断言。
-        name = "VoxLockTest-" + uuid4().hex
+        name = "AsonaiTest-" + uuid4().hex
         brush = gdi.GetStockObject(0 if white else 4)
 
         @window_proc
@@ -186,8 +186,8 @@ def test_native_companion_observes_static_covered_window_and_visible_desktop(tmp
         assert min(white) - max(dark) > 60, f"测试桌面无法区分两块参照色（{white}、{dark}），尚未启动待测宿主"
         # 一次性截图通过正式桌面宿主取帧。同帧全局与鼠标局部图只在本用例内解码。
         from unittest.mock import patch
-        from voice_terminal.screen_capture import ScreenCaptureConfig, capture_native
-        with patch.dict(os.environ, {"VOICE_PROCESS_HOST": str(host)}):
+        from asonai.screen_capture import ScreenCaptureConfig, capture_native
+        with patch.dict(os.environ, {"ASONAI_PROCESS_HOST": str(host)}):
             packet = capture_native(ScreenCaptureConfig())
         assert [item["role"] for item in packet["attachments"]] == ["global", "local"]
         assert packet["monitor_id"] and packet["center_source"] == "cursor"

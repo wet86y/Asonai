@@ -5,8 +5,8 @@ import urllib.parse
 
 import pytest
 
-from voice_terminal.tts import aniflive_import as importer
-from voice_terminal.tts.aniflive_preflight import require_writable_workspace
+from asonai.tts import aniflive_import as importer
+from asonai.tts.aniflive_preflight import require_writable_workspace
 
 
 def test_generic_project_directory_does_not_label_auxiliary_weights():
@@ -162,8 +162,8 @@ def test_preflight_checks_manifest_write_permission_before_download(tmp_path, mo
 @pytest.mark.parametrize('inventory_fails', [False, True])
 def test_registration_receipt_permission_failure_is_reported_and_retryable(tmp_path, monkeypatch, inventory_fails):
     from types import SimpleNamespace
-    from voice_terminal.tts.aniflive_models import AnifLiveModelRegistry
-    from voice_terminal.tts import aniflive_reference_registration
+    from asonai.tts.aniflive_models import AnifLiveModelRegistry
+    from asonai.tts import aniflive_reference_registration
     task_id = 'a' * 32
     data = tmp_path / 'data'
     service = importer.AnifLiveImportService(tmp_path, data,

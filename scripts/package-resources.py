@@ -24,8 +24,8 @@ class _JsonArgumentParser(argparse.ArgumentParser):
 
 
 def _defaults() -> tuple[Path, Path]:
-    program = Path(os.environ.get("VOICE_PROGRAM_ROOT") or Path(__file__).resolve().parents[1]).resolve()
-    explicit = os.environ.get("VOICE_INSTALL_ROOT")
+    program = Path(os.environ.get("ASONAI_PROGRAM_ROOT") or Path(__file__).resolve().parents[1]).resolve()
+    explicit = os.environ.get("ASONAI_INSTALL_ROOT")
     if explicit:
         root = Path(explicit).resolve()
     elif (program / ".local" / "portable.json").is_file():
@@ -176,7 +176,7 @@ def _export_dsh_official(manager, spec) -> dict:
 
 
 def _export_dsh_npm(manager, spec) -> dict:
-    from voice_terminal.dsh.distribution import inspect_runtime
+    from asonai.dsh.distribution import inspect_runtime
     target = manager._spec_target(spec)
     runtime = inspect_runtime(manager.program, target, full=True)
     record = json.loads((target / "manifest.json").read_text("utf-8-sig"))
@@ -277,7 +277,7 @@ def main(argv: list[str] | None = None) -> int:
     sys.path.insert(0, str(args.program.resolve()))
     resource_error_type = None
     try:
-        from voice_terminal.resource_distribution import ResourceError, _install_lock, make_manager
+        from asonai.resource_distribution import ResourceError, _install_lock, make_manager
         resource_error_type = ResourceError
 
         manager = make_manager(args.program, args.root)

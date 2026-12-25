@@ -3,7 +3,7 @@ import tempfile
 from pathlib import Path, PurePosixPath, PureWindowsPath
 import zipfile
 
-from voice_terminal.resource_distribution import ResourceManager, _bundle_stage_dir
+from asonai.resource_distribution import ResourceManager, _bundle_stage_dir
 
 
 def _utf16_units(path: PureWindowsPath) -> int:

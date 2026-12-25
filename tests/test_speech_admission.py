@@ -9,12 +9,12 @@ second TTS generation.
 import asyncio
 from types import SimpleNamespace
 
-from voice_terminal.agent.decision_envelope import DecisionEnvelope, SpeechDecision
-from voice_terminal.agent.episode import AgentEpisodeRuntime
-from voice_terminal.controller.episode_output import EpisodeSpeechOutput, SpeechHandle
-from voice_terminal.controller.speech_pipeline import AdmissionState
-from voice_terminal.session.ledger import SessionLedger
-from voice_terminal.session.runtime import ConversationRuntime
+from asonai.agent.decision_envelope import DecisionEnvelope, SpeechDecision
+from asonai.agent.episode import AgentEpisodeRuntime
+from asonai.controller.episode_output import EpisodeSpeechOutput, SpeechHandle
+from asonai.controller.speech_pipeline import AdmissionState
+from asonai.session.ledger import SessionLedger
+from asonai.session.runtime import ConversationRuntime
 
 
 def test_admission_state_replaces_only_unsent_frames():
@@ -648,8 +648,8 @@ def test_tts_send_in_flight_locks_its_text_and_keeps_the_unsent_tail_rewritable(
 
 
 def test_rewrite_event_is_part_of_public_session_protocol():
-    from voice_terminal.core.events import VoiceEvent
-    from voice_terminal.server.snapshot import ProtocolSequencer
+    from asonai.core.events import VoiceEvent
+    from asonai.server.snapshot import ProtocolSequencer
     event = VoiceEvent(type="speech.tail_rewritten", turn_id="turn",
                        payload={"speech_id": "live", "text": "新文本", "text_revision": 1})
     sequencer = ProtocolSequencer("conversation")

@@ -5,14 +5,14 @@ import pytest
 
 from tests.test_device_cua import OWNER, bridge
 from tests.test_device_remote_session import _runtime
-from voice_terminal.devices.desktop_cua import CUA_CAPABILITY
-from voice_terminal.devices.desktop_transport import LocalDesktopHelperTransport
-from voice_terminal.devices.router import DeviceOutcomeUnknown, DeviceUnavailable
+from asonai.devices.desktop_cua import CUA_CAPABILITY
+from asonai.devices.desktop_transport import LocalDesktopHelperTransport
+from asonai.devices.router import DeviceOutcomeUnknown, DeviceUnavailable
 
 
 @pytest.mark.asyncio
 async def test_remote_probe_backlog_does_not_take_action_capacity(tmp_path, monkeypatch):
-    from voice_terminal.devices import remote_session
+    from asonai.devices import remote_session
 
     monkeypatch.setattr(remote_session, "MAX_REMOTE_SESSION_PENDING", 1)
     monkeypatch.setattr(remote_session, "MAX_REMOTE_SESSION_TASKS", 1)

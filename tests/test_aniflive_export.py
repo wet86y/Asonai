@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from voice_terminal.tts import aniflive_export as export
+from asonai.tts import aniflive_export as export
 
 
 def test_parallel_requires_physical_and_commit_headroom():

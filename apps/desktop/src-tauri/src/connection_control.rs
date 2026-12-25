@@ -1,6 +1,6 @@
 //! ConnectionControl（入站连接控制）：通知只经已认证管理通道传递，局域网发现不参与授权。
 use std::{collections::HashMap, sync::Mutex, time::{Duration, Instant}};
-use voice_desktop_common::device_management_contract::{ConnectionAction, ConnectionNotice};
+use asonai_desktop_common::device_management_contract::{ConnectionAction, ConnectionNotice};
 
 #[derive(Default)]
 pub struct ConnectionControl {

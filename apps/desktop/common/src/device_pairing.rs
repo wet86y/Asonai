@@ -35,11 +35,11 @@ use zeroize::Zeroizing;
 
 const PAIRING_WINDOW_SECONDS: u64 = 120; // PAIRING_WINDOW_SECONDS（六位配对码窗口秒数）。
 const MAX_ATTEMPTS: u8 = 10; // MAX_ATTEMPTS（本次窗口允许的 OPAQUE 认证尝试次数）。
-const CREDENTIAL_IDENTIFIER: &[u8] = b"voice-terminal-device-pairing-v1";
+const CREDENTIAL_IDENTIFIER: &[u8] = b"asonai-device-pairing-v1";
 const MAX_PAIRING_FRAME_BYTES: usize = 16 * 1024; // MAX_PAIRING_FRAME_BYTES（配对协议单帧上限，字节）。
 pub const DEFAULT_PAIRING_PORT: u16 = 18_766; // DEFAULT_PAIRING_PORT（固定局域网 OPAQUE 配对端口）。
-const PAIRING_PROOF_DOMAIN: &[u8] = b"voice-terminal-opaque-pairing-proof-v1\0";
-const PAIRING_AEAD_DOMAIN: &[u8] = b"voice-terminal-opaque-pairing-aead-v1\0";
+const PAIRING_PROOF_DOMAIN: &[u8] = b"asonai-opaque-pairing-proof-v1\0";
+const PAIRING_AEAD_DOMAIN: &[u8] = b"asonai-opaque-pairing-aead-v1\0";
 
 /// DevicePairingCipherSuite（设备配对算法套件）：固定 Ristretto255、TripleDh、SHA-512 和 Argon2。
 pub struct DevicePairingCipherSuite;

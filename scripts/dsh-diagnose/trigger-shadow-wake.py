@@ -1,7 +1,7 @@
 """Trigger one real Shadow activation through the product's own debug entry.
 
-The project exposes `shadow.debug.wake` on the Voice Terminal WebSocket
-(`voice_terminal/server/websocket.py`) and `config/local.yaml` enables it. This
+The project exposes `shadow.debug.wake` on the Asonai WebSocket
+(`asonai/server/websocket.py`) and `config/local.yaml` enables it. This
 drives that command against the running server and reports the Shadow-side events
 it emits, so the DSH-backed lane can be verified end to end.
 
@@ -31,7 +31,7 @@ TIMEOUT_S = float(sys.argv[1]) if len(sys.argv) > 1 else 300.0
 
 
 async def main() -> int:
-    node = os.environ.get("VOICE_NODE_EXECUTABLE") or shutil.which("node")
+    node = os.environ.get("ASONAI_NODE_EXECUTABLE") or shutil.which("node")
     if not node:
         raise RuntimeError("诊断需要当前项目已有的 Node（脚本运行环境）。")
     result = await asyncio.to_thread(subprocess.run,

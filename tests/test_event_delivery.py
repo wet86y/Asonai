@@ -9,10 +9,10 @@ from tests.test_dsh_bridge import ReconciliationClient
 from tests.test_observation_diary import submission
 from tests.test_root_delivery import runtime
 from tests.test_user_clarification import change
-from voice_terminal.agent.root_scheduler import RootMailbox
-from voice_terminal.dsh.bridge import DshBridgeHub, DshMappingStore, DshShadowAgentSession
-from voice_terminal.server.product import ShadowProductProjection
-from voice_terminal.shadow_agent.context import ShadowContextProjector
+from asonai.agent.root_scheduler import RootMailbox
+from asonai.dsh.bridge import DshBridgeHub, DshMappingStore, DshShadowAgentSession
+from asonai.server.product import ShadowProductProjection
+from asonai.shadow_agent.context import ShadowContextProjector
 
 
 class Host(ReconciliationClient):

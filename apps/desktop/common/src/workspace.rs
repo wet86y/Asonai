@@ -208,7 +208,7 @@ impl Locator {
         }
         if self.qualification.is_some() {
             let sandbox = PathBuf::from(
-                std::env::var_os("VOICE_QUALIFICATION_ROOT").ok_or("验收模式缺少测试根目录。")?,
+                std::env::var_os("ASONAI_QUALIFICATION_ROOT").ok_or("验收模式缺少测试根目录。")?,
             );
             if !sandbox.is_absolute() {
                 return Err("验收测试根目录必须使用绝对路径。".into());
@@ -280,8 +280,8 @@ impl Locator {
         cancel: Arc<AtomicBool>,
         progress: &mut dyn FnMut(&str, u64, u64),
     ) -> Result<(), String> {
-        if root.join("VoiceTerminal.exe").is_file()
-            && root.join("app/VoiceTerminalDesktop.exe").is_file()
+        if root.join("Asonai.exe").is_file()
+            && root.join("app/AsonaiDesktop.exe").is_file()
         {
             return Ok(());
         }
@@ -353,7 +353,7 @@ const OWNED_ITEMS: &[&str] = &[
     "backups",
     "releases",
     "portable.json",
-    "VoiceTerminal.exe",
+    "Asonai.exe",
     "Verify-Package.ps1",
     "使用与环境说明.md",
 ];
@@ -388,7 +388,7 @@ pub fn prepare_task(
     }
     let helper = target.join("tmp/workspace-helper.exe");
     fs::create_dir_all(helper.parent().unwrap()).map_err(|e| e.to_string())?;
-    fs::copy(source.join("VoiceTerminal.exe"), &helper)
+    fs::copy(source.join("Asonai.exe"), &helper)
         .map_err(|e| format!("工作区缺少正式启动入口：{e}"))?;
     let journal = target.join("tmp/workspace-task.json");
     if !["migrate", "link"].contains(&kind) {
@@ -984,7 +984,7 @@ fn rewrite_managed_paths(source: &Path, target: &Path) -> Result<(), String> {
         "data/history/session-v3/continuity-handoff.json",
         "data/history/pending-transfer.json",
         "data/history/session-v3/pending-transfer.json",
-        "data/dsh/storages/voice-terminal-wake-tasks.json",
+        "data/dsh/storages/asonai-wake-tasks.json",
         "data/dsh/session-mappings-v3.json",
     ] {
         let path = target.join(relative);
@@ -1054,7 +1054,7 @@ fn start_candidate(
             return Ok(Candidate::Confirmed(handle));
         }
     }
-    let mut command = std::process::Command::new(root.join("app/VoiceTerminalDesktop.exe"));
+    let mut command = std::process::Command::new(root.join("app/AsonaiDesktop.exe"));
     context.configure_command(&mut command);
     command
         .stdin(std::process::Stdio::null())
@@ -1420,8 +1420,8 @@ fn abandoned_source_reference(
     }
     // 原目录清理先删除 app（程序本体）；缺少本体时不能把可能已提交的迁移当成退出残留。
     for relative in [
-        "VoiceTerminal.exe",
-        "app/VoiceTerminalDesktop.exe",
+        "Asonai.exe",
+        "app/AsonaiDesktop.exe",
         "app/release.json",
     ] {
         if !safe_path(root, relative)?.is_file() {
@@ -1506,8 +1506,8 @@ mod migration_copy_tests {
         let target = base.join("missing target");
         initialize(&source).unwrap();
         for relative in [
-            "VoiceTerminal.exe",
-            "app/VoiceTerminalDesktop.exe",
+            "Asonai.exe",
+            "app/AsonaiDesktop.exe",
             "app/release.json",
         ] {
             let path = safe_path(&source, relative).unwrap();
@@ -1551,7 +1551,7 @@ mod migration_copy_tests {
             assert!(pending_task(&source).is_err());
         }
         atomic_json(&marker, &record).unwrap();
-        fs::remove_file(source.join("app/VoiceTerminalDesktop.exe")).unwrap();
+        fs::remove_file(source.join("app/AsonaiDesktop.exe")).unwrap();
         assert!(pending_task(&source).is_err());
         fs::remove_dir_all(base).unwrap();
     }
@@ -1563,8 +1563,8 @@ mod migration_copy_tests {
         let target = base.join("target");
         initialize(&source).unwrap();
         for relative in [
-            "VoiceTerminal.exe",
-            "app/VoiceTerminalDesktop.exe",
+            "Asonai.exe",
+            "app/AsonaiDesktop.exe",
             "app/release.json",
         ] {
             let path = safe_path(&source, relative).unwrap();
@@ -1592,7 +1592,7 @@ mod migration_copy_tests {
         let source = base.join("source");
         let target = base.join("target");
         initialize(&source).unwrap();
-        fs::write(source.join("VoiceTerminal.exe"), b"formal entry").unwrap();
+        fs::write(source.join("Asonai.exe"), b"formal entry").unwrap();
         let locator = Locator::local(&source);
         let journal = prepare_task(&source, &target, "link", 0, &locator).unwrap();
         let record = load(&journal).unwrap();
@@ -1634,7 +1634,7 @@ mod migration_copy_tests {
         let source = base.join("source");
         let target = base.join("target");
         initialize(&source).unwrap();
-        fs::write(source.join("VoiceTerminal.exe"), b"formal entry").unwrap();
+        fs::write(source.join("Asonai.exe"), b"formal entry").unwrap();
         let locator = Locator::local(&source);
         prepare_task(&source, &target, "migrate", 0, &locator).unwrap();
         assert_eq!(
@@ -1685,7 +1685,7 @@ mod migration_copy_tests {
         fs::create_dir_all(source.join("maintenance")).unwrap();
         for (name, contents) in [
             (
-                "maintenance/VoiceTerminalSetup.exe",
+                "maintenance/AsonaiSetup.exe",
                 b"retained installer".as_slice(),
             ),
             (
@@ -2682,14 +2682,15 @@ pub fn recover_install(root: &Path) -> Result<(), String> {
             && row["original"] == true)
             || crate::compatibility::is_transaction_path(relative) && row["delete_only"] != true;
         if !(allowed_data
+            || crate::workspace_takeover::owns_row(relative, row)
             || relative == "app"
             || relative.starts_with("models/")
             || relative.starts_with("runtimes/")
             || [
                 "models",
                 "portable.json",
-                "VoiceTerminal.exe",
-                "VoiceTerminalUIDemo.exe",
+                "Asonai.exe",
+                "AsonaiUIDemo.exe",
                 "Verify-Package.ps1",
                 "使用与环境说明.md",
                 "app/release.json",
@@ -2701,7 +2702,9 @@ pub fn recover_install(root: &Path) -> Result<(), String> {
         }
         safe_path(root, relative)?;
     }
-    if !committed {
+    if committed {
+        crate::workspace_takeover::finish(root, rows)?;
+    } else {
         for row in rows.iter().rev() {
             let relative = row["path"].as_str().unwrap();
             let target = root.join(relative);

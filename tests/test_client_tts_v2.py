@@ -7,8 +7,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from voice_terminal.devices.client_tts import RemoteClientTtsError, RemoteClientTtsOutbox, RemoteClientTtsSession
-from voice_terminal.devices.media_protocol import (
+from asonai.devices.client_tts import RemoteClientTtsError, RemoteClientTtsOutbox, RemoteClientTtsSession
+from asonai.devices.media_protocol import (
     PROTOCOL_VERSION,
     ClientTtsAudioFrame,
     MediaProtocolError,
@@ -16,7 +16,7 @@ from voice_terminal.devices.media_protocol import (
     encode_client_tts_audio_frame,
     parse_tts_control,
 )
-from voice_terminal.devices.manager import InteractionLease
+from asonai.devices.manager import InteractionLease
 
 
 def _lease() -> InteractionLease:
@@ -65,7 +65,7 @@ def _outbox() -> RemoteClientTtsOutbox:
 
 
 def test_alignment_uses_transaction_origins_and_survives_cache_rollover():
-    from voice_terminal.tts.alignment import DeliveryResolver
+    from asonai.tts.alignment import DeliveryResolver
     async def scenario():
         outbox = _outbox()
         session = RemoteClientTtsSession(runtime=SimpleNamespace(), lease=outbox.lease, outbox=outbox,
@@ -108,7 +108,7 @@ def test_alignment_uses_transaction_origins_and_survives_cache_rollover():
 
 
 def test_client_tts_segment_with_no_terminal_receipt_expires(monkeypatch) -> None:
-    monkeypatch.setattr("voice_terminal.devices.client_tts._SEGMENT_STALL_SECONDS", 0.01)
+    monkeypatch.setattr("asonai.devices.client_tts._SEGMENT_STALL_SECONDS", 0.01)
 
     async def scenario() -> None:
         session = object.__new__(RemoteClientTtsSession)

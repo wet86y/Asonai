@@ -10,15 +10,15 @@ import wave
 
 PROGRAM = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROGRAM))
-from voice_terminal.providers.aniflive_server import AnifLiveTtsServer
-from voice_terminal.providers.aniflive_tts import AnifLiveTtsClient
-from voice_terminal.tts.voices import VoiceLibrary
-from voice_terminal.tts.aniflive_native import contained
+from asonai.providers.aniflive_server import AnifLiveTtsServer
+from asonai.providers.aniflive_tts import AnifLiveTtsClient
+from asonai.tts.voices import VoiceLibrary
+from asonai.tts.aniflive_native import contained
 
 
 def resources(server):
     import psutil
-    from voice_terminal.gpu_memory import process_vram_snapshot, process_vram_bytes
+    from asonai.gpu_memory import process_vram_snapshot, process_vram_bytes
     if not server.pid:
         return []
     process = psutil.Process(server.pid)
@@ -76,7 +76,7 @@ async def run(args, report):
                 player, first_play = None, []
                 started = time.perf_counter()
                 if args.play and tokens == 48 and length == 'short':
-                    from voice_terminal.audio.player import PcmPlayer
+                    from asonai.audio.player import PcmPlayer
                     player = PcmPlayer(sample_rate=32000, channels=1, output_device=None,
                         on_playback_started=lambda _key: first_play.append(time.perf_counter()))
                     player.start(); player.allow_user_initiated(key)
@@ -172,7 +172,7 @@ async def run(args, report):
             await client.switch_model(args.model)
             assert server.loaded_model == args.model
         report['before_close_resources'] = resources(server)
-        from voice_terminal.application.supervisor import ApplicationHost
+        from asonai.application.supervisor import ApplicationHost
         import os
         host = ApplicationHost(PROGRAM)
         try:

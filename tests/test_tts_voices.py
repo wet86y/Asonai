@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 import soundfile as sf
 
-from voice_terminal.tts.voices import (
+from asonai.tts.voices import (
     VoiceDeleteConflict,
     VoiceLibrary,
     VoiceLibraryError,
@@ -36,7 +36,7 @@ def _create_voice(library: VoiceLibrary, *, text: str = "测试声音会清楚�
 
 
 def test_default_reference_is_a_reversible_selection_and_is_excluded_from_emotions(tmp_path):
-    from voice_terminal.tts.voices import ModelVoiceLibraries
+    from asonai.tts.voices import ModelVoiceLibraries
     library = ModelVoiceLibraries(tmp_path / 'tts').for_model('test-model')
     seed = library.register_default(_wav_bytes(), '仅用于转换验收。', registered=False)
     first = library.put_import(_wav_bytes(sample_rate=32000), 'one.wav')
@@ -98,7 +98,7 @@ def test_aniflive_emotion_references_survive_edit_and_garbage_collection(tmp_pat
 
 def test_shared_voice_migrates_to_independent_model_indexes_without_copying_audio(tmp_path):
     import json
-    from voice_terminal.tts.voices import ModelVoiceLibraries
+    from asonai.tts.voices import ModelVoiceLibraries
     data = tmp_path / 'data'
     tts = data / 'tts'
     old = VoiceLibrary(tts / 'aniflive' / 'voices', model='aniflive')
@@ -122,7 +122,7 @@ def test_shared_voice_migrates_to_independent_model_indexes_without_copying_audi
 
 
 def test_model_libraries_default_active_version_and_inflight_asset(tmp_path):
-    from voice_terminal.tts.voices import ModelVoiceLibraries
+    from asonai.tts.voices import ModelVoiceLibraries
     owner = ModelVoiceLibraries(tmp_path / "tts")
     first = owner.for_model("aniflive")
     second = VoiceLibrary(tmp_path / "separate-aniflive", model="aniflive")
@@ -360,8 +360,8 @@ def test_restore_default_creates_new_revision_and_keeps_user_history(tmp_path):
 
 
 def test_compatibility_accepts_model_index_and_pending_source_without_archiving(tmp_path):
-    from voice_terminal.compatibility import Archive, _repair_voices
-    from voice_terminal.tts.voices import ModelVoiceLibraries
+    from asonai.compatibility import Archive, _repair_voices
+    from asonai.tts.voices import ModelVoiceLibraries
     data = tmp_path / 'data'
     library = ModelVoiceLibraries(data / 'tts').for_model('aniflive')
     voice = library.register_default(_wav_bytes(), '默认参考。')

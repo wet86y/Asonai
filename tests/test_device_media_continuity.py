@@ -8,18 +8,18 @@ from urllib.parse import urlencode
 import httpx
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-from voice_terminal.config import AppConfig, PersonaConfig
-from voice_terminal.devices.capture_router import SelectableCapturePort
-from voice_terminal.devices.media_protocol import PROTOCOL_VERSION, MediaFrame, encode_frame
-from voice_terminal.devices.trust import device_request_proof_message
-from voice_terminal.server.product import ProductSettingsStore
-from voice_terminal.server.websocket import SessionRuntime, create_app
+from asonai.config import AppConfig, PersonaConfig
+from asonai.devices.capture_router import SelectableCapturePort
+from asonai.devices.media_protocol import PROTOCOL_VERSION, MediaFrame, encode_frame
+from asonai.devices.trust import device_request_proof_message
+from asonai.server.product import ProductSettingsStore
+from asonai.server.websocket import SessionRuntime, create_app
 from tests.test_device_media_endpoint import _LocalCapture, _simulate_native_trust_write, _ssh_public_key
 
 
 def test_authenticated_media_survives_ten_minutes_and_ten_input_restarts(tmp_path, monkeypatch):
     async def run():
-        from voice_terminal.server import http_api
+        from asonai.server import http_api
         clock = [100.0]
         monkeypatch.setattr(http_api, "media_clock", lambda: clock[0])
         config = AppConfig(model_dir=tmp_path / "models", persona=PersonaConfig(directory=tmp_path / "persona"))
@@ -59,11 +59,11 @@ def test_authenticated_media_survives_ten_minutes_and_ten_input_restarts(tmp_pat
         timestamp = time.time_ns() // 1_000_000
         proof = device_request_proof_message(method="GET", path="/v1/media", device_id=device_id,
             core_session_id=runtime.core_session_id, challenge=challenge["challenge"], timestamp_ms=timestamp, payload=handshake)
-        headers = [(b"host", f"127.0.0.1:{gateway_port}".encode()), (b"x-voice-terminal-device-id", device_id.encode()),
-                   (b"x-voice-terminal-core-session-id", runtime.core_session_id.encode()),
-                   (b"x-voice-terminal-challenge", challenge["challenge"].encode()),
-                   (b"x-voice-terminal-timestamp-ms", str(timestamp).encode()),
-                   (b"x-voice-terminal-signature", base64.b64encode(private_key.sign(proof)))]
+        headers = [(b"host", f"127.0.0.1:{gateway_port}".encode()), (b"x-asonai-device-id", device_id.encode()),
+                   (b"x-asonai-core-session-id", runtime.core_session_id.encode()),
+                   (b"x-asonai-challenge", challenge["challenge"].encode()),
+                   (b"x-asonai-timestamp-ms", str(timestamp).encode()),
+                   (b"x-asonai-signature", base64.b64encode(private_key.sign(proof)))]
         incoming = asyncio.Queue()
         pong = asyncio.Queue()
         await incoming.put({"type": "websocket.connect"})

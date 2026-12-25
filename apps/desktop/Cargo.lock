@@ -5806,7 +5806,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
-name = "voice-desktop-common"
+name = "asonai-desktop-common"
 version = "1.1.1"
 dependencies = [
  "aes-gcm",
@@ -5837,7 +5837,7 @@ dependencies = [
  "tokio",
  "tokio-tungstenite",
  "uuid",
- "voxlock-overlay-filter",
+ "asonai-overlay-filter",
  "windows",
  "windows-core",
  "windows-sys 0.61.2",
@@ -5846,18 +5846,18 @@ dependencies = [
 ]
 
 [[package]]
-name = "voice-terminal-bootstrap"
+name = "asonai-bootstrap"
 version = "1.1.1"
 dependencies = [
  "serde_json",
  "tauri",
  "tauri-build",
- "voice-desktop-common",
+ "asonai-desktop-common",
  "windows-sys 0.61.2",
 ]
 
 [[package]]
-name = "voice-terminal-desktop"
+name = "asonai-desktop"
 version = "1.1.1"
 dependencies = [
  "base64 0.22.1",
@@ -5870,21 +5870,21 @@ dependencies = [
  "tauri-build",
  "tauri-plugin-single-instance",
  "tokio",
- "voice-desktop-common",
+ "asonai-desktop-common",
  "webview2-com",
  "windows",
  "windows-sys 0.61.2",
 ]
 
 [[package]]
-name = "voice-terminal-installer"
+name = "asonai-installer"
 version = "1.1.1"
 dependencies = [
  "semver",
  "serde_json",
  "tauri",
  "tauri-build",
- "voice-desktop-common",
+ "asonai-desktop-common",
  "windows-sys 0.61.2",
 ]
 
@@ -5908,7 +5908,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "voxlock-overlay-filter"
+name = "asonai-overlay-filter"
 version = "0.1.0"
 
 [[package]]

@@ -8,13 +8,13 @@ import pytest
 
 from tests.test_scheduler_staircase import _speaking_runtime, _finish_blocking_request
 from tests.test_secondary_mailbox import CapturingProvider, RetryProvider, request_snapshot, wait_for_calls
-from voice_terminal.agent.decision_envelope import Action, DecisionEnvelope, SpeechDecision
-from voice_terminal.agent.decision_application import ProtocolError
-from voice_terminal.agent.prompts import FINAL_SILENCE_PROMPT
-from voice_terminal.agent.shadow_registry import VoiceShadowRegistry
-from voice_terminal.providers.deepseek import DeepSeekTransportError
-from voice_terminal.session.secondary_mailbox import SecondaryMailbox
-from voice_terminal.audio_enhancements import AcousticMailbox
+from asonai.agent.decision_envelope import Action, DecisionEnvelope, SpeechDecision
+from asonai.agent.decision_application import ProtocolError
+from asonai.agent.prompts import FINAL_SILENCE_PROMPT
+from asonai.agent.shadow_registry import VoiceShadowRegistry
+from asonai.providers.deepseek import DeepSeekTransportError
+from asonai.session.secondary_mailbox import SecondaryMailbox
+from asonai.audio_enhancements import AcousticMailbox
 
 
 def runtime_for(provider=None):
@@ -67,7 +67,7 @@ def test_shadow_invalidation_does_not_clear_other_producers():
     audio.append(["Dog"], 0, 15600)
     other = runtime.ledger.secondary_mailbox.publish(source="future", kind="observation", payload={})
     runtime.ledger.set_shadow_runtime_state(available=True, active=True, activation_id="a")
-    from voice_terminal.shadow_agent.contracts import ShadowEvent
+    from asonai.shadow_agent.contracts import ShadowEvent
     runtime.ledger.commit_shadow_event(ShadowEvent("p", "progress", "正在核对", 1, "a"))
     snapshot = runtime._secondary_snapshot()
     runtime.ledger.set_shadow_runtime_state(active=False)
@@ -210,11 +210,11 @@ async def test_context_failure_does_not_consume_or_refill():
 @pytest.mark.asyncio
 async def test_audit_failure_never_reconsumes_or_refills_the_next_listening_marker(audit_writer):
     import asyncio
-    from voice_terminal.logging_setup import flush_audit_logs
+    from asonai.logging_setup import flush_audit_logs
     provider = CapturingProvider()
     runtime = runtime_for(provider)
     await request(runtime, 3)
-    with patch("voice_terminal.agent.context_audit.capture_context_snapshot", side_effect=RuntimeError("audit failed")):
+    with patch("asonai.agent.context_audit.capture_context_snapshot", side_effect=RuntimeError("audit failed")):
         task = asyncio.create_task(runtime._step((runtime.episode_id, "audit"), {"USER_INPUT_FINALIZED"}))
         try:
             await wait_for_calls(provider, 1)
@@ -545,7 +545,7 @@ async def test_listening_time_uses_recent_input_not_heartbeat_origin():
     await request(runtime, 1)
     await runtime._on_heartbeat(3604)
     await wait_for_calls(provider, 1)
-    from voice_terminal.session.event_time import event_time
+    from asonai.session.event_time import event_time
     assert runtime.active_dispatch_context["silence_elapsed_ms"] == 3000
     messages = str(provider.messages[-1])
     assert '"当前静默时长毫秒": 3000' in messages

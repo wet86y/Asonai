@@ -6,20 +6,20 @@ from types import SimpleNamespace
 
 import pytest
 
-from voice_terminal.agent.decision_schema import decision_schema
-from voice_terminal.agent.episode import AgentEpisodeRuntime, RecoverySignal
-from voice_terminal.agent.options import AgentOptions
-from voice_terminal.agent.prompts import CONVERSATION_BEHAVIOR_PROMPT, SPEECH_QUEUE_DECISION_PROMPT
-from voice_terminal.providers.deepseek import DeepSeekClient
-from voice_terminal.session.context import (
+from asonai.agent.decision_schema import decision_schema
+from asonai.agent.episode import AgentEpisodeRuntime, RecoverySignal
+from asonai.agent.options import AgentOptions
+from asonai.agent.prompts import CONVERSATION_BEHAVIOR_PROMPT, SPEECH_QUEUE_DECISION_PROMPT
+from asonai.providers.deepseek import DeepSeekClient
+from asonai.session.context import (
     CURRENT_USER_INPUT_TYPE, FINAL_OUTPUT_CONSTRAINT, SPEECH_QUEUE_TASK,
-    SPEECH_QUEUE_TASK_KIND, VOICE_REQUEST_CONTEXT_TYPE, CurrentInput,
+    SPEECH_QUEUE_TASK_KIND, ASONAI_REQUEST_CONTEXT_TYPE, CurrentInput,
     LLMContextProjector, consolidate_request_tail,
 )
-from voice_terminal.session.context_frames import ContextFrame, ContextLane
-from voice_terminal.session.contracts import DeliveryReport
-from voice_terminal.session.ledger import SessionLedger
-from voice_terminal.session.runtime import ConversationRuntime
+from asonai.session.context_frames import ContextFrame, ContextLane
+from asonai.session.contracts import DeliveryReport
+from asonai.session.ledger import SessionLedger
+from asonai.session.runtime import ConversationRuntime
 
 
 def _runtime_state_frame(snapshot):
@@ -35,7 +35,7 @@ def _request_packet(messages):
     # voice_request_context（语音请求上下文）现在直接承载根级原生 JSON。
     frame = next(
         item for item in messages
-        if ContextFrame.kind_of(item) == VOICE_REQUEST_CONTEXT_TYPE
+        if ContextFrame.kind_of(item) == ASONAI_REQUEST_CONTEXT_TYPE
     )
     return json.loads(frame["content"])
 
@@ -51,9 +51,9 @@ def _current_input(messages):
 
 def test_wire_history_prefix_survives_alternating_voice_and_observation_updates(monkeypatch):
     from datetime import datetime
-    from voice_terminal.session.ledger import SessionLedgerEntry
+    from asonai.session.ledger import SessionLedgerEntry
     moment = ['2026-12-05T12:00:00+08:00']
-    monkeypatch.setattr('voice_terminal.session.ledger.utc_now_iso', lambda: moment[0])
+    monkeypatch.setattr('asonai.session.ledger.utc_now_iso', lambda: moment[0])
     ledger = SessionLedger()
     episode = AgentEpisodeRuntime(None, SimpleNamespace(action_definitions=lambda: []),
         SimpleNamespace(speak_snapshot={"queue_status": "empty", "text_only_queue": True}),
@@ -100,7 +100,7 @@ def test_observation_preparation_never_enters_voice_context_or_wakes():
 
 
 def test_dsh_five_slot_observation_only_changes_the_wire_request_tail():
-    from voice_terminal.dsh.activity_observation import DshActivityObservation
+    from asonai.dsh.activity_observation import DshActivityObservation
 
     observation = DshActivityObservation()
     current = {"activation_id": "active-dsh", "text": observation.progress("第一阶段正在核对")}
@@ -181,7 +181,7 @@ def test_responses_rejects_model_message_without_lane():
 
 @pytest.mark.parametrize("include_display", [False, True])
 def test_wire_prompt_examples_match_frozen_schema_including_inactive_display(include_display):
-    from voice_terminal.agent.decision_envelope import provider_schema_diagnostics
+    from asonai.agent.decision_envelope import provider_schema_diagnostics
 
     definitions = [{"name": "request_shadow", "parameters": {
         "type": "object", "additionalProperties": False, "required": ["request"],
@@ -233,13 +233,13 @@ def test_runtime_tail_is_after_current_user_and_time_is_not_static():
     assert _current_input(messages) == {
         "type": CURRENT_USER_INPUT_TYPE, "version": 1, "content": "现在精确到秒是多少",
     }
-    assert messages[-3]["context_kind"] == VOICE_REQUEST_CONTEXT_TYPE
+    assert messages[-3]["context_kind"] == ASONAI_REQUEST_CONTEXT_TYPE
     assert messages[-2]["context_kind"] == SPEECH_QUEUE_TASK_KIND
     assert messages[-2]["content"] == SPEECH_QUEUE_TASK
     assert messages[-1]["content"] == FINAL_OUTPUT_CONSTRAINT
     assert '"local_time"' not in messages[0]["content"]
     packet = _request_packet(messages)
-    assert packet["type"] == VOICE_REQUEST_CONTEXT_TYPE
+    assert packet["type"] == ASONAI_REQUEST_CONTEXT_TYPE
     assert packet["version"] == 2
     assert packet["runtime"]["clock"]["local_time"]
     assert packet["speech"]["locked_text"] == "正在播报"
@@ -296,7 +296,7 @@ def test_half_sentence_current_input_and_snapshot_continuation_are_verbatim():
 
 
 def test_reference_material_changes_only_request_tail_and_is_not_consumed():
-    from voice_terminal.agent.shadow_registry import VoiceShadowRegistry
+    from asonai.agent.shadow_registry import VoiceShadowRegistry
 
     async def emit(*_args):
         pass
@@ -493,12 +493,12 @@ def test_request_tail_consolidation_is_lossless_ordered_and_final():
     }
     kinds = [ContextFrame.kind_of(frame) for frame in messages]
     assert kinds[-5:] == [
-        CURRENT_USER_INPUT_TYPE, "immediate_recovery", VOICE_REQUEST_CONTEXT_TYPE,
+        CURRENT_USER_INPUT_TYPE, "immediate_recovery", ASONAI_REQUEST_CONTEXT_TYPE,
         SPEECH_QUEUE_TASK_KIND, "output_constraint",
     ]
     packet = _request_packet(messages)
     assert packet == {
-        "type": VOICE_REQUEST_CONTEXT_TYPE,
+        "type": ASONAI_REQUEST_CONTEXT_TYPE,
         "version": 2,
         "runtime": {"clock": {"local_time": "12:00:00"}},
         "speech": {"state": "empty"},
@@ -623,9 +623,9 @@ def test_queue_policy_survives_context_fit_and_is_last_before_output_guard(promp
     assert CONVERSATION_BEHAVIOR_PROMPT.strip()
     assert payload["instructions"].count(CONVERSATION_BEHAVIOR_PROMPT) == 1
     packet_item = next(item for item in payload["input"]
-                       if VOICE_REQUEST_CONTEXT_TYPE in item["content"][0]["text"])
+                       if ASONAI_REQUEST_CONTEXT_TYPE in item["content"][0]["text"])
     packet = json.loads(packet_item["content"][0]["text"])
-    assert packet["type"] == VOICE_REQUEST_CONTEXT_TYPE and packet["version"] == 2
+    assert packet["type"] == ASONAI_REQUEST_CONTEXT_TYPE and packet["version"] == 2
     assert isinstance(packet["runtime"], dict) and isinstance(packet["speech"], dict)
     assert payload["input"][-2]["content"][0]["text"] == SPEECH_QUEUE_TASK
     details = [ContextFrame.kind_of(frame) for frame in messages
@@ -652,7 +652,7 @@ def test_soft_budget_preserves_typed_current_input_before_final_constraint():
     current = _current_input(messages)
     assert episode.context_token_estimate > episode.options.max_context_tokens
     assert current["content"] == "x" * 4096
-    assert messages[-3]["context_kind"] == VOICE_REQUEST_CONTEXT_TYPE
+    assert messages[-3]["context_kind"] == ASONAI_REQUEST_CONTEXT_TYPE
     assert messages[-2]["content"] == SPEECH_QUEUE_TASK
     assert messages[-1]["content"] == FINAL_OUTPUT_CONSTRAINT
 
@@ -841,7 +841,7 @@ def test_soft_budget_preserves_oversized_locked_and_editable_snapshot_atomically
 
 def test_stable_request_reuses_digests_and_appends_the_exact_history_hash(monkeypatch):
     from datetime import datetime
-    from voice_terminal.session import context as context_module
+    from asonai.session import context as context_module
     instant = datetime.now().astimezone()
     class FrozenClock(datetime):
         @classmethod
@@ -850,7 +850,7 @@ def test_stable_request_reuses_digests_and_appends_the_exact_history_hash(monkey
     monkeypatch.setattr(context_module, 'datetime', FrozenClock)
     from types import SimpleNamespace
     from tests.test_json_schema_shadow import _runtime
-    from voice_terminal.session.context_frames import ContextFrame, ContextLane
+    from asonai.session.context_frames import ContextFrame, ContextLane
     runtime = _runtime(SimpleNamespace(supports_decision_schema=True, transport='responses'))
     runtime.last_turn_id = 'current'
     runtime.inputs['current'] = {'text': '当前内容', 'final': False}
@@ -873,7 +873,7 @@ def test_stable_request_reuses_digests_and_appends_the_exact_history_hash(monkey
 
 def test_unchanged_context_reuses_version_keys_without_rebuilding_nested_graphs(monkeypatch):
     from datetime import datetime
-    from voice_terminal.session import context as context_module
+    from asonai.session import context as context_module
     instant = datetime.now().astimezone()
     class FrozenClock(datetime):
         @classmethod
@@ -955,7 +955,7 @@ def test_current_user_reference_survives_observation_partition_and_repeated_word
     runtime = _runtime(SimpleNamespace(supports_decision_schema=True, transport='responses'))
     runtime.ledger.commit_input('first', '请设置观察点')
     source = {'asset_id': 'sample', 'from': 1, 'to': 2}
-    from voice_terminal.session.contracts import ToolExchange
+    from asonai.session.contracts import ToolExchange
     runtime.ledger.commit_tool(ToolExchange("read_material", {"ref": 1}, {"观察日记": "页面已经切换"},
         "2026-12-18T00:00:00+00:00", "voice", "obs"), project_to_shadow=False)
     runtime.ledger.commit_input('second', '请设置观察点')
@@ -973,8 +973,8 @@ def test_current_user_reference_survives_observation_partition_and_repeated_word
 def test_complete_examples_remain_legal_when_shadow_not_in_frozen_catalog():
     from types import SimpleNamespace
     from tests.test_json_schema_shadow import _runtime
-    from voice_terminal.providers.deepseek import DeepSeekClient
-    from voice_terminal.agent.decision_envelope import provider_schema_diagnostics
+    from asonai.providers.deepseek import DeepSeekClient
+    from asonai.agent.decision_envelope import provider_schema_diagnostics
     runtime=_runtime(SimpleNamespace(supports_decision_schema=True,transport='responses'))
     runtime.registry.action_definitions=lambda: []
     messages=runtime.messages({'USER_INPUT_FINALIZED'})

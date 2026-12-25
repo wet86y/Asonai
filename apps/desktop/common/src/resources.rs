@@ -1070,15 +1070,15 @@ pub fn update_tts_readiness(context: &LaunchContext, rows: &mut [Value]) -> Resu
 /// aniflive_model_ready（本机引擎就绪）：实际生成摘要及完整验证收据是唯一依据。
 fn aniflive_adapter_paths() -> [&'static str; 9] {
     [
-        "voice_terminal/tts/aniflive_native.py",
-        "voice_terminal/tts/aniflive_environment.py",
-        "voice_terminal/tts/aniflive_worker.py",
-        "voice_terminal/tts/aniflive_build_diagnostics.py",
+        "asonai/tts/aniflive_native.py",
+        "asonai/tts/aniflive_environment.py",
+        "asonai/tts/aniflive_worker.py",
+        "asonai/tts/aniflive_build_diagnostics.py",
         "scripts/run-aniflive.py",
-        "voice_terminal/tts/aniflive_aliases.py",
-        "voice_terminal/tts/aniflive_shared.py",
-        "voice_terminal/tts/aniflive_service.py",
-        "voice_terminal/tts/aniflive_export.py",
+        "asonai/tts/aniflive_aliases.py",
+        "asonai/tts/aniflive_shared.py",
+        "asonai/tts/aniflive_service.py",
+        "asonai/tts/aniflive_export.py",
     ]
 }
 /// reviewed_export_compatibility（已审阅导出兼容）：保留旧构建身份，逐项核对新旧摘要。
@@ -3573,7 +3573,7 @@ mod download_tests {
         unknown["adapter"]["scripts/run-aniflive.py"] = json!("b".repeat(64));
         assert!(!reviewed_export_compatibility(&context, &unknown).unwrap());
         fs::write(
-            root.join("app/voice_terminal/tts/aniflive_service.py"),
+            root.join("app/asonai/tts/aniflive_service.py"),
             b"changed inference behavior",
         )
         .unwrap();
@@ -4832,8 +4832,8 @@ mod download_tests {
             time::Duration,
         };
         let root = PathBuf::from(
-            std::env::var_os("VOICE_RUNTIME_TEST_ROOT")
-                .expect("请提供 VOICE_RUNTIME_TEST_ROOT（测试工作区）"),
+            std::env::var_os("ASONAI_RUNTIME_TEST_ROOT")
+                .expect("请提供 ASONAI_RUNTIME_TEST_ROOT（测试工作区）"),
         );
         let mut context = LaunchContext::portable(&root).unwrap();
         context.python = root.join("不存在的解释器/python.exe");
@@ -4950,8 +4950,8 @@ mod download_tests {
     #[ignore = "手动验收：只在指定测试工作区下载固定 FSMN-VAD（语音活动检测）模型文件"]
     fn download_model_without_python() {
         let root = PathBuf::from(
-            std::env::var_os("VOICE_RUNTIME_TEST_ROOT")
-                .expect("请提供 VOICE_RUNTIME_TEST_ROOT（测试工作区）"),
+            std::env::var_os("ASONAI_RUNTIME_TEST_ROOT")
+                .expect("请提供 ASONAI_RUNTIME_TEST_ROOT（测试工作区）"),
         );
         let mut context = LaunchContext::portable(&root).unwrap();
         context.python = root.join("不存在的解释器/python.exe");

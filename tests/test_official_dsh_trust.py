@@ -10,8 +10,8 @@ import zipfile
 
 import pytest
 
-from voice_terminal.dsh.bridge import BRIDGE_PROTOCOL_VERSION
-from voice_terminal.dsh.official import (
+from asonai.dsh.bridge import BRIDGE_PROTOCOL_VERSION
+from asonai.dsh.official import (
     OFFICIAL_ASAR,
     OFFICIAL_ASAR_UNPACKED,
     OFFICIAL_CLI,
@@ -21,7 +21,7 @@ from voice_terminal.dsh.official import (
     OFFICIAL_SCHEDULE,
     OfficialArtifact,
 )
-from voice_terminal.resource_distribution import ResourceError, ResourceManager
+from asonai.resource_distribution import ResourceError, ResourceManager
 
 
 REPO = Path(__file__).resolve().parents[1]
@@ -73,7 +73,7 @@ def _runtime(path: Path, artifact: OfficialArtifact) -> tuple[Path, dict, str]:
 
 
 def _manager(program: Path, workspace: Path, artifact: OfficialArtifact, monkeypatch) -> ResourceManager:
-    import voice_terminal.resource_distribution as resources
+    import asonai.resource_distribution as resources
 
     monkeypatch.setattr(resources, "load_official_artifact", lambda _program: artifact)
     manager = ResourceManager.__new__(ResourceManager)

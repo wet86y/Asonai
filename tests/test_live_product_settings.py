@@ -10,14 +10,14 @@ from unittest.mock import AsyncMock, Mock, patch
 import httpx
 import pytest
 
-from voice_terminal.agent.episode import AgentEpisodeRuntime
-from voice_terminal.agent.persona import PersonaDocuments
-from voice_terminal.agent.scheduler import AgentDecisionScheduler
-from voice_terminal.config import AppConfig, PersonaConfig
-from voice_terminal.dsh.bridge import DshShadowAgentSession
-from voice_terminal.controller.episode_controller import EpisodeController
-from voice_terminal.server.product import ProductSettingsStore
-from voice_terminal.server.websocket import SessionRuntime, create_app
+from asonai.agent.episode import AgentEpisodeRuntime
+from asonai.agent.persona import PersonaDocuments
+from asonai.agent.scheduler import AgentDecisionScheduler
+from asonai.config import AppConfig, PersonaConfig
+from asonai.dsh.bridge import DshShadowAgentSession
+from asonai.controller.episode_controller import EpisodeController
+from asonai.server.product import ProductSettingsStore
+from asonai.server.websocket import SessionRuntime, create_app
 
 
 @pytest.fixture
@@ -111,7 +111,7 @@ async def test_speaker_apply_failure_restores_legacy_weight_and_internal_values(
 
 def test_dsh_approval_requires_host_auth_and_rejects_stale_requests(runtime, monkeypatch):
     async def run():
-        monkeypatch.setenv("VOICE_APP_INTERNAL_TOKEN", "approval-test-token")
+        monkeypatch.setenv("ASONAI_APP_INTERNAL_TOKEN", "approval-test-token")
         session = object.__new__(DshShadowAgentSession)
         session.decide_approval = AsyncMock(return_value={"result": "accepted"})
         runtime.shadow_session = session
@@ -143,7 +143,7 @@ def test_dsh_approval_requires_host_auth_and_rejects_stale_requests(runtime, mon
 
 def test_voice_approval_preferences_apply_without_rotating_the_episode(runtime, tmp_path):
     from tests.test_dsh_bridge import FakeClient, FakeContext
-    from voice_terminal.dsh.bridge import DshMappingStore
+    from asonai.dsh.bridge import DshMappingStore
 
     async def run():
         session = DshShadowAgentSession(client=FakeClient(), mapping_store=DshMappingStore(tmp_path / "map.json"),
@@ -332,9 +332,9 @@ def test_loading_settings_apply_at_session_initialization_without_listening(runt
             assert saved_speaker.json()["effective_from"] == "components_ready"
             build.assert_not_called()
             # 实际 initialize_session（会话调度器初始化）完成路径必须补应用设置。
-            with patch("voice_terminal.server.websocket.AsrWorkerClient", return_value=SimpleNamespace(connect=AsyncMock(), health=AsyncMock())), \
-                 patch("voice_terminal.devices.local.PcmPlayer", return_value=Mock()), \
-                 patch("voice_terminal.server.websocket.EpisodeController", return_value=Mock(initialize=AsyncMock())), \
+            with patch("asonai.server.websocket.AsrWorkerClient", return_value=SimpleNamespace(connect=AsyncMock(), health=AsyncMock())), \
+                 patch("asonai.devices.local.PcmPlayer", return_value=Mock()), \
+                 patch("asonai.server.websocket.EpisodeController", return_value=Mock(initialize=AsyncMock())), \
                  patch.object(runtime, "_api_key", return_value=""):
                 await runtime.initialize_session()
             assert runtime._application_session_ready

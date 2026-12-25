@@ -3,8 +3,8 @@ import { connectionDisplayNames, deviceDisplayName } from './device-display-name
 
 describe('设备显示名称与真实身份分离', () => {
   it('旧设备编号转换为稳定的基础随机名称，保留中文自定义名称', () => {
-    expect(deviceDisplayName('', 'device-123456')).toBe('Voice Terminal 123456')
-    expect(deviceDisplayName('device-123456', 'device-123456')).toBe('Voice Terminal 123456')
+    expect(deviceDisplayName('', 'device-123456')).toBe('Asonai 123456')
+    expect(deviceDisplayName('device-123456', 'device-123456')).toBe('Asonai 123456')
     expect(deviceDisplayName('书房服务端', 'device-123456')).toBe('书房服务端')
   })
 

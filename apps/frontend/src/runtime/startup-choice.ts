@@ -1,4 +1,4 @@
-const SKIP_KEY = 'voice-terminal-startup-skipped' // SKIP_KEY（当前产品窗口跳过加载页的会话标记）。
+const SKIP_KEY = 'asonai-startup-skipped' // SKIP_KEY（当前产品窗口跳过加载页的会话标记）。
 
 /** rememberStartupSkip（保存跳过选择）：不改变服务的启动或可用状态。 */
 export function rememberStartupSkip() {

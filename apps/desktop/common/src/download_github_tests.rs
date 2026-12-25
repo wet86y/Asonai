@@ -420,7 +420,7 @@ fn route_policy(
 ) -> serde_json::Value {
     let mirror_url = format!("https://mirror.invalid/{}", file.url);
     serde_json::json!({
-        "application_id":format!("VoiceTerminalQualification-{}",crate::workspace::new_id()),
+        "application_id":format!("AsonaiQualification-{}",crate::workspace::new_id()),
         "acceleration_enabled":true,"auto_select":auto_select,"probe_timeout_ms":1500,"sample_bytes":1048576,
         "nodes":[{"id":"mirror-test","template":"https://mirror.invalid/{url}","priority":10,"enabled":true},
             {"id":"github-direct","template":"{url}","priority":1000,"enabled":true}],

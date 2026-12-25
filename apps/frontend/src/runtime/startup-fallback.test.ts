@@ -18,14 +18,14 @@ beforeEach(() => {
   document.body.innerHTML = '<div id="app"><section class="startup-screen"><img class="startup-icon"><p>正在加载</p></section></div>'
   events = new EventTarget(); reload = vi.fn()
   const surface = { setTimeout: window.setTimeout.bind(window), clearTimeout: window.clearTimeout.bind(window),
-    location: { reload }, addEventListener: events.addEventListener.bind(events), __VOICE_STARTUP__: undefined as Guard | undefined }
+    location: { reload }, addEventListener: events.addEventListener.bind(events), __ASONAI_STARTUP__: undefined as Guard | undefined }
   new Function('window', 'document', source)(surface, document)
-  guard = surface.__VOICE_STARTUP__!
-  Object.assign(window, { __VOICE_STARTUP__: guard })
+  guard = surface.__ASONAI_STARTUP__!
+  Object.assign(window, { __ASONAI_STARTUP__: guard })
 })
 afterEach(() => {
   guard.ready()
-  delete (window as Window & { __VOICE_STARTUP__?: Guard }).__VOICE_STARTUP__
+  delete (window as Window & { __ASONAI_STARTUP__?: Guard }).__ASONAI_STARTUP__
   vi.useRealTimers(); document.body.innerHTML = ''
 })
 function native(invoke: (command: string) => Promise<unknown>): NativeCommandInvoker {

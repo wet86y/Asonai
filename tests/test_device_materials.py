@@ -5,10 +5,10 @@ from unittest.mock import Mock
 
 import pytest
 
-from voice_terminal.agent.episode import AgentEpisodeRuntime
-from voice_terminal.devices import materials
-from voice_terminal.devices.manager import Devices
-from voice_terminal.session.reference_materials import ReferenceMaterials
+from asonai.agent.episode import AgentEpisodeRuntime
+from asonai.devices import materials
+from asonai.devices.manager import Devices
+from asonai.session.reference_materials import ReferenceMaterials
 
 
 def owner():
@@ -240,9 +240,9 @@ async def test_frozen_cursor_is_one_image_on_first_dispatchable_voice_heartbeat(
     import io
     from PIL import Image
     from tests.test_scheduler_staircase import _BlockingProvider, _finish_blocking_request, _speaking_runtime
-    from voice_terminal.agent.shadow_registry import VoiceShadowRegistry
-    from voice_terminal.devices.material_capture import _prepare
-    from voice_terminal import request_audit
+    from asonai.agent.shadow_registry import VoiceShadowRegistry
+    from asonai.devices.material_capture import _prepare
+    from asonai import request_audit
 
     class Provider(_BlockingProvider):
         def stream_events(self, messages, **kwargs):
@@ -299,17 +299,17 @@ async def _native_passive_clipboard_scenario(tmp_path):
     from pathlib import Path
     import subprocess
 
-    plugin = Path(__file__).resolve().parents[1] / "integrations/dsh/voice-terminal"
+    plugin = Path(__file__).resolve().parents[1] / "integrations/dsh/asonai"
     from uuid import uuid4
-    marker = "VoxLock-material-" + uuid4().hex
+    marker = "Asonai-material-" + uuid4().hex
     proc = await asyncio.create_subprocess_exec("powershell.exe", "-NoProfile", "-NonInteractive", "-STA",
         "-ExecutionPolicy", "Bypass", "-File", str(plugin / "test/fixtures/computer-local-clipboard.ps1"),
         stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
         creationflags=subprocess.CREATE_NO_WINDOW,
-        env={**os.environ, "VOXLOCK_FIXTURE_DEVICE_HELPER": str(plugin.parents[2] / ".local/build/tools/dsh-cua/win-x64/dsh-cua-windows.exe"),
-             "VOXLOCK_FIXTURE_CLIPBOARD": marker,
-             "VOXLOCK_FIXTURE_CLIPBOARD_VARIANTS": json.dumps([marker+"-A", marker+"-B"]),
-             "VOXLOCK_FIXTURE_CONTENTION_DIR": str(tmp_path)})
+        env={**os.environ, "ASONAI_FIXTURE_DEVICE_HELPER": str(plugin.parents[2] / ".local/build/tools/dsh-cua/win-x64/dsh-cua-windows.exe"),
+             "ASONAI_FIXTURE_CLIPBOARD": marker,
+             "ASONAI_FIXTURE_CLIPBOARD_VARIANTS": json.dumps([marker+"-A", marker+"-B"]),
+             "ASONAI_FIXTURE_CONTENTION_DIR": str(tmp_path)})
     count = 0
     async def send(op, **arguments):
         nonlocal count

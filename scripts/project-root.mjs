@@ -6,9 +6,9 @@ import { fileURLToPath } from 'node:url'
 export function projectRoot(moduleUrl) {
   let current = dirname(fileURLToPath(moduleUrl))
   while (true) {
-    if (existsSync(join(current, 'pyproject.toml')) && existsSync(join(current, 'voice_terminal'))) return current
+    if (existsSync(join(current, 'pyproject.toml')) && existsSync(join(current, 'asonai'))) return current
     const parent = dirname(current)
-    if (parent === current) throw new Error('无法定位语音终端工程根目录')
+    if (parent === current) throw new Error('无法定位呼应工程根目录')
     current = parent
   }
 }

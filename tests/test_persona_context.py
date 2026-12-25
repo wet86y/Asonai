@@ -5,15 +5,15 @@ import logging
 from pathlib import Path
 from types import SimpleNamespace
 
-from voice_terminal.agent.episode import AgentEpisodeRuntime
-from voice_terminal.agent.persona import PersonaDocumentLoader
-from voice_terminal.agent.prompts import PERSONA_DOCUMENT_POLICY
-from voice_terminal.config import AppConfig, PersonaConfig
-from voice_terminal.paths import AppPaths
-from voice_terminal.providers.deepseek import DeepSeekClient
-from voice_terminal.session.context_frames import ContextLane
-from voice_terminal.session.ledger import SessionLedger
-from voice_terminal.session.runtime import ConversationRuntime
+from asonai.agent.episode import AgentEpisodeRuntime
+from asonai.agent.persona import PersonaDocumentLoader
+from asonai.agent.prompts import PERSONA_DOCUMENT_POLICY
+from asonai.config import AppConfig, PersonaConfig
+from asonai.paths import AppPaths
+from asonai.providers.deepseek import DeepSeekClient
+from asonai.session.context_frames import ContextLane
+from asonai.session.ledger import SessionLedger
+from asonai.session.runtime import ConversationRuntime
 
 
 def _write_documents(directory: Path, *, suffix: str = "") -> None:
@@ -54,7 +54,7 @@ def test_persona_loader_skips_missing_empty_and_invalid_documents(tmp_path, capl
     (tmp_path / "personality.md").write_bytes(b"\xff\xfe")
     # user.md remains missing.
 
-    with caplog.at_level(logging.WARNING, logger="voice_terminal.agent.persona"):
+    with caplog.at_level(logging.WARNING, logger="asonai.agent.persona"):
         documents = PersonaDocumentLoader(PersonaConfig(directory=tmp_path)).load()
 
     assert documents == documents.__class__(statuses=documents.statuses)

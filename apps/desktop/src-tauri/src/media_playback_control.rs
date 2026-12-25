@@ -3,11 +3,11 @@
 use super::*;
 use serde::Deserialize;
 use serde_json::{json, Value};
-use voice_desktop_common::device_worker::{PlaybackEvent, WorkerClient};
+use asonai_desktop_common::device_worker::{PlaybackEvent, WorkerClient};
 
 fn journal(
     state: &Desktop,
-) -> Result<Arc<voice_desktop_common::device_receipts::DeviceTaskReceiptJournal>, String> {
+) -> Result<Arc<asonai_desktop_common::device_receipts::DeviceTaskReceiptJournal>, String> {
     let data = state.context().ok_or("设备工作区尚未就绪")?.data;
     state.receipt_journal_for(&data)
 }
@@ -92,7 +92,7 @@ impl Command {
         let command: Self = serde_json::from_value(value).map_err(|_| "播放控制字段无效")?;
         if command.kind != "media.playback.command"
             || command.protocol_version
-                != voice_desktop_common::device_protocol::MEDIA_PROTOCOL_VERSION
+                != asonai_desktop_common::device_protocol::MEDIA_PROTOCOL_VERSION
             || command.device_id != identity.device_id
             || command.core_session_id != identity.core_session_id
             || command.connection_generation != identity.connection_generation
@@ -158,8 +158,8 @@ pub(super) struct SettledCommand {
 
 pub(super) fn client_progress(
     fact: &PlaybackEvent,
-) -> voice_desktop_common::device_protocol::ClientTtsPlaybackProgress {
-    voice_desktop_common::device_protocol::ClientTtsPlaybackProgress {
+) -> asonai_desktop_common::device_protocol::ClientTtsPlaybackProgress {
+    asonai_desktop_common::device_protocol::ClientTtsPlaybackProgress {
         playback_key: fact.playback_key.clone(),
         accepted_samples: fact.accepted_samples,
         played_samples: fact.played_samples,
@@ -240,7 +240,7 @@ fn retire_finished_owner(
     };
     // These are the original validated native progress counters carried by the
     // producer, never source counts reconstructed from display milliseconds.
-    let progress = voice_desktop_common::device_protocol::ClientTtsPlaybackProgress {
+    let progress = asonai_desktop_common::device_protocol::ClientTtsPlaybackProgress {
         playback_key: key.into(),
         accepted_samples: accepted,
         played_samples: played,
@@ -340,7 +340,7 @@ pub(super) async fn stop_client_source(
     scope: &Arc<AtomicBool>,
     key: &str,
     preserve_replacement: bool,
-) -> Result<voice_desktop_common::device_protocol::ClientTtsPlaybackProgress, String> {
+) -> Result<asonai_desktop_common::device_protocol::ClientTtsPlaybackProgress, String> {
     // Capture the original worker before either future can yield. A restarted
     // worker must never supply the old provider's terminal observation.
     let owner = native_owner(&state);
@@ -381,7 +381,7 @@ pub(super) async fn stop_client_source_with_facts<Wait, Stop, StopFuture>(
     native_terminal: Option<PlaybackEvent>,
     wait: Wait,
     stop: Stop,
-) -> Result<voice_desktop_common::device_protocol::ClientTtsPlaybackProgress, String>
+) -> Result<asonai_desktop_common::device_protocol::ClientTtsPlaybackProgress, String>
 where
     Wait: Future<Output = Result<PlaybackEvent, String>> + Send,
     Stop: FnOnce(Arc<AtomicBool>) -> StopFuture + Send,
@@ -420,7 +420,7 @@ where
             Action::Fact(zero_source_fact(
                 key,
                 rate,
-                voice_desktop_common::wasapi_capture::monotonic_device_time_us()?,
+                asonai_desktop_common::wasapi_capture::monotonic_device_time_us()?,
             ))
         } else if preserve_replacement
             && (control
@@ -705,7 +705,7 @@ pub(super) async fn dispatch(
     // Optional diagnostics never authorize or prevent the action. Source/native
     // playback timestamps stay in the actual result; none is renamed admission.
     let received_device_time_us =
-        voice_desktop_common::wasapi_capture::monotonic_device_time_us().ok();
+        asonai_desktop_common::wasapi_capture::monotonic_device_time_us().ok();
     client_event(
         &state,
         "client.playback_command",
@@ -757,7 +757,7 @@ pub(super) async fn dispatch(
                 cancel_provider(&mut control, &command.playback_key);
                 remember_remote_replaced_key(&mut control, &command.playback_key);
                 Some(
-                    match voice_desktop_common::wasapi_capture::monotonic_device_time_us() {
+                    match asonai_desktop_common::wasapi_capture::monotonic_device_time_us() {
                         Ok(now) => {
                             let fact =
                                 zero_source_fact(&command.playback_key, source_rate.unwrap(), now);
@@ -925,7 +925,7 @@ mod tests {
 
     fn wire(id: &str, operation: &str) -> Value {
         json!({"type":"media.playback.command",
-            "protocol_version":voice_desktop_common::device_protocol::MEDIA_PROTOCOL_VERSION,
+            "protocol_version":asonai_desktop_common::device_protocol::MEDIA_PROTOCOL_VERSION,
             "device_id":"device-a","core_session_id":"core-a",
             "connection_generation":2,"executor_generation":3,"interaction_generation":4,
             "stream_id":"stream-a","command_id":id,"operation":operation,
@@ -1180,7 +1180,7 @@ mod tests {
         drop(old);
         let mut successor = control();
         let cancellation =
-            voice_desktop_common::client_tts::MiniMaxTtsCancellation::pending_for_test();
+            asonai_desktop_common::client_tts::MiniMaxTtsCancellation::pending_for_test();
         successor.active_key = Some("old".into());
         successor.client_tts_cancellation = Some(("old".into(), vec![cancellation.clone()]));
         successor.client_tts.insert(
@@ -1360,7 +1360,7 @@ mod tests {
     async fn zero_sample_stop_cancels_pending_provider_and_reuses_the_original_result() {
         let state = super::super::tests::replacement_test_desktop();
         let cancellation =
-            voice_desktop_common::client_tts::MiniMaxTtsCancellation::pending_for_test();
+            asonai_desktop_common::client_tts::MiniMaxTtsCancellation::pending_for_test();
         let mut initial = control();
         initial.active_key = Some("new".into());
         initial.paused = true;
@@ -1433,17 +1433,17 @@ mod tests {
 
     #[tokio::test]
     async fn early_reject_and_cached_terminal_use_the_background_receipt_journal() {
-        use voice_desktop_common::ssh_device::{RemoteDeviceTask, RemoteDeviceTaskResult};
+        use asonai_desktop_common::ssh_device::{RemoteDeviceTask, RemoteDeviceTaskResult};
         let state = super::super::tests::replacement_test_desktop();
         let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../../../.local/tmp")
             .join(format!(
                 "media-control-{}",
-                voice_desktop_common::workspace::new_id()
+                asonai_desktop_common::workspace::new_id()
             ));
         let data = root.join("data");
         *state.context.lock().unwrap() = Some(LaunchContext {
-            channel: voice_desktop_common::LaunchChannel::Product,
+            channel: asonai_desktop_common::LaunchChannel::Product,
             workspace_id: "media-receipts-test".into(),
             install: root.clone(),
             program: root.clone(),
@@ -1523,7 +1523,7 @@ mod tests {
         .await
         .unwrap();
         let recorded = task_write.await.unwrap();
-        let reopened = voice_desktop_common::device_receipts::DeviceTaskReceiptJournal::new(data);
+        let reopened = asonai_desktop_common::device_receipts::DeviceTaskReceiptJournal::new(data);
         assert_eq!(reopened.pending_for_device("device-a").unwrap(), vec![recorded]);
         assert_eq!(reopened.pending_media_results_for_device("device-a").unwrap().len(), 2);
         std::fs::remove_dir_all(root).unwrap();

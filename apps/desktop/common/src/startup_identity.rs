@@ -78,7 +78,7 @@ pub fn launch(context: &LaunchContext, args: &[String]) -> Result<Option<OwnedHa
     {
         return Ok(None);
     }
-    let desktop = workspace::safe_path(&context.install, "app/VoiceTerminalDesktop.exe")?;
+    let desktop = workspace::safe_path(&context.install, "app/AsonaiDesktop.exe")?;
     let file = wide(desktop.as_os_str());
     let folder = wide(context.installed_program().as_os_str());
     let verb = wide(OsStr::new("runas"));
@@ -101,7 +101,7 @@ pub fn launch(context: &LaunchContext, args: &[String]) -> Result<Option<OwnedHa
                 std::io::Error::from_raw_os_error(error as i32)
             ));
         }
-        let title = wide(OsStr::new("语音终端 · 启动身份"));
+        let title = wide(OsStr::new("呼应 · 启动身份"));
         let message = wide(OsStr::new(
             "已取消管理员授权。本次以普通权限启动吗？\n选择“否”将退出。下次启动偏好保持不变。",
         ));

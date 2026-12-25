@@ -13,7 +13,7 @@ use std::{
     },
 };
 use tauri::{Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
-use voice_desktop_common::workspace::{self, Locator};
+use asonai_desktop_common::workspace::{self, Locator};
 
 struct TaskState {
     status: Mutex<Value>,    // status（当前阶段、字节进度和错误）。
@@ -149,8 +149,8 @@ fn exit_application(
 
 pub fn run(task: PathBuf, locator: Locator) -> Result<(), String> {
     std::env::remove_var("WEBVIEW2_BROWSER_EXECUTABLE_FOLDER");
-    if voice_desktop_common::webview::version().is_none() {
-        voice_desktop_common::webview::guide(
+    if asonai_desktop_common::webview::version().is_none() {
+        asonai_desktop_common::webview::guide(
             "迁移界面需要系统 WebView2（网页运行引擎），安装后重新从原工作区入口恢复。",
         );
         return Ok(());
@@ -180,8 +180,8 @@ pub fn run(task: PathBuf, locator: Locator) -> Result<(), String> {
                 WebviewWindowBuilder::new(app, "startup", WebviewUrl::App("index.html".into()))
                     .background_color(tauri::window::Color(14, 17, 24, 255))
                     .visible(false)
-                    .initialization_script(voice_desktop_common::webview::DISABLE_CONTEXT_MENU)
-                    .title("Voice Terminal · 程序迁移中")
+                    .initialization_script(asonai_desktop_common::webview::DISABLE_CONTEXT_MENU)
+                    .title("Asonai · 程序迁移中")
                     .inner_size(1000., 640.)
                     .min_inner_size(400., 480.)
                     .incognito(true)

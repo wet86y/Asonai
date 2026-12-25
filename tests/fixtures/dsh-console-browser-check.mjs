@@ -9,7 +9,7 @@ import { openVoiceSettings } from './dsh-browser-settings.mjs'
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const require = createRequire(join(repo, '.local/build/dsh/rc3/source/apps/web/package.json'))
 const { chromium } = require('playwright')
-const url = process.env.VOICE_TEST_BROWSER_URL
+const url = process.env.ASONAI_TEST_BROWSER_URL
 assert.ok(url && new URL(url).hostname.startsWith('127.'))
 const browserOrigin = new URL(url).origin
 const browser = await chromium.launch(existsSync(chromium.executablePath()) ? { headless:true } : { headless:true, channel:'msedge' })
@@ -40,7 +40,7 @@ try {
   observe(page)
   await page.goto(url, { waitUntil:'load' })
   assert.equal(new URL(page.url()).pathname, '/')
-  await page.waitForFunction(() => JSON.stringify(globalThis.__DSH_BOOT__ ?? {}).includes('@voice-terminal/dsh-plugin'), undefined, { timeout:20_000 })
+  await page.waitForFunction(() => JSON.stringify(globalThis.__DSH_BOOT__ ?? {}).includes('@asonai/dsh-plugin'), undefined, { timeout:20_000 })
   await page.getByRole('button', { name:'账号菜单', exact:true }).waitFor({ timeout:30_000 })
   const notice = page.getByRole('dialog', { name:'预览版说明' })
   await notice.waitFor({ timeout:30_000 })

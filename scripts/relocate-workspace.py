@@ -42,7 +42,7 @@ JSON_FILES = (
     "data/history/session-v3/continuity-handoff.json",
     "data/config/continuity-state.json",
     "data/history/session-v3/continuity-state.json",
-    "data/dsh/storages/voice-terminal-wake-tasks.json",
+    "data/dsh/storages/asonai-wake-tasks.json",
     "data/dsh/session-mappings-v3.json",
     "data/history/pending-transfer.json",
     "data/history/session-v3/pending-transfer.json",

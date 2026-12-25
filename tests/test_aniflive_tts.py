@@ -22,16 +22,16 @@ import httpx
 import pytest
 
 
-from voice_terminal.controller.realtime_controller import RealtimeController
+from asonai.controller.realtime_controller import RealtimeController
 
 
-from voice_terminal.controller.turn_workspace import TurnWorkspace
+from asonai.controller.turn_workspace import TurnWorkspace
 
 
-from voice_terminal.providers.aniflive_tts import AnifLiveTtsClient, AnifLiveTtsError
+from asonai.providers.aniflive_tts import AnifLiveTtsClient, AnifLiveTtsError
 
 
-from voice_terminal.tts.router import TtsBackendRouter
+from asonai.tts.router import TtsBackendRouter
 
 
 class SpeechService:
@@ -107,7 +107,7 @@ def test_prewarm_drains_a_private_completed_segment_and_never_reuses_it():
 
 
 def test_cold_reference_preparation_does_not_consume_inference_prewarm_budget(monkeypatch):
-    from voice_terminal.providers.aniflive_tts import AnifLiveTtsSession
+    from asonai.providers.aniflive_tts import AnifLiveTtsSession
     original = AnifLiveTtsSession.start
     cold_started = asyncio.Event()
     cold_resume = asyncio.Event()
@@ -225,7 +225,7 @@ def test_network_first_pcm_is_recorded_before_a_held_consumer_and_samples_align(
         assert session._audio_queue.qsize() <= 3
         assert b"".join([block async for block in session.audio_chunks()]) == b"\x01\x00\x02\x00"
         await client.close()
-    with caplog.at_level(logging.INFO, logger="voice_terminal.providers.aniflive_tts"):
+    with caplog.at_level(logging.INFO, logger="asonai.providers.aniflive_tts"):
         asyncio.run(run())
     assert "first_pcm_timing" in caplog.text and "first_pcm_consumed" in caplog.text
     assert "不应出现在诊断日志里的正文" not in caplog.text

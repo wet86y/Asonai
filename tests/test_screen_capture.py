@@ -8,14 +8,14 @@ from types import SimpleNamespace
 import pytest
 from PIL import Image
 
-from voice_terminal.screen_capture import ScreenCaptureConfig, ScreenCaptureService, choose_center, encode_pair, capture_message
-from voice_terminal.session.ledger import SessionLedger
-from voice_terminal.session.context_frames import ContextFrame, ContextLane
-from voice_terminal.session.context import consolidate_request_tail
-from voice_terminal.providers.deepseek import DeepSeekClient
-from voice_terminal.agent.context_audit import build_context_snapshot
-from voice_terminal.agent.screen_input import ScreenInputMixin
-from voice_terminal.handoff import PairedArchiveStore
+from asonai.screen_capture import ScreenCaptureConfig, ScreenCaptureService, choose_center, encode_pair, capture_message
+from asonai.session.ledger import SessionLedger
+from asonai.session.context_frames import ContextFrame, ContextLane
+from asonai.session.context import consolidate_request_tail
+from asonai.providers.deepseek import DeepSeekClient
+from asonai.agent.context_audit import build_context_snapshot
+from asonai.agent.screen_input import ScreenInputMixin
+from asonai.handoff import PairedArchiveStore
 
 
 def state(**values):
@@ -69,7 +69,7 @@ def test_same_frame_crop_at_edge_without_padding_or_upscale():
 def test_layout_change_reenumerates_outputs_and_never_returns_stale_frame(monkeypatch, stable_retry):
     import sys
     import numpy as np
-    import voice_terminal.screen_capture as capture
+    import asonai.screen_capture as capture
     class DpiCall:
         def __call__(self, value): return 0
     monkeypatch.setattr(capture.ctypes, "WinDLL", lambda _: SimpleNamespace(SetThreadDpiAwarenessContext=DpiCall()), raising=False)
@@ -253,7 +253,7 @@ def test_multimodal_history_interleaves_text_and_images_and_serializes_both_prot
     wire = DeepSeekClient._responses_payload(messages, model="deepseek-flash", schema={}, schema_name="test", reasoning_effort="off", max_output_tokens=100)
     assert sum(p["type"] == "input_image" for m in wire["input"] for p in m["content"]) == 4
     assert DeepSeekClient._chat_content(messages[1]["content"])[1]["type"] == "image_url"
-    from voice_terminal.screen_capture import image_summary
+    from asonai.screen_capture import image_summary
     assert first["attachments"][0]["base64"] not in json.dumps(image_summary(messages))
     ledger.screen_capture.close()
 
@@ -311,7 +311,7 @@ def test_live_screenshot_dispatch_and_file_replacement_do_not_wait_for_archive(t
     import threading
     import httpx
     from tests.test_scheduler_staircase import _BlockingProvider, _speaking_runtime, _finish_blocking_request
-    from voice_terminal.providers.request_encoding import PreparedImage
+    from asonai.providers.request_encoding import PreparedImage
 
     async def scenario():
         file_gate = asyncio.Event()
@@ -414,12 +414,12 @@ def test_live_screenshot_dispatch_and_file_replacement_do_not_wait_for_archive(t
 
 def test_voice_window_screenshot_uses_title_and_delivers_one_unmarked_image():
     from unittest.mock import AsyncMock, Mock
-    from voice_terminal.agent.decision_envelope import Action, DecisionEnvelope, SpeechDecision
-    from voice_terminal.agent.episode import AgentEpisodeRuntime
-    from voice_terminal.agent.shadow_registry import VoiceShadowRegistry
-    from voice_terminal.devices.manager import Devices
-    from voice_terminal.devices.screen import ScreenCaptureRouter
-    from voice_terminal.session.runtime import ConversationRuntime
+    from asonai.agent.decision_envelope import Action, DecisionEnvelope, SpeechDecision
+    from asonai.agent.episode import AgentEpisodeRuntime
+    from asonai.agent.shadow_registry import VoiceShadowRegistry
+    from asonai.devices.manager import Devices
+    from asonai.devices.screen import ScreenCaptureRouter
+    from asonai.session.runtime import ConversationRuntime
 
     async def scenario():
         devices = Devices()
@@ -452,7 +452,7 @@ def test_voice_window_screenshot_uses_title_and_delivers_one_unmarked_image():
             assert stored["capture_scope"] == "window" and stored["screen_rect"] == rect
             assert [a["role"] for a in stored["attachments"]] == ["window"]
             assert stored["attachments"][0]["sha256"] == source["sha256"]
-            from voice_terminal.session.multimodal import observation
+            from asonai.session.multimodal import observation
             assert "无标注原图" in observation(stored)["parts"][0]["text"]
         finally:
             router.close()

@@ -12,10 +12,10 @@
 
 | 入口 | 用途与前提 |
 | --- | --- |
-| `VoiceTerminal.exe --agent-debug`（代理调试启动） | 启动正式宿主并进入代理调试模式。已有普通实例时先正常退出，再以此入口启动。 |
-| `VoiceTerminal.exe --agent-stdio`（标准输入输出连接） | 连接同一工作区中已运行的宿主，逐行收发调试消息；本身不启动宿主或切换运行模式。 |
+| `Asonai.exe --agent-debug`（代理调试启动） | 启动正式宿主并进入代理调试模式。已有普通实例时先正常退出，再以此入口启动。 |
+| `Asonai.exe --agent-stdio`（标准输入输出连接） | 连接同一工作区中已运行的宿主，逐行收发调试消息；本身不启动宿主或切换运行模式。 |
 | `npm run agent:call --`（轻量调用工具） | 在源码工作区封装标准流连接，处理请求编号、超时、回执与截图保存；先通过正式入口启动所需模式。 |
-| `VoiceTerminal.exe --exit`（正常退出） | 请求同一工作区宿主正常退出，并等待业务进程结束及工作区释放。 |
+| `Asonai.exe --exit`（正常退出） | 请求同一工作区宿主正常退出，并等待业务进程结束及工作区释放。 |
 
 `npm run dev`（源码热更新）用于源码开发，不代替代理调试模式的显式启动。进入模式后用 `instance.status`（实例状态）检查 `mode`（运行模式）：`agent-debug`（代理调试）或 `normal`（普通运行）。
 
@@ -26,7 +26,7 @@
 在「设置 → 关于」页面底部开启“允许外部调试”滑块。普通模式仅提供实例状态和正常退出，完整接口需要显式进入调试模式。在仓库根目录执行：
 
 ```powershell
-$entry = (Resolve-Path .\.local\VoiceTerminal.exe).Path
+$entry = (Resolve-Path .\.local\Asonai.exe).Path
 $stop = Start-Process -FilePath $entry -ArgumentList '--exit' -WindowStyle Hidden -PassThru
 $stop.WaitForExit()
 if ($stop.ExitCode) { throw '正式程序退出未完成。' }
@@ -64,7 +64,7 @@ npm run agent:call -- --method ui.snapshot --params '{"window":"main"}' --screen
 | `--params`（参数对象） | 直接传入 JSON（结构化数据）对象，默认空对象。 |
 | `--params-file`（参数文件） | 从 UTF-8（统一字符编码）文件读取复杂参数对象，支持文件开头的编码标记；与直接参数互斥。文件不含外层请求。 |
 | `--timeout-ms`（等待毫秒数） | 正整数，默认 30000；超时结束工具的转发进程，已提交业务可能继续运行。 |
-| `--entry`（正式入口路径） | 默认当前仓库 `.local/VoiceTerminal.exe`（正式入口）。 |
+| `--entry`（正式入口路径） | 默认当前仓库 `.local/Asonai.exe`（正式入口）。 |
 | `--output`（原始回执文件） | 保存完整回执，包括错误和图片编码；指定后终端只显示保存位置。 |
 | `--screenshot`（截图文件） | 仅用于界面快照，自动请求截图，默认主窗口，保存原始 JPEG（图片格式）。终端始终省略图片编码。 |
 | `--help`（帮助） | 显示参数及退出码。 |

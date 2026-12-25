@@ -8,12 +8,12 @@
 
 ```text
 项目根目录/
-├─ apps/、voice_terminal/、integrations/  当前业务源码
+├─ apps/、asonai/、integrations/  当前业务源码
 ├─ config/、tests/、scripts/、docs/       模板、测试、工具与当前资料
 ├─ node_modules/                        包管理器标准开发依赖
 └─ .local/
-   ├─ VoiceTerminal.exe                 正式入口
-   ├─ VoiceTerminalUIDemo.exe           前端演示入口
+   ├─ Asonai.exe                 正式入口
+   ├─ AsonaiUIDemo.exe           前端演示入口
    ├─ portable.json                    唯一路径配置
    ├─ Verify-Package.ps1               当前安装的完整摘要校验
    ├─ 使用与环境说明.md                自包含交付说明
@@ -77,7 +77,7 @@ npm run dev:floating         # 独立悬浮窗测试台
 
 调试使用 `node scripts/agent-call.mjs --floating-preview --method ui.snapshot`（测试窗口快照）。业务调用从 `module.list`（测试命令目录）发现，使用与测试台相同的原生操作。该实例的调试连接限定在当前 Windows（操作系统）交互会话。
 
-以上命令在项目根目录执行。正式程序唯一入口为 `.local/VoiceTerminal.exe`（正式启动程序）；关闭正式主窗口会进入悬浮模式，发布或备份前使用应用菜单、托盘或“设置 → 系统运行”的退出操作，等待业务进程结束。
+以上命令在项目根目录执行。正式程序唯一入口为 `.local/Asonai.exe`（正式启动程序）；关闭正式主窗口会进入悬浮模式，发布或备份前使用应用菜单、托盘或“设置 → 系统运行”的退出操作，等待业务进程结束。
 
 ### 悬浮球与统一卡片
 
@@ -108,7 +108,7 @@ npm run dev:floating         # 独立悬浮窗测试台
 .\.local\runtimes\python\python.exe -B -X utf8 scripts/package-desktop.py
 ```
 
-导出只收集清单声明的当前程序、四类组件、根入口及便携配置，覆盖 `.local/releases/VoiceTerminal-latest.zip`（最新交付压缩包）。真实数据、构建缓存、工具、日志及临时目录不进入交付包。安装资源完成验证后回收，不长期保留多份离线环境。
+导出只收集清单声明的当前程序、四类组件、根入口及便携配置，覆盖 `.local/releases/Asonai-latest.zip`（最新交付压缩包）。真实数据、构建缓存、工具、日志及临时目录不进入交付包。安装资源完成验证后回收，不长期保留多份离线环境。
 
 重要用户数据由下列命令备份。先退出业务实例，确保数据库与状态已经落盘：
 

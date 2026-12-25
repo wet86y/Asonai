@@ -6,10 +6,10 @@ from types import SimpleNamespace
 
 import pytest
 
-from voice_terminal.screen_observation.transport import NativeObservationTransport, RemoteObservationTransport, ObservationOperationError
-from voice_terminal.screen_observation.stream import MaterialDecoder, ObservationStreamHub, decode_packet, CHUNK_BYTES
-from voice_terminal.screen_observation.coordinator import ObservationCycle
-from voice_terminal.session.ledger import SessionLedger
+from asonai.screen_observation.transport import NativeObservationTransport, RemoteObservationTransport, ObservationOperationError
+from asonai.screen_observation.stream import MaterialDecoder, ObservationStreamHub, decode_packet, CHUNK_BYTES
+from asonai.screen_observation.coordinator import ObservationCycle
+from asonai.session.ledger import SessionLedger
 from tests.test_observation_coordinator import material, Transport
 from tests.test_observation_audio import audio_metadata
 
@@ -144,7 +144,7 @@ async def test_native_open_region_transmits_detection_fields_unchanged(tmp_path,
     try:
         assert await transport.open("cycle") == {"state": "running"}
         assert len(calls) == 1
-        assert calls[0]["token"] == spawn.await_args.kwargs["env"]["VOICE_OBSERVATION_TOKEN"]
+        assert calls[0]["token"] == spawn.await_args.kwargs["env"]["ASONAI_OBSERVATION_TOKEN"]
         assert {k: v for k, v in calls[0].items() if k not in {"request_id", "token"}} == {
             "operation": "open_region", "region": region, "monitor_id": "fixture-screen",
             "capture_audio": True, "cycle_id": "cycle"}
@@ -254,8 +254,8 @@ async def test_observation_gateway_reuses_real_signature_and_rejects_scope_repla
     import time
     from cryptography.hazmat.primitives import serialization
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-    from voice_terminal.devices.trust import DeviceTrustStore,DeviceRequestAuthenticator,device_request_proof_message
-    from voice_terminal.server.http_api import create_app
+    from asonai.devices.trust import DeviceTrustStore,DeviceRequestAuthenticator,device_request_proof_message
+    from asonai.server.http_api import create_app
     from tests.device_gateway_support import configure_test_gateway
     store=DeviceTrustStore(tmp_path);key=Ed25519PrivateKey.generate()
     public=key.public_key().public_bytes(serialization.Encoding.OpenSSH,serialization.PublicFormat.OpenSSH).decode()
@@ -273,9 +273,9 @@ async def test_observation_gateway_reuses_real_signature_and_rejects_scope_repla
         now=time.time_ns()//1_000_000
         proof=device_request_proof_message(method="GET",path="/v1/observation",device_id="remote",
             core_session_id=core,challenge=challenge,timestamp_ms=now,payload=payload)
-        return {"x-voice-terminal-device-id":"remote","x-voice-terminal-core-session-id":core,
-            "x-voice-terminal-challenge":challenge,"x-voice-terminal-timestamp-ms":str(now),
-            "x-voice-terminal-signature":base64.b64encode(key.sign(proof)).decode()}
+        return {"x-asonai-device-id":"remote","x-asonai-core-session-id":core,
+            "x-asonai-challenge":challenge,"x-asonai-timestamp-ms":str(now),
+            "x-asonai-signature":base64.b64encode(key.sign(proof)).decode()}
     async def invoke(query,identity,*,server_port=port):
         from urllib.parse import urlencode
         scope={"type":"websocket","asgi":{"version":"3.0"},"scheme":"ws","path":"/v1/observation",

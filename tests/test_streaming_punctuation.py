@@ -10,11 +10,11 @@ import sys
 
 import pytest
 
-from voice_terminal.asr.punctuation import StreamingPunctuation
-from voice_terminal.asr.worker import AsrWorkerEngine, handle_asr_connection
-from voice_terminal.asr.protocol import AudioChunk
-from voice_terminal.controller.transcript_segmenter import TranscriptSegmenter
-from voice_terminal.config import AppConfig, AsrConfig
+from asonai.asr.punctuation import StreamingPunctuation
+from asonai.asr.worker import AsrWorkerEngine, handle_asr_connection
+from asonai.asr.protocol import AudioChunk
+from asonai.controller.transcript_segmenter import TranscriptSegmenter
+from asonai.config import AppConfig, AsrConfig
 
 
 class _Model:
@@ -56,9 +56,9 @@ def test_punctuation_selects_its_own_tensor_packages_before_funasr_import(tmp_pa
     monkeypatch.setattr(sys, "executable", str(runtime / "python.exe"))
     monkeypatch.setattr(sys, "path", list(sys.path))
     monkeypatch.delitem(sys.modules, "torch", raising=False)
-    monkeypatch.delenv("VOICE_GPU_FALLBACK", raising=False)
-    monkeypatch.setenv("VOICE_TENSOR_DEVICE", "cuda")
-    monkeypatch.setattr("voice_terminal.asr.punctuation.device_candidates", lambda *_: [actual])
+    monkeypatch.delenv("ASONAI_GPU_FALLBACK", raising=False)
+    monkeypatch.setenv("ASONAI_TENSOR_DEVICE", "cuda")
+    monkeypatch.setattr("asonai.asr.punctuation.device_candidates", lambda *_: [actual])
 
     def import_model(_directory):
         assert (str(overlay) in sys.path) == (actual == "cpu")
@@ -67,7 +67,7 @@ def test_punctuation_selects_its_own_tensor_packages_before_funasr_import(tmp_pa
         monkeypatch.setitem(sys.modules, "torch", SimpleNamespace(version=SimpleNamespace(cuda=None if actual == "cpu" else "12.8")))
         return lambda **kwargs: SimpleNamespace(kwargs=kwargs, generate=lambda **_: [])
 
-    monkeypatch.setattr("voice_terminal.asr.punctuation.auto_model_class", import_model)
+    monkeypatch.setattr("asonai.asr.punctuation.auto_model_class", import_model)
     channel = StreamingPunctuation(model, requested)
     channel.load()
     assert channel.warmed and channel.device == actual

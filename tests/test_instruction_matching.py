@@ -5,8 +5,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from voice_terminal.custom_instructions import validate_entries, voice_projection, shadow_projection
-from voice_terminal.instruction_matching import InstructionMatcher, InstructionBank
+from asonai.custom_instructions import validate_entries, voice_projection, shadow_projection
+from asonai.instruction_matching import InstructionMatcher, InstructionBank
 
 
 def entry(identifier="quiet", keywords=None, **values):
@@ -149,7 +149,7 @@ async def test_update_during_match_rejects_old_generation(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_frozen_candidates_retries_and_no_system_replay():
-    from voice_terminal.agent.episode import AgentEpisodeRuntime
+    from asonai.agent.episode import AgentEpisodeRuntime
     from collections import OrderedDict
     calls = []
     def snapshot(turn, texts):
@@ -228,9 +228,9 @@ async def test_configuration_not_blocked_by_background_matching(monkeypatch):
 @pytest.mark.asyncio
 async def test_keyword_api_roundtrip_and_shadow_projection(tmp_path):
     import httpx
-    from voice_terminal.config import AppConfig
-    from voice_terminal.server.product import ProductSettingsStore
-    from voice_terminal.server.websocket import SessionRuntime, create_app
+    from asonai.config import AppConfig
+    from asonai.server.product import ProductSettingsStore
+    from asonai.server.websocket import SessionRuntime, create_app
 
     config = AppConfig()
     store = ProductSettingsStore(path=tmp_path / "product.json", config=config)
@@ -268,10 +268,10 @@ async def test_keyword_api_roundtrip_and_shadow_projection(tmp_path):
 
 @pytest.mark.asyncio
 async def test_real_request_tail_contains_only_projected_candidates(tmp_path):
-    from voice_terminal.agent.episode import AgentEpisodeRuntime
-    from voice_terminal.config import PersonaConfig
-    from voice_terminal.session.ledger import SessionLedger
-    from voice_terminal.session.runtime import ConversationRuntime
+    from asonai.agent.episode import AgentEpisodeRuntime
+    from asonai.config import PersonaConfig
+    from asonai.session.ledger import SessionLedger
+    from asonai.session.runtime import ConversationRuntime
 
     class Registry:
         def action_definitions(self):
@@ -334,7 +334,7 @@ async def test_identical_stream_updates_share_one_background_match(monkeypatch):
 @pytest.mark.asyncio
 async def test_new_transcript_cannot_read_old_matching_snapshot():
     from collections import OrderedDict
-    from voice_terminal.agent.episode import AgentEpisodeRuntime
+    from asonai.agent.episode import AgentEpisodeRuntime
     runtime = SimpleNamespace(
         instruction_matcher=SimpleNamespace(snapshot=lambda turn, texts: ('quiet',) if texts == ('静默',) else ()),
         closed=False, custom_instructions=[entry()], inputs={'turn': {'text': '静默'}},
@@ -346,7 +346,7 @@ async def test_new_transcript_cannot_read_old_matching_snapshot():
 
 @pytest.mark.asyncio
 async def test_cancelled_refresh_keeps_saved_semantics_and_finishes_index(monkeypatch):
-    from voice_terminal.server.settings_runtime import ProductSettingsRuntimeMixin
+    from asonai.server.settings_runtime import ProductSettingsRuntimeMixin
     service = InstructionMatcher()
     started, release = Event(), Event()
     rules = [entry()]

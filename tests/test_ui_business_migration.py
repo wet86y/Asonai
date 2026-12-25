@@ -9,13 +9,13 @@ from unittest.mock import patch
 
 import pytest
 
-from voice_terminal.audio.levels import AudioLevelMeter, pcm_levels
-from voice_terminal.core.state import RuntimeState, TerminalState
-from voice_terminal.config import AppConfig, PersonaConfig
-from voice_terminal.paths import AppPaths
-from voice_terminal.server.product import ProductSettingsError, ProductSettingsStore
-from voice_terminal.server.speaker_runtime import SpeakerRuntimeMixin
-from voice_terminal.speaker.enrollment_capture import CaptureControl, EnrollmentCaptureError, capture_segment
+from asonai.audio.levels import AudioLevelMeter, pcm_levels
+from asonai.core.state import RuntimeState, TerminalState
+from asonai.config import AppConfig, PersonaConfig
+from asonai.paths import AppPaths
+from asonai.server.product import ProductSettingsError, ProductSettingsStore
+from asonai.server.speaker_runtime import SpeakerRuntimeMixin
+from asonai.speaker.enrollment_capture import CaptureControl, EnrollmentCaptureError, capture_segment
 
 
 def tone(frequency=1000, rate=16000, duration=0.1):
@@ -29,7 +29,7 @@ def test_source_checkout_reuses_formal_data_without_relaxing_program_overlap(tmp
     manifest.write_text('[workspace]', encoding='utf-8')
     install = tmp_path / '.local'
     data = install / 'data'
-    with patch.dict(os.environ, {'VOICE_PROGRAM_ROOT': str(tmp_path), 'VOICE_INSTALL_ROOT': str(install)}):
+    with patch.dict(os.environ, {'ASONAI_PROGRAM_ROOT': str(tmp_path), 'ASONAI_INSTALL_ROOT': str(install)}):
         assert AppPaths.resolve(data_dir=data).data_root == data.resolve()
         with pytest.raises(ValueError): AppPaths.resolve(data_dir=tmp_path / 'config/data')
 
@@ -120,7 +120,7 @@ def test_capture_stops_own_stream_and_cancel_discards_pcm():
             control.stop.set()
             return self
         def __exit__(self, *_): closed.append(True)
-    with patch('sounddevice.RawInputStream', Stream), patch('voice_terminal.devices.local.resolve_device', return_value=None):
+    with patch('sounddevice.RawInputStream', Stream), patch('asonai.devices.local.resolve_device', return_value=None):
         captured = capture_segment(seconds=8, control=control)
         assert captured.duration_ms == 5100
         assert closed and control.closed.is_set()
@@ -130,7 +130,7 @@ def test_capture_stops_own_stream_and_cancel_discards_pcm():
 
 
 def test_local_timed_recording_rejects_unbounded_requests_before_opening_device():
-    from voice_terminal.devices.local import LocalAudioDevice
+    from asonai.devices.local import LocalAudioDevice
     control = CaptureControl()
     with patch('sounddevice.RawInputStream', side_effect=AssertionError('stream must not open')):
         with pytest.raises(ValueError, match='设备边界'):
@@ -145,7 +145,7 @@ def test_capture_cancel_and_late_response_cannot_restore_enrollment():
         runtime.state = RuntimeState()
         runtime.config = AppConfig()
         runtime.audio_processor = None
-        from voice_terminal.devices.manager import Devices
+        from asonai.devices.manager import Devices
         runtime.devices = Devices(listening=lambda:runtime.state.listening)
         runtime.devices.connect("server")
         runtime.devices.commit_switch(runtime.devices.select("server",runtime.devices.generation))
@@ -162,7 +162,7 @@ def test_capture_cancel_and_late_response_cannot_restore_enrollment():
         async def start():
             async with runtime._capture_speaker_pcm(owner='enroll', seconds=8, capture_id='capture'):
                 pytest.fail('取消的采集不能进入质量检查')
-        with patch('voice_terminal.server.speaker_runtime.capture_segment', capture):
+        with patch('asonai.server.speaker_runtime.capture_segment', capture):
             task = asyncio.create_task(start())
             await entered.wait()
             with pytest.raises(ValueError, match='5 秒'):

@@ -8,17 +8,17 @@ from types import SimpleNamespace
 from fastapi import FastAPI
 from starlette.responses import StreamingResponse
 
-from voice_terminal.audio.player import PcmPlayer
-from voice_terminal.audio.processing import AudioPreprocessor
-from voice_terminal.audio.reference import RenderReference
-from voice_terminal.audio.system_loopback import SystemLoopbackReference
-from voice_terminal.controller.turn_controller import InputController
-from voice_terminal.controller.turn_workspace import AudioFrame
-from voice_terminal.tts.alignment import DeliveryResolver
-from voice_terminal.tts.aniflive_audio_session import AnifLiveAudioSession
-from voice_terminal.tts.aniflive_stream import PCM, SEGMENT, StreamDecoder, encode_frame, install_delivery_stream
-from voice_terminal.vad.barge_in import BargeInDecision, BargeInGate
-from voice_terminal.vad.detector import VadActivity
+from asonai.audio.player import PcmPlayer
+from asonai.audio.processing import AudioPreprocessor
+from asonai.audio.reference import RenderReference
+from asonai.audio.system_loopback import SystemLoopbackReference
+from asonai.controller.turn_controller import InputController
+from asonai.controller.turn_workspace import AudioFrame
+from asonai.tts.alignment import DeliveryResolver
+from asonai.tts.aniflive_audio_session import AnifLiveAudioSession
+from asonai.tts.aniflive_stream import PCM, SEGMENT, StreamDecoder, encode_frame, install_delivery_stream
+from asonai.vad.barge_in import BargeInDecision, BargeInGate
+from asonai.vad.detector import VadActivity
 
 
 def test_framing_preserves_pcm_and_sample_boundaries_across_arbitrary_network_packets():
@@ -155,7 +155,7 @@ def test_nested_minimax_subtitle_wrapper_and_sentence_origins_resolve_words():
 
 
 def test_aniflive_segment_mapping_publishes_speed_adjusted_boundaries_without_waiting_for_finish():
-    from voice_terminal.audio.speech_controls import AudioTransformSpan
+    from asonai.audio.speech_controls import AudioTransformSpan
     class Processor:
         input_frames = 1000
         output_frames = 500
@@ -302,7 +302,7 @@ def test_system_reference_real_gap_retires_old_audio_instead_of_filling_it():
 
 def test_wasapi_position_gaps_and_invalid_timestamps_retire_packet_continuity(monkeypatch):
     import ctypes as ct
-    from voice_terminal.audio import system_loopback
+    from asonai.audio import system_loopback
     stream = object.__new__(system_loopback.WasapiLoopback)
     stream.kernel = SimpleNamespace(WaitForSingleObject=lambda *_: 0)
     stream.event, stream.capture = None, None
@@ -386,7 +386,7 @@ def test_local_reference_generation_change_retires_barge_candidate_even_when_new
 
 
 def test_system_reference_fault_reaches_existing_playback_failure_policy():
-    from voice_terminal.controller.episode_controller import EpisodeController
+    from asonai.controller.episode_controller import EpisodeController
     from unittest.mock import AsyncMock
     async def scenario():
         processor = AudioPreprocessor(enabled=False, timed_reference=True)

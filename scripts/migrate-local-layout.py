@@ -9,10 +9,10 @@ import sys
 
 ROOT = next(p for p in Path(__file__).resolve().parents if (p / 'pyproject.toml').is_file())
 sys.path.insert(0, str(ROOT))
-from voice_terminal.distribution import digest, require_stopped
-from voice_terminal.local_files import backup_user_data, persistent_files, reparse
-from voice_terminal.local_layout import default_portable
-from voice_terminal.paths import atomic_json
+from asonai.distribution import digest, require_stopped
+from asonai.local_files import backup_user_data, persistent_files, reparse
+from asonai.local_layout import default_portable
+from asonai.paths import atomic_json
 
 
 def migrate(source: Path, target: Path) -> None:
@@ -99,10 +99,10 @@ def migrate(source: Path, target: Path) -> None:
             continue
         record['completed'].append(relative)
         atomic_json(record_path, record)
-    for name in ('VoiceTerminal.exe', 'Verify-Package.ps1', '使用与环境说明.md'):
+    for name in ('Asonai.exe', 'Verify-Package.ps1', '使用与环境说明.md'):
         if (source / name).exists():
             shutil.copy2(source / name, target / name)
-    demo = ROOT / '.runtime/delivery/VoiceTerminalUIDemo.exe'
+    demo = ROOT / '.runtime/delivery/AsonaiUIDemo.exe'
     if demo.exists():
         shutil.copy2(demo, target / demo.name)
     for relative, checksum in record['before'].items():
@@ -133,6 +133,6 @@ def persistent_files_for_home(home: Path):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description='一次性旧布局迁移；可从事务记录继续')
-    parser.add_argument('--source', type=Path, default=ROOT / '.runtime/delivery/VoiceTerminal')
+    parser.add_argument('--source', type=Path, default=ROOT / '.runtime/delivery/Asonai')
     args = parser.parse_args()
     migrate(args.source, ROOT / '.local')

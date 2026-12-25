@@ -13,18 +13,18 @@ from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
 
-from voice_terminal.agent.episode import AgentEpisodeRuntime
-from voice_terminal.controller.episode_controller import EpisodeController
-from voice_terminal.controller.realtime_controller import RealtimeController
-from voice_terminal.controller.turn_workspace import AudioFrame
-from voice_terminal.controller.turn_controller import InputController
-from voice_terminal.speaker.rolling import RollingSpeakerIdentity, RollingSpeakerSnapshot
-from voice_terminal.config import AppConfig, PersonaConfig
-from voice_terminal.core.state import RuntimeState
-from voice_terminal.speaker.client import SpeakerWorkerError
-from voice_terminal.server.websocket import SessionRuntime
-from voice_terminal.vad.barge_in import BargeInDecision, BargeInGate
-from voice_terminal.vad.detector import VadActivity, VadBoundary
+from asonai.agent.episode import AgentEpisodeRuntime
+from asonai.controller.episode_controller import EpisodeController
+from asonai.controller.realtime_controller import RealtimeController
+from asonai.controller.turn_workspace import AudioFrame
+from asonai.controller.turn_controller import InputController
+from asonai.speaker.rolling import RollingSpeakerIdentity, RollingSpeakerSnapshot
+from asonai.config import AppConfig, PersonaConfig
+from asonai.core.state import RuntimeState
+from asonai.speaker.client import SpeakerWorkerError
+from asonai.server.websocket import SessionRuntime
+from asonai.vad.barge_in import BargeInDecision, BargeInGate
+from asonai.vad.detector import VadActivity, VadBoundary
 
 
 def _snapshot(identity, *, start=0, end=32_000, completed_at=None):
@@ -240,7 +240,7 @@ def test_worker_reconnect_rebinds_live_sensor_and_invalidates_old_owner_proof():
         runtime.controller = controller
         runtime.speaker_profile = SimpleNamespace(stale=False, set_runtime_fingerprint=Mock())
         runtime.startup_errors = ["speaker: 连接已断开"]
-        with patch("voice_terminal.server.speaker_runtime.SpeakerWorkerClient", return_value=new_client):
+        with patch("asonai.server.speaker_runtime.SpeakerWorkerClient", return_value=new_client):
             ready, error = await runtime._connect_speaker_worker()
         assert ready and error is None
         assert controller.speaker_client is new_client
@@ -271,8 +271,8 @@ def test_worker_retry_validates_cached_readiness_before_accepting_it():
 
 
 def test_single_negative_snapshot_does_not_veto_until_sustained_evidence():
-    from voice_terminal.speaker.session import SessionSpeakerPolicy
-    from voice_terminal.config import SpeakerConfig
+    from asonai.speaker.session import SessionSpeakerPolicy
+    from asonai.config import SpeakerConfig
     controller = object.__new__(RealtimeController)
     controller.speaker_mode = "filter"
     controller.workspace = SimpleNamespace(turn_id="t", generation=3)
@@ -306,7 +306,7 @@ def test_heartbeat_schedules_one_shot_at_plus_300ms():
     controller.speaker_sensor = object()
     controller.episode = SimpleNamespace(scheduler=SimpleNamespace(interval=0.4))
     controller._speaker_timer_handle = None
-    with patch("voice_terminal.controller.episode_controller.asyncio.get_running_loop", return_value=loop):
+    with patch("asonai.controller.episode_controller.asyncio.get_running_loop", return_value=loop):
         controller._speaker_heartbeat_pulse(SimpleNamespace(scheduled_at=10.0, episode_generation=1, sequence=7))
     assert len(calls) == 1
     assert abs(calls[0][0] - 10.3) < 1e-9
@@ -342,8 +342,8 @@ def test_inflight_speaker_result_does_not_mark_replaced_input_turn():
 
 
 def test_repeated_heartbeat_persists_identity_and_score_in_snapshot():
-    from voice_terminal.config import SpeakerConfig
-    from voice_terminal.speaker.session import SessionSpeakerPolicy
+    from asonai.config import SpeakerConfig
+    from asonai.speaker.session import SessionSpeakerPolicy
 
     async def scenario():
         controller = object.__new__(EpisodeController)
@@ -381,8 +381,8 @@ def test_agent_veto_consumes_pending_user_input_before_dispatch():
     async def scenario():
         agent = object.__new__(AgentEpisodeRuntime)
         agent.heartbeat_recovery_queue = deque()  # 心跳恢复队列，与正式构造函数的初始状态一致。
-        from voice_terminal.agent.listening import ListeningRequests
-        from voice_terminal.session.ledger import SessionLedger
+        from asonai.agent.listening import ListeningRequests
+        from asonai.session.ledger import SessionLedger
         agent.ledger = SessionLedger()
         agent.listening = ListeningRequests(agent.ledger.secondary_mailbox)
         agent.scheduler = SimpleNamespace(

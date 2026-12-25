@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from voice_terminal.server.tts_preview_playback import TtsPreviewPlayback
+from asonai.server.tts_preview_playback import TtsPreviewPlayback
 
 
 def test_same_rate_mono_stream_never_loads_scientific_libraries(monkeypatch):

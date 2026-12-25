@@ -3,7 +3,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from voice_terminal.session.pointer_intents import PointerIntents, pointer_steps
+from asonai.session.pointer_intents import PointerIntents, pointer_steps
 
 
 def action(method, **params):

@@ -1,7 +1,7 @@
 """使用当前源码身份构造小型模型测试夹具，不借用真实引擎。"""
 from pathlib import Path
-from voice_terminal.tts.aniflive_native import digest, PATCHED_SHA256, PATCH_REVISION, UPSTREAM_COMMIT
-from voice_terminal.tts.aniflive_models import BUILD_ADAPTER_FILES
+from asonai.tts.aniflive_native import digest, PATCHED_SHA256, PATCH_REVISION, UPSTREAM_COMMIT
+from asonai.tts.aniflive_models import BUILD_ADAPTER_FILES
 
 
 def build_identity():

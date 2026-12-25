@@ -31,7 +31,7 @@
     }
     content.append(title, detail, actions); screen.append(content); target.replaceChildren(screen);
   }
-  window.__VOICE_STARTUP__ = { start, ready, fail, get failed() { return failed; } }; // start（重新计时）、ready（界面已接管）、fail（加载失败）、failed（已中止挂载）。
+  window.__ASONAI_STARTUP__ = { start, ready, fail, get failed() { return failed; } }; // start（重新计时）、ready（界面已接管）、fail（加载失败）、failed（已中止挂载）。
   start();
   window.addEventListener('error', event => {
     if (event.target instanceof HTMLScriptElement) fail('界面脚本加载失败，请重新加载或校验程序完整性。');

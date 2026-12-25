@@ -19,7 +19,7 @@ def isolated_desktop():
     ui.CreateDesktopW.argtypes = [wintypes.LPCWSTR, ctypes.c_void_p, ctypes.c_void_p,
                                   wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p]
     ui.CloseDesktop.argtypes = [wintypes.HANDLE]
-    name = "VoxLockWait" + uuid.uuid4().hex
+    name = "AsonaiWait" + uuid.uuid4().hex
     desktop = ui.CreateDesktopW(name, None, None, 0, 0x01ff, None)
     if not desktop:
         raise ctypes.WinError(ctypes.get_last_error())

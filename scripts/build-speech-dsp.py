@@ -87,7 +87,7 @@ def build(*, update_lock=False, cmake=None, ninja=None):
         f"{info}/METADATA": (f"Metadata-Version: 2.1\nName: voice-audio-dsp\nVersion: {PACKAGE_VERSION}\n"
                              "Summary: Locked SoundTouch streaming speech tempo bridge\nRequires-Python: >=3.12\n"
                              "License: LGPL-2.1\n\nIncludes corresponding SoundTouch source and license.\n").encode(),
-        f"{info}/WHEEL": b"Wheel-Version: 1.0\nGenerator: voice-terminal-build\nRoot-Is-Purelib: false\nTag: py3-none-win_amd64\n",
+        f"{info}/WHEEL": b"Wheel-Version: 1.0\nGenerator: asonai-build\nRoot-Is-Purelib: false\nTag: py3-none-win_amd64\n",
         f"{info}/top_level.txt": b"voice_audio_dsp\n",
         f"{info}/SOURCE.json": json.dumps({"url": SOURCE_URL, "sha256": SOURCE_SHA256,
                                            "version": VERSION, "options": options}, indent=2).encode(),

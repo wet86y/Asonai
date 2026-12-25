@@ -1,8 +1,8 @@
-# Voice Terminal 架构与生命周期
+# Asonai 架构与生命周期
 
 主语音与观察代理共用 400 毫秒节拍，根信箱按事件和实际到期调度。各角色收到的内容见[模型可见上下文](agent-context-delivery.md)。环境信息的来源、唤醒策略和执行授权各自管理，详见[环境变化驱动与许可核对](environment-changes.md)。Windows（操作系统）进程映像、解释器宿主与音频会话身份见[项目进程管理](process-management.md)；模型可见字段见[上下文与工具规范](context-and-tools.md)；WebSocket 消息见[协议文档](websocket-protocol.md)；质量门槛见[运行与质量门槛](../testing/operations-and-quality.md)。
 
-Tauri 2（桌面框架）拥有窗口、托盘、单实例和桌面进程。Python（后端运行环境）应用宿主仍是独立受管进程，但由 `VoiceTerminalDesktop.exe`（产品可执行文件）映像承载，并在该进程中加载所选解释器运行库；模型和语音服务等受管解释器进程也沿用同一入口，同时保留独立进程边界。应用宿主直接管理语音识别、分析和语音服务，委托语音服务管理 DSH（代理执行宿主）与声纹工作进程；每个进程只有一个直接生命周期所有者。关闭正式主窗口进入悬浮模式，明确退出应用回收整棵受管进程树。主产品与源码界面调试只支持桌面入口，独立样例由原生宿主管理其开发服务。启动反馈和进程状态契约见[独立应用启动与系统管理](../guides/application-lifecycle.md)，便携路径与数据边界见[桌面应用说明](../guides/desktop-application.md)。
+Tauri 2（桌面框架）拥有窗口、托盘、单实例和桌面进程。Python（后端运行环境）应用宿主仍是独立受管进程，但由 `AsonaiDesktop.exe`（产品可执行文件）映像承载，并在该进程中加载所选解释器运行库；模型和语音服务等受管解释器进程也沿用同一入口，同时保留独立进程边界。应用宿主直接管理语音识别、分析和语音服务，委托语音服务管理 DSH（代理执行宿主）与声纹工作进程；每个进程只有一个直接生命周期所有者。关闭正式主窗口进入悬浮模式，明确退出应用回收整棵受管进程树。主产品与源码界面调试只支持桌面入口，独立样例由原生宿主管理其开发服务。启动反馈和进程状态契约见[独立应用启动与系统管理](../guides/application-lifecycle.md)，便携路径与数据边界见[桌面应用说明](../guides/desktop-application.md)。
 
 启用第三版会话存储时，旧活动文件按[根交流切换规则](root-agent-runtime.md#新版切换与恢复)归档。旧版已封存档案保留原路径，后台退役原根会话，不读取旧版交流内容。新版后续重启照常恢复。
 
@@ -20,11 +20,11 @@ Tauri 2（桌面框架）拥有窗口、托盘、单实例和桌面进程。Pyth
 ```mermaid
 flowchart TD
     R[根启动入口：读取唯一便携配置，启动后退出] --> T[Tauri 桌面：窗口、托盘、单实例]
-    T --> A[VoiceTerminalDesktop.exe：独立 Python 应用宿主]
+    T --> A[AsonaiDesktop.exe：独立 Python 应用宿主]
     T --> W[网页渲染进程：正式页面]
-    A --> B[VoiceTerminalDesktop.exe：语音识别工作进程]
-    A --> C[VoiceTerminalDesktop.exe：分析工作进程]
-    A --> D[VoiceTerminalDesktop.exe：语音服务]
+    A --> B[AsonaiDesktop.exe：语音识别工作进程]
+    A --> C[AsonaiDesktop.exe：分析工作进程]
+    A --> D[AsonaiDesktop.exe：语音服务]
     D --> E[声纹工作进程]
     D --> F[DSH：代理执行宿主]
     D --> G[本机麦克风采集与音频前处理进程]
@@ -234,11 +234,11 @@ committed_prefix + current_clause + prefetched_clause + revisable_tail
 
 | 能力 | 主要位置 |
 | --- | --- |
-| session、HTTP、WebSocket、产品设置 | `voice_terminal/server/websocket.py`、`voice_terminal/server/http_api.py`、`voice_terminal/server/speaker_runtime.py`、`voice_terminal/server/product.py` |
-| 主 Agent 与调度 | `voice_terminal/agent/episode.py`、`voice_terminal/agent/scheduler.py`、`voice_terminal/agent/context_builder.py`、`voice_terminal/agent/decision_application.py`、`voice_terminal/agent/streamed_speech.py`、`voice_terminal/controller/episode_controller.py` |
-| TTS（语音合成）、播放和 delivery（交付结算） | `voice_terminal/controller/episode_output.py`、`voice_terminal/controller/speech_frontier.py`、`voice_terminal/controller/speech_pipeline.py`、`voice_terminal/controller/speech_admission.py`、`voice_terminal/controller/speech_inference.py`、`voice_terminal/providers/` |
-| 会话账本和上下文 | `voice_terminal/session/ledger.py`、`voice_terminal/session/context.py` |
-| Shadow 合约、上下文、工具和 provider | `voice_terminal/shadow_agent/` |
+| session、HTTP、WebSocket、产品设置 | `asonai/server/websocket.py`、`asonai/server/http_api.py`、`asonai/server/speaker_runtime.py`、`asonai/server/product.py` |
+| 主 Agent 与调度 | `asonai/agent/episode.py`、`asonai/agent/scheduler.py`、`asonai/agent/context_builder.py`、`asonai/agent/decision_application.py`、`asonai/agent/streamed_speech.py`、`asonai/controller/episode_controller.py` |
+| TTS（语音合成）、播放和 delivery（交付结算） | `asonai/controller/episode_output.py`、`asonai/controller/speech_frontier.py`、`asonai/controller/speech_pipeline.py`、`asonai/controller/speech_admission.py`、`asonai/controller/speech_inference.py`、`asonai/providers/` |
+| 会话账本和上下文 | `asonai/session/ledger.py`、`asonai/session/context.py` |
+| Shadow 合约、上下文、工具和 provider | `asonai/shadow_agent/` |
 | Product UI 与适配器 | `apps/frontend/src/product/` |
 | 只读回放 fixture | `apps/frontend/src/ui-demo/`（桌面样例与固定回放夹具） |
 
@@ -258,6 +258,6 @@ committed_prefix + current_clause + prefetched_clause + revisable_tail
 | 会话与接口 | `SessionRuntime` 负责资源生命周期；`root_scheduler.py` 持有共享400毫秒时钟、根交流信箱及独立事件调度。`speaker_runtime.py` 实现声纹工作进程、注册与评分操作，仍使用会话运行时的唯一状态；`http_api.py` 注册 HTTP（网页接口协议）和 WebSocket（双向连接协议）路由，并通过旧导入入口公开 `create_app`（创建应用）。 |
 | 输入与语音 | 独立采集／媒体进程拥有连续收音与前处理，`RealtimeController` 消费核心副本并处理业务输入，`input_ownership.py` 实现 主识别流所有权和恢复路径，`continuous_input.py` 将来源与采样区间适配为原 ASR 轮次回调；`EpisodeController` 的同名方法是特定 episode 的覆盖钩子，不按名称合并。`EpisodeSpeechOutput` 管事务，`speech_frontier.py` 投影已传达与可改写前沿，`SpeechPipeline` 管在线语音流和播放器边界；`speech_admission.py` 管尚未提交的可撤回文本，`stream_buffer.py` 管模型文本的本地刷新时限。 |
 | 根代理 | Python 端提供权威上下文投影、交流信箱、语音投递和桥接。DSH 根代理统一决策，负责执行、研究和作业；研究完成等独立事件可以触发根。根会话和卡片会话共用项目节点压缩器，原监控历史保留供审计。 |
-| 前端 | `voiceTerminalProjection.ts` 负责服务端消息解析和快照投影，`normalization.ts` 负责产品设置与模型列表归一化；两处重复的 `isRecord`（对象类型收窄函数）已统一到 `record.ts`。语音与 Shadow 的上下文投影语义不同，不能合并。 |
+| 前端 | `asonaiProjection.ts` 负责服务端消息解析和快照投影，`normalization.ts` 负责产品设置与模型列表归一化；两处重复的 `isRecord`（对象类型收窄函数）已统一到 `record.ts`。语音与 Shadow 的上下文投影语义不同，不能合并。 |
 | DSH | `protocol.ts` 负责桥接协议校验、鉴权和响应；`index.ts` 继续负责会话绑定、观察者和工具注册。 |
 | 本地 TTS（语音合成） | MiniMax 在线客户端与 AnifLive 本地客户端并存；`tts.backend`（语音后端）标识在线或本地路径，`local_model`（本地模型）和精确修订标识当前已登记模型。`tts/router.py`（语音路由）在本地后端下绑定 AnifLive 客户端，并在租约清零后释放；`tts/voices.py`（音色库）按模型维护音色和情绪参考。AnifLive 推理运行于隔离受管进程；旧 VoxCPM/audio.cpp 路径仅用于兼容迁移，不作为当前运行后端。 |

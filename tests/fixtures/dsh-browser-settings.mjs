@@ -19,7 +19,7 @@ export async function openVoiceSettings(page) {
     try {
       if (await settings.isVisible()) {
         if (await settings.getByRole('button', { name:'模型 (Model)', exact:true }).isVisible()) return settings
-        await settings.getByRole('button', { name:/语音终端|Voice Terminal/ }).click({ timeout:1000 })
+        await settings.getByRole('button', { name:/呼应|Asonai/ }).click({ timeout:1000 })
       } else {
         const item = page.getByRole('menuitem', { name:'设置', exact:true })
         if (await item.isVisible()) await item.click({ timeout:1000 })

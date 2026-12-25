@@ -264,9 +264,9 @@ def _funasr_effective_load_mode() -> str | None:
 
 
 def _reference_worker(args: argparse.Namespace) -> dict[str, Any]:
-    os.environ["VOICE_ASR_IMPORT_MODE"] = "selective"
-    os.environ["VOICE_MODEL_LOAD_MODE"] = "mmap"
-    os.environ["VOICE_MODEL_THREADS"] = str(args.threads)
+    os.environ["ASONAI_ASR_IMPORT_MODE"] = "selective"
+    os.environ["ASONAI_MODEL_LOAD_MODE"] = "mmap"
+    os.environ["ASONAI_MODEL_THREADS"] = str(args.threads)
     for name in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS"):
         os.environ[name] = str(args.threads)
     import logging
@@ -290,7 +290,7 @@ def _reference_worker(args: argparse.Namespace) -> dict[str, Any]:
         except RuntimeError:
             # 此 worker 的新进程中通常可设置；若第三方已初始化线程池，记录实际值。
             pass
-        from voice_terminal.analysis.sensevoice import SenseVoice
+        from asonai.analysis.sensevoice import SenseVoice
         model = SenseVoice(args.reference_model_dir, args.vad_model_dir,
                            device="cpu", fallback_device="cpu")
         result["actual_runtime"] = {"runtime": "PyTorch/FunASR CPU（深度学习框架/语音处理框架中央处理器）",
@@ -302,7 +302,7 @@ def _reference_worker(args: argparse.Namespace) -> dict[str, Any]:
             "torch_version": str(torch.__version__)}
         result["configuration_verified"] = {
             "cpu_model": model.device == "cpu" and model.internal_vad_device == "cpu",
-            "selective_import_requested": os.environ.get("VOICE_ASR_IMPORT_MODE") == "selective",
+            "selective_import_requested": os.environ.get("ASONAI_ASR_IMPORT_MODE") == "selective",
             "mmap_weight_loader_applied": result["actual_runtime"]["weight_load_mode_applied"] == "mmap",
             "fp32_parameter_confirmed": result["actual_runtime"]["model_parameter_dtype"] in {"torch.float32", "float32"},
         }
@@ -388,7 +388,7 @@ def _candidate_worker(args: argparse.Namespace) -> dict[str, Any]:
                             "error": result["reference_results_error"]} for case in cases]
         return result
     try:
-        from voice_terminal.analysis.sensevoice import parse_transcript
+        from asonai.analysis.sensevoice import parse_transcript
         if not (args.candidate_model_dir / "model_quant.onnx").is_file():
             raise FileNotFoundError("缺少本地 model_quant.onnx，拒绝自动导出")
         result["sentencepiece_path_workaround"] = _patch_sentencepiece_path_loader()

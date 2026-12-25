@@ -3,10 +3,10 @@ from __future__ import annotations
 import asyncio
 from types import SimpleNamespace
 
-from voice_terminal.config import AppConfig, PersonaConfig
-from voice_terminal.server.websocket import SessionRuntime
-from voice_terminal.shadow_agent.contracts import DurableVoiceEvent
-from voice_terminal.shadow_agent.durable_mailbox import DurableVoiceMailbox
+from asonai.config import AppConfig, PersonaConfig
+from asonai.server.websocket import SessionRuntime
+from asonai.shadow_agent.contracts import DurableVoiceEvent
+from asonai.shadow_agent.durable_mailbox import DurableVoiceMailbox
 
 
 def test_mailbox_survives_restart_and_deduplicates(tmp_path):

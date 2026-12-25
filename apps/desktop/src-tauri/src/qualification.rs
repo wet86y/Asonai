@@ -9,7 +9,7 @@ use std::{
     },
 };
 use tauri::{webview::PageLoadEvent, Manager, WebviewWindow};
-use voice_desktop_common::{
+use asonai_desktop_common::{
     resources, runtime,
     workspace::{self, Locator},
     LaunchContext,
@@ -67,7 +67,7 @@ pub fn run_if_requested() -> Option<Result<(), String>> {
                     json!({"runtime":runtime::status(&context)?,"resources":resources::inventory(&context)?,"channel":context.channel.label(),"data":context.data}),
                 ),
                 "configure" => {
-                    std::env::set_var("VOICE_QUALIFICATION_NO_SYSTEM_REUSE", "1");
+                    std::env::set_var("ASONAI_QUALIFICATION_NO_SYSTEM_REUSE", "1");
                     let installed = runtime::configure(
                         &context,
                         request["group"].as_str().unwrap_or("voice-core"),
@@ -116,7 +116,7 @@ pub fn run_if_requested() -> Option<Result<(), String>> {
                     )?)
                 }
                 "download-file" => {
-                    let spec: voice_desktop_common::download::DownloadFile =
+                    let spec: asonai_desktop_common::download::DownloadFile =
                         serde_json::from_value(request["file"].clone())
                             .map_err(|e| e.to_string())?;
                     if !spec.url.starts_with("http://127.0.0.1:") || spec.size > 8 * 1024 * 1024 {
@@ -125,7 +125,7 @@ pub fn run_if_requested() -> Option<Result<(), String>> {
                     let target = root.join("tmp/qualification-download.bin");
                     let signal = cancel.clone();
                     let limit = request["cancel_after_bytes"].as_u64();
-                    voice_desktop_common::download::download(
+                    asonai_desktop_common::download::download(
                         &spec,
                         &target,
                         cancel,
@@ -161,7 +161,7 @@ pub fn simulate_missing_webview(locator: &Locator) -> Result<bool, String> {
     }
     workspace::atomic_json(
         &path.with_extension("webview-result.json"),
-        &json!({"required":"WebView2 Evergreen Runtime（自动更新网页引擎）","online":voice_desktop_common::webview::ONLINE,"offline":voice_desktop_common::webview::OFFLINE,"action":"引导后退出","system_modified":false}),
+        &json!({"required":"WebView2 Evergreen Runtime（自动更新网页引擎）","online":asonai_desktop_common::webview::ONLINE,"offline":asonai_desktop_common::webview::OFFLINE,"action":"引导后退出","system_modified":false}),
     )?;
     Ok(true)
 }

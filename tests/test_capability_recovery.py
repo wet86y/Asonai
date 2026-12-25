@@ -6,16 +6,16 @@ from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
 
-from voice_terminal.config import AppConfig, DshConfig, PersonaConfig, WakeConfig
-from voice_terminal.model_registry import ModelRegistryService
-from voice_terminal.server.product import ProductSettingsStore
-from voice_terminal.server.websocket import SessionRuntime
+from asonai.config import AppConfig, DshConfig, PersonaConfig, WakeConfig
+from asonai.model_registry import ModelRegistryService
+from asonai.server.product import ProductSettingsStore
+from asonai.server.websocket import SessionRuntime
 from tests.test_model_registry import FakeVault
 
 
 @pytest.fixture
 def runtime(tmp_path, monkeypatch):
-    monkeypatch.setenv("VOICE_APP_PHASED_STARTUP", "1")
+    monkeypatch.setenv("ASONAI_APP_PHASED_STARTUP", "1")
     config = AppConfig(model_dir=tmp_path / "models", persona=PersonaConfig(directory=tmp_path / "persona"),
         dsh=replace(DshConfig(), home_dir=tmp_path / "dsh/home"), wake=WakeConfig(enabled=False))
     settings = ProductSettingsStore(path=tmp_path / "config/product-settings.json", config=config)
@@ -179,7 +179,7 @@ def test_real_single_capability_retry_rebinds_active_controller(runtime):
         runtime.asr = old_asr
         runtime.audio_processor = old_processor
         runtime.controller = Mock(asr=old_asr, audio_processor=old_processor)
-        with patch("voice_terminal.server.websocket.AsrWorkerClient", return_value=new_asr):
+        with patch("asonai.server.websocket.AsrWorkerClient", return_value=new_asr):
             assert (await runtime.retry_capability("asr"))["ok"]
         assert runtime.controller.asr is new_asr
         assert new_asr.on_result is runtime.controller._on_asr_result

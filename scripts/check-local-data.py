@@ -8,10 +8,10 @@ import sys
 
 ROOT = next(p for p in Path(__file__).resolve().parents if (p / 'pyproject.toml').is_file())
 sys.path.insert(0, str(ROOT))
-from voice_terminal.distribution import digest, require_stopped
-from voice_terminal.local_files import backup_user_data, remove_tree
-from voice_terminal.local_update import update_lock
-from voice_terminal.paths import atomic_json
+from asonai.distribution import digest, require_stopped
+from asonai.local_files import backup_user_data, remove_tree
+from asonai.local_update import update_lock
+from asonai.paths import atomic_json
 
 
 def main():
@@ -40,7 +40,7 @@ def main():
         if relative == 'state/active.json':
             # 旧组件选择属于明确退役的元数据，不能要求恢复为运行兼容副本。
             cleanup = json.loads((data / 'state/layout-cleanup.json').read_text(encoding='utf-8'))
-            from voice_terminal.local_layout import read_portable
+            from asonai.local_layout import read_portable
             assert read_portable(local)['schema'] == 2
             assert cleanup['finished'] and '.local/data/state/active.json' in cleanup['completed']
             assert not path.exists(), '旧启用副本不得重新成为运行来源'
@@ -78,7 +78,7 @@ console.log(JSON.stringify({sessions,records,original_records:before.length,appe
         metadata = json.loads((local / 'runtimes/dsh/runtime.json').read_text('utf-8-sig'))
         environment = os.environ.copy()
         if metadata.get('source_kind') == 'npm_package':
-            from voice_terminal.dsh.distribution import resolve_node, target_spec
+            from asonai.dsh.distribution import resolve_node, target_spec
             node, _ = resolve_node(local / 'app', local, target_spec(local / 'app'))
         elif metadata.get('source_kind') == 'official_desktop':
             node = local / 'runtimes/dsh' / metadata['executable']

@@ -7,12 +7,12 @@ from unittest.mock import AsyncMock
 import numpy as np
 import pytest
 
-from voice_terminal.agent.decision_envelope import SpeechDecisionEnvelopeStream
-from voice_terminal.agent.decision_schema import decision_schema
-from voice_terminal.audio.speech_controls import PcmControlProcessor
-from voice_terminal.tts.controls import DEFAULT_CONTROLS, SpeechControls, SpeechControlError, merge_controls, profile_for
-from voice_terminal.tts.controlled_session import ControlledTtsSession
-from voice_terminal.tts.scheduling import TtsSegmentReceipt
+from asonai.agent.decision_envelope import SpeechDecisionEnvelopeStream
+from asonai.agent.decision_schema import decision_schema
+from asonai.audio.speech_controls import PcmControlProcessor
+from asonai.tts.controls import DEFAULT_CONTROLS, SpeechControls, SpeechControlError, merge_controls, profile_for
+from asonai.tts.controlled_session import ControlledTtsSession
+from asonai.tts.scheduling import TtsSegmentReceipt
 
 
 @pytest.mark.parametrize("model,kind,native", [
@@ -260,7 +260,7 @@ def test_own_kws_resume_refresh_accepts_current_patch_without_reviving_stale_pat
 
 @pytest.mark.parametrize("legacy_mode", ["agent", "off"])
 def test_minimax_explicit_controls_own_emotion_injection(legacy_mode):
-    from voice_terminal.providers.minimax_tts import MiniMaxTtsClient
+    from asonai.providers.minimax_tts import MiniMaxTtsClient
     async def scenario():
         client = MiniMaxTtsClient(base_url="https://api.minimaxi.com", websocket_path="/ws/v1/t2a_v2",
                                  model="speech-2.8-hd", api_key="test-only", voice_id="test-voice",
@@ -276,7 +276,7 @@ def test_minimax_explicit_controls_own_emotion_injection(legacy_mode):
 
 
 def test_local_formal_guidance_and_gain_are_frozen_per_new_synthesis():
-    from voice_terminal.tts.aniflive_audio_session import AnifLiveAudioSession
+    from asonai.tts.aniflive_audio_session import AnifLiveAudioSession
     class Raw:
         def __init__(self, voice_snapshot=None, **_kwargs):
             self.queue = asyncio.Queue()
@@ -331,10 +331,10 @@ def test_local_formal_guidance_and_gain_are_frozen_per_new_synthesis():
 
 def test_product_switch_defaults_persists_false_and_rejects_non_boolean(tmp_path):
     import httpx
-    from voice_terminal.config import AppConfig
-    from voice_terminal.server.http_api import create_app
-    from voice_terminal.server.product import ProductSettingsStore
-    from voice_terminal.server.websocket import SessionRuntime
+    from asonai.config import AppConfig
+    from asonai.server.http_api import create_app
+    from asonai.server.product import ProductSettingsStore
+    from asonai.server.websocket import SessionRuntime
     async def scenario():
         path = tmp_path / "data/config/product-settings.json"
         config = AppConfig()
@@ -499,7 +499,7 @@ def test_capability_refresh_clears_session_and_rejects_old_request(change):
 
 
 def test_rejected_updates_wait_and_stop_do_not_overwrite_session_controls():
-    from voice_terminal.agent.decision_envelope import DecisionEnvelope, SpeechDecision
+    from asonai.agent.decision_envelope import DecisionEnvelope, SpeechDecision
     from tests.test_speech_continuation import ContinuationHarness, SUFFIX_TEXT, _agent
 
     async def scenario():
@@ -594,7 +594,7 @@ def test_every_request_projects_full_session_parameters_in_tail_without_changing
     from tests.test_context_cache_contract import _request_packet
     from tests.test_speech_continuation import ContinuationHarness, _agent
     from tests.test_speech_continuation_window import complete, expire
-    from voice_terminal.session.context_frames import ContextFrame, ContextLane
+    from asonai.session.context_frames import ContextFrame, ContextLane
 
     async def scenario():
         harness = ContinuationHarness()

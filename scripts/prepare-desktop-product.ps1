@@ -8,7 +8,7 @@ try {
   if (-not (Invoke-DesktopBuildState -Operation check -Stage plugin)) {
     Invoke-DesktopStage '代理插件类型检查与构建' {
       Invoke-DesktopBuildState -Operation begin -Stage plugin
-      & $Context.Node (Join-Path $DesktopRepo 'integrations/dsh/voice-terminal/build.mjs');if ($LASTEXITCODE) {throw '代理插件构建失败。'}
+      & $Context.Node (Join-Path $DesktopRepo 'integrations/dsh/asonai/build.mjs');if ($LASTEXITCODE) {throw '代理插件构建失败。'}
       Invoke-DesktopBuildState -Operation record -Stage plugin
     }
   }

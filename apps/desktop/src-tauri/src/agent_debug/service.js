@@ -1,5 +1,5 @@
 async (request) => {
-  const config = globalThis.__VOICE_APPLICATION__
+  const config = globalThis.__ASONAI_APPLICATION__
   const service = !config?.remote_mode && config?.business_ready !== false && config?.voice_api_url
     ? new URL(config.voice_api_url)
     : null

@@ -8,13 +8,13 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from voice_terminal.agent.context_compaction import start_compaction
-from voice_terminal.session.ledger import SessionLedger
-from voice_terminal.session.context_generation import ContextGeneration, HistoryItem
+from asonai.agent.context_compaction import start_compaction
+from asonai.session.ledger import SessionLedger
+from asonai.session.context_generation import ContextGeneration, HistoryItem
 
 
 def test_actual_ledger_projection_recovers_summary_and_clean_tail(tmp_path):
-    with patch('voice_terminal.session.ledger.utc_now_iso', return_value='2026-11-22T14:59:50+08:00'):
+    with patch('asonai.session.ledger.utc_now_iso', return_value='2026-11-22T14:59:50+08:00'):
         ledger = SessionLedger()
         ledger.attach_storage(tmp_path, cache_bytes=0, resume=True)
         ledger.commit_input('a', '完整原文')
@@ -136,7 +136,7 @@ def test_transient_summary_failure_has_bounded_retry_with_same_material():
         before = ledger.model_context_messages()
         runtime = SimpleNamespace(provider=provider, ledger=ledger, context_token_estimate=244800,
                                   _background_tools=set(), _closed_model_turns={'old'})
-        with patch('voice_terminal.agent.context_compaction.asyncio.sleep', new_callable=AsyncMock) as sleep:
+        with patch('asonai.agent.context_compaction.asyncio.sleep', new_callable=AsyncMock) as sleep:
             assert start_compaction(runtime, 'old')
             await ledger._model_generation.task
             assert provider.calls == 3 and sleep.await_count == 2
@@ -148,7 +148,7 @@ def test_transient_summary_failure_has_bounded_retry_with_same_material():
 @pytest.mark.parametrize('empty_chunk', [False, True])
 def test_chunk_failure_keeps_whole_old_generation_and_originals(empty_chunk):
     async def scenario():
-        from voice_terminal.session.context_compaction import summary_chunks
+        from asonai.session.context_compaction import summary_chunks
         class Provider:
             calls = 0
             async def summarize_context(self, messages):
@@ -164,7 +164,7 @@ def test_chunk_failure_keeps_whole_old_generation_and_originals(empty_chunk):
         before = ledger.model_context_messages()
         runtime = SimpleNamespace(provider=Provider(), ledger=ledger, context_token_estimate=244800,
                                   _background_tools=set(), _closed_model_turns={'closed'})
-        with patch('voice_terminal.agent.context_compaction.summary_chunks',
+        with patch('asonai.agent.context_compaction.summary_chunks',
                    side_effect=lambda source: summary_chunks(source, text_chars=17)):
             assert start_compaction(runtime, 'closed')
             await ledger._model_generation.task
@@ -180,7 +180,7 @@ def test_chunk_failure_keeps_whole_old_generation_and_originals(empty_chunk):
 @pytest.mark.parametrize('stage', ['freeze', '_prepare_compaction'])
 def test_slow_compaction_preparation_does_not_gate_main_request(monkeypatch, stage):
     from tests.main_voice_support import main_voice
-    from voice_terminal.agent import context_compaction
+    from asonai.agent import context_compaction
 
     async def scenario():
         entered, release = Event(), Event()
@@ -324,8 +324,8 @@ def test_reset_during_compaction_preparation_cannot_publish_or_persist_old_resul
 
 
 def test_session_compaction_threshold_publishes_at_checkpoint_and_preserves_later_input(tmp_path):
-    from voice_terminal.agent.context_compaction import compact_session_context
-    from voice_terminal.handoff import PendingTransferStore
+    from asonai.agent.context_compaction import compact_session_context
+    from asonai.handoff import PendingTransferStore
     async def scenario():
         ledger = SessionLedger()
         ledger.commit_input("old", "静默前已经结算的输入")
@@ -359,8 +359,8 @@ def test_session_compaction_threshold_publishes_at_checkpoint_and_preserves_late
 
 
 def test_manual_compresses_full_current_history_and_consumes_only_published_private_material(tmp_path):
-    from voice_terminal.config import AppConfig
-    from voice_terminal.server.websocket import SessionRuntime
+    from asonai.config import AppConfig
+    from asonai.server.websocket import SessionRuntime
     async def scenario():
         owner = SessionRuntime(AppConfig(), runtime_data_dir=tmp_path)
         identity = owner.conversation.conversation_id
@@ -397,8 +397,8 @@ def test_manual_compresses_full_current_history_and_consumes_only_published_priv
 
 
 def test_idle_compaction_estimates_restored_context_including_static_frames_off_loop(tmp_path, monkeypatch):
-    from voice_terminal.agent.context_compaction import compact_session_context
-    from voice_terminal.handoff import PendingTransferStore
+    from asonai.agent.context_compaction import compact_session_context
+    from asonai.handoff import PendingTransferStore
     async def scenario():
         ledger = SessionLedger()
         ledger.commit_input("old", "恢复的模型历史")
@@ -410,7 +410,7 @@ def test_idle_compaction_estimates_restored_context_including_static_frames_off_
             assert "固定提示" in str(messages) and "恢复的模型历史" in str(messages)
             assert get_ident() != parent_thread
             return 95200
-        monkeypatch.setattr("voice_terminal.agent.context_budget.estimate_context", estimate)
+        monkeypatch.setattr("asonai.agent.context_budget.estimate_context", estimate)
         runtime = SimpleNamespace(ledger=ledger, provider=provider, options=SimpleNamespace(max_context_tokens=272000),
             _static_context_frames=lambda: [{"role": "system", "content": "固定提示"}], _decision_schema=lambda: schema)
         assert await compact_session_context(runtime, manual=False,

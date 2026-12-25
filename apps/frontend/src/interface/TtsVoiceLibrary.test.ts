@@ -18,7 +18,7 @@ afterEach(() => {
   invalidateRemoteConnection()
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
-  Reflect.deleteProperty(window, '__VOICE_APPLICATION__')
+  Reflect.deleteProperty(window, '__ASONAI_APPLICATION__')
 })
 
 function remoteVoice(assetId = 'shared-asset'): ProductTtsVoice {
@@ -39,7 +39,7 @@ function harness(port?: TtsVoicePort, remoteTtsAssetImport?: RemoteTtsAssetImpor
     setup(props) {
       state = provideTtsVoiceState()
       return () => h(TtsVoiceLibrary, { model: props.model as ProductLocalTtsModelId, steps: props.steps,
-        demo: !port, port, remoteMode: window.__VOICE_APPLICATION__?.remote_mode === true,
+        demo: !port, port, remoteMode: window.__ASONAI_APPLICATION__?.remote_mode === true,
         remoteTtsAssetImport, remoteAudioScope: remoteAudioScope?.value })
     },
   })
@@ -233,7 +233,7 @@ describe('本地音色卡片', () => {
 
 describe('远程音色卡片文件导入', () => {
   beforeEach(() => {
-    window.__VOICE_APPLICATION__ = { managed: true, origin: '', voice_api_url: '', voice_ws_url: '', remote_mode: true }
+    window.__ASONAI_APPLICATION__ = { managed: true, origin: '', voice_api_url: '', voice_ws_url: '', remote_mode: true }
     projectDevices({remote:true})
   })
 
@@ -327,7 +327,7 @@ describe('远程参考音频试听', () => {
   const operation: ProductTtsOperation = { model: 'aniflive', kind: 'play', operation_id: 'play-1', state: 'running' }
 
   beforeEach(() => {
-    window.__VOICE_APPLICATION__ = { managed: true, origin: '', voice_api_url: '', voice_ws_url: '', remote_mode: true }
+    window.__ASONAI_APPLICATION__ = { managed: true, origin: '', voice_api_url: '', voice_ws_url: '', remote_mode: true }
   })
 
   it('主参考及情绪参考均只提交素材编号，交给程序播放器', async () => {

@@ -10,12 +10,12 @@ import os
 from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
-from voice_terminal.dsh.bridge import DshBridgeClient, DshBridgeError, DshShadowAgentSession
+from asonai.dsh.bridge import DshBridgeClient, DshBridgeError, DshShadowAgentSession
 
-from voice_terminal.config import AppConfig, PersonaConfig
-from voice_terminal.server.product import ProductSettingsStore
-from voice_terminal.server.snapshot import ProtocolSequencer
-from voice_terminal.server.websocket import SessionRuntime, create_app
+from asonai.config import AppConfig, PersonaConfig
+from asonai.server.product import ProductSettingsStore
+from asonai.server.snapshot import ProtocolSequencer
+from asonai.server.websocket import SessionRuntime, create_app
 
 
 def test_task_catalog_can_read_combined_history_larger_than_a_single_receipt():
@@ -32,7 +32,7 @@ def test_task_catalog_can_read_combined_history_larger_than_a_single_receipt():
 def test_delivery_write_failure_can_retry_without_publishing_an_uncommitted_receipt(tmp_path):
     runtime = SessionRuntime(AppConfig(), runtime_data_dir=tmp_path)
     receipt = {"result": "accepted", "message_id": "event"}
-    with patch("voice_terminal.server.websocket.os.replace", side_effect=OSError("write failed")):
+    with patch("asonai.server.websocket.os.replace", side_effect=OSError("write failed")):
         with pytest.raises(OSError):
             runtime._record_task_delivery("event", receipt)
     assert "event" not in runtime._task_deliveries
@@ -56,7 +56,7 @@ def test_redelivery_only_restores_idle_if_no_new_dsh_activity_arrived(tmp_path):
         transport = httpx.ASGITransport(app=create_app(runtime), client=("127.0.0.1", 12000))
         try:
             with patch.object(runtime.continuity, "arm") as arm:
-                with patch("voice_terminal.server.websocket.time.time", return_value=456.0):
+                with patch("asonai.server.websocket.time.time", return_value=456.0):
                     await runtime.note_dsh_activity({"dsh_session_id": "dsh", "epoch": 1, "state": "idle"})
                 arm.assert_called_once_with(456.0)
                 arm.reset_mock()
@@ -120,7 +120,7 @@ def test_manual_create_requires_host_credential_and_fixes_business_fields(tmp_pa
             return {'task_id': 'manual-test', **payload}
         runtime.dsh.bridge.task_api = task_api
         transport = httpx.ASGITransport(app=create_app(runtime, product_settings=settings), client=('127.0.0.1', 123))
-        with patch.dict(os.environ, {'VOICE_APP_INTERNAL_TOKEN': 'test-host-secret'}):
+        with patch.dict(os.environ, {'ASONAI_APP_INTERNAL_TOKEN': 'test-host-secret'}):
             async with httpx.AsyncClient(transport=transport, base_url='http://127.0.0.1') as client:
                 route = '/internal/application/wake-tasks'
                 value = {'text': '检查真实任务', 'at': '2030-01-01T00:00:00Z'}

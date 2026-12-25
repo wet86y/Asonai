@@ -62,4 +62,4 @@ App Cast（应用实时投屏）使用固定官方宿主状态机和原生 Windo
 
 验收入口和边界见[根代理混合运行](../architecture/root-agent-hybrid-runtime.md)、[设备执行](../architecture/device-execution.md)及[本地构建](../development/desktop-pipeline.md)。真实系统授权、实体双机和完整语音链路只按实际运行证据记录，模拟回归不能替代实机通过。
 
-只读工具装配验收使用 [readonly-routing.test.mjs（子代理只读路由回归）](../../integrations/dsh/voice-terminal/test/bridge/readonly-routing.test.mjs)，覆盖冷恢复沿用原授权、根空闲本机查询、独立视图和兄弟引用拒绝，并核对只读角色不提供电脑程序与直接原图捕获。受管根继续使用 [hybrid.test.mjs（根代理混合装配回归）](../../integrations/dsh/voice-terminal/test/bridge/hybrid.test.mjs) 核对正式注册及模型指南。
+只读工具装配验收使用 [readonly-routing.test.mjs（子代理只读路由回归）](../../integrations/dsh/asonai/test/bridge/readonly-routing.test.mjs)，覆盖冷恢复沿用原授权、根空闲本机查询、独立视图和兄弟引用拒绝，并核对只读角色不提供电脑程序与直接原图捕获。受管根继续使用 [hybrid.test.mjs（根代理混合装配回归）](../../integrations/dsh/asonai/test/bridge/hybrid.test.mjs) 核对正式注册及模型指南。

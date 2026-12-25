@@ -8,8 +8,8 @@ import pytest
 from PIL import Image
 
 from tests.test_region_selection import fixture, message
-from voice_terminal.server.text_selection import TextInbox
-from voice_terminal.server.active_input import Gesture
+from asonai.server.text_selection import TextInbox
+from asonai.server.active_input import Gesture
 
 
 def setup():
@@ -99,7 +99,7 @@ async def test_dib_reaches_first_request():
 
 
 def test_device_clock_boundary():
-    from voice_terminal.controller.turn_workspace import AudioFrame
+    from asonai.controller.turn_workspace import AudioFrame
     frame = AudioFrame(bytes(640), 16000, 1.02, device_time_us=1000000)
     assert Gesture.sample_at(frame, 1000000) == frame.start_sample
     assert Gesture.sample_at(AudioFrame(bytes(640), 16000, 1.03, adc_at=1.0), 1000000) == 16000
@@ -298,7 +298,7 @@ async def test_next_speech_does_not_resume_released_input_and_late_refinement_is
 
 @pytest.mark.asyncio
 async def test_image_disabled_finishes_gesture_and_preserves_voice():
-    from voice_terminal.server.region_selection import SelectionInbox
+    from asonai.server.region_selection import SelectionInbox
     runtime, ep, provider, wakes, inbox = setup()
     images = SelectionInbox(runtime, "fixture")
     images.gestures = inbox.gestures
@@ -361,7 +361,7 @@ async def test_compressed_image_checks_history_only_at_boundaries():
 @pytest.mark.asyncio
 async def test_selected_picture_shared_memory_uses_original_voice_and_window():
     from tests.test_region_selection import wire_message, image
-    from voice_terminal.server.region_selection import SelectionInbox
+    from asonai.server.region_selection import SelectionInbox
     runtime, ep, provider, _, inbox = setup()
     inbox.pictures = SelectionInbox(runtime, "fixture")
     try:

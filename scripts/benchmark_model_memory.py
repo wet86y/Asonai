@@ -62,9 +62,9 @@ def _side_environment(args: argparse.Namespace, side: str) -> dict[str, str]:
     load_mode = getattr(args, f"{side}_weight_load_mode")
     speaker_mode = getattr(args, f"{side}_speaker_session_mode")
     # 这两项可被独立对照；不依赖程序内的默认值。
-    env["VOICE_ASR_IMPORT_MODE"] = import_mode
-    env["VOICE_MODEL_LOAD_MODE"] = load_mode
-    env["VOICE_SPEAKER_SESSION_MODE"] = speaker_mode
+    env["ASONAI_ASR_IMPORT_MODE"] = import_mode
+    env["ASONAI_MODEL_LOAD_MODE"] = load_mode
+    env["ASONAI_SPEAKER_SESSION_MODE"] = speaker_mode
     return env
 
 
@@ -97,7 +97,7 @@ def _worker_command(args: argparse.Namespace, side: str, side_output: Path) -> t
         command.append("--empty-cuda-cache")
     env = os.environ.copy()
     env.update(_side_environment(args, side))
-    for name in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS", "VOICE_MODEL_THREADS"):
+    for name in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS", "ASONAI_MODEL_THREADS"):
         env[name] = str(args.threads)
     return command, env
 
@@ -210,7 +210,7 @@ def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="串行运行隔离基线/候选进程，输出可复核资源对照 JSON")
     parser.add_argument("--role", choices=("vad", "speaker", "asr", "refine", "endpoint"), required=True)
     parser.add_argument("--baseline-root", type=Path, default=DEFAULT_BASELINE,
-                        help="冻结的原始源码根目录，须含 voice_terminal 与 source-manifest.json")
+                        help="冻结的原始源码根目录，须含 asonai 与 source-manifest.json")
     parser.add_argument("--candidate-root", type=Path, default=ROOT, help="候选源码根目录；缺省为当前仓库")
     parser.add_argument("--model-root", type=Path, help="基线和候选共用模型资产根目录")
     parser.add_argument("--baseline-model-root", type=Path, help="可单独指定基线模型资产根目录")
@@ -258,8 +258,8 @@ def main() -> int:
     args.candidate_root = args.candidate_root.resolve()
     for side in ("baseline", "candidate"):
         root = getattr(args, f"{side}_root")
-        if not (root / "voice_terminal").is_dir():
-            raise SystemExit(f"{side} 源码根目录缺少 voice_terminal：{root}")
+        if not (root / "asonai").is_dir():
+            raise SystemExit(f"{side} 源码根目录缺少 asonai：{root}")
     if not (args.baseline_root / "source-manifest.json").is_file():
         raise SystemExit(f"基线必须有保全清单 source-manifest.json：{args.baseline_root}")
     common_model_root = args.model_root.resolve() if args.model_root else ROOT / "models"

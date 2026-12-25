@@ -6,26 +6,26 @@ from types import SimpleNamespace
 
 import pytest
 
-from voice_terminal.agent.options import AgentOptions
-from voice_terminal.audio.player import PcmPlayer
-from voice_terminal.controller.episode_controller import EpisodeController
-from voice_terminal.controller.episode_output import SpeechHandle
-from voice_terminal.controller.input_ownership import InputOwnershipMixin
-from voice_terminal.controller.options import InputOptions
-from voice_terminal.core.event_bus import EventBus
-from voice_terminal.core.state import RuntimeState
-from voice_terminal.devices.media_protocol import AudioProcessingStatus, MediaFrame
-from voice_terminal.devices.pcm_stream import PcmInputStream
-from voice_terminal.devices.media_playback import MediaPlaybackControl
-from voice_terminal.devices.manager import Devices
-from voice_terminal.devices.remote_capture import RemoteAudioCapture
-from voice_terminal.devices.remote_session import RemoteDeviceSessionHub
-from voice_terminal.devices.router import DeviceRouter
-from voice_terminal.devices.task_journal import DeviceTaskJournal
-from voice_terminal.kws.service import KwsDetection
-from voice_terminal.providers.minimax_tts import MiniMaxTtsClient, MiniMaxTtsSession
-from voice_terminal.session.ledger import SessionLedger
-from voice_terminal.session.runtime import ConversationRuntime
+from asonai.agent.options import AgentOptions
+from asonai.audio.player import PcmPlayer
+from asonai.controller.episode_controller import EpisodeController
+from asonai.controller.episode_output import SpeechHandle
+from asonai.controller.input_ownership import InputOwnershipMixin
+from asonai.controller.options import InputOptions
+from asonai.core.event_bus import EventBus
+from asonai.core.state import RuntimeState
+from asonai.devices.media_protocol import AudioProcessingStatus, MediaFrame
+from asonai.devices.pcm_stream import PcmInputStream
+from asonai.devices.media_playback import MediaPlaybackControl
+from asonai.devices.manager import Devices
+from asonai.devices.remote_capture import RemoteAudioCapture
+from asonai.devices.remote_session import RemoteDeviceSessionHub
+from asonai.devices.router import DeviceRouter
+from asonai.devices.task_journal import DeviceTaskJournal
+from asonai.kws.service import KwsDetection
+from asonai.providers.minimax_tts import MiniMaxTtsClient, MiniMaxTtsSession
+from asonai.session.ledger import SessionLedger
+from asonai.session.runtime import ConversationRuntime
 
 
 class _Vad:

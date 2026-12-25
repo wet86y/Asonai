@@ -39,14 +39,14 @@ const started = performance.now(), timings = {}, screenshots = []
 const report = join(root, '.local/cache/reports/frontend-dialog-layout') // report（固定验收报告目录）。
 const frontend = join(root, 'apps/frontend')
 const fixture = join(root, 'tests/fixtures/ui-dialog-layout.mjs')
-const profile = process.env.VOICE_TERMINAL_LAYOUT_PROFILE || join(root, '.local/cache/frontend-dialog-layout-browser') // profile（独立的浏览器渲染缓存；并行验收可指定独立目录）。
-const candidates = [process.env.VOICE_TERMINAL_LAYOUT_BROWSER,
+const profile = process.env.ASONAI_LAYOUT_PROFILE || join(root, '.local/cache/frontend-dialog-layout-browser') // profile（独立的浏览器渲染缓存；并行验收可指定独立目录）。
+const candidates = [process.env.ASONAI_LAYOUT_BROWSER,
   join(process.env['PROGRAMFILES(X86)'] || 'C:/Program Files (x86)', 'Microsoft/Edge/Application/msedge.exe'),
   join(process.env.PROGRAMFILES || 'C:/Program Files', 'Microsoft/Edge/Application/msedge.exe'),
-].filter(Boolean) // candidates（浏览器候选路径）；VOICE_TERMINAL_LAYOUT_BROWSER（自定义渲染引擎）。
+].filter(Boolean) // candidates（浏览器候选路径）；ASONAI_LAYOUT_BROWSER（自定义渲染引擎）。
 let executable
 for (const candidate of candidates) { try { await access(candidate); executable = candidate; break } catch {} }
-assert.ok(executable, '未找到渲染浏览器，请设置 VOICE_TERMINAL_LAYOUT_BROWSER（渲染引擎路径）。')
+assert.ok(executable, '未找到渲染浏览器，请设置 ASONAI_LAYOUT_BROWSER（渲染引擎路径）。')
 await mkdir(report, { recursive: true }); await mkdir(profile, { recursive: true })
 // 与桌面开发入口相同，按需转换正式组件源码；不生成夹具发布包。
 const vite = await createViteServer({

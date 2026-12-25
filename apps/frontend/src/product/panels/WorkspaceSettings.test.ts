@@ -105,8 +105,8 @@ describe('WorkspaceSettings（关于页面）', () => {
     const wrapper = mount(WorkspaceSettings, {
       props: {
         controller: controller({
-          root: 'D:\\ExampleWorkspace\\VoiceTerminal\\.local',
-          data_dir: 'D:\\ExampleWorkspace\\VoiceTerminal\\.local\\data',
+          root: 'D:\\ExampleWorkspace\\Asonai\\.local',
+          data_dir: 'D:\\ExampleWorkspace\\Asonai\\.local\\data',
           version: '0.8.0',
           can_manage: false,
         }, false),
@@ -120,7 +120,7 @@ describe('WorkspaceSettings（关于页面）', () => {
     expect(cards[1].classes()).toContain('workspace-card')
     expect(paths).toHaveLength(1)
     expect(paths[0].find('dt').text()).toBe('工作区根目录')
-    expect(paths[0].find('dd').text()).toBe('D:\\ExampleWorkspace\\VoiceTerminal\\.local')
+    expect(paths[0].find('dd').text()).toBe('D:\\ExampleWorkspace\\Asonai\\.local')
     expect(wrapper.get('.workspace-card').text()).not.toMatch(/数据目录|应用版本|正式程序/)
     expect(wrapper.find('.workspace-migrate-action').exists()).toBe(false)
     expect(wrapper.find('.workspace-cleanup-action').exists()).toBe(false)

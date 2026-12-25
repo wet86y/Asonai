@@ -3,9 +3,9 @@ from dataclasses import replace
 
 import pytest
 
-from voice_terminal.config import SpeakerConfig
-from voice_terminal.speaker.contracts import SpeakerState
-from voice_terminal.speaker.session import SessionSpeakerPolicy
+from asonai.config import SpeakerConfig
+from asonai.speaker.contracts import SpeakerState
+from asonai.speaker.session import SessionSpeakerPolicy
 
 
 def policy(**changes):

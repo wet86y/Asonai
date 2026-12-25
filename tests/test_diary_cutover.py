@@ -3,9 +3,9 @@ import asyncio
 import json
 from pathlib import Path
 
-from voice_terminal.session import cutover
-from voice_terminal.session.ledger import SessionLedger
-from voice_terminal.session.contracts import ToolExchange
+from asonai.session import cutover
+from asonai.session.ledger import SessionLedger
+from asonai.session.contracts import ToolExchange
 
 
 def test_archive_resume_and_distinct_current_journal(tmp_path, monkeypatch):
@@ -138,7 +138,7 @@ def test_root_exchange_version_isolates_v2_active_data_and_keeps_shared_receipts
     }
     preserved = {
         "history/session-v2/archives/sealed/manifest.json": "已封存档案",
-        "dsh/storages/voice-terminal-wake-tasks.json": "独立项目日程",
+        "dsh/storages/asonai-wake-tasks.json": "独立项目日程",
     }
     # 独立测试运行时使用源码式配置目录，投递回执独立于历史目录。
     receipts = tmp_path / "config/dsh-task-deliveries.json"
@@ -213,7 +213,7 @@ def test_root_cutover_keeps_standalone_shared_resources_while_archiving_actual_b
     root = "voice-shadow-00000000-0000-4000-8000-000000000002"
     mapping = bindings / "session-mappings-v2.json"
     voice_id = "conversation-old"
-    shared = bindings / "dsh/storages/voice-terminal-wake-tasks.json"
+    shared = bindings / "dsh/storages/asonai-wake-tasks.json"
     shared.parent.mkdir(parents=True)
     shared.write_text("独立日程", encoding="utf-8")
     mapping.write_text(json.dumps({"schema_version": 2, "sessions": {voice_id: {
@@ -269,7 +269,7 @@ def test_direct_upgrade_retires_legacy_roots_and_deduplicates_across_binding_loc
     mapping(data / "dsh/session-mappings.json", [("conversation-a", root_a, 1), ("conversation-b", root_b, 1)])
     mapping(data / "dsh/session-mappings-v2.json", [("conversation-c", root_a, 2)])
     mapping(bindings / "session-mappings.json", [("conversation-d", root_c, 1)])
-    shared = bindings / "dsh/storages/voice-terminal-wake-tasks.json"
+    shared = bindings / "dsh/storages/asonai-wake-tasks.json"
     shared.parent.mkdir(parents=True)
     shared.write_text("独立日程", encoding="utf-8")
     cutover.archive_before_root_exchange(data, bindings)

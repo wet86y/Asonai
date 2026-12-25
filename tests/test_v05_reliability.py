@@ -5,16 +5,16 @@ import time
 from types import SimpleNamespace
 import unittest
 
-from voice_terminal.agent.episode import AgentEpisodeRuntime
-from voice_terminal.asr.protocol import AudioChunk
-from voice_terminal.audio.player import PcmPlayer
-from voice_terminal.controller.realtime_controller import RealtimeController
-from voice_terminal.controller.episode_controller import EpisodeController
-from voice_terminal.controller.turn_workspace import AudioFrame, CurrentTurnAudioBuffer
-from voice_terminal.core.state import RuntimeState, TerminalState
-from voice_terminal.session.ledger import SessionLedger
-from voice_terminal.session.runtime import ConversationRuntime
-from voice_terminal.vad.barge_in import BargeInGate
+from asonai.agent.episode import AgentEpisodeRuntime
+from asonai.asr.protocol import AudioChunk
+from asonai.audio.player import PcmPlayer
+from asonai.controller.realtime_controller import RealtimeController
+from asonai.controller.episode_controller import EpisodeController
+from asonai.controller.turn_workspace import AudioFrame, CurrentTurnAudioBuffer
+from asonai.core.state import RuntimeState, TerminalState
+from asonai.session.ledger import SessionLedger
+from asonai.session.runtime import ConversationRuntime
+from asonai.vad.barge_in import BargeInGate
 
 
 class InputContinuityRecoveryTests(unittest.IsolatedAsyncioTestCase):

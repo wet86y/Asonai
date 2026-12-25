@@ -1,6 +1,6 @@
 """隔离依赖必须来自显式目录，不能借用主环境或全局覆盖。"""
 import pytest
-from voice_terminal.tts import aniflive_environment as environment
+from asonai.tts import aniflive_environment as environment
 
 
 def test_package_roles_have_explicit_overlay_order(tmp_path):

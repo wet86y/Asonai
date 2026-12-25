@@ -138,14 +138,14 @@ if __name__ == '__main__':
             import pytest
             raise SystemExit(pytest.main(arguments))
     # 每轮独占临时根目录；子进程沿用父进程分配的路径，避免并行会话互相清理数据库。
-    inherited_run = os.environ.get('VOICE_BACKEND_TEST_RUN_DIR') if is_child else None
+    inherited_run = os.environ.get('ASONAI_BACKEND_TEST_RUN_DIR') if is_child else None
     if is_child and not inherited_run:
         raise ValueError('内部测试子入口需要父任务登记目录。')
     run = None if inherited_run else ManagedRun('backend-suite', ROOT)
     run_directory = guarded(ROOT, inherited_run) if inherited_run else run.path
     if run_directory.parent != ROOT / '.local/tmp/tasks' / task_folder('backend-suite'):
         raise ValueError('后端测试临时目录必须是已登记任务的独立子目录。')
-    os.environ['VOICE_BACKEND_TEST_RUN_DIR'] = str(run_directory)
+    os.environ['ASONAI_BACKEND_TEST_RUN_DIR'] = str(run_directory)
     scratch = run_directory / 's'
     scratch.mkdir(parents=True, exist_ok=True)
     tempfile.tempdir = str(scratch)

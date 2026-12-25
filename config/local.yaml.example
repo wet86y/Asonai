@@ -18,7 +18,7 @@ audio:
 
 wake:
   enabled: false
-  keyword: "hei claw"
+  keyword: "呼应"
   threshold: 0.25
 
 asr:
@@ -30,7 +30,7 @@ llm:
   model: deepseek-flash
   api_key_env: DEEPSEEK_API_KEY
   # Debug-only switch without editing this file:
-  # $env:VOICE_LLM_PROVIDER = "opencode_go"
+  # $env:ASONAI_LLM_PROVIDER = "opencode_go"
   # Active test transport. chat_completions is the hidden rollback value.
   transport: responses
   reasoning_mode: fast  # reasoning_mode（运行模式）：fast（快速）或 deep（深度）。

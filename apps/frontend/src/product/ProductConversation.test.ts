@@ -7,7 +7,7 @@ import Workbench from '../interface/Workbench.vue'
 import { useProductControls } from './useProductControls'
 import { productApi } from './api'
 import { DEFAULT_REGISTRY, DEFAULT_SETTINGS } from './normalization'
-import type { VoiceSocket } from '../composables/useVoiceTerminal'
+import type { VoiceSocket } from '../composables/useAsonai'
 
 const application = { // application（模拟宿主）：仅提供页面依赖，不启动本机业务。
   managed: ref(false), // managed（是否受宿主管理）。
@@ -66,7 +66,7 @@ beforeEach(() => {
   vi.stubGlobal('cancelAnimationFrame', (id: number) => frames.delete(id))
   vi.spyOn(performance, 'now').mockImplementation(() => now)
   vi.spyOn(document, 'hidden', 'get').mockReturnValue(false)
-  window.__VOICE_APPLICATION__ = {
+  window.__ASONAI_APPLICATION__ = {
     managed: true, // managed（桌面管理标记）。
     origin: 'http://127.0.0.1:42123', // origin（模拟应用来源）。
     voice_api_url: 'http://127.0.0.1:43876', // voice_api_url（模拟业务接口）。
@@ -81,7 +81,7 @@ beforeEach(() => {
 })
 afterEach(() => {
   mounted.splice(0).forEach(wrapper => wrapper.unmount())
-  Reflect.deleteProperty(window, '__VOICE_APPLICATION__')
+  Reflect.deleteProperty(window, '__ASONAI_APPLICATION__')
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
 })

@@ -18,9 +18,9 @@ sys.path.insert(0, str(ROOT))
 async def asr_load(ready: Path) -> None:
     """Paraformer（流式识别模型）持续计算，用于声纹并发预算验证。"""
     import numpy as np
-    from voice_terminal.resources import bootstrap_resources
+    from asonai.resources import bootstrap_resources
     bootstrap_resources("asr")
-    from voice_terminal.asr.worker import AsrWorkerEngine
+    from asonai.asr.worker import AsrWorkerEngine
     engine = AsrWorkerEngine(model_dir=ROOT / ".local/models/funasr/paraformer-zh-streaming", device="cpu")
     engine.load()
     ready.write_text("READY",encoding="utf-8")
@@ -33,7 +33,7 @@ async def asr_load(ready: Path) -> None:
 
 async def measure(stress_asr: bool = False) -> None:
     import numpy as np
-    from voice_terminal.speaker.client import SpeakerWorkerClient
+    from asonai.speaker.client import SpeakerWorkerClient
 
     output = ROOT / ".local/cache/campplus-validation"
     output.mkdir(parents=True, exist_ok=True)
@@ -44,7 +44,7 @@ async def measure(stress_asr: bool = False) -> None:
     config.write_text(f"speaker:\n  model_id: campplus-zh-cn-common\nspeaker_worker:\n  port: {port}\ncompute:\n  devices:\n    campplus: cpu\n", encoding="utf-8")
     environment = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1", "PYTHONUTF8": "1"}
     command = [sys.executable, "-B", "-X", "utf8", "-c",
-               "import sys;sys.path.insert(0,sys.argv[1]);from voice_terminal.server.product import ProductSettingsStore;ProductSettingsStore.effective_config=lambda self:self.config;from voice_terminal.speaker.worker import main;sys.argv=['speaker','--config',sys.argv[2]];main()",
+               "import sys;sys.path.insert(0,sys.argv[1]);from asonai.server.product import ProductSettingsStore;ProductSettingsStore.effective_config=lambda self:self.config;from asonai.speaker.worker import main;sys.argv=['speaker','--config',sys.argv[2]];main()",
                str(ROOT), str(config)]
     client = SpeakerWorkerClient(f"ws://127.0.0.1:{port}/speaker")
     stress_process = None

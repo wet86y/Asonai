@@ -1,26 +1,26 @@
 [package]
-name = "voice-terminal-bootstrap"
+name = "asonai-bootstrap"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 
 [[bin]]
-name = "VoiceTerminal"
+name = "Asonai"
 path = "src/main.rs"
 
 [[bin]]
-name = "VoiceTerminalUIDemo"
+name = "AsonaiUIDemo"
 path = "src/ui_demo.rs"
 
 [dependencies]
-voice-desktop-common = { path = "../common" }
+asonai-desktop-common = { path = "../common" }
 serde_json = "1"
 tauri = { version = "2", features = [] }
 
 [features]
 custom-protocol = ["tauri/custom-protocol"] # custom-protocol（内嵌页面协议）：迁移辅助进程直接复用启动页。
-distribution = ["voice-desktop-common/distribution"]
-qualification = ["distribution", "voice-desktop-common/qualification"]
+distribution = ["asonai-desktop-common/distribution"]
+qualification = ["distribution", "asonai-desktop-common/qualification"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }

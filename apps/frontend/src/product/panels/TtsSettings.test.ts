@@ -25,7 +25,7 @@ describe('音色设置只提供资源完整的本地模型', () => {
     vi.restoreAllMocks()
     projectDevices()
     useApplicationHost().snapshot.value = { instance_id: 'tts-panel', revision: 1, startup_complete: true,
-      voice_api_url: window.__VOICE_APPLICATION__!.voice_api_url, voice_ws_url: window.__VOICE_APPLICATION__!.voice_ws_url,
+      voice_api_url: window.__ASONAI_APPLICATION__!.voice_api_url, voice_ws_url: window.__ASONAI_APPLICATION__!.voice_ws_url,
       components: [{ id: 'voice', pid: 1, state: 'ready' }], stopping: false } as never
     settings = reactive({ tts: { backend: 'minimax', local_model: 'minimax-female-shaonv-zh' } })
     state.live = { status: ref<ProductLocalTtsStatus>({ backend: 'minimax', local_model: 'minimax-female-shaonv-zh', loaded_model: null,

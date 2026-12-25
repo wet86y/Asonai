@@ -12,17 +12,17 @@ from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
 
-from voice_terminal import compute
-from voice_terminal.application.state import ApplicationState
-from voice_terminal.application.supervisor import ApplicationHost
-from voice_terminal.core.state import RuntimeState
-from voice_terminal.server.speaker_runtime import SpeakerRuntimeMixin
-from voice_terminal.startup_logging import startup_stage
-from voice_terminal.speaker.client import SpeakerWorkerClient
+from asonai import compute
+from asonai.application.state import ApplicationState
+from asonai.application.supervisor import ApplicationHost
+from asonai.core.state import RuntimeState
+from asonai.server.speaker_runtime import SpeakerRuntimeMixin
+from asonai.startup_logging import startup_stage
+from asonai.speaker.client import SpeakerWorkerClient
 
 
 def test_startup_stages_write_to_stderr_and_preserve_json_stdout(capsys, monkeypatch):
-    monkeypatch.setenv("VOICE_APP_INTERNAL_TOKEN", "must-not-be-logged")
+    monkeypatch.setenv("ASONAI_APP_INTERNAL_TOKEN", "must-not-be-logged")
     with startup_stage("检查演示组件"):
         print('{"result":true}')
     captured = capsys.readouterr()
@@ -58,9 +58,9 @@ def test_onnx_probe_never_attempts_to_import_torch_or_sherpa(monkeypatch):
 def test_smart_turn_auto_uses_separate_onnx_capability_cache(monkeypatch):
     hardware = {"models": {"smart_turn": {"gpu_available": True}},
                 "gpu": {"free_bytes": 2 * 1024**3}, "backends": {}, "system_memory": {}}
-    monkeypatch.setenv("VOICE_RESOURCE_ROLE", "analysis")
-    monkeypatch.setenv("VOICE_GPU_PROBE", "1")
-    monkeypatch.delenv("VOICE_GPU_FALLBACK", raising=False)
+    monkeypatch.setenv("ASONAI_RESOURCE_ROLE", "analysis")
+    monkeypatch.setenv("ASONAI_GPU_PROBE", "1")
+    monkeypatch.delenv("ASONAI_GPU_FALLBACK", raising=False)
     monkeypatch.setattr(compute, "_onnx_capabilities", None)
     monkeypatch.setattr(compute, "_capabilities", {"models": {}})
     probe = Mock(return_value=hardware)
@@ -72,7 +72,7 @@ def test_smart_turn_auto_uses_separate_onnx_capability_cache(monkeypatch):
 
 
 def test_explicit_cuda_does_not_probe_other_frameworks(monkeypatch):
-    monkeypatch.delenv("VOICE_GPU_FALLBACK", raising=False)
+    monkeypatch.delenv("ASONAI_GPU_FALLBACK", raising=False)
     with patch.object(compute, "hardware_status", side_effect=AssertionError("实际加载器验证显式设备")):
         assert compute.device_candidates("cuda", "smart_turn", onnx_only=True) == ["cuda", "cpu"]
 
@@ -83,9 +83,9 @@ def test_dsh_inventory_is_reused_during_startup_and_rechecked_on_retry(tmp_path)
     app.paths = SimpleNamespace(install_root=tmp_path)
     app.manifest = {"dsh_enabled": True, "resource_requirements": {}, "model_dir": str(tmp_path / "models")}
     app.no_worker = app.no_analysis = False
-    with patch("voice_terminal.application.supervisor.inspect_model_resources", return_value={}), \
-         patch("voice_terminal.local_layout.read_portable", return_value={"dsh": "runtimes/dsh"}), \
-         patch("voice_terminal.application.supervisor.inspect_dsh_runtime", side_effect=[None, "组件文件缺失"]) as inspect:
+    with patch("asonai.application.supervisor.inspect_model_resources", return_value={}), \
+         patch("asonai.local_layout.read_portable", return_value={"dsh": "runtimes/dsh"}), \
+         patch("asonai.application.supervisor.inspect_dsh_runtime", side_effect=[None, "组件文件缺失"]) as inspect:
         assert app._refresh_resource_issues() == {}
         assert app._refresh_resource_issues() == {}
         assert inspect.call_count == 1
@@ -120,9 +120,9 @@ def test_bootstrap_can_complete_after_old_thirty_second_limit(tmp_path):
     async def scenario():
         process = SimpleNamespace(pid=10, poll=Mock(side_effect=[None, None, 0, 0]))
         app = bootstrap_stub(tmp_path, process)
-        with patch("voice_terminal.paths.python_command", return_value=["python.exe"]), \
-             patch("voice_terminal.application.supervisor.time.monotonic", side_effect=[0, 31, 32, 34]), \
-             patch("voice_terminal.application.supervisor.asyncio.sleep", new=AsyncMock()):
+        with patch("asonai.paths.python_command", return_value=["python.exe"]), \
+             patch("asonai.application.supervisor.time.monotonic", side_effect=[0, 31, 32, 34]), \
+             patch("asonai.application.supervisor.asyncio.sleep", new=AsyncMock()):
             await app.setup()
         assert app._dsh_resource_checked
         app.stop_group.assert_called_once_with("bootstrap")
@@ -133,8 +133,8 @@ def test_bootstrap_can_complete_after_old_thirty_second_limit(tmp_path):
 def test_bootstrap_timeout_reports_the_last_phase(tmp_path):
     async def scenario():
         app = bootstrap_stub(tmp_path, SimpleNamespace(pid=10, poll=lambda: None))
-        with patch("voice_terminal.paths.python_command", return_value=["python.exe"]), \
-             patch("voice_terminal.application.supervisor.time.monotonic", side_effect=[0, 181]):
+        with patch("asonai.paths.python_command", return_value=["python.exe"]), \
+             patch("asonai.application.supervisor.time.monotonic", side_effect=[0, 181]):
             with pytest.raises(RuntimeError, match="180 秒.*核验代理组件"):
                 await app.setup()
     asyncio.run(scenario())
@@ -154,12 +154,12 @@ def test_managed_speaker_waits_for_health_before_creating_business_client(tmp_pa
         runtime._connect_speaker_worker = AsyncMock(return_value=(True, None))
         runtime._release_speaker_engine = Mock()
         probe = AsyncMock(side_effect=[(False, {"error": "正在加载"}), (True, {"status": "READY"})])
-        with patch("voice_terminal.server.speaker_runtime.probe_speaker_worker", probe), \
-             patch("voice_terminal.server.speaker_runtime.asyncio.sleep", new=AsyncMock()):
+        with patch("asonai.server.speaker_runtime.probe_speaker_worker", probe), \
+             patch("asonai.server.speaker_runtime.asyncio.sleep", new=AsyncMock()):
             assert await runtime.ensure_speaker_worker()
         assert probe.await_count == 2
         runtime._connect_speaker_worker.assert_awaited_once()
-    monkeypatch.setenv("VOICE_APP_ORIGIN", "http://127.0.0.1:5173")
+    monkeypatch.setenv("ASONAI_APP_ORIGIN", "http://127.0.0.1:5173")
     asyncio.run(scenario())
 
 
@@ -172,7 +172,7 @@ def test_cancelled_speaker_handshake_closes_the_partial_client():
             entered.set()
             await asyncio.Future()
         client = SimpleNamespace(connect=connect, close=AsyncMock())
-        with patch("voice_terminal.server.speaker_runtime.SpeakerWorkerClient", return_value=client):
+        with patch("asonai.server.speaker_runtime.SpeakerWorkerClient", return_value=client):
             task = asyncio.create_task(runtime._connect_speaker_worker())
             await entered.wait()
             task.cancel()
@@ -184,17 +184,17 @@ def test_cancelled_speaker_handshake_closes_the_partial_client():
 
 def test_settings_import_does_not_load_the_shadow_runtime():
     result = subprocess.run([sys.executable, "-B", "-c",
-        "import sys; from voice_terminal.server.product import ProductSettingsStore; "
-        "assert 'voice_terminal.shadow_agent' not in sys.modules"],
+        "import sys; from asonai.server.product import ProductSettingsStore; "
+        "assert 'asonai.shadow_agent' not in sys.modules"],
         capture_output=True, text=True, timeout=30)
     assert result.returncode == 0, result.stderr
 
 
 def test_speaker_parent_keeps_worker_export_lazy():
     result = subprocess.run([sys.executable, "-B", "-c",
-        "import sys; import voice_terminal.speaker; "
-        "assert 'voice_terminal.speaker.worker' not in sys.modules; "
-        "from voice_terminal.speaker import SpeakerWorkerEngine; "
+        "import sys; import asonai.speaker; "
+        "assert 'asonai.speaker.worker' not in sys.modules; "
+        "from asonai.speaker import SpeakerWorkerEngine; "
         "assert SpeakerWorkerEngine.__name__ == 'SpeakerWorkerEngine'"],
         capture_output=True, text=True, timeout=30)
     assert result.returncode == 0, result.stderr

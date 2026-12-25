@@ -13,7 +13,7 @@ const caption = ref('这是一段测试用的语音识别字幕，用于检查�
 const examples = {
   text: '# 测试文字\n- 单击切换**静默**\n- 双击打开测试台',
   image: '![](fixture:icon)',
-  mixed: '# 图文展示\n![语音终端](fixture:icon)\n鼠标停留可放大阅读。',
+  mixed: '# 图文展示\n![呼应](fixture:icon)\n鼠标停留可放大阅读。',
 }
 const content = ref(examples.mixed) // content（固定版式图文正文）。
 const duration = ref<number | ''>(10) // duration（初始展示秒数）。

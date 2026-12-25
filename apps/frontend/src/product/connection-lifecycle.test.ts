@@ -85,7 +85,7 @@ beforeEach(() => {
   host.sessionInvalid.value = false
   FakeEventSource.instances = []
   FakeWebSocket.instances = []
-  window.__VOICE_APPLICATION__ = {
+  window.__ASONAI_APPLICATION__ = {
     managed: true, origin: 'http://127.0.0.1:42123',
     voice_api_url: '', voice_ws_url: '', business_ready: false,
   }
@@ -111,7 +111,7 @@ afterEach(() => {
   host.stop()
   app?.unmount()
   app = undefined
-  Reflect.deleteProperty(window, '__VOICE_APPLICATION__')
+  Reflect.deleteProperty(window, '__ASONAI_APPLICATION__')
   Reflect.deleteProperty(window, '__TAURI_INTERNALS__')
   vi.clearAllTimers()
   vi.useRealTimers()
@@ -190,7 +190,7 @@ it('请求发出前的异步边界发生目标变化时，保留取消错误分�
   vi.mocked(productApi.snapshot).mockImplementation(actualProductSnapshot);
   const fetcher = vi.fn(); vi.stubGlobal('fetch',fetcher);
   const pending = productApi.snapshot().catch(error=>error);
-  window.__VOICE_APPLICATION__!.voice_endpoint_identity = 'replacement';
+  window.__ASONAI_APPLICATION__!.voice_endpoint_identity = 'replacement';
   const error = await pending;
   expect(error.message).toBe(staleMessage);
   expect(error.code).toBe('STALE_SERVICE_TARGET');

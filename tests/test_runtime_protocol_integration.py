@@ -5,7 +5,7 @@ import pytest
 
 from tests.test_device_business_channels import context
 from tests.test_dsh_bridge import FakeClient, FakeContext, MutableContext
-from voice_terminal.dsh.bridge import DshMappingStore, DshShadowAgentSession
+from asonai.dsh.bridge import DshMappingStore, DshShadowAgentSession
 
 
 def scheduled(context):
@@ -31,9 +31,9 @@ def scheduled(context):
 
 def test_root_exchange_uses_bound_execution_across_evaluations(context):
     from types import SimpleNamespace
-    from voice_terminal.agent.root_scheduler import RootMailbox
-    from voice_terminal.session.ledger import SessionLedger
-    from voice_terminal.shadow_agent.context import ShadowContextProjector
+    from asonai.agent.root_scheduler import RootMailbox
+    from asonai.session.ledger import SessionLedger
+    from asonai.shadow_agent.context import ShadowContextProjector
 
     async def run():
         session, _, _, headers, base = scheduled(context)
@@ -288,7 +288,7 @@ def test_host_terminal_can_arrive_before_context_sync_response(context, predeces
 
 
 def test_background_receipt_and_delayed_host_settlement(context):
-    from voice_terminal.agent.root_scheduler import RootMailbox
+    from asonai.agent.root_scheduler import RootMailbox
 
     async def run():
         session, _, events, headers, base = scheduled(context)

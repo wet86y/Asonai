@@ -9,23 +9,23 @@ import pytest
 
 from tests.main_voice_support import main_voice
 from tests.test_dsh_approvals import reject_legacy
-from voice_terminal.agent.decision_application import validate_decision_context
-from voice_terminal.agent.decision_envelope import (
+from asonai.agent.decision_application import validate_decision_context
+from asonai.agent.decision_envelope import (
     Action, DecisionEnvelope, EnvelopeError, SpeechDecision, SpeechDecisionEnvelopeStream,
     parse_compatible_decision_envelope, provider_schema_diagnostics,
 )
-from voice_terminal.agent.decision_schema import decision_schema
-from voice_terminal.agent.prompts import decision_prompts
-from voice_terminal.agent.shadow_registry import VoiceShadowRegistry
-from voice_terminal.agent.runtime_events import RecoverySignal
-from voice_terminal.config import AppConfig, PersonaConfig
-from voice_terminal.dsh.bridge import DshBridgeError
-from voice_terminal.providers.deepseek import DeepSeekClient, DeepSeekResponseTerminalError
-from voice_terminal.server.websocket import SessionRuntime
-from voice_terminal.session.context_frames import ContextFrame, ContextLane
-from voice_terminal.session.ledger import SessionLedger
-from voice_terminal.shadow_agent.contracts import DurableVoiceEvent, ShadowEvent
-from voice_terminal.shadow_agent.durable_mailbox import DurableVoiceMailbox
+from asonai.agent.decision_schema import decision_schema
+from asonai.agent.prompts import decision_prompts
+from asonai.agent.shadow_registry import VoiceShadowRegistry
+from asonai.agent.runtime_events import RecoverySignal
+from asonai.config import AppConfig, PersonaConfig
+from asonai.dsh.bridge import DshBridgeError
+from asonai.providers.deepseek import DeepSeekClient, DeepSeekResponseTerminalError
+from asonai.server.websocket import SessionRuntime
+from asonai.session.context_frames import ContextFrame, ContextLane
+from asonai.session.ledger import SessionLedger
+from asonai.shadow_agent.contracts import DurableVoiceEvent, ShadowEvent
+from asonai.shadow_agent.durable_mailbox import DurableVoiceMailbox
 
 
 def test_optional_observation_and_all_complete_prompt_examples_match_contract():

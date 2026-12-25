@@ -13,8 +13,8 @@ import pytest
 from PIL import Image
 
 from tests.test_scheduler_staircase import _speaking_runtime
-from voice_terminal.server.floating_display import FloatingDisplaySession
-from voice_terminal.server.region_selection import SelectionInbox
+from asonai.server.floating_display import FloatingDisplaySession
+from asonai.server.region_selection import SelectionInbox
 
 
 def image(role, size):
@@ -32,7 +32,7 @@ def material():
 
 
 def test_legacy_window_failure_keeps_only_two_images_and_window_text():
-    from voice_terminal.server.region_selection import read_packet
+    from asonai.server.region_selection import read_packet
     packet = material()
     packet["windows"] = [{"title": "供上下文使用的窗口"}]
     packet["window_error"] = "旧客户端未能抓取窗口"
@@ -59,7 +59,7 @@ class Provider:
 
 
 def fixture(*, floating=True):
-    from voice_terminal.devices.manager import Devices
+    from asonai.devices.manager import Devices
     provider = Provider()
     ep = _speaking_runtime(provider)
     ep._start_heartbeat_clock_sync = lambda: None  # 不发送心跳，证明空闲模型由松键直接唤醒。
@@ -90,7 +90,7 @@ def wire_message(row):
     key = uuid4().hex
     body = {k:v for k,v in row.items() if k != "stage"}
     raw = json.dumps(body).encode()
-    memory = SharedMemory(name=rf"Local\VoxLock.Region.{key}", create=True, size=len(raw))
+    memory = SharedMemory(name=rf"Local\Asonai.Region.{key}", create=True, size=len(raw))
     try:
         memory.buf[:] = raw
         yield {**{k:v for k,v in row.items() if k != "packet"},
@@ -240,8 +240,8 @@ async def test_material_ticket_cannot_substitute_or_repeat_a_release():
 @pytest.mark.parametrize("legacy_window_image", [False, True])
 def test_product_socket_routes_region_to_voice_and_shared_root_images(tmp_path, floating, legacy_window_image):
     from tests.test_dsh_floating_display import local_client
-    from voice_terminal.config import AppConfig
-    from voice_terminal.server.websocket import SessionRuntime
+    from asonai.config import AppConfig
+    from asonai.server.websocket import SessionRuntime
 
     runtime = SessionRuntime(AppConfig(), runtime_data_dir=tmp_path / "core")
     provider = runtime.llm = Provider()

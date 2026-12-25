@@ -7,8 +7,8 @@ from pathlib import Path
 
 import pytest
 
-from voice_terminal import log_budget
-from voice_terminal.logging_setup import _AUDIT_FILE_LIMIT, _DEFAULT_FILE_LIMIT, _FILE_LIMITS
+from asonai import log_budget
+from asonai.logging_setup import _AUDIT_FILE_LIMIT, _DEFAULT_FILE_LIMIT, _FILE_LIMITS
 
 MIB = 1024 * 1024
 
@@ -121,14 +121,14 @@ def test_non_log_files_are_untouched(tmp_path):
 @pytest.mark.parametrize("value,expected_mb", [("", 100.0), ("0", 0.0), ("-5", 0.0),
                                                ("abc", 100.0), ("25", 25.0), ("1.5", 1.5)])
 def test_budget_env_parsing(monkeypatch, value, expected_mb):
-    monkeypatch.setenv("VOICE_LOG_BUDGET_MB", value)
+    monkeypatch.setenv("ASONAI_LOG_BUDGET_MB", value)
     assert log_budget.log_budget_bytes() == int(expected_mb * MIB)
 
 
 def test_watchdog_can_be_disabled(monkeypatch):
-    monkeypatch.setenv("VOICE_LOG_BUDGET_WATCHDOG", "0")
+    monkeypatch.setenv("ASONAI_LOG_BUDGET_WATCHDOG", "0")
     assert log_budget.log_budget_watchdog_enabled() is False
-    monkeypatch.setenv("VOICE_LOG_BUDGET_WATCHDOG", "1")
+    monkeypatch.setenv("ASONAI_LOG_BUDGET_WATCHDOG", "1")
     assert log_budget.log_budget_watchdog_enabled() is True
 
 
@@ -150,7 +150,7 @@ def test_rotate_oversized_log_leaves_small_file_alone(tmp_path):
 
 
 def test_budgeted_handler_sweeps_after_rollover(tmp_path, monkeypatch):
-    monkeypatch.setenv("VOICE_LOG_BUDGET_MB", "3")
+    monkeypatch.setenv("ASONAI_LOG_BUDGET_MB", "3")
     handler = log_budget.BudgetedRotatingFileHandler(
         tmp_path / "voice-server.log", maxBytes=1024, backupCount=1, encoding="utf-8")
     try:

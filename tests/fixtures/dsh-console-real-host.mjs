@@ -26,20 +26,20 @@ const callback = createServer((req, res) => {
 let booted
 try {
   await new Promise(resolve => callback.listen(0, '127.0.0.1', resolve))
-  Object.assign(process.env, { DSH_HOME:join(temporary, 'home'), VOICE_DATA_DIR:temporary,
-    VOICE_DSH_BRIDGE_TOKEN:token, VOICE_DSH_CALLBACK_ORIGIN:`http://127.0.0.1:${callback.address().port}`,
-    VOICE_DSH_TASKS_ACTIVE:'1', VOICE_DSH_TASKS_PATH:join(temporary, 'tasks.json'), DSH_TELEMETRY_DISABLED:'1' })
-  const built = join(repo, '.local/build/dsh/bundles/voice-terminal')
+  Object.assign(process.env, { DSH_HOME:join(temporary, 'home'), ASONAI_DATA_DIR:temporary,
+    ASONAI_DSH_BRIDGE_TOKEN:token, ASONAI_DSH_CALLBACK_ORIGIN:`http://127.0.0.1:${callback.address().port}`,
+    ASONAI_DSH_TASKS_ACTIVE:'1', ASONAI_DSH_TASKS_PATH:join(temporary, 'tasks.json'), DSH_TELEMETRY_DISABLED:'1' })
+  const built = join(repo, '.local/build/dsh/bundles/asonai')
   const pkg = JSON.parse(await readFile(join(built, 'package.json'), 'utf8'))
-  assert.equal(pkg.name, '@voice-terminal/dsh-plugin')
-  await mkdir(join(profile, 'node_modules/@voice-terminal'), { recursive:true })
+  assert.equal(pkg.name, '@asonai/dsh-plugin')
+  await mkdir(join(profile, 'node_modules/@asonai'), { recursive:true })
   await symlink(join(runtime, 'node_modules/@deepseek-ai'), join(profile, 'node_modules/@deepseek-ai'), process.platform === 'win32' ? 'junction' : 'dir')
   await symlink(join(runtime, 'node_modules/zod'), join(profile, 'node_modules/zod'), process.platform === 'win32' ? 'junction' : 'dir')
-  await cp(built, join(profile, 'node_modules/@voice-terminal/dsh-plugin'), { recursive:true,
+  await cp(built, join(profile, 'node_modules/@asonai/dsh-plugin'), { recursive:true,
     filter:path => path !== join(built, 'node_modules') })
   await writeFile(join(profile, 'package.json'), JSON.stringify({ name:'console-test-profile', private:true,
-    dependencies:{ '@voice-terminal/dsh-plugin':pkg.version }, dsh:{ profile:{
-      bundles:['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app', '@voice-terminal/dsh-plugin'], patchReload:'live',
+    dependencies:{ '@asonai/dsh-plugin':pkg.version }, dsh:{ profile:{
+      bundles:['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app', '@asonai/dsh-plugin'], patchReload:'live',
     } } }))
   await writeFile(join(profile, 'cordis.patch.yml'), [
     '- id: session-log-deepseek', '  disabled: true', '- id: session-title-llm', '  disabled: true',
@@ -57,7 +57,7 @@ try {
   const require = createRequire(join(cli, 'package.json'))
   const { loadLayeredEnv } = await import(pathToFileURL(require.resolve('@deepseek-ai/dsh-app-boot')).href)
   booted = await runProfile({ profile:'console-test', environment:loadLayeredEnv('dsh'), args:['--no-open','--port','0'], patchFiles:[] })
-  assert.equal(booted.ctx.clientModules.graph().entries.filter(row => row.id === '@voice-terminal/dsh-plugin').length, 1)
+  assert.equal(booted.ctx.clientModules.graph().entries.filter(row => row.id === '@asonai/dsh-plugin').length, 1)
   const origin = `http://127.0.0.1:${booted.ctx.webServer.port}`
   const entries = []
   booted.ctx.emit(booted.ctx.webServer, 'webserver/entry-url', origin + '/', entries)
@@ -67,7 +67,7 @@ try {
   await mkdir(second, {recursive:true})
   await booted.ctx.workspaceRegistry.create(second, '第二个隔离工作区')
   // 此行由隔离 Python（后端）父进程消费，不写普通日志、不交给客户端。
-  process.stdout.write('VOICE_DSH_CONSOLE_HOST_READY ' + JSON.stringify({ origin, launch_url:entry.url }) + '\n')
+  process.stdout.write('ASONAI_DSH_CONSOLE_HOST_READY ' + JSON.stringify({ origin, launch_url:entry.url }) + '\n')
   await new Promise(resolve => {
     process.stdin.once('data', resolve)
     process.stdin.once('end', resolve)

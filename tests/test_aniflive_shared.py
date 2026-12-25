@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 import zipfile
 import pytest
-from voice_terminal.tts import aniflive_shared as shared
+from asonai.tts import aniflive_shared as shared
 
 
 @pytest.mark.parametrize('member', ['example/../../escape', '/example/file', 'example/..\\escape', 'different/file'])

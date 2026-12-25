@@ -42,7 +42,7 @@
 
 根电脑程序的 cua.project.mode（切换运行模式）接受 shared（同屏协作，需传当前窗口对象）或 background（后台处理）。同屏模式复用窗口身份检查。后续正常根推理临时收到目标窗口的控件及可用图像，传输重试沿用同一逻辑步，压缩和历史不接收这份材料。自动采集使用 scene-（协作取景请求前缀）标记的 tree（结构读取）和 window.capture（窗口取图），传输仍校验设备代次。配对端需同步更新才能省略这类读取的持久回执。预览不替换程序操作快照。出现 ref（当步引用）时可调用批次 sceneAction（现场控件动作）。进入设备前由可信插件展开窗口及层级证据，设备重查身份、唯一性和原值。SCENE_CHANGED（引用失效）时整批未派发。设备端发现冲突沿用原批次部分完成回执。外部输入、同一接收者和状态差异同时成立且没有代理写入干扰时，临时请求附控件变化提示。系统拖动可用 pointerStep（分步手势）携带原意图编号，每步单独结算。
 
-批次 expandRecord（按指定记录展开）使用唯一容器、直接子行类型和业务名称或位置。明确已展开返回 satisfied（已满足）为真及 dispatched（已派发）为假。实际发出展开后按新状态核实。记录消失或冲突查看原批次错误和已完成项。共享设备真实鼠标意图缺失时返回 DEVICE_NOT_DISPATCHED（设备未派发），携带具体询问指引。部分完成和结果未知保留原查询路径，不能整批重做。详见[电脑操作指南](../../integrations/dsh/voice-terminal/computer-use.md)和[意图边界](../architecture/approvals.md)。
+批次 expandRecord（按指定记录展开）使用唯一容器、直接子行类型和业务名称或位置。明确已展开返回 satisfied（已满足）为真及 dispatched（已派发）为假。实际发出展开后按新状态核实。记录消失或冲突查看原批次错误和已完成项。共享设备真实鼠标意图缺失时返回 DEVICE_NOT_DISPATCHED（设备未派发），携带具体询问指引。部分完成和结果未知保留原查询路径，不能整批重做。详见[电脑操作指南](../../integrations/dsh/asonai/computer-use.md)和[意图边界](../architecture/approvals.md)。
 
 新增、修订、替换或退役 PTC（程序化工具调用）入口、程序对象方法或子工具时，必须同时核对[调用前的工具说明](../guides/dsh-plugin-maintenance.md#工具提示词同步要求)和调用后送达 LLM（大语言模型）的回执。宿主升级、设备路由、异常转换、附件处理、异步调度、上下文合并或裁剪改变了结果或送达时机，即使接口签名未变也适用。
 
@@ -79,7 +79,7 @@
 
 ### 根代理电脑操作的响应与准确性验收
 
-按[统一操作指南](../../integrations/dsh/voice-terminal/computer-use.md)核对模型实际收到的指引。简单任务取得充分证据后直接交付，耗时任务沿用已有进度通道，只报告已确认的变化。作业转入后台本身不触发额外推理或播报。
+按[统一操作指南](../../integrations/dsh/asonai/computer-use.md)核对模型实际收到的指引。简单任务取得充分证据后直接交付，耗时任务沿用已有进度通道，只报告已确认的变化。作业转入后台本身不触发额外推理或播报。
 
 | 对照场景 | 完成依据 | 需要排查的额外耗时或误判 |
 | --- | --- | --- |
@@ -99,16 +99,16 @@
 
 | 受影响部分 | 现有入口 |
 | --- | --- |
-| 执行环境及普通子代理继承 | [execution-context.ts](../../integrations/dsh/voice-terminal/src/bridge/execution-context.ts) |
-| DSH 文件／搜索／命令／文档工具逐次路由 | [device-execution.ts](../../integrations/dsh/voice-terminal/src/bridge/device-execution.ts)、[native-approval-tools.ts](../../integrations/dsh/voice-terminal/src/bridge/native-approval-tools.ts)；扩展可路由范围时同步维护正式适配源 `ROUTED_TOOLS` |
-| 桌面工具注册与设备绑定 | [设备工具入口](../../integrations/dsh/voice-terminal/src/device-control/tools.ts)、[窗口动作](../../integrations/dsh/voice-terminal/src/device-control/computer-tools.ts) |
-| 直接派发、资源排序和异步作业 | [设备派发](../../integrations/dsh/voice-terminal/src/bridge/direct-device-dispatch.ts)、[执行顺序](../../integrations/dsh/voice-terminal/src/bridge/execution-lanes.ts)、[工具作业](../../integrations/dsh/voice-terminal/src/bridge/tool-jobs.ts)、[共享执行契约](../../integrations/dsh/voice-terminal/src/shared/execution.ts) |
-| 受管根统一调度与子代理回执 | [操作与字段归属](../architecture/agent-dispatch.md)、[工具定义](../../integrations/dsh/voice-terminal/src/subagents/dispatch-tools.ts)、[任务目录与回执](../../integrations/dsh/voice-terminal/src/subagents/dispatch.ts)、[根侧工具路由](../../integrations/dsh/voice-terminal/src/shared/voice-tools.ts) |
-| 观察代理独立动作、正式提交与模型提示 | [观察宿主](../../integrations/dsh/voice-terminal/src/bridge/screen-worker.ts)、[提交契约](../../integrations/dsh/voice-terminal/src/subagents/result-contracts.ts)、[受管任务](../../integrations/dsh/voice-terminal/src/subagents/tasks.ts)、[工具说明](../../integrations/dsh/voice-terminal/src/shared/tool-guidance.ts) |
-| 核心服务的正式接口、设备任务与事件 | [http_api.py](../../voice_terminal/server/http_api.py)、[router.py](../../voice_terminal/devices/router.py)、[remote_session.py](../../voice_terminal/devices/remote_session.py) |
+| 执行环境及普通子代理继承 | [execution-context.ts](../../integrations/dsh/asonai/src/bridge/execution-context.ts) |
+| DSH 文件／搜索／命令／文档工具逐次路由 | [device-execution.ts](../../integrations/dsh/asonai/src/bridge/device-execution.ts)、[native-approval-tools.ts](../../integrations/dsh/asonai/src/bridge/native-approval-tools.ts)；扩展可路由范围时同步维护正式适配源 `ROUTED_TOOLS` |
+| 桌面工具注册与设备绑定 | [设备工具入口](../../integrations/dsh/asonai/src/device-control/tools.ts)、[窗口动作](../../integrations/dsh/asonai/src/device-control/computer-tools.ts) |
+| 直接派发、资源排序和异步作业 | [设备派发](../../integrations/dsh/asonai/src/bridge/direct-device-dispatch.ts)、[执行顺序](../../integrations/dsh/asonai/src/bridge/execution-lanes.ts)、[工具作业](../../integrations/dsh/asonai/src/bridge/tool-jobs.ts)、[共享执行契约](../../integrations/dsh/asonai/src/shared/execution.ts) |
+| 受管根统一调度与子代理回执 | [操作与字段归属](../architecture/agent-dispatch.md)、[工具定义](../../integrations/dsh/asonai/src/subagents/dispatch-tools.ts)、[任务目录与回执](../../integrations/dsh/asonai/src/subagents/dispatch.ts)、[根侧工具路由](../../integrations/dsh/asonai/src/shared/voice-tools.ts) |
+| 观察代理独立动作、正式提交与模型提示 | [观察宿主](../../integrations/dsh/asonai/src/bridge/screen-worker.ts)、[提交契约](../../integrations/dsh/asonai/src/subagents/result-contracts.ts)、[受管任务](../../integrations/dsh/asonai/src/subagents/tasks.ts)、[工具说明](../../integrations/dsh/asonai/src/shared/tool-guidance.ts) |
+| 核心服务的正式接口、设备任务与事件 | [http_api.py](../../asonai/server/http_api.py)、[router.py](../../asonai/devices/router.py)、[remote_session.py](../../asonai/devices/remote_session.py) |
 | 客户端原生执行及工作区登记 | [device_execution.rs](../../apps/desktop/common/src/device_execution.rs)、[execution_workspace.rs](../../apps/desktop/common/src/execution_workspace.rs)、[ssh_device.rs](../../apps/desktop/common/src/ssh_device.rs) |
 
-能力与工作区在安装、兼容准备和连接阶段登记。旧客户端缺少能力时明确提示同步更新。`terminal_control`（旧终端控制能力）已退役，设备登记时拒绝该声明。窗口结构、控件正文、表格和桌面批次要求设备登记 `desktop_cua_v8`（第八版原生电脑操控能力）。新增跨模块消息通过正式注册和分发入口接入。确需新增设备请求路径时维护[唯一信任路径集合](../../voice_terminal/devices/trust.py) `DEVICE_REQUEST_PATHS`（设备请求路径表），业务通道及网关从该来源派生，避免复制允许列表。调试目录继续按[默认接入方式](../guides/agent-debug.md#新功能默认接入方式)派生。
+能力与工作区在安装、兼容准备和连接阶段登记。旧客户端缺少能力时明确提示同步更新。`terminal_control`（旧终端控制能力）已退役，设备登记时拒绝该声明。窗口结构、控件正文、表格和桌面批次要求设备登记 `desktop_cua_v8`（第八版原生电脑操控能力）。新增跨模块消息通过正式注册和分发入口接入。确需新增设备请求路径时维护[唯一信任路径集合](../../asonai/devices/trust.py) `DEVICE_REQUEST_PATHS`（设备请求路径表），业务通道及网关从该来源派生，避免复制允许列表。调试目录继续按[默认接入方式](../guides/agent-debug.md#新功能默认接入方式)派生。
 
 主语音只读取已就绪快照；设备探测、安装补齐、慢搜索、材料传输及授权同步不成为正常输入、心跳或主模型派发的等待条件。开发中发现确需增加校验、等待、轮询或往返时，先按[实时链路规范](realtime-voice.md)评估具体需求、现有覆盖及代价，不因本规范自动增加运行步骤。
 

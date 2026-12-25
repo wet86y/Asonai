@@ -6,18 +6,18 @@ from types import SimpleNamespace
 
 import pytest
 
-from voice_terminal.config import AppConfig, SpeakerConfig
-from voice_terminal.server.speaker_runtime import SpeakerRuntimeMixin
-from voice_terminal.speaker.native import CamPlusPlusFunAsrEngine
-from voice_terminal.speaker.features import CAMPLUS_FRONTEND_VERSION
-from voice_terminal.speaker.registry import SpeakerProfileStore
-from voice_terminal.speaker.worker import SpeakerWorkerEngine
+from asonai.config import AppConfig, SpeakerConfig
+from asonai.server.speaker_runtime import SpeakerRuntimeMixin
+from asonai.speaker.native import CamPlusPlusFunAsrEngine
+from asonai.speaker.features import CAMPLUS_FRONTEND_VERSION
+from asonai.speaker.registry import SpeakerProfileStore
+from asonai.speaker.worker import SpeakerWorkerEngine
 
 
 @pytest.mark.parametrize("override,expected", [(None, "cpu"), ("cuda", "cuda")])
 def test_worker_entry_reads_device_override_before_model_load(tmp_path, monkeypatch, override, expected):
     """走真实工作进程入口，防止设备环境变量读取在模型加载前崩溃。"""
-    from voice_terminal.speaker import worker
+    from asonai.speaker import worker
     config = AppConfig(model_dir=tmp_path / "models")
     monkeypatch.setattr(worker, "load_config", lambda *_: config)
     monkeypatch.setattr(worker.AppPaths, "resolve", lambda _: SimpleNamespace(config=tmp_path))
@@ -25,9 +25,9 @@ def test_worker_entry_reads_device_override_before_model_load(tmp_path, monkeypa
     listener = SimpleNamespace(close=lambda: None)
     monkeypatch.setattr(worker, "bind_loopback", lambda *args, **kwargs: (listener, 0))
     if override is None:
-        monkeypatch.delenv("VOICE_MODEL_DEVICE", raising=False)
+        monkeypatch.delenv("ASONAI_MODEL_DEVICE", raising=False)
     else:
-        monkeypatch.setenv("VOICE_MODEL_DEVICE", override)
+        monkeypatch.setenv("ASONAI_MODEL_DEVICE", override)
     selected = {}
 
     class LoadReached(Exception):

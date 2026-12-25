@@ -6,7 +6,7 @@ import subprocess
 
 import pytest
 
-from voice_terminal.dsh.profile import (
+from asonai.dsh.profile import (
     BUNDLES, LEGACY_PACKAGES, PLUGIN_PACKAGE, NATIVE_SCHEDULE_BUNDLE, build_profile,
     link_profile_bundles, merge_profile_package, migrate_plugin_patch, migrate_schedule_patch, native_schedule_enabled,
 )
@@ -28,13 +28,13 @@ def test_single_bundle_migration_removes_all_legacy_entries_and_keeps_user_choic
 
 def test_plugin_patch_migration_preserves_settings_comments_and_unrelated_rows(tmp_path: Path):
     path = tmp_path / "cordis.patch.yml"
-    original = ('- id: voice-terminal-shadow-bridge\n  name: "@voice-terminal/dsh-shadow-bridge" # 用户设置\n'
+    original = ('- id: asonai-shadow-bridge\n  name: "@asonai/dsh-shadow-bridge" # 用户设置\n'
                 '  config:\n    workspaceId: saved-workspace\n    provider: saved-provider\n'
-                "- id: voice-terminal-wake-tasks\n  name: '@voice-terminal/dsh-wake-tasks'\n"
+                "- id: asonai-wake-tasks\n  name: '@asonai/dsh-wake-tasks'\n"
                 '- id: user-plugin\n  name: custom-plugin\n')
     path.write_text(original, encoding="utf-8")
     migrate_plugin_patch(path)
-    expected = original.replace("@voice-terminal/dsh-shadow-bridge", PLUGIN_PACKAGE).replace("@voice-terminal/dsh-wake-tasks", PLUGIN_PACKAGE + "/wake-tasks")
+    expected = original.replace("@asonai/dsh-shadow-bridge", PLUGIN_PACKAGE).replace("@asonai/dsh-wake-tasks", PLUGIN_PACKAGE + "/wake-tasks")
     assert path.read_text(encoding="utf-8") == expected
     migrate_plugin_patch(path)
     assert path.read_text(encoding="utf-8") == expected
@@ -42,11 +42,11 @@ def test_plugin_patch_migration_preserves_settings_comments_and_unrelated_rows(t
 
 def test_plugin_patch_migration_failure_does_not_modify_original(tmp_path: Path, monkeypatch):
     path = tmp_path / "cordis.patch.yml"
-    original = b'- id: voice-terminal-shadow-bridge\n  name: "@voice-terminal/dsh-shadow-bridge"\n'
+    original = b'- id: asonai-shadow-bridge\n  name: "@asonai/dsh-shadow-bridge"\n'
     path.write_bytes(original)
     def fail(source, destination):
         raise OSError("插件迁移提交失败")
-    monkeypatch.setattr("voice_terminal.dsh.profile.os.replace", fail)
+    monkeypatch.setattr("asonai.dsh.profile.os.replace", fail)
     with pytest.raises(OSError, match="迁移提交失败"):
         migrate_plugin_patch(path)
     assert path.read_bytes() == original
@@ -55,7 +55,7 @@ def test_plugin_patch_migration_failure_does_not_modify_original(tmp_path: Path,
 
 def test_schedule_patch_migration_preserves_settings_and_is_idempotent(tmp_path: Path):
     patch = tmp_path / "cordis.patch.yml"
-    settings = "- id: voice-terminal-shadow-bridge\n  config:\n    workspaceId: user-workspace\n"
+    settings = "- id: asonai-shadow-bridge\n  config:\n    workspaceId: user-workspace\n"
     defaults = "- id: agent-preset-registry\n  config:\n    default: shadow-agent\n"
     patch.write_text(defaults + "\n- id: schedule\n  disabled: true\n\n"
                      + settings + "\n- id: ui-schedule\n  disabled: true\n", encoding="utf-8")
@@ -104,7 +104,7 @@ def test_schedule_migration_commit_failure_keeps_original_settings(tmp_path: Pat
     def reject_commit(source, destination):
         raise OSError("模拟配置提交失败")
 
-    monkeypatch.setattr("voice_terminal.dsh.profile.os.replace", reject_commit)
+    monkeypatch.setattr("asonai.dsh.profile.os.replace", reject_commit)
     with pytest.raises(OSError, match="提交失败"):
         migrate_schedule_patch(patch)
     assert patch.read_bytes() == original
@@ -127,8 +127,8 @@ def test_managed_profile_updates_bundle_versions_and_migrates_only_old_rows(tmp_
         (artifact / "plugin.js").write_text("export default {}", encoding="utf-8")
     build_profile(program, bundles, destination)
     package = json.loads((destination / "package.json").read_text())
-    assert package["dependencies"] == {PLUGIN_PACKAGE: "link:./bundles/voice-terminal"}
-    assert (destination / "bundles/voice-terminal/plugin.js").is_file()
+    assert package["dependencies"] == {PLUGIN_PACKAGE: "link:./bundles/asonai"}
+    assert (destination / "bundles/asonai/plugin.js").is_file()
     assert not (destination / "node_modules").exists(), "发行模板不携带开发机联接"
     assert not native_schedule_enabled(destination)
     assert "model: deepseek-flash" in patch.read_text()
@@ -137,7 +137,7 @@ def test_managed_profile_updates_bundle_versions_and_migrates_only_old_rows(tmp_
 
 def test_profile_local_bundle_survives_official_plugin_install_and_relocation(tmp_path: Path):
     """复现旧物理包迁移，再经锁定官方 pnpm 入口安装、重装及失败，最后搬迁工作区。"""
-    from voice_terminal.dsh.distribution import discover_node, target_spec
+    from asonai.dsh.distribution import discover_node, target_spec
     root = Path(__file__).resolve().parents[1]
     runtime = root / ".local/build/dsh/rc3/host"
     if not (runtime / "dsh-bootstrap.mjs").is_file():
@@ -150,7 +150,7 @@ def test_profile_local_bundle_survives_official_plugin_install_and_relocation(tm
     program, bundles = tmp_path / "program", tmp_path / "build"
     (program / "config/dsh").mkdir(parents=True)
     (program / "config/dsh/web-profile.patch.yml").write_text("[]\n", encoding="utf-8")
-    artifact = bundles / "voice-terminal"
+    artifact = bundles / "asonai"
     artifact.mkdir(parents=True)
     (artifact / "package.json").write_text(json.dumps({
         "name": PLUGIN_PACKAGE, "version": "0.2.4", "private": True,
@@ -193,12 +193,12 @@ def test_profile_local_bundle_survives_official_plugin_install_and_relocation(tm
     plugin("install", "--offline")
     plugin("install", "--offline", "--frozen-lockfile")
     # pnpm 的快速重装会复用依赖状态；明确要求重建时也须能从本地来源恢复丢失的链接。
-    from voice_terminal.local_files import remove_tree
+    from asonai.local_files import remove_tree
     remove_tree(profile / "node_modules" / PLUGIN_PACKAGE, profile)
     plugin("install", "--offline", "--frozen-lockfile", "--force")
     plugin("add", str(tmp_path / "missing.tgz"), "--offline", succeeds=False)
     manifest = json.loads((profile / "package.json").read_text(encoding="utf-8"))
-    assert manifest["dependencies"][PLUGIN_PACKAGE] == "link:./bundles/voice-terminal"
+    assert manifest["dependencies"][PLUGIN_PACKAGE] == "link:./bundles/asonai"
     assert manifest["dsh"]["profile"]["custom"] == "保留"
     assert "voice-install-probe" in manifest["dsh"]["profile"]["bundles"]
     build_profile(program, bundles, profile)

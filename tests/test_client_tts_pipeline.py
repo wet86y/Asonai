@@ -9,11 +9,11 @@ from contextlib import asynccontextmanager
 import pytest
 
 from tests.test_sentence_scheduling import _sentence_output_harness
-from voice_terminal.devices.client_tts import RemoteClientTtsOutbox, RemoteClientTtsSession
-from voice_terminal.devices.media_protocol import create_tts_control
-from voice_terminal.devices.manager import InteractionLease
-from voice_terminal.providers.client_tts import ClientAwareMiniMaxTtsClient
-from voice_terminal.tts.controls import SpeechControls
+from asonai.devices.client_tts import RemoteClientTtsOutbox, RemoteClientTtsSession
+from asonai.devices.media_protocol import create_tts_control
+from asonai.devices.manager import InteractionLease
+from asonai.providers.client_tts import ClientAwareMiniMaxTtsClient
+from asonai.tts.controls import SpeechControls
 
 
 class _DirectSession:

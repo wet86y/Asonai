@@ -1,6 +1,6 @@
 //! One ordered downlink owner. Control and TTS reception never wait for audio IPC.
 use super::*;
-use voice_desktop_common::{
+use asonai_desktop_common::{
     device_protocol::PlaybackMediaHeader,
     device_worker::{PlaybackEvent, WorkerClient},
 };
@@ -34,12 +34,12 @@ pub(super) struct Router {
 impl Router {
     pub async fn receive(
         &self,
-        message: voice_desktop_common::ssh_device::SshMediaMessage,
+        message: asonai_desktop_common::ssh_device::SshMediaMessage,
     ) -> Result<bool, String> {
         if !self.scope.load(Ordering::Acquire) {
             return Err("原本机媒体所有者已经退休".into());
         }
-        use voice_desktop_common::ssh_device::SshMediaMessage;
+        use asonai_desktop_common::ssh_device::SshMediaMessage;
         match message {
             SshMediaMessage::Ping(payload) => {
                 match self.writer.try_send(MediaWriteCommand::Pong(payload)) {
@@ -108,7 +108,7 @@ pub(super) fn decode_frame(
     budget: &Arc<tokio::sync::Semaphore>,
 ) -> Result<Input, String> {
     // Static wire conversion occurs here once; the owner checks only its dynamic binding/cursor.
-    let (header, payload) = voice_desktop_common::device_protocol::decode_playback_frame(bytes)?;
+    let (header, payload) = asonai_desktop_common::device_protocol::decode_playback_frame(bytes)?;
     let permit = budget
         .clone()
         .try_acquire_owned()
@@ -122,7 +122,7 @@ pub(super) fn decode_frame(
 
 fn receipt(header: &PlaybackMediaHeader, accepted: bool, reason: &str) -> String {
     let mut value = serde_json::json!({"type":if accepted {"playback.accepted"}else{"playback.cancelled"},
-        "protocol_version":voice_desktop_common::device_protocol::MEDIA_PROTOCOL_VERSION,
+        "protocol_version":asonai_desktop_common::device_protocol::MEDIA_PROTOCOL_VERSION,
         "device_id":header.device_id,"delivery_device_id":header.delivery_device_id,
         "core_session_id":header.core_session_id,"connection_generation":header.connection_generation,
         "executor_generation":header.executor_generation,"interaction_generation":header.interaction_generation,
@@ -406,7 +406,7 @@ pub(super) async fn run(
                                         fact.accepted_samples.saturating_sub(fact.played_samples)
                                     };
                                     progress = Some(serde_json::json!({"type":"playback.progress",
-                                        "protocol_version":voice_desktop_common::device_protocol::MEDIA_PROTOCOL_VERSION,
+                                        "protocol_version":asonai_desktop_common::device_protocol::MEDIA_PROTOCOL_VERSION,
                                         "device_id":identity.device_id,"delivery_device_id":identity.device_id,
                                         "core_session_id":identity.core_session_id,"connection_generation":identity.connection_generation,
                                         "executor_generation":identity.executor_generation,"interaction_generation":identity.interaction_generation,
@@ -619,7 +619,7 @@ pub(super) async fn teardown_output(
                     let rate=u64::from(fact.source_sample_rate).max(1);
                     let client_progress=control.client_tts.get_mut(&key).map(|entry| {
                         entry.accepted_samples=entry.accepted_samples.max(fact.accepted_samples);
-                        voice_desktop_common::device_protocol::ClientTtsPlaybackProgress {
+                        asonai_desktop_common::device_protocol::ClientTtsPlaybackProgress {
                             playback_key:key.clone(),accepted_samples:fact.accepted_samples,played_samples:fact.played_samples,
                             buffered_samples:0,output_complete:fact.output_complete,device_time_us:fact.device_time_us,
                         }

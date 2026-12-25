@@ -3,10 +3,10 @@ from types import SimpleNamespace
 from unittest.mock import patch
 import pytest
 
-from voice_terminal.devices.clock_sync import media_clock
-from voice_terminal.devices.manager import Devices
-from voice_terminal.screen_observation.service import ScreenObservationService
-from voice_terminal.session.ledger import SessionLedger
+from asonai.devices.clock_sync import media_clock
+from asonai.devices.manager import Devices
+from asonai.screen_observation.service import ScreenObservationService
+from asonai.session.ledger import SessionLedger
 from tests.test_observation_coordinator import Transport as PushTransport
 
 
@@ -59,8 +59,8 @@ def test_start_failure_retries_with_backoff_without_new_device_lease(tmp_path):
                 return {"device_time_us": round(media_clock() * 1e6)}
             async def close(self):
                 pass
-        with patch.dict("os.environ", {"VOICE_PROCESS_HOST": "synthetic-host"}), patch(
-                "voice_terminal.screen_observation.service.NativeObservationTransport", side_effect=lambda *args: Transport()):
+        with patch.dict("os.environ", {"ASONAI_PROCESS_HOST": "synthetic-host"}), patch(
+                "asonai.screen_observation.service.NativeObservationTransport", side_effect=lambda *args: Transport()):
             with pytest.raises(RuntimeError, match='合成临时启动错误'):
                 await control(service, episode, 'start')
             assert service.cycle is None and service.error
@@ -101,7 +101,7 @@ def test_permission_alone_never_starts_and_disabled_permission_cannot_be_bypasse
     async def run():
         runtime, episode = owner()
         service = ScreenObservationService(runtime, tmp_path)
-        with patch('voice_terminal.screen_observation.service.NativeObservationTransport') as transport:
+        with patch('asonai.screen_observation.service.NativeObservationTransport') as transport:
             for _ in range(3): service.tick(episode)
             assert service.status()['state'] == 'idle' and not service.status()['requested']
             assert service.task is None and service.cycle is None
@@ -125,8 +125,8 @@ def test_model_starts_idempotently_stops_and_permission_does_not_restart_after_b
             async def request(self, operation, **arguments):
                 return {'device_time_us': round(media_clock() * 1e6), 'sequence': 0, 'major_through': 0}
             async def close(self): pass
-        with patch.dict('os.environ', {'VOICE_PROCESS_HOST': 'synthetic-host'}), patch(
-                'voice_terminal.screen_observation.service.NativeObservationTransport', side_effect=lambda *args: Transport()) as factory:
+        with patch.dict('os.environ', {'ASONAI_PROCESS_HOST': 'synthetic-host'}), patch(
+                'asonai.screen_observation.service.NativeObservationTransport', side_effect=lambda *args: Transport()) as factory:
             first = await control(service, episode, 'start')
             cycle = service.cycle
             assert first['state'] == 'running' and first['requested'] and first['enabled']
@@ -167,7 +167,7 @@ def test_model_starts_idempotently_stops_and_permission_does_not_restart_after_b
 def test_checkpoint_selects_ready_prefix_without_waiting_for_later_capture(tmp_path):
     async def run():
         from tests.test_observation_coordinator import Transport
-        from voice_terminal.screen_observation.coordinator import ObservationCycle
+        from asonai.screen_observation.coordinator import ObservationCycle
         runtime, _ = owner(); service = ScreenObservationService(runtime, tmp_path)
         transport = Transport(); cycle = ObservationCycle(tmp_path, transport, runtime.history.secondary_mailbox, device_id='server', cycle_id='cycle')
         service.cycle = cycle
@@ -194,7 +194,7 @@ def test_ready_batch_requires_matching_snapshot_and_is_never_resealed(tmp_path):
     async def run():
         from copy import deepcopy
         from tests.test_observation_coordinator import Transport
-        from voice_terminal.screen_observation.coordinator import ObservationCycle
+        from asonai.screen_observation.coordinator import ObservationCycle
         runtime, _ = owner(); service = ScreenObservationService(runtime, tmp_path)
         transport = Transport(); transport.sequence = 64
         cycle = ObservationCycle(tmp_path, transport, runtime.history.secondary_mailbox, device_id='server', cycle_id='cycle'); service.cycle = cycle
@@ -217,7 +217,7 @@ def test_ready_batch_requires_matching_snapshot_and_is_never_resealed(tmp_path):
 def test_archive_full_keeps_material_without_blocking_voice_or_empty_wakes(tmp_path):
     async def run():
         from tests.test_observation_coordinator import Transport
-        from voice_terminal.screen_observation.coordinator import ObservationCycle
+        from asonai.screen_observation.coordinator import ObservationCycle
         runtime, _ = owner(); service = ScreenObservationService(runtime, tmp_path)
         transport = Transport(); cycle = ObservationCycle(tmp_path, transport, runtime.history.secondary_mailbox,
             device_id='server', cycle_id='cycle', capacity_bytes=1); service.cycle = cycle
@@ -237,7 +237,7 @@ def test_archive_full_keeps_material_without_blocking_voice_or_empty_wakes(tmp_p
 def test_switched_client_stops_capture_but_keeps_same_voice_archive_before_next_heartbeat(tmp_path, entry):
     async def run():
         from tests.test_observation_coordinator import Transport, material
-        from voice_terminal.screen_observation.coordinator import ObservationCycle
+        from asonai.screen_observation.coordinator import ObservationCycle
         runtime, episode = owner()
         service = ScreenObservationService(runtime, tmp_path)
         transport = Transport()
@@ -292,7 +292,7 @@ def test_switched_client_stops_capture_but_keeps_same_voice_archive_before_next_
 def test_stale_voice_control_cannot_replace_stop_or_read_new_session_cycle(tmp_path, operation):
     async def run():
         from tests.test_observation_coordinator import Transport
-        from voice_terminal.screen_observation.coordinator import ObservationCycle
+        from asonai.screen_observation.coordinator import ObservationCycle
         runtime, old_episode = owner()
         runtime.conversation = SimpleNamespace(conversation_id="current-episode")
         service = ScreenObservationService(runtime, tmp_path)
@@ -314,8 +314,8 @@ def test_stale_voice_control_cannot_replace_stop_or_read_new_session_cycle(tmp_p
 def test_tool_readiness_retires_previous_voice_session_without_waiting_for_heartbeat(tmp_path):
     async def run():
         from tests.test_observation_coordinator import Transport
-        from voice_terminal.agent.shadow_registry import VoiceShadowRegistry
-        from voice_terminal.screen_observation.coordinator import ObservationCycle
+        from asonai.agent.shadow_registry import VoiceShadowRegistry
+        from asonai.screen_observation.coordinator import ObservationCycle
         runtime, episode = owner()
         runtime.conversation = SimpleNamespace(conversation_id=episode.episode_id)
         service = ScreenObservationService(runtime, tmp_path)
@@ -353,8 +353,8 @@ def test_window_companion_binds_observed_device_and_shares_one_cycle(tmp_path):
                 return {"device_time_us": round(media_clock() * 1e6)}
             async def close(self):
                 pass
-        with patch.dict("os.environ", {"VOICE_PROCESS_HOST": "fixture"}), patch(
-                "voice_terminal.screen_observation.service.NativeObservationTransport", return_value=Transport()) as factory:
+        with patch.dict("os.environ", {"ASONAI_PROCESS_HOST": "fixture"}), patch(
+                "asonai.screen_observation.service.NativeObservationTransport", return_value=Transport()) as factory:
             with pytest.raises(RuntimeError, match="连接已变化"):
                 await control(service, episode, "start", window=window, route={**route, "executor_generation": 0})
             factory.assert_not_called()
@@ -477,8 +477,8 @@ def test_failed_target_restart_keeps_archive_and_provider_until_voice_end(tmp_pa
         route={'device_id':'server','connection_generation':conn.connection_generation,
                'executor_generation':conn.executor_generation}
         try:
-            with patch.dict('os.environ',{'VOICE_PROCESS_HOST':'fixture'}), patch(
-                    'voice_terminal.screen_observation.service.NativeObservationTransport',side_effect=lambda *a,**k:next(transports)):
+            with patch.dict('os.environ',{'ASONAI_PROCESS_HOST':'fixture'}), patch(
+                    'asonai.screen_observation.service.NativeObservationTransport',side_effect=lambda *a,**k:next(transports)):
                 await control(service, episode,'start',target='desktop')
                 archive=service.cycle.archive
                 row,data=material(1);row['cycle_id']=archive.cycle_id
@@ -505,8 +505,8 @@ def test_start_returns_starting_without_waiting_on_observation_handshake(tmp_pat
             async def open(self,identity):
                 entered.set();await release.wait();return await super().open(identity)
         try:
-            with patch.dict("os.environ",{"VOICE_PROCESS_HOST":"fixture"}),patch(
-                "voice_terminal.screen_observation.service.NativeObservationTransport",side_effect=lambda *a:Slow()):
+            with patch.dict("os.environ",{"ASONAI_PROCESS_HOST":"fixture"}),patch(
+                "asonai.screen_observation.service.NativeObservationTransport",side_effect=lambda *a:Slow()):
                 result=await service.control(episode,"start")
                 assert result["state"]=="starting" and service.cycle is None
                 await entered.wait();assert not service.task.done()

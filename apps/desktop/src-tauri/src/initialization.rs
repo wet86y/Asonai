@@ -7,7 +7,7 @@ use std::{
     time::{Duration, Instant},
 };
 use tauri::{Manager, WebviewWindow};
-use voice_desktop_common::LaunchContext;
+use asonai_desktop_common::LaunchContext;
 
 pub fn install_manager(
     app: &tauri::AppHandle,
@@ -57,7 +57,7 @@ pub fn install_manager(
         }
         Ok(running)
     });
-    let recovered = voice_desktop_common::resources::recover(context);
+    let recovered = asonai_desktop_common::resources::recover(context);
     let manager = Arc::new(ResourceManager::new(context.clone(), app.clone(), control)?);
     if let Err(error) = &recovered {
         manager.record_recovery_failure(error)?;
@@ -161,8 +161,8 @@ pub fn auto_start(app: tauri::AppHandle, state: Arc<Desktop>) -> Result<(), Stri
     super::start_service(app, state.clone())?;
     #[cfg(feature = "ssh-device")]
     if let Some(context) = state.context() {
-        let snapshot = voice_desktop_common::device_config::inspect(&context.data);
-        if snapshot.mode == Some(voice_desktop_common::device_config::RunMode::Local)
+        let snapshot = asonai_desktop_common::device_config::inspect(&context.data);
+        if snapshot.mode == Some(asonai_desktop_common::device_config::RunMode::Local)
             && snapshot.broadcast_enabled
         {
             let background_state = state.clone();
@@ -184,8 +184,8 @@ pub fn auto_start(app: tauri::AppHandle, state: Arc<Desktop>) -> Result<(), Stri
                 if current.stopping.load(Ordering::Acquire) { break; }
                 let client_publication = current.discovery_publication.lock().ok().is_some_and(|publication|
                     publication.as_ref().is_some_and(|value| value.state_name().starts_with("client:")));
-                if client_publication || current.context().is_some_and(|context| voice_desktop_common::device_config::inspect(&context.data).mode
-                    == Some(voice_desktop_common::device_config::RunMode::Remote)) {
+                if client_publication || current.context().is_some_and(|context| asonai_desktop_common::device_config::inspect(&context.data).mode
+                    == Some(asonai_desktop_common::device_config::RunMode::Remote)) {
                     // 只刷新客户端存在公告；网络地址至多每分钟重读一次，不检查或启用 SSH（安全外壳协议）。
                     let _ = super::sync_local_discovery(current.clone()).await;
                 }
@@ -226,8 +226,8 @@ pub(super) fn manage(app: &tauri::AppHandle, state: &Arc<Desktop>) -> Result<(),
     }
     let window = app.get_webview_window("main").ok_or("主窗口不可用")?;
     let remote_product = state.context().is_some_and(|context| {
-        voice_desktop_common::device_config::inspect(&context.data).mode
-            == Some(voice_desktop_common::device_config::RunMode::Remote)
+        asonai_desktop_common::device_config::inspect(&context.data).mode
+            == Some(asonai_desktop_common::device_config::RunMode::Remote)
     });
     let mut url = window.url().map_err(|e| e.to_string())?;
     let page_path = product_page_path(remote_product);

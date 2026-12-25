@@ -7,8 +7,8 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from voice_terminal.dsh.bridge import BRIDGE_PROTOCOL_VERSION, DshBridgeClient
-from voice_terminal.screen_observation.service import ScreenObservationService
+from asonai.dsh.bridge import BRIDGE_PROTOCOL_VERSION, DshBridgeClient
+from asonai.screen_observation.service import ScreenObservationService
 
 
 def test_observation_retirement_sends_only_cycle_identifier(tmp_path):
@@ -43,7 +43,7 @@ def test_rejected_observation_retirement_retries_before_accepting(tmp_path, reje
         client._request = AsyncMock(side_effect=[rejected,
             {'protocol_version': BRIDGE_PROTOCOL_VERSION, 'result': 'accepted'}])
         service = ScreenObservationService(SimpleNamespace(), tmp_path)
-        with patch('voice_terminal.screen_observation.service.asyncio.sleep', new_callable=AsyncMock) as sleep:
+        with patch('asonai.screen_observation.service.asyncio.sleep', new_callable=AsyncMock) as sleep:
             await service._retire_dsh(client, 'synthetic-cycle')
         assert client._request.await_count == 2
         assert all(call.args == ('POST', 'host.observation.retire', {'cycle_id': 'synthetic-cycle'})
@@ -58,7 +58,7 @@ def test_retirement_failure_is_bounded_and_keeps_diagnostic_record(tmp_path, cap
         client = DshBridgeClient(origin='http://127.0.0.1:3081', token='synthetic-token' * 4)
         client._request = AsyncMock(return_value={'protocol_version': BRIDGE_PROTOCOL_VERSION, 'result': 'conflict'})
         service = ScreenObservationService(SimpleNamespace(), tmp_path)
-        with patch('voice_terminal.screen_observation.service.asyncio.sleep', new_callable=AsyncMock) as sleep:
+        with patch('asonai.screen_observation.service.asyncio.sleep', new_callable=AsyncMock) as sleep:
             await service._retire_dsh(client, 'synthetic-cycle')
         assert client._request.await_count == 3
         assert sleep.await_count == 2

@@ -121,7 +121,7 @@ beforeEach(() => {
   vi.spyOn(productApi, 'stopSpeakerCapture').mockResolvedValue({ stopped: true })
   vi.spyOn(productApi, 'controlScreenObservation').mockResolvedValue({ screen_observation: { state: 'stopped' } } as never)
   history.replaceState({}, '', '/'); vi.useFakeTimers()
-  window.__VOICE_APPLICATION__ = { managed: true, origin: 'http://127.0.0.1:42123',
+  window.__ASONAI_APPLICATION__ = { managed: true, origin: 'http://127.0.0.1:42123',
     voice_api_url: 'http://127.0.0.1:43876', voice_ws_url: 'ws://127.0.0.1:43876/ws' }
   application.managed.value = true; application.snapshot.value = null; application.businessReady.value = false
   application.overlay.value = false; application.inspect.mockClear()
@@ -129,7 +129,7 @@ beforeEach(() => {
 })
 afterEach(() => {
   mounted.splice(0).forEach(wrapper => wrapper.unmount())
-  Reflect.deleteProperty(window, '__VOICE_APPLICATION__')
+  Reflect.deleteProperty(window, '__ASONAI_APPLICATION__')
   Reflect.deleteProperty(window, '__TAURI_INTERNALS__')
   vi.clearAllTimers(); vi.useRealTimers(); vi.restoreAllMocks()
 })
@@ -770,9 +770,9 @@ describe('正式界面的真实控件交互', () => {
   it('管理通道在线但语音实时套接字断开时禁用语音操作并保留设置草稿', async () => {
     const { value } = liveControls()
     allowBusinessReady(value)
-    window.__VOICE_APPLICATION__!.remote_mode = true
-    window.__VOICE_APPLICATION__!.management_connected = true
-    window.__VOICE_APPLICATION__!.remote_business_ready = true
+    window.__ASONAI_APPLICATION__!.remote_mode = true
+    window.__ASONAI_APPLICATION__!.management_connected = true
+    window.__ASONAI_APPLICATION__!.remote_business_ready = true
     application.snapshot.value = { remote_mode: true, management_connected: true, remote_business_ready: true,
       startup_complete: true, core_available: true, core_phase: 'ready', state: 'running', components: [] } as unknown as ApplicationSnapshot
     application.corePhase.value = 'ready'
@@ -836,7 +836,7 @@ describe('正式界面的真实控件交互', () => {
       }
 
       function mode(enabled: boolean, generation: number) {
-        callbacks.get('voice-terminal:floating-mode')!({ payload: { enabled, generation } })
+        callbacks.get('asonai:floating-mode')!({ payload: { enabled, generation } })
       }
       const command = { generation: 1, delivery: 1, content: '# 当前结果', duration_seconds: 12 }
       function show(payload: typeof command) {
@@ -867,25 +867,25 @@ describe('正式界面的真实控件交互', () => {
       expect(currentScope()).toMatchObject({ generation: 0, conversation: 'voice-test' })
       const manual = { generation: 0, conversation_id: 'voice-test', stage: 'text', id: 'manual-a', source: { title: '原稿' }, held: false, mode: 'full', text: '行'.repeat(39999) + '🙂结尾' }
       const startText = sent.mock.calls.length
-      callbacks.get('voice-terminal:text-selection')!({ payload: manual })
+      callbacks.get('asonai:text-selection')!({ payload: manual })
       const chunks = sent.mock.calls.slice(startText).map(([raw]) => JSON.parse(raw))
       expect(chunks.map(c => c.command)).toEqual(['display.text', 'display.text'])
       expect(chunks.map(c => c.payload.text).join('')).toBe(manual.text)
       expect(chunks[0].payload).not.toHaveProperty('source')
       expect(chunks[1].payload).toMatchObject({source: manual.source, held: false, mode: 'full'})
-      callbacks.get('voice-terminal:text-selection')!({payload: {...manual, stage: 'png', text: 'A'.repeat(42000)}})
+      callbacks.get('asonai:text-selection')!({payload: {...manual, stage: 'png', text: 'A'.repeat(42000)}})
       expect(JSON.parse(sent.mock.lastCall![0]).payload).toMatchObject({stage: 'png', index: 1, final: true})
       expect(chunks[1].payload).toMatchObject({ index: 1, final: true, text: '🙂结尾' })
       sent.mockImplementationOnce(() => undefined).mockImplementationOnce(() => { throw new Error('中途断开') })
-      callbacks.get('voice-terminal:text-selection')!({ payload: { ...manual, id: 'manual-b' } })
+      callbacks.get('asonai:text-selection')!({ payload: { ...manual, id: 'manual-b' } })
       expect(JSON.parse(sent.mock.lastCall![0])).toMatchObject({ command: 'display.text',
         payload: { id: 'manual-b', stage: 'abort', generation: 0, conversation_id: 'voice-test' } })
       const picture = { generation: 0, conversation_id: 'voice-test', stage: 'picture',
         id: 'manual-c', material: { key: 'test-ticket' } }
-      callbacks.get('voice-terminal:text-selection')!({ payload: picture })
+      callbacks.get('asonai:text-selection')!({ payload: picture })
       expect(JSON.parse(sent.mock.lastCall![0])).toMatchObject({ command: 'display.text', payload: picture })
       const workbenchSelection = { generation: 0, conversation_id: 'voice-test', stage: 'release', id: 'aff-0' }
-      callbacks.get('voice-terminal:region-selection')!({ payload: workbenchSelection })
+      callbacks.get('asonai:region-selection')!({ payload: workbenchSelection })
       expect(JSON.parse(sent.mock.lastCall![0])).toMatchObject({ command: 'display.selection', payload: workbenchSelection })
       await wrapper.get('.compact-settings-button').trigger('click')
       await wrapper.get('button[aria-label="快捷键"]').trigger('click')
@@ -911,10 +911,10 @@ describe('正式界面的真实控件交互', () => {
       show(command)
       expect(submitted()).toHaveLength(0)
       const selection = { generation: 1, conversation_id: 'voice-test', stage: 'release', id: 'aff-1' }
-      callbacks.get('voice-terminal:region-selection')!({ payload: selection })
+      callbacks.get('asonai:region-selection')!({ payload: selection })
       expect(JSON.parse(sent.mock.lastCall![0])).toMatchObject({ command: 'display.selection', payload: selection })
       const sends = sent.mock.calls.length
-      callbacks.get('voice-terminal:region-selection')!({ payload: { ...selection, generation: 0 } })
+      callbacks.get('asonai:region-selection')!({ payload: { ...selection, generation: 0 } })
       expect(sent.mock.calls).toHaveLength(sends)
       await wrapper.get('.compact-settings-button').trigger('click')
       await wrapper.get('button[aria-label="快捷键"]').trigger('click')
@@ -934,7 +934,7 @@ describe('正式界面的真实控件交互', () => {
       expect(lastScope()).toMatchObject({ generation: 1, conversation: 'voice-test' })
       await wrapper.get('button[aria-label="返回工作台"]').trigger('click')
       const receipt = { generation: 1, delivery: 1, status: 'visible', reason: null }
-      callbacks.get('voice-terminal:projection')!({ payload: {generation:1,id:1,state:'visible'} })
+      callbacks.get('asonai:projection')!({ payload: {generation:1,id:1,state:'visible'} })
       expect(sent.mock.calls.map(([raw]) => JSON.parse(raw)).filter(item => item.command === 'display.receipt')).toMatchObject([{ command: 'display.receipt', payload: receipt }])
       mode(false, 2)
       await flushPromises()
@@ -947,10 +947,10 @@ describe('正式界面的真实控件交互', () => {
       await wrapper.get('button[aria-label="有新的展示内容，点击查看"]').trigger('click')
       await flushPromises()
       expect(wrapper.get('.work-display').text()).toContain('设置页新内容')
-      callbacks.get('voice-terminal:window-preview')!({payload:{id:42,device:'server'}})
+      callbacks.get('asonai:window-preview')!({payload:{id:42,device:'server'}})
       await flushPromises()
       expect(wrapper.get('.work-display.with-both').element.firstElementChild?.classList.contains('window-preview')).toBe(true)
-      callbacks.get('voice-terminal:window-preview')!({payload:null})
+      callbacks.get('asonai:window-preview')!({payload:null})
       mode(true, 3)
       show({ ...command, generation: 0, delivery: 3 })
       await flushPromises()
@@ -981,7 +981,7 @@ describe('正式界面的真实控件交互', () => {
       await flushPromises()
       expect(notificationUpdate()).toBe(firstUpdate)
       const decide = vi.spyOn(productApi, 'decideDshApproval').mockResolvedValue({ result: 'accepted' })
-      const click = callbacks.get('voice-terminal:floating-approval')!
+      const click = callbacks.get('asonai:floating-approval')!
       const choice = { kind: 'decide_approval', generation: 3, approval_id: 'pending', run_seq: 4, decision: 'allowed-once' }
       click({ payload: { ...choice, generation: 1 } })
       expect(decide).not.toHaveBeenCalled()
@@ -1015,7 +1015,7 @@ describe('正式界面的真实控件交互', () => {
 
   it('远程录制按钮在后台产品与组件状态刷新期间仍能启停', async () => {
     application.snapshot.value = { remote_mode: true, host_id: 'server-a', management_connected: true,
-      remote_business_ready: true, voice_ws_url: window.__VOICE_APPLICATION__?.voice_ws_url, core_phase: 'ready',
+      remote_business_ready: true, voice_ws_url: window.__ASONAI_APPLICATION__?.voice_ws_url, core_phase: 'ready',
       startup_complete: true, state: 'running', components: [] } as unknown as ApplicationSnapshot
     const product = deferred<Awaited<ReturnType<typeof productApi.snapshot>>>()
     const compute = deferred<Awaited<ReturnType<typeof productApi.computeStatus>>>()
@@ -1524,7 +1524,7 @@ describe('正式界面的真实控件交互', () => {
 
   it('远程尚未配对时组件页显示等待，连接恢复后自动读取，不访问客户端资源', async () => {
     projectDevices({hostId:'',remote:true,ready:false})
-    window.__VOICE_APPLICATION__!.remote_mode = true
+    window.__ASONAI_APPLICATION__!.remote_mode = true
     application.snapshot.value = { remote_mode: true, remote_connection_state: 'unpaired', startup_complete: true,
       management_connected: false, core_phase: 'starting', components: [] } as unknown as ApplicationSnapshot
     const inventory = vi.fn(async () => [])
@@ -2224,7 +2224,7 @@ describe('正式界面的真实控件交互', () => {
     const launch = vi.spyOn(productApi, 'launchDsh')
     const value = await adapter()
     await value.openDshConsole()
-    expect(value.lastError.value).toContain('只能由 Voice Terminal 桌面应用打开')
+    expect(value.lastError.value).toContain('只能由 Asonai 桌面应用打开')
     expect(launch).not.toHaveBeenCalled()
     expect(openTab).not.toHaveBeenCalled()
   })
@@ -2268,7 +2268,7 @@ describe('正式界面的真实控件交互', () => {
     const ready = { enabled:true, state:'ready' as const, version:'0.1.7', profile:'web' as const,
       ui_origin:'http://127.0.0.1:3081', message:'宿主已就绪' }
     const status = vi.spyOn(productApi, 'dshStatus').mockResolvedValue(ready)
-    const hostSnapshot = { instance_id:'host-fixture', voice_api_url:window.__VOICE_APPLICATION__!.voice_api_url, voice_ws_url:window.__VOICE_APPLICATION__!.voice_ws_url }
+    const hostSnapshot = { instance_id:'host-fixture', voice_api_url:window.__ASONAI_APPLICATION__!.voice_api_url, voice_ws_url:window.__ASONAI_APPLICATION__!.voice_ws_url }
     application.snapshot.value = { ...hostSnapshot, components:[] } as never
     const { value } = liveAdapter()
     application.snapshot.value = { ...hostSnapshot, components:[{id:'dsh',state:'ready'}] } as ApplicationSnapshot
@@ -2827,16 +2827,16 @@ describe('审批操作的业务范围交接',()=>{
  it('旧询问失败不解锁新询问，也不将旧错误写入新服务端',async()=>{
   application.snapshot.value={instance_id:'host-a',host_id:'host-a',revision:1,state:'ready',phase:'已就绪',started_at:1,
     startup_complete:true,core_available:true,stopping:false,capabilities:{},sampled_at:1,total_memory_rss_bytes:0,
-    completed_components:0,total_components:0,voice_api_url:window.__VOICE_APPLICATION__!.voice_api_url,
-    voice_ws_url:window.__VOICE_APPLICATION__!.voice_ws_url,components:[]};
-  window.__VOICE_APPLICATION__!.host_id='host-a';
+    completed_components:0,total_components:0,voice_api_url:window.__ASONAI_APPLICATION__!.voice_api_url,
+    voice_ws_url:window.__ASONAI_APPLICATION__!.voice_ws_url,components:[]};
+  window.__ASONAI_APPLICATION__!.host_id='host-a';
   const {value}=liveControls(); allowBusinessReady(value); await flushPromises();
   const old=deferred<unknown>(),current=deferred<unknown>();
   const answer=vi.spyOn(productApi,'decideDshApproval').mockImplementationOnce(()=>old.promise as never).mockImplementationOnce(()=>current.promise as never);
   const proposal = {proposal_id:'ask',run_seq:2,question:'查看本轮结果吗？'};
   Object.assign(value.shadow.value,{pending_proposals:[proposal]});
   const oldRequest=value.decideDshApproval('ask',2,'rejected'); await flushPromises();
-  window.__VOICE_APPLICATION__!.host_id='host-b';
+  window.__ASONAI_APPLICATION__!.host_id='host-b';
   application.snapshot.value={...application.snapshot.value!,instance_id:'host-b',host_id:'host-b'};
   await flushPromises();
   Object.assign(value.shadow.value,{pending_proposals:[proposal]});
@@ -2851,7 +2851,7 @@ describe('审批操作的业务范围交接',()=>{
  });
  it('业务未就绪时答复询问会正常结束并显示错误',async()=>{
   const {value}=liveControls();
-  window.__VOICE_APPLICATION__!.business_ready=false;
+  window.__ASONAI_APPLICATION__!.business_ready=false;
   const answer=vi.spyOn(productApi,'decideDshApproval');
   Object.assign(value.shadow.value,{pending_proposals:[{proposal_id:'ask',run_seq:2,question:'查看本轮结果吗？'}]});
   await expect(value.decideDshApproval('ask',2,'rejected')).resolves.toBeUndefined();

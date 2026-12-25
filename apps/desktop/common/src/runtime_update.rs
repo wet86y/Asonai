@@ -307,7 +307,7 @@ mod tests {
     #[ignore = "显式提供私有解释器后，在微型依赖夹具中验证真实增删改及加载失败回滚，不更改现用环境"]
     fn real_incremental_add_upgrade_uninstall_and_failed_load_rollback() {
         let source =
-            PathBuf::from(std::env::var_os("VOICE_DELTA_TEST_PYTHON").expect("需要私有解释器路径"));
+            PathBuf::from(std::env::var_os("ASONAI_DELTA_TEST_PYTHON").expect("需要私有解释器路径"));
         let owner = crate::canonical_path(&std::env::temp_dir()).unwrap();
         let root = owner.join(format!(
             "voice-delta-integration-{}",

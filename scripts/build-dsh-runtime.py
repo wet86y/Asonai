@@ -16,9 +16,9 @@ import yaml
 
 ROOT = next(p for p in Path(__file__).resolve().parents if (p / 'pyproject.toml').is_file())
 sys.path.insert(0, str(ROOT))
-from voice_terminal.distribution import digest, files, manifest, safe_path, verify, collect_vc_runtime
-from voice_terminal.paths import atomic_json
-from voice_terminal.local_files import remove_tree
+from asonai.distribution import digest, files, manifest, safe_path, verify, collect_vc_runtime
+from asonai.paths import atomic_json
+from asonai.local_files import remove_tree
 
 
 def run(*arguments, cwd=None, env=None) -> str:
@@ -32,7 +32,7 @@ def run(*arguments, cwd=None, env=None) -> str:
 
 def run_registry(*arguments, cwd=None, env=None) -> str:
     """run_registry（构建依赖来源回退）：私有注册表只访问自身。"""
-    from voice_terminal.download_sources import policy, npm_registry
+    from asonai.download_sources import policy, npm_registry
     environment = dict(env or os.environ)
     registry = npm_registry(environment, Path(cwd) if cwd else None)
     sources = policy()["npm_registries"] if registry.rstrip("/") in policy()["npm_registries"] else [registry]
@@ -92,7 +92,7 @@ def collect_office_engine(output: Path, cache: Path) -> None:
     if (target / "prebuilds.json").is_file():
         return
     cache.mkdir(parents=True, exist_ok=True)
-    from voice_terminal.download_sources import fetch, download
+    from asonai.download_sources import fetch, download
     metadata = fetch(f"https://registry.npmjs.org/{package}/{version}", decode_json=True)
     archive = cache / f"libreoffice-kit-win32-x64-{version}.tgz"
     if not archive.is_file():
@@ -150,7 +150,7 @@ def main():
         pnpm = entry
     env = {**os.environ, "PATH": str(node.parent) + os.pathsep + os.environ.get("PATH", "")}
     env.update(npm_config_store_dir=str(ROOT / '.local/cache/pnpm'), npm_config_cache=str(ROOT / '.local/cache/npm'))
-    from voice_terminal.download_sources import npm_environment
+    from asonai.download_sources import npm_environment
     env = npm_environment(env, cwd=source)
     if run(node, pnpm, "--version", cwd=source, env=env) != lock["package_manager"].split("@")[1]:
         raise ValueError("构建机包管理器版本与宿主锁定记录不一致。")

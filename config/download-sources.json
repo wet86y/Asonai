@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "github_download": {
-    "application_id": "VoiceTerminal-GitHubDownloads",
+    "application_id": "Asonai-GitHubDownloads",
     "acceleration_enabled": true,
     "auto_select": true,
     "probe_timeout_ms": 2000,

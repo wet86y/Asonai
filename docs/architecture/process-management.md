@@ -1,6 +1,6 @@
 # 项目进程管理
 
-桌面程序与受管后端共用 `VoiceTerminalDesktop.exe`（产品宿主）。后端以 `--worker-host`（工作进程入口）运行，在独立进程内部加载已选环境的 `python312.dll`（解释器动态运行库），不创建窗口，不进入桌面单实例逻辑，不复制或修改现用运行环境。
+桌面程序与受管后端共用 `AsonaiDesktop.exe`（产品宿主）。后端以 `--worker-host`（工作进程入口）运行，在独立进程内部加载已选环境的 `python312.dll`（解释器动态运行库），不创建窗口，不进入桌面单实例逻辑，不复制或修改现用运行环境。
 
 ## 启动入口与运行路径
 
@@ -15,9 +15,9 @@
 | 参数或环境字段 | 中文说明 |
 | --- | --- |
 | `--worker-host` | 在初始化桌面框架前进入独立工作进程模式 |
-| `VOICE_PROCESS_HOST` | 由桌面主程序设置并传递的当前宿主绝对路径，不持久化到用户设置 |
-| `VOICE_PROCESS_START_GATE` | 原生层创建的单次启动门闩名；子进程使用后立即从自己的环境移除 |
-| `VOICE_RESOURCE_ROLE` | 现有资源角色；语音服务角色同时维护自己的音频会话显示身份 |
+| `ASONAI_PROCESS_HOST` | 由桌面主程序设置并传递的当前宿主绝对路径，不持久化到用户设置 |
+| `ASONAI_PROCESS_START_GATE` | 原生层创建的单次启动门闩名；子进程使用后立即从自己的环境移除 |
+| `ASONAI_RESOURCE_ROLE` | 现有资源角色；语音服务角色同时维护自己的音频会话显示身份 |
 
 ## 所有权与回收
 
@@ -27,7 +27,7 @@
 
 语音服务通过同一受管解释器入口拥有本机采集进程和设备网关进程。前者独占麦克风及音频前处理，后者持有实际网关监听端口并连续接收已认证远端媒体；两者直接向 ASR 工作进程送音，核心消费同源副本。业务轮次结束不回收仍持权的输入来源，停听、换源和故障恢复沿原生命周期撤权。具体契约见[连续识别与业务轮次](continuous-asr.md)。
 
-开启本机广播时，语音服务在后台通过受管解释器入口直接启动 `voice_terminal.server.gateway_process`（设备网关模块）。Windows 使用无窗口模式创建子进程。父进程通过标准输入一次性传递控制管道句柄、桥接密钥和其他启动参数。网关绑定端口并完成端点登记后才确认就绪。启动途中收到取消请求时，语音服务负责收回已创建的子进程和管道。
+开启本机广播时，语音服务在后台通过受管解释器入口直接启动 `asonai.server.gateway_process`（设备网关模块）。Windows 使用无窗口模式创建子进程。父进程通过标准输入一次性传递控制管道句柄、桥接密钥和其他启动参数。网关绑定端口并完成端点登记后才确认就绪。启动途中收到取消请求时，语音服务负责收回已创建的子进程和管道。
 
 设备网关的端点回报使用实际监听子进程身份。应用宿主只接纳当前语音服务本身或可核对创建时间、且仍属于该服务后代的回报者；端点发现沿用原建立和健康检查，不新增逐帧进程检查。
 
@@ -63,11 +63,11 @@ AnifLive（本地语音服务）的标准输出由业务读取协程持续排空
 
 ## 验证入口
 
-复用固定原生构建缓存与现有正式解释器，不准备第二套模型或运行环境。`tests/test_process_host.py`（进程宿主测试）覆盖解释器路径、原生扩展、中文管道、退出码、门闩、子孙进程回收及静音音频会话重建。原生集成测试通过 `VOICE_TEST_PROCESS_HOST`（本轮已构建宿主）明确选择产物，避免旧程序误处理新参数；原生作业验收还需 `VOICE_TEST_PROCESS_PYTHON`（私有解释器路径）。
+复用固定原生构建缓存与现有正式解释器，不准备第二套模型或运行环境。`tests/test_process_host.py`（进程宿主测试）覆盖解释器路径、原生扩展、中文管道、退出码、门闩、子孙进程回收及静音音频会话重建。原生集成测试通过 `ASONAI_TEST_PROCESS_HOST`（本轮已构建宿主）明确选择产物，避免旧程序误处理新参数；原生作业验收还需 `ASONAI_TEST_PROCESS_PYTHON`（私有解释器路径）。
 
 ```powershell
-$env:VOICE_TEST_PROCESS_HOST = (Resolve-Path .local/build/desktop/product/release/VoiceTerminalDesktop.exe).Path
-$env:VOICE_TEST_PROCESS_PYTHON = (Resolve-Path .local/runtimes/python/python.exe).Path
+$env:ASONAI_TEST_PROCESS_HOST = (Resolve-Path .local/build/desktop/product/release/AsonaiDesktop.exe).Path
+$env:ASONAI_TEST_PROCESS_PYTHON = (Resolve-Path .local/runtimes/python/python.exe).Path
 .local/runtimes/python/python.exe -B -X utf8 scripts/test-backend.py -q tests/test_process_host.py
 ```
 

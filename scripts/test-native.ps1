@@ -25,7 +25,7 @@ try {
     $TestArgs=@('test','--locked','--manifest-path','apps/desktop/Cargo.toml')
     if ($Package) {$TestArgs+=@('--package',$Package)} else {$TestArgs+='--workspace'}
     # 单包仍启用正式音频与 SSH（安全远程连接）组合；依赖特性由 Cargo 统一解析。
-    $FeatureOwner=if ($Package -and $Package -ne 'voice-terminal-desktop') {'voice-desktop-common'} else {'voice-terminal-desktop'}
+    $FeatureOwner=if ($Package -and $Package -ne 'asonai-desktop') {'asonai-desktop-common'} else {'asonai-desktop'}
     $TestArgs+=@('--features',($FeatureOwner+'/native-audio,'+$FeatureOwner+'/ssh-device'))
     if ($Lib) {$TestArgs+='--lib'}
     if ($Example) {$TestArgs+=@('--example',$Example)}

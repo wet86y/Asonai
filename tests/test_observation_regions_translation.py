@@ -5,8 +5,8 @@ import pytest
 
 from tests.test_observation_delegation import GUIDE, image, setup
 from tests.test_observation_coordinator import material
-from voice_terminal.screen_observation.attention import full_time
-from voice_terminal.screen_observation.queries import adjusted_regions, validate_watch_asset, validate_watch_regions
+from asonai.screen_observation.attention import full_time
+from asonai.screen_observation.queries import adjusted_regions, validate_watch_asset, validate_watch_regions
 
 
 SUBTITLE = dict(name="字幕", algorithm="adaptive", x=459, y=1061, width=1138, height=152,

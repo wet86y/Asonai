@@ -4,7 +4,7 @@ $ErrorActionPreference='Stop'
 $Repo=Get-ProjectRoot
 if (-not $Tag) {$Tag='v'+(Get-Content -LiteralPath (Join-Path $Repo 'package.json') -Raw -Encoding UTF8 | ConvertFrom-Json).version}
 if ($Tag -notmatch '^v\d+\.\d+\.\d+$') {throw '发行标签格式无效。'}
-$Repository='wet86y/voice-terminal'
+$Repository='wet86y/Asonai'
 $Output=Join-Path $Repo '.local/releases/installer'
 $Directory=Join-Path $Repo ('.local/tmp/release-public-'+[Guid]::NewGuid().ToString('N'))
 $Succeeded=$false
@@ -19,7 +19,7 @@ try {
   if (($Release.body -replace "`r`n","`n").TrimEnd() -cne ($Expected -replace "`r`n","`n").TrimEnd()) {throw '公开发行正文与对应版本说明不同。'}
   & gh release download $Tag --repo $Repository --dir $Directory
   if ($LASTEXITCODE) {throw '公开资产回下载失败。'}
-  $Rows=foreach ($Name in @('VoiceTerminalSetup.exe','delivery.json','update.json','SHA256SUMS.txt')) {
+  $Rows=foreach ($Name in @('AsonaiSetup.exe','delivery.json','update.json','SHA256SUMS.txt')) {
     $Local=Join-Path $Output $Name;$Remote=Join-Path $Directory $Name
     $Hash=Get-Sha256File -LiteralPath $Remote
     if ((Get-Item -LiteralPath $Local).Length -ne (Get-Item -LiteralPath $Remote).Length -or $Hash -ne (Get-Sha256File -LiteralPath $Local)) {throw "公开资产大小或摘要不符：$Name（发行文件）。"}
@@ -48,7 +48,7 @@ try {
     $Tmp=[IO.Path]::GetFullPath((Join-Path $Repo '.local/tmp'))+[IO.Path]::DirectorySeparatorChar
     $Resolved=[IO.Path]::GetFullPath($Directory)
     if (-not $Resolved.StartsWith($Tmp,[StringComparison]::OrdinalIgnoreCase) -or ((Get-Item -LiteralPath $Resolved).Attributes -band [IO.FileAttributes]::ReparsePoint)) {throw '公开核验暂存目录身份异常，拒绝回收。'}
-    foreach ($Name in @('VoiceTerminalSetup.exe','delivery.json','update.json','SHA256SUMS.txt')) {Remove-Item -LiteralPath (Join-Path $Resolved $Name) -Force}
+    foreach ($Name in @('AsonaiSetup.exe','delivery.json','update.json','SHA256SUMS.txt')) {Remove-Item -LiteralPath (Join-Path $Resolved $Name) -Force}
     if (-not (Get-ChildItem -LiteralPath $Resolved -Force)) {Remove-Item -LiteralPath $Resolved -Force}
   } else {Write-Host "公开核验尚未完成，诊断文件保留在：$Directory"}
   } finally {Exit-DesktopPipeline}

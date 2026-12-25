@@ -389,10 +389,10 @@ impl OpenSshServerStatus {
                 ("account_is_admin".into(), "当前账户是否属于本机 Administrators 组".into()),
                 ("account_is_entra".into(), "当前登录身份是否为 Windows OpenSSH 不支持的 Entra 账户".into()),
                 ("ready".into(), "功能已安装且微软路径、版本、签名、服务路径、有效配置和实际监听端口均通过基础检查".into()),
-                ("project_access_enabled".into(), "Voice Terminal 专用入站规则是否启用".into()),
+                ("project_access_enabled".into(), "Asonai 专用入站规则是否启用".into()),
                 ("project_access_valid".into(), "微软 sshd 程序、当前有效端口和精确局域网范围是否匹配本程序规则".into()),
-                ("project_network_scope".into(), "Voice Terminal 专用规则限定的局域网子网".into()),
-                ("pairing_access_enabled".into(), "Voice Terminal 配对 TCP 入口规则是否启用".into()),
+                ("project_network_scope".into(), "Asonai 专用规则限定的局域网子网".into()),
+                ("pairing_access_enabled".into(), "Asonai 配对 TCP 入口规则是否启用".into()),
                 ("pairing_access_valid".into(), "本程序配对程序、固定端口 18766 和精确局域网范围是否匹配".into()),
                 ("pairing_network_scope".into(), "配对入口规则允许的活动局域网子网".into()),
                 ("existing_ssh_inbound_rules".into(), "其他主体拥有且可能匹配 SSH 端口的启用规则；只读报告，不由本程序修改".into()),
@@ -657,10 +657,10 @@ $profile = Get-CimInstance Win32_UserProfile -Filter "SID='$($identity.User.Valu
 $authorizedKeysPath = Resolve-ProjectOpenSshAuthorizedKeys $layout $accountIsAdmin $profile.LocalPath
 $authorizedKeysExists = $authorizedKeysPath -and (Test-Path -LiteralPath $authorizedKeysPath -PathType Leaf)
 # 只取项目三条规则；批量管道复用提供程序，避免三次规则枚举和重复过滤器查询。
-$ownedRules = @(Get-NetFirewallRule -PolicyStore ActiveStore -Name @('VoiceTerminal-OpenSSH-Server-In-TCP','VoiceTerminal-Device-Pairing-TCP-In','VoiceTerminal-Device-Discovery-UDP-In') -ErrorAction SilentlyContinue)
-$projectRule = $ownedRules | Where-Object { $_.Name -eq 'VoiceTerminal-OpenSSH-Server-In-TCP' } | Select-Object -First 1
-$pairingRule = $ownedRules | Where-Object { $_.Name -eq 'VoiceTerminal-Device-Pairing-TCP-In' } | Select-Object -First 1
-$discoveryRule = $ownedRules | Where-Object { $_.Name -eq 'VoiceTerminal-Device-Discovery-UDP-In' } | Select-Object -First 1
+$ownedRules = @(Get-NetFirewallRule -PolicyStore ActiveStore -Name @('Asonai-OpenSSH-Server-In-TCP','Asonai-Device-Pairing-TCP-In','Asonai-Device-Discovery-UDP-In') -ErrorAction SilentlyContinue)
+$projectRule = $ownedRules | Where-Object { $_.Name -eq 'Asonai-OpenSSH-Server-In-TCP' } | Select-Object -First 1
+$pairingRule = $ownedRules | Where-Object { $_.Name -eq 'Asonai-Device-Pairing-TCP-In' } | Select-Object -First 1
+$discoveryRule = $ownedRules | Where-Object { $_.Name -eq 'Asonai-Device-Discovery-UDP-In' } | Select-Object -First 1
 $script:ProjectRuleFilters = @{}
 foreach ($rule in $ownedRules) { $script:ProjectRuleFilters[[string]$rule.InstanceID] = @{} }
 foreach ($filter in @($ownedRules | Get-NetFirewallApplicationFilter -ErrorAction SilentlyContinue)) {
@@ -712,7 +712,7 @@ foreach ($filter in @(Get-NetFirewallAddressFilter -All -ErrorAction SilentlyCon
     if ($filter.InstanceID) { $addressFiltersByRule[[string]$filter.InstanceID] = $filter }
 }
 foreach ($candidate in $enabledInboundRules) {
-    if ($candidate.Name -in @('VoiceTerminal-OpenSSH-Server-In-TCP','VoiceTerminal-Device-Pairing-TCP-In')) { continue }
+    if ($candidate.Name -in @('Asonai-OpenSSH-Server-In-TCP','Asonai-Device-Pairing-TCP-In')) { continue }
     $candidateId = [string]$candidate.InstanceID
     $portFilter = $portFiltersByRule[$candidateId]
     if ($null -eq $portFilter) { continue }
@@ -1255,13 +1255,13 @@ fn project_access_script(
 ) -> String {
     let mut rules = Vec::new();
     if ssh {
-        rules.push(format!("@{{ Name='VoiceTerminal-OpenSSH-Server-In-TCP'; Program=$sshProgram; Port={}; Protocol='TCP' }}", status.effective_port.unwrap_or(22)));
+        rules.push(format!("@{{ Name='Asonai-OpenSSH-Server-In-TCP'; Program=$sshProgram; Port={}; Protocol='TCP' }}", status.effective_port.unwrap_or(22)));
     }
     if pairing {
-        rules.push(format!("@{{ Name='VoiceTerminal-Device-Pairing-TCP-In'; Program=$desktopProgram; Port={DEVICE_PAIRING_PORT}; Protocol='TCP' }}"));
+        rules.push(format!("@{{ Name='Asonai-Device-Pairing-TCP-In'; Program=$desktopProgram; Port={DEVICE_PAIRING_PORT}; Protocol='TCP' }}"));
     }
     if discovery {
-        rules.push("@{ Name='VoiceTerminal-Device-Discovery-UDP-In'; Program=$desktopProgram; Port=5353; Protocol='UDP' }".into());
+        rules.push("@{ Name='Asonai-Device-Discovery-UDP-In'; Program=$desktopProgram; Port=5353; Protocol='UDP' }".into());
     }
     let program_b64 =
         base64::engine::general_purpose::STANDARD.encode(executable.to_string_lossy().as_bytes());
@@ -1297,7 +1297,7 @@ foreach ($spec in $rules) {{
     if ($spec.Port -le 0 -or $spec.Port -gt 65535) {{ throw '程序规则端口无效' }}
     if ($null -eq $rule -or [string]$rule.Enabled -ne 'True') {{ $newlyEnabled += $spec.Name }}
     if ($null -eq $rule) {{
-        New-NetFirewallRule -Name $spec.Name -DisplayName $spec.Name -Group 'Voice Terminal' `
+        New-NetFirewallRule -Name $spec.Name -DisplayName $spec.Name -Group 'Asonai' `
             -Program $spec.Program -Direction Inbound -Protocol $spec.Protocol -LocalPort $spec.Port `
             -RemoteAddress $remoteScope -Profile Private,Domain -Action Allow -Enabled True -ErrorAction Stop | Out-Null
     }} else {{
@@ -1433,7 +1433,7 @@ fn manage_project_device_key(
         return Err("SSH 强制命令目标必须是受管安装内的普通程序文件。".into());
     }
     let executable = crate::canonical_path(executable)?;
-    let marker = format!("VoiceTerminal:{workspace_id}:{device_id}");
+    let marker = format!("Asonai:{workspace_id}:{device_id}");
     let scopes = if add {
         let mut scopes = network_scopes.to_vec();
         scopes.extend(["127.0.0.1/32".into(), "::1/128".into()]);
@@ -1486,7 +1486,7 @@ fn manage_project_device_key(
         )?;
     } else {
         let output = run_powershell(&script, std::time::Duration::from_secs(30))?;
-        if !output.contains("VoiceTerminalAuthorizedKeyUpdated") {
+        if !output.contains("AsonaiAuthorizedKeyUpdated") {
             return Err("当前账户授权公钥维护缺少固定完成回执。".into());
         }
     }
@@ -1706,7 +1706,7 @@ try {
     }
     $parent = [IO.Path]::GetDirectoryName($fullPath)
     if (-not (Test-Path -LiteralPath $parent -PathType Container)) {
-        if ($action -eq 'remove') { Write-Output 'VoiceTerminalAuthorizedKeyUpdated'; exit 0 }
+        if ($action -eq 'remove') { Write-Output 'AsonaiAuthorizedKeyUpdated'; exit 0 }
         [IO.Directory]::CreateDirectory($parent) | Out-Null
     }
     if (Test-Path -LiteralPath $fullPath) {
@@ -1727,7 +1727,7 @@ try {
             throw '管理员授权公钥文件 ACL 缺少 SYSTEM 权限。'
         }
     } else {
-        if ($action -eq 'remove') { Write-Output 'VoiceTerminalAuthorizedKeyUpdated'; exit 0 }
+        if ($action -eq 'remove') { Write-Output 'AsonaiAuthorizedKeyUpdated'; exit 0 }
         $oldBytes = [byte[]]@()
         $text = ''
         $rows = @()
@@ -1735,6 +1735,13 @@ try {
     # Windows PowerShell 5.1 使用 .NET Framework（系统运行库），不提供静态 HashData（摘要计算）。
     $sha256 = [Security.Cryptography.SHA256]::Create()
     try { $beforeHash = [Convert]::ToBase64String($sha256.ComputeHash($oldBytes)) } finally { $sha256.Dispose() }
+    # 旧版接管后的待清理记录只允许按同一工作区、设备和预期公钥移除。
+    if ($action -eq 'remove' -and $marker.StartsWith('Asonai:', [StringComparison]::Ordinal)) {
+        $oldMarker = 'VoiceTerminal:' + $marker.Substring('Asonai:'.Length)
+        if ($rows | Where-Object { $_.EndsWith(" $publicKey $oldMarker", [StringComparison]::Ordinal) }) {
+            $marker = $oldMarker
+        }
+    }
     $owned = @($rows | Where-Object { $_.EndsWith(" $marker", [StringComparison]::Ordinal) })
     $otherRows = @($rows | Where-Object { -not $_.EndsWith(" $marker", [StringComparison]::Ordinal) })
     if ($action -eq 'add') {
@@ -1743,12 +1750,12 @@ try {
         $keyPattern = '^\s*(?!#)(?:(?:[^\s"\\]|\\.|"(?:[^"\\]|\\.)*")+\s+)?' +
             [regex]::Escape($keyFields[0]) + '\s+' + [regex]::Escape($keyFields[1]) + '(?:\s|$)'
         $duplicates = @($otherRows | Where-Object { -not $_.TrimStart().StartsWith('#') -and $_ -cmatch $keyPattern })
-        if ($duplicates | Where-Object { $_ -notmatch '\sVoiceTerminal:\S+:\S+\s*$' }) {
+        if ($duplicates | Where-Object { $_ -notmatch '\sAsonai:\S+:\S+\s*$' }) {
             throw '该公钥已在其他 SSH 授权行中登记；请使用独立的配对密钥。'
         }
         if ($duplicates.Count) { throw '该客户端公钥已由其他设备或工作区登记。请在客户端更新后，使用目标服务端的独立密钥配对。' }
         if ($owned.Count -eq 1 -and [string]::Equals([string]$owned[0], $line, [StringComparison]::Ordinal)) {
-            Write-Output 'VoiceTerminalAuthorizedKeyUpdated'; exit 0
+            Write-Output 'AsonaiAuthorizedKeyUpdated'; exit 0
         }
         $rows = @($otherRows + $line)
     } elseif ($action -eq 'remove') {
@@ -1757,10 +1764,10 @@ try {
         }
         $rows = $otherRows
     } else { throw '不支持的固定授权公钥操作。' }
-    if ($action -eq 'remove' -and $owned.Count -eq 0) { Write-Output 'VoiceTerminalAuthorizedKeyUpdated'; exit 0 }
+    if ($action -eq 'remove' -and $owned.Count -eq 0) { Write-Output 'AsonaiAuthorizedKeyUpdated'; exit 0 }
     $newline = if ($text.Contains("`r`n")) { "`r`n" } else { "`n" }
     $newText = if ($rows.Count -eq 0) { '' } else { ($rows -join $newline) + $newline }
-    $temp = Join-Path $parent ('.voice-terminal-' + [Guid]::NewGuid().ToString('N') + '.tmp')
+    $temp = Join-Path $parent ('.asonai-' + [Guid]::NewGuid().ToString('N') + '.tmp')
     $utf8 = [Text.UTF8Encoding]::new($false)
     [IO.File]::WriteAllText($temp, $newText, $utf8)
     if ($isAdmin) {
@@ -1777,7 +1784,7 @@ try {
         # NullString（真正的空字符串引用）避免 PowerShell 5.1 把 $null 转为空路径。
         [IO.File]::Replace($temp, $fullPath, [System.Management.Automation.Language.NullString]::Value)
     } else { [IO.File]::Move($temp, $fullPath) }
-    Write-Output 'VoiceTerminalAuthorizedKeyUpdated'
+    Write-Output 'AsonaiAuthorizedKeyUpdated'
 } catch {
     $failure = $_.Exception.Message
     if ($temp -and [IO.File]::Exists($temp)) { Remove-Item -LiteralPath $temp -Force -ErrorAction SilentlyContinue }
@@ -1992,7 +1999,7 @@ public class BridgeFixture {
         std::fs::copy(&executable, directory.join("powershell.exe")).unwrap();
         let input = (0..=255_u8).collect::<Vec<_>>(); // input（包含空字节、非文本字节和换行的完整单字节集合）。
         let header = format!(
-            "--ssh-device-bridge|--workspace-id|18dcc2d519a4a938-81ec|--owner-sid|S-1-5-21-42|--device-id|device-test|--bridge-protocol|{}\nvoice-terminal-v1-file\n",
+            "--ssh-device-bridge|--workspace-id|18dcc2d519a4a938-81ec|--owner-sid|S-1-5-21-42|--device-id|device-test|--bridge-protocol|{}\nasonai-v1-file\n",
             crate::compatibility::DEVICE_BRIDGE_PROTOCOL_VERSION,
         );
         let expected = [header.as_bytes(), &input].concat();
@@ -2046,7 +2053,7 @@ public class BridgeFixture {
                             std::env::var("PATH").unwrap_or_default()
                         ),
                     )
-                    .env("SSH_ORIGINAL_COMMAND", "voice-terminal-v1-file")
+                    .env("SSH_ORIGINAL_COMMAND", "asonai-v1-file")
                     .env("BRIDGE_FIXTURE_EXIT_CODE", exit_code.to_string())
                     .creation_flags(0x0800_0000)
                     .stdin(Stdio::piped())
@@ -2823,7 +2830,7 @@ function Set-NetFirewallPortFilter {{ param($InputObject,$Protocol,$LocalPort,$E
                     true,
                     true,
                     &status,
-                    std::path::Path::new("C:/Program Files/Voice Terminal/Desktop.exe"),
+                    std::path::Path::new("C:/Program Files/Asonai/Desktop.exe"),
                 )
                 + "\n} catch { $script:failed=$true }\n@{failed=[bool]$script:failed;calls=@($script:calls)} | ConvertTo-Json -Compress -Depth 4";
             let output = run_powershell(&script, std::time::Duration::from_secs(10)).unwrap();
@@ -2838,15 +2845,15 @@ function Set-NetFirewallPortFilter {{ param($InputObject,$Protocol,$LocalPort,$E
                     .collect::<Vec<_>>();
                 assert_eq!(disabled.len(), if existing { 0 } else { 2 }, "{value}");
                 if !existing {
-                    assert_eq!(disabled[0]["name"], "VoiceTerminal-OpenSSH-Server-In-TCP");
-                    assert_eq!(disabled[1]["name"], "VoiceTerminal-Device-Pairing-TCP-In");
+                    assert_eq!(disabled[0]["name"], "Asonai-OpenSSH-Server-In-TCP");
+                    assert_eq!(disabled[1]["name"], "Asonai-Device-Pairing-TCP-In");
                 }
                 continue;
             }
             assert_eq!(calls.len(), 3, "{value}");
-            assert_eq!(calls[0]["name"], "VoiceTerminal-OpenSSH-Server-In-TCP");
-            assert_eq!(calls[1]["name"], "VoiceTerminal-Device-Pairing-TCP-In");
-            assert_eq!(calls[2]["name"], "VoiceTerminal-Device-Discovery-UDP-In");
+            assert_eq!(calls[0]["name"], "Asonai-OpenSSH-Server-In-TCP");
+            assert_eq!(calls[1]["name"], "Asonai-Device-Pairing-TCP-In");
+            assert_eq!(calls[2]["name"], "Asonai-Device-Discovery-UDP-In");
             if enabled {
                 assert_eq!(calls[0]["port"], 22);
                 assert_eq!(calls[1]["port"], DEVICE_PAIRING_PORT);
@@ -2856,7 +2863,7 @@ function Set-NetFirewallPortFilter {{ param($InputObject,$Protocol,$LocalPort,$E
                     assert_eq!(calls[1]["scope"], "192.168.1.0/24");
                     assert_eq!(
                         calls[1]["program"],
-                        "C:/Program Files/Voice Terminal/Desktop.exe"
+                        "C:/Program Files/Asonai/Desktop.exe"
                     );
                 }
             } else {
@@ -2979,11 +2986,11 @@ $denyOnly = @($identity.Claims | Where-Object { $_.Type -eq [Security.Claims.Cla
                 ),
             );
         }
-        let line = "command=test ssh-ed25519 TEST VoiceTerminal:real-account:device";
+        let line = "command=test ssh-ed25519 TEST Asonai:real-account:device";
         for (name, value) in [
             ("ACTION", "add"),
             ("EXPECTED_SID", sid.as_str()),
-            ("MARKER", "VoiceTerminal:real-account:device"),
+            ("MARKER", "Asonai:real-account:device"),
             ("PUBLIC_KEY", "ssh-ed25519 TEST"),
             ("LINE", line),
             (
@@ -3010,7 +3017,7 @@ function icacls.exe {{ $global:LASTEXITCODE=0 }}
         );
         assert_eq!(
             run_powershell(&(setup + &script), std::time::Duration::from_secs(10)).unwrap(),
-            "VoiceTerminalAuthorizedKeyUpdated"
+            "AsonaiAuthorizedKeyUpdated"
         );
         let (selected, other) = if admin {
             (&admin_path, &user_path)
@@ -3059,12 +3066,12 @@ function icacls.exe {{ $global:LASTEXITCODE=0 }}
                         &target_expression,
                     );
                 let line = format!(
-                    "command=build-{index} ssh-ed25519 TEST VoiceTerminal:workspace:device"
+                    "command=build-{index} ssh-ed25519 TEST Asonai:workspace:device"
                 );
                 for (name, value) in [
                     ("ACTION", action),
                     ("EXPECTED_SID", sid.as_str()),
-                    ("MARKER", "VoiceTerminal:workspace:device"),
+                    ("MARKER", "Asonai:workspace:device"),
                     ("PUBLIC_KEY", "ssh-ed25519 TEST"),
                     ("LINE", line.as_str()),
                     ("KEY_PATH", target.to_str().unwrap()),
@@ -3084,7 +3091,7 @@ function icacls.exe {{ $global:LASTEXITCODE=0 }}
                 );
                 if index == 0 {
                     for (conflict, reason) in [
-                        ("restrict,command=\"other bridge\" ssh-ed25519 TEST VoiceTerminal:other:device", "其他设备或工作区"),
+                        ("restrict,command=\"other bridge\" ssh-ed25519 TEST Asonai:other:device", "其他设备或工作区"),
                         ("ssh-ed25519\tTEST other-user", "其他 SSH 授权行"),
                     ] {
                         let contents = format!("{original}{conflict}\n");
@@ -3106,11 +3113,11 @@ function icacls.exe {{ $global:LASTEXITCODE=0 }}
                 }
                 let result =
                     run_powershell(&(setup + &script), std::time::Duration::from_secs(10)).unwrap();
-                assert_eq!(result, "VoiceTerminalAuthorizedKeyUpdated");
+                assert_eq!(result, "AsonaiAuthorizedKeyUpdated");
                 let text = std::fs::read_to_string(&target).unwrap();
                 assert!(text.starts_with(original));
                 assert_eq!(
-                    text.matches("VoiceTerminal:workspace:device").count(),
+                    text.matches("Asonai:workspace:device").count(),
                     usize::from(action == "add")
                 );
                 if action == "add" {

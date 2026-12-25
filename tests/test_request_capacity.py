@@ -6,24 +6,24 @@ import httpx
 
 import pytest
 
-from voice_terminal.providers.request_limits import image_usage, validate_images, validate_body, RequestCapacityError
-from voice_terminal.session.context_generation import CompactionSnapshot, HistoryItem
-from voice_terminal.session.context_compaction import summary_chunks
+from asonai.providers.request_limits import image_usage, validate_images, validate_body, RequestCapacityError
+from asonai.session.context_generation import CompactionSnapshot, HistoryItem
+from asonai.session.context_compaction import summary_chunks
 
 
 def test_body_capacity_returns_the_exact_encoded_body_and_preserves_the_boundary(monkeypatch):
     payload = {'text': '中文 🧭\n控制字符\t与反斜杠\\', 'nested': [False, None, 1.25]}
     expected = httpx.Request('POST', 'https://example.invalid', json=payload).content
-    monkeypatch.setattr('voice_terminal.providers.request_limits.MAX_BODY_BYTES', len(expected))
+    monkeypatch.setattr('asonai.providers.request_limits.MAX_BODY_BYTES', len(expected))
     assert validate_body(payload) == expected
-    monkeypatch.setattr('voice_terminal.providers.request_limits.MAX_BODY_BYTES', len(expected)-1)
+    monkeypatch.setattr('asonai.providers.request_limits.MAX_BODY_BYTES', len(expected)-1)
     with pytest.raises(RequestCapacityError):
         validate_body(payload)
 
 
 def test_responses_sends_the_capacity_checked_bytes_without_http_json_reencoding(monkeypatch):
-    from voice_terminal.providers.deepseek import DeepSeekClient
-    from voice_terminal.session.context_frames import ContextFrame, ContextLane
+    from asonai.providers.deepseek import DeepSeekClient
+    from asonai.session.context_frames import ContextFrame, ContextLane
     import httpx._content
 
     async def run():
@@ -75,7 +75,7 @@ def test_capacity_guards_count_attachment_bytes_and_never_modify_input(monkeypat
         validate_images([{"content": [{**image, "bytes": 2 * 1024 ** 2}] * 101}])
     with pytest.raises(RequestCapacityError):
         validate_images([{"content": [{**image, "width": 5000}] * 15}])
-    monkeypatch.setattr('voice_terminal.providers.request_limits.MAX_BODY_BYTES', 16)
+    monkeypatch.setattr('asonai.providers.request_limits.MAX_BODY_BYTES', 16)
     with pytest.raises(RequestCapacityError):
         validate_body({"user_input": "完整输入必须保留"})
     assert messages == before

@@ -1,7 +1,7 @@
 """Auxiliary contract tests（设备辅助契约测试）：允许的参数与跨层入口边界。"""
 import pytest
 
-from voice_terminal.devices.auxiliary import NOTIFICATION_APP_ID, validate_auxiliary_arguments
+from asonai.devices.auxiliary import NOTIFICATION_APP_ID, validate_auxiliary_arguments
 
 
 @pytest.mark.parametrize(("operation", "arguments"), [

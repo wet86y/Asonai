@@ -10,11 +10,11 @@ import pytest
 
 from tests.test_device_cua import _batch
 from tests.test_device_remote_session import _runtime
-from voice_terminal.application.desktop import DesktopControl
-from voice_terminal.devices.desktop_cua import CUA_CAPABILITY
-from voice_terminal.devices.desktop_result import restore_result, public_result
-from voice_terminal.devices.file_transfer import DeviceFileTransferStore, device_file_transfer_id
-from voice_terminal.devices.router import DeviceResponse, DeviceOutcomeUnknown
+from asonai.application.desktop import DesktopControl
+from asonai.devices.desktop_cua import CUA_CAPABILITY
+from asonai.devices.desktop_result import restore_result, public_result
+from asonai.devices.file_transfer import DeviceFileTransferStore, device_file_transfer_id
+from asonai.devices.router import DeviceResponse, DeviceOutcomeUnknown
 
 
 def descriptor(connection, task_id, full):

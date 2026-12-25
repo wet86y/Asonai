@@ -4,14 +4,14 @@ import asyncio
 
 import pytest
 
-from voice_terminal.agent.episode import AgentEpisodeRuntime
-from voice_terminal.config import AppConfig, PersonaConfig
-from voice_terminal.custom_instructions import shadow_projection, validate_entries, voice_projection
-from voice_terminal.server.product import ProductSettingsError, ProductSettingsStore
-from voice_terminal.server.websocket import SessionRuntime
-from voice_terminal.session.context_frames import ContextLane
-from voice_terminal.session.ledger import SessionLedger
-from voice_terminal.session.runtime import ConversationRuntime
+from asonai.agent.episode import AgentEpisodeRuntime
+from asonai.config import AppConfig, PersonaConfig
+from asonai.custom_instructions import shadow_projection, validate_entries, voice_projection
+from asonai.server.product import ProductSettingsError, ProductSettingsStore
+from asonai.server.websocket import SessionRuntime
+from asonai.session.context_frames import ContextLane
+from asonai.session.ledger import SessionLedger
+from asonai.session.runtime import ConversationRuntime
 
 
 VOICE = {"id": "wait", "trigger": "等一下", "target": "voice",

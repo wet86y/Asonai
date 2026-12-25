@@ -12,11 +12,11 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from tests import test_product_api as product_fixture
-from voice_terminal.devices.business_channels import PrioritySender, WINDOW_BYTES
-from voice_terminal.devices.file_transfer import (
+from asonai.devices.business_channels import PrioritySender, WINDOW_BYTES
+from asonai.devices.file_transfer import (
     MAX_CHUNK_BYTES, DeviceFileTransferError, DeviceFileTransferStore, device_file_transfer_id,
 )
-from voice_terminal.devices.trust import DeviceTrustStore, device_request_proof_message
+from asonai.devices.trust import DeviceTrustStore, device_request_proof_message
 
 
 @pytest.fixture
@@ -44,10 +44,10 @@ class Socket:
         stamp = time.time_ns() // 1_000_000
         proof = device_request_proof_message(method="GET", path=path, device_id=device,
             core_session_id=challenge["core_session_id"], challenge=challenge["challenge"], timestamp_ms=stamp, payload=query)
-        headers = {"host": f"127.0.0.1:{self.context.gateway_port}", "x-voice-terminal-device-id": device,
-            "x-voice-terminal-core-session-id": challenge["core_session_id"],
-            "x-voice-terminal-challenge": challenge["challenge"], "x-voice-terminal-timestamp-ms": str(stamp),
-            "x-voice-terminal-signature": base64.b64encode(key.sign(proof)).decode("ascii")}
+        headers = {"host": f"127.0.0.1:{self.context.gateway_port}", "x-asonai-device-id": device,
+            "x-asonai-core-session-id": challenge["core_session_id"],
+            "x-asonai-challenge": challenge["challenge"], "x-asonai-timestamp-ms": str(stamp),
+            "x-asonai-signature": base64.b64encode(key.sign(proof)).decode("ascii")}
         scope = {"type": "websocket", "asgi": {"version": "3.0", "spec_version": "2.4"}, "scheme": "ws",
             "root_path": "", "path": path, "raw_path": path.encode(),
             "query_string": "&".join(f"{name}={value}" for name, value in query.items()).encode(),
@@ -119,7 +119,7 @@ def test_first_native_pairing_after_core_start_opens_authenticated_task_session(
 def test_device_material_read_uses_paired_channel_and_no_action_journal(context, section):
     from io import BytesIO
     from PIL import Image
-    from voice_terminal.devices.material_capture import sample
+    from asonai.devices.material_capture import sample
 
     async def scenario():
         key, device = Ed25519PrivateKey.generate(), "material-device"
@@ -194,7 +194,7 @@ def test_long_control_dispatches_fast_request_while_poll_is_waiting(context):
 @pytest.mark.parametrize(("size", "memory"), [(65536, True), (1255000, True), (10 * 1024 * 1024, True),
                                               (65536, False), (10 * 1024 * 1024, False)])
 def test_material_and_task_result_share_one_confirmation_and_memory_has_no_chunk_workers(context, monkeypatch, size, memory):
-    from voice_terminal.devices import business_channels
+    from asonai.devices import business_channels
     original = business_channels.file_io
     calls = []
 
@@ -281,8 +281,8 @@ def test_material_and_task_result_share_one_confirmation_and_memory_has_no_chunk
 
 @pytest.mark.parametrize("status", ["succeeded", "failed", "unknown"])
 def test_desktop_large_result_uses_signed_material_and_reconciles_same_proof(context, status):
-    from voice_terminal.devices.desktop_result import restore_result
-    from voice_terminal.devices.router import DeviceOutcomeUnknown
+    from asonai.devices.desktop_result import restore_result
+    from asonai.devices.router import DeviceOutcomeUnknown
     from tests.test_desktop_result import descriptor
     from tests.test_device_cua import _batch
 
@@ -344,7 +344,7 @@ def test_material_delivery_rejects_wrong_or_cancelled_task_without_success(conte
         store = context.runtime.device_file_transfer_store
         started, release = threading.Event(), threading.Event()
         if fault.endswith("during_finish"):
-            from voice_terminal.devices.file_transfer import StreamingDeviceFile
+            from asonai.devices.file_transfer import StreamingDeviceFile
             original_finish = StreamingDeviceFile.finish
             def delayed_finish(self, *args):
                 result = original_finish(self, *args)
@@ -589,7 +589,7 @@ def test_file_sender_prioritizes_small_file_at_next_slice_and_reports_writer_fai
 
 
 def test_sender_keeps_metadata_and_small_frames_live_while_bulk_is_paused():
-    from voice_terminal.devices.business_send import SendBudget, SCREEN, SMALL, BULK
+    from asonai.devices.business_send import SendBudget, SCREEN, SMALL, BULK
 
     async def scenario():
         class Writer:

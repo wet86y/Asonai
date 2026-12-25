@@ -1,7 +1,7 @@
 import { devices } from './devices'
 import { SPEAKER_DEFAULTS, SPEAKER_FIELDS, speakerControlsError } from "./speaker-policy"
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
-import { useVoiceTerminal } from '../composables/useVoiceTerminal'
+import { useAsonai } from '../composables/useAsonai'
 import { useApplicationHost } from './application-host'
 import type { ConversationEntry, ConversationEntryKind, CurrentTurnSnapshot, ReasoningMode, ShadowProductSnapshot, TurnDelivery } from '../types'
 import { createProductApi, productApi, ProductApiError } from './api'
@@ -101,7 +101,7 @@ function messageFromError(error: unknown) {
 export function useProductAdapter(options: { webSocketUrl?: string } = {}) {
   const application = useApplicationHost()
   // 远程模式的服务端事件带服务端墙钟；首音延迟只用本机单调时钟，避免跨机时钟差污染显示。
-  const voice = useVoiceTerminal({ ...options, latencyTimestamps: () => application.snapshot.value?.remote_mode !== true })
+  const voice = useAsonai({ ...options, latencyTimestamps: () => application.snapshot.value?.remote_mode !== true })
   const page = ref<ProductPage>('home')
   const settingsTab = ref<ProductSettingsTab>('wake')
   const snapshot = ref<ProductSnapshot | null>(null)
@@ -197,7 +197,7 @@ export function useProductAdapter(options: { webSocketUrl?: string } = {}) {
   const restartState = ref<'idle' | 'restarting' | 'complete' | 'error'>('idle')
   const applyImpact = ref<string[]>([])
 
-  const wakeForm = reactive({ enabled: false, keywords: ['hei claw'] as string[], sensitivity: 75 })
+  const wakeForm = reactive({ enabled: false, keywords: ['呼应'] as string[], sensitivity: 75 })
   const personaDocuments = reactive<Record<keyof ProductSettingsSnapshot['persona'], string>>({
     personality: '', user: '',
   })
@@ -831,7 +831,7 @@ export function useProductAdapter(options: { webSocketUrl?: string } = {}) {
   async function openDshConsole() {
     const desktop = desktopPort()
     if (!desktop.available) {
-      setError(new Error('DSH 控制台只能由 Voice Terminal 桌面应用打开。'))
+      setError(new Error('DSH 控制台只能由 Asonai 桌面应用打开。'))
       return
     }
     try {
@@ -869,7 +869,7 @@ export function useProductAdapter(options: { webSocketUrl?: string } = {}) {
           if (dshStatusTimer !== undefined) window.clearInterval(dshStatusTimer)
           dshStatusTimer = undefined
           if (wasStarting && (value.state === 'unavailable' || value.state === 'exited')) {
-            setError(new Error(value.message || 'DSH 控制台不可用；Voice Terminal 仍可正常使用。'))
+            setError(new Error(value.message || 'DSH 控制台不可用；Asonai 仍可正常使用。'))
           }
         }
       }).catch(() => undefined)

@@ -1199,8 +1199,8 @@ pub fn dispatch() -> Option<Result<(), String>> {
         .then(serve)
 }
 fn serve() -> Result<(), String> {
-    let token = std::env::var("VOICE_OBSERVATION_TOKEN").map_err(|_| "缺少观察启动凭据")?;
-    std::env::remove_var("VOICE_OBSERVATION_TOKEN");
+    let token = std::env::var("ASONAI_OBSERVATION_TOKEN").map_err(|_| "缺少观察启动凭据")?;
+    std::env::remove_var("ASONAI_OBSERVATION_TOKEN");
     if token.len() < 32 {
         return Err("观察启动凭据无效".into());
     }
@@ -1721,7 +1721,7 @@ mod tests {
 
     #[test]
     fn hard_exit_leaves_no_frozen_pixels_or_observation_directory() {
-        const CHILD: &str = "VOXLOCK_TEST_OBSERVATION_MEMORY_EXIT";
+        const CHILD: &str = "ASONAI_TEST_OBSERVATION_MEMORY_EXIT";
         if let Some(root) = std::env::var_os(CHILD) {
             let _actor = synthetic(Path::new(&root), "crash");
             std::thread::sleep(Duration::from_millis(900));

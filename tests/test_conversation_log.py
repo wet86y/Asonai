@@ -6,14 +6,14 @@ and drifted to the bottom of the list.  These tests pin the server-side
 contract that replaced it.
 """
 
-from voice_terminal.session.conversation_log import (
+from asonai.session.conversation_log import (
     ASSISTANT_SPEECH,
     SYSTEM_SPEECH,
     USER_TURN,
     ConversationLog,
     speech_kind,
 )
-from voice_terminal.session.ledger import SessionLedger
+from asonai.session.ledger import SessionLedger
 
 
 def test_entries_keep_the_order_they_were_created_in():

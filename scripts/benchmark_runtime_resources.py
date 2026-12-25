@@ -387,8 +387,8 @@ def _actual_device(role: str, model: Any, backend: str) -> dict[str, Any]:
     extra["funasr_module_names"] = funasr_modules
     extra["funasr_onnx_module_count"] = len(funasr_onnx_modules)
     extra["funasr_onnx_module_names"] = funasr_onnx_modules
-    extra["asr_import_mode_requested"] = os.environ.get("VOICE_ASR_IMPORT_MODE")
-    extra["weight_load_mode_requested"] = os.environ.get("VOICE_MODEL_LOAD_MODE")
+    extra["asr_import_mode_requested"] = os.environ.get("ASONAI_ASR_IMPORT_MODE")
+    extra["weight_load_mode_requested"] = os.environ.get("ASONAI_MODEL_LOAD_MODE")
     load_module = sys.modules.get("funasr.train_utils.load_pretrained_model")
     load_function = getattr(load_module, "load_pretrained_model", None) if load_module is not None else None
     extra["weight_load_mode_applied"] = getattr(load_function, "__voice_model_load_mode__", "original") \
@@ -468,8 +468,8 @@ def _build_model(args: argparse.Namespace, np: Any, pcm: bytes, sampler: Sampler
     role = args.role
     if role == "vad":
         sampler.phase("model_import")
-        from voice_terminal.resources import ResourcePolicy
-        from voice_terminal.vad.detector import FsmnVadDetector
+        from asonai.resources import ResourcePolicy
+        from asonai.vad.detector import FsmnVadDetector
         sampler.phase("model_load")
         vad_dir = args.vad_dir or args.model_root / "funasr/fsmn-vad"
         if args.backend == "onnx" and args.device != "cpu":
@@ -505,7 +505,7 @@ def _build_model(args: argparse.Namespace, np: Any, pcm: bytes, sampler: Sampler
 
     if role == "speaker":
         sampler.phase("model_import")
-        from voice_terminal.speaker.native import CamPlusPlusFunAsrEngine
+        from asonai.speaker.native import CamPlusPlusFunAsrEngine
         path = args.model_root / "speaker/campplus-zh-cn-common/campplus_cn_common.bin"
         sampler.phase("model_load")
         model = CamPlusPlusFunAsrEngine(path, device=args.device)
@@ -515,7 +515,7 @@ def _build_model(args: argparse.Namespace, np: Any, pcm: bytes, sampler: Sampler
 
     if role == "asr":
         sampler.phase("model_import")
-        from voice_terminal.asr.worker import AsrWorkerEngine
+        from asonai.asr.worker import AsrWorkerEngine
         sampler.phase("model_load")
         model = AsrWorkerEngine(model_dir=args.model_root / "funasr/paraformer-zh-streaming",
                                 device=args.device)
@@ -567,7 +567,7 @@ def _build_model(args: argparse.Namespace, np: Any, pcm: bytes, sampler: Sampler
 
     if role == "refine":
         sampler.phase("model_import")
-        from voice_terminal.analysis.sensevoice import SenseVoice
+        from asonai.analysis.sensevoice import SenseVoice
         sampler.phase("model_load")
         model_dir = args.refine_model_dir or args.model_root / "analysis/sensevoice"
         vad_dir = args.vad_dir or args.model_root / "funasr/fsmn-vad"
@@ -577,7 +577,7 @@ def _build_model(args: argparse.Namespace, np: Any, pcm: bytes, sampler: Sampler
 
     if role == "endpoint":
         sampler.phase("model_import")
-        from voice_terminal.analysis.smart_turn import SmartTurn
+        from asonai.analysis.smart_turn import SmartTurn
         sampler.phase("model_load")
         model = SmartTurn(args.model_root / "analysis/smart-turn", device=args.device)
         sampler.phase("explicit_warmup", torch_device="cuda:0")
@@ -631,13 +631,13 @@ def _release_model(role: str, model: Any, *, empty_cuda_cache: bool) -> dict[str
 
 def run_worker(args: argparse.Namespace) -> dict[str, Any]:
     program_root = args.program_root.resolve()
-    if not (program_root / "voice_terminal").is_dir():
-        raise FileNotFoundError(f"源码根目录缺少 voice_terminal：{program_root}")
+    if not (program_root / "asonai").is_dir():
+        raise FileNotFoundError(f"源码根目录缺少 asonai：{program_root}")
     sys.path.insert(0, str(program_root))
     if args.threads is not None:
         for name in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS"):
             os.environ[name] = str(args.threads)
-        os.environ.setdefault("VOICE_MODEL_THREADS", str(args.threads))
+        os.environ.setdefault("ASONAI_MODEL_THREADS", str(args.threads))
     logging.disable(logging.CRITICAL)
     import psutil
     sampler = Sampler(args.sample_interval)

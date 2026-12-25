@@ -175,16 +175,16 @@ def _copy_fixture(source: Path, destination: Path) -> Path:
 def _base_env(program: Path, workspace: Path) -> dict[str, str]:
     env = os.environ.copy()
     env.update({
-        "VOICE_PROGRAM_ROOT": str(program),
-        "VOICE_INSTALL_ROOT": str(workspace),
-        "VOICE_LAUNCH_CHANNEL": "distribution",
+        "ASONAI_PROGRAM_ROOT": str(program),
+        "ASONAI_INSTALL_ROOT": str(workspace),
+        "ASONAI_LAUNCH_CHANNEL": "distribution",
         "PYTHONNOUSERSITE": "1",
         "PYTHONUTF8": "1",
     })
     # Resource CLIs receive explicit --program/--root values and do not resolve AppPaths.
-    env.pop("VOICE_DATA_DIR", None)
-    env.pop("VOICE_RESOURCE_POLICY", None)
-    env.pop("VOICE_DSH_RUNTIME", None)
+    env.pop("ASONAI_DATA_DIR", None)
+    env.pop("ASONAI_RESOURCE_POLICY", None)
+    env.pop("ASONAI_DSH_RUNTIME", None)
     return env
 
 
@@ -279,11 +279,11 @@ def _require_stopped_workspace(workspace: Path) -> None:
     try:
         process = psutil.Process(pid)
         if abs(float(process.create_time()) - float(created_at)) <= 2:
-            raise QualificationError("测试工作区已有运行中的 Voice Terminal；请先退出后再执行离线资源验收。")
+            raise QualificationError("测试工作区已有运行中的 Asonai；请先退出后再执行离线资源验收。")
     except psutil.NoSuchProcess:
         return
     except psutil.AccessDenied as exc:
-        raise QualificationError("无法确认测试工作区是否仍由 Voice Terminal 使用。") from exc
+        raise QualificationError("无法确认测试工作区是否仍由 Asonai 使用。") from exc
 
 
 def _write_report(path: Path, report: dict) -> None:
@@ -471,7 +471,7 @@ def _official_full_launch(python: Path, program: Path, workspace: Path,
                           timeout_seconds: int) -> dict:
     if os.name != "nt":
         raise QualificationError("官方 Windows DSH 全应用启动验收只支持 Windows。")
-    launch_name = f"Local\\VoiceTerminal-ResourceQualification-{uuid.uuid4().hex}"
+    launch_name = f"Local\\Asonai-ResourceQualification-{uuid.uuid4().hex}"
     kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
     kernel32.CreateEventW.argtypes = [wintypes.LPVOID, wintypes.BOOL, wintypes.BOOL, wintypes.LPCWSTR]
     kernel32.CreateEventW.restype = wintypes.HANDLE
@@ -499,11 +499,11 @@ def _official_full_launch(python: Path, program: Path, workspace: Path,
     for directory in (process_temp, roaming, local_app_data):
         directory.mkdir(parents=True, exist_ok=True)
     env.update({
-        "VOICE_DATA_DIR": str(data_dir),
-        "VOICE_RESOURCE_POLICY": str(workspace / "config" / "runtime-resources.json"),
-        "VOICE_MODEL_DIR": str(models_root),
-        "VOICE_DSH_RUNTIME": str(runtime_root),
-        "VOICE_NODE_EXECUTABLE": str(expected_executable),
+        "ASONAI_DATA_DIR": str(data_dir),
+        "ASONAI_RESOURCE_POLICY": str(workspace / "config" / "runtime-resources.json"),
+        "ASONAI_MODEL_DIR": str(models_root),
+        "ASONAI_DSH_RUNTIME": str(runtime_root),
+        "ASONAI_NODE_EXECUTABLE": str(expected_executable),
         "DSH_HOME": str(data_dir / "dsh"),
         "TEMP": str(process_temp),
         "TMP": str(process_temp),
@@ -515,7 +515,7 @@ def _official_full_launch(python: Path, program: Path, workspace: Path,
         "XDG_CACHE_HOME": str(workspace / "cache"),
         "HF_HOME": str(workspace / "cache" / "huggingface"),
         "MODELSCOPE_CACHE": str(workspace / "cache" / "modelscope"),
-        "VOICE_APP_SHUTDOWN_EVENT": launch_name,
+        "ASONAI_APP_SHUTDOWN_EVENT": launch_name,
         "PYTHONPATH": str(program) + os.pathsep + env.get("PYTHONPATH", ""),
     })
     startup_result = data_dir / "state" / "startup-result.json"
@@ -523,7 +523,7 @@ def _official_full_launch(python: Path, program: Path, workspace: Path,
         # Preserve a previous report and let the app write a fresh result under the active process identity.
         startup_result.rename(startup_result.with_name(f"startup-result-prior-{uuid.uuid4().hex}.json"))
     process = subprocess.Popen(
-        [str(python), "-m", "voice_terminal.application.launch", "--root", str(program),
+        [str(python), "-m", "asonai.application.launch", "--root", str(program),
          "--data-dir", str(data_dir), "--headless"],
         cwd=program, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         creationflags=subprocess.CREATE_NEW_PROCESS_GROUP,
@@ -537,7 +537,7 @@ def _official_full_launch(python: Path, program: Path, workspace: Path,
         deadline = time.monotonic() + timeout_seconds
         while time.monotonic() < deadline:
             if process.poll() is not None:
-                raise QualificationError("Voice Terminal（语音前端）在 DSH 就绪前退出。")
+                raise QualificationError("Asonai（呼应）在 DSH 就绪前退出。")
             try:
                 descendants = psutil.Process(process.pid).children(recursive=True)
             except psutil.Error:

@@ -174,7 +174,7 @@ if (desktop.available && desktop.floatingWindow && desktop.listen) {
     if (mode) void invokeWindow({ kind: 'selection_scope', generation: mode.generation,
       conversation: null, max_edge: settings.screen_capture?.global_max_edge ?? 1920 }).catch(() => undefined)
   })
-  subscribeFloating<Record<string, unknown>>('voice-terminal:text-selection', payload => {
+  subscribeFloating<Record<string, unknown>>('asonai:text-selection', payload => {
     // 进入录制会解除原生绑定。旧绑定的结束通知仍须交还同一连接。
     const cleanup = (payload.stage === 'cancel' || payload.stage === 'abort') && voice.listening.value
     const current = cleanup ? voice.selectionConversation.value : selectionConversation.value
@@ -182,14 +182,14 @@ if (desktop.available && desktop.floatingWindow && desktop.listen) {
       || payload.generation !== displayMode.value?.generation) return
     if (!voice.sendTextSelection(payload)) setNotice('连接不可用，文字未提交。', true)
   })
-  subscribeFloating<Record<string, unknown>>('voice-terminal:region-selection', payload => {
+  subscribeFloating<Record<string, unknown>>('asonai:region-selection', payload => {
     const current = payload.stage === 'abort' && voice.listening.value
       ? voice.selectionConversation.value : selectionConversation.value
     if (!current || payload.conversation_id !== current
       || payload.generation !== displayMode.value?.generation) return
     if (!voice.sendRegionSelection(payload)) setNotice('语音连接不可用，框选未提交。', true)
   })
-  subscribeFloating<{ generation: number; conversation_id: string; message: string }>('voice-terminal:selection-stopped', payload => {
+  subscribeFloating<{ generation: number; conversation_id: string; message: string }>('asonai:selection-stopped', payload => {
     if (selectionConversation.value && payload.conversation_id === selectionConversation.value
       && payload.generation === displayMode.value?.generation) selectionBinding.interrupted(payload.message)
   })
@@ -206,10 +206,10 @@ if (desktop.available && desktop.floatingWindow && desktop.listen) {
       floatingUnlisteners.push(unlisten)
       acceptDisplayMode(await invokeWindow<FloatingDisplayMode>({ kind: 'mode_status' }))
     }).catch(() => undefined)
-  subscribeFloating<{generation:number;id:number;state:string}>('voice-terminal:projection', value => {
+  subscribeFloating<{generation:number;id:number;state:string}>('asonai:projection', value => {
     if (surface.value === 'floating' && displayMode.value?.generation === value.generation) display.event(value.id,value.state)
   })
-  subscribeFloating<(Preview & {closed?:boolean})|null>('voice-terminal:window-preview', value => {
+  subscribeFloating<(Preview & {closed?:boolean})|null>('asonai:window-preview', value => {
     if (value?.closed) {
       if (preview.value?.id === value.id) preview.value = null
       return

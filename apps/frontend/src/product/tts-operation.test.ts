@@ -14,7 +14,7 @@ function deferred<T>() {
   return { promise, resolve }
 }
 
-afterEach(() => { vi.useRealTimers(); invalidateRemoteConnection(); delete window.__VOICE_APPLICATION__ })
+afterEach(() => { vi.useRealTimers(); invalidateRemoteConnection(); delete window.__ASONAI_APPLICATION__ })
 
 describe('语音任务沿页面和目标连接生命周期收尾', () => {
   it('卸载先于启动回执时取消同一任务，且不再轮询', async () => {

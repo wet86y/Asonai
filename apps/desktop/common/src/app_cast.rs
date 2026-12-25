@@ -118,7 +118,7 @@ fn official_preview_synthetic_window() {
     // SAFETY: 测试窗口仅在所属线程创建、泵送消息和销毁。
     unsafe {
         let class="STATIC\0".encode_utf16().collect::<Vec<_>>();
-        let text="VoxLock 窗口预览自检\0".encode_utf16().collect::<Vec<_>>();
+        let text="Asonai 窗口预览自检\0".encode_utf16().collect::<Vec<_>>();
         let window=CreateWindowExW(WS_EX_NOACTIVATE,class.as_ptr(),text.as_ptr(),
             WS_OVERLAPPEDWINDOW,80,80,480,300,null_mut(),null_mut(),null_mut(),null_mut());
         assert!(!window.is_null());

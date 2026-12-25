@@ -22,7 +22,7 @@ function service({ remote = false, address = 'http://127.0.0.1:8765', schema, ho
     close() { this.closed = true }
   }
   const call = vm.runInNewContext('(' + source + ')', {
-    __VOICE_APPLICATION__: { remote_mode: remote, business_ready: true, voice_api_url: address },
+    __ASONAI_APPLICATION__: { remote_mode: remote, business_ready: true, voice_api_url: address },
     location: { origin: 'http://127.0.0.1:5173' }, URL, AbortSignal, WebSocket: Socket,
     setTimeout, clearTimeout,
     fetch: async (target, init = {}) => {

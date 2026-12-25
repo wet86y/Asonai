@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 import pytest
 
-from voice_terminal import download_sources as sources
+from asonai import download_sources as sources
 
 
 @pytest.fixture
@@ -164,7 +164,7 @@ def test_all_locked_resources_map_without_changing_identity():
                         "sha256": "654625c18ef0f0583441a3b811c20904f2cf30febb716f32e14810b8e6bb715c",
                         "normalization": "remove_one_final_line_feed",
                     }]
-    manifest = "https://github.com/wet86y/voice-terminal/releases/latest/download/update.json"
+    manifest = "https://github.com/wet86y/Asonai/releases/latest/download/update.json"
     assert sources.candidates(manifest) == [manifest]
     assert sources.candidates("https://private.example/resource") == ["https://private.example/resource"]
 

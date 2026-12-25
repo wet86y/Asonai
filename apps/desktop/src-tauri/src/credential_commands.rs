@@ -3,7 +3,7 @@ use super::Desktop;
 use serde_json::Value;
 use std::sync::Arc;
 use tauri::{State, WebviewWindow};
-use voice_desktop_common::credentials::{self, CredentialUpdate};
+use asonai_desktop_common::credentials::{self, CredentialUpdate};
 
 fn allowed(window: &WebviewWindow, desktop: &Desktop) -> Result<(), String> {
     super::trusted(window, desktop)?;
@@ -39,7 +39,7 @@ pub async fn audio_enhancements_settings(
             return Err("正在切换工作区，请稍后保存。".into());
         }
         let context = desktop.context().ok_or("请先选择工作区。")?;
-        voice_desktop_common::resources::audio_enhancements(&context.data, request.as_ref())
+        asonai_desktop_common::resources::audio_enhancements(&context.data, request.as_ref())
     })
     .await
     .map_err(|_| "音频增强设置处理失败。".to_string())?
@@ -166,7 +166,7 @@ pub async fn tts_selection_save(
         if !context.python.is_file() {
             return Err("请先下载 CPU（中央处理器）基础运行依赖，再保存语音目标。".into());
         }
-        voice_desktop_common::runtime::worker(
+        asonai_desktop_common::runtime::worker(
             &context,
             &context.python,
             "tts-selection",
@@ -224,7 +224,7 @@ pub async fn inference_selection_save(
         if !context.python.is_file() {
             return Err("请先准备 CPU（中央处理器）基础运行依赖，再保存推理选择。".into());
         }
-        voice_desktop_common::runtime::worker(
+        asonai_desktop_common::runtime::worker(
             &context,
             &context.python,
             "inference-selection",

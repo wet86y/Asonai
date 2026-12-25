@@ -91,7 +91,7 @@ use tauri::{
     webview::PageLoadEvent,
     Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
 };
-use voice_desktop_common::{
+use asonai_desktop_common::{
     windows::Job,
     workspace::{self, Locator},
     LaunchContext,
@@ -101,7 +101,7 @@ const APP_UPDATE_PROGRESS_EVENT: &str = "desktop://app-update-progress";
 const MAX_DESKTOP_CONTROL_MESSAGE_BYTES: usize = 512 * 1024; // MAX_DESKTOP_CONTROL_MESSAGE_BYTES（受管宿主控制消息最大字节数）。
 struct AppUpdateManager {
     status: Mutex<serde_json::Value>, // status（界面展示的更新阶段与进度）。
-    manifest: Mutex<Option<voice_desktop_common::app_update::AppUpdateManifest>>, // manifest（已校验的发行清单）。
+    manifest: Mutex<Option<asonai_desktop_common::app_update::AppUpdateManifest>>, // manifest（已校验的发行清单）。
     busy: AtomicBool,        // busy（更新任务互斥标记）。
     cancel: Arc<AtomicBool>, // cancel（安装器下载取消信号）。
 }
@@ -228,7 +228,7 @@ struct EncodedMediaControl {
 #[cfg(feature = "ssh-device")]
 fn encode_media_control(value: serde_json::Value) -> Result<EncodedMediaControl, String> {
     let encoded = serde_json::to_string(&value).map_err(|_| "客户端媒体回执编码失败。".to_string())?;
-    if encoded.len() > voice_desktop_common::device_protocol::MAX_CONTROL_BYTES {
+    if encoded.len() > asonai_desktop_common::device_protocol::MAX_CONTROL_BYTES {
         return Err("客户端媒体回执超过 16 KiB 字节上限。".into());
     }
     Ok(EncodedMediaControl{encoded,message:value})
@@ -237,7 +237,7 @@ fn encode_media_control(value: serde_json::Value) -> Result<EncodedMediaControl,
 #[cfg(feature = "ssh-device")]
 enum MediaReadEvent {
     Control { text:String,value:serde_json::Value,_budget:tokio::sync::OwnedSemaphorePermit },
-    Message(voice_desktop_common::ssh_device::SshMediaMessage), // message（主机媒体控制或下行数据）。
+    Message(asonai_desktop_common::ssh_device::SshMediaMessage), // message（主机媒体控制或下行数据）。
     Failed(String),                                             // failed（媒体读通道错误）。
 }
 
@@ -282,7 +282,7 @@ struct ClientTtsPlaybackLedger {
 #[derive(Clone)]
 struct RemotePlaybackStopReceipt {
     snapshot: serde_json::Value, // snapshot（原播放键已确认的控制终态）。
-    client_tts: Option<voice_desktop_common::device_protocol::ClientTtsPlaybackProgress>, // client_tts（直放停播时的精确采样进度）。
+    client_tts: Option<asonai_desktop_common::device_protocol::ClientTtsPlaybackProgress>, // client_tts（直放停播时的精确采样进度）。
 }
 
 #[cfg(feature = "ssh-device")]
@@ -307,7 +307,7 @@ const MAX_REMOTE_OPUS_DECODER_STATES: usize = 512; // MAX_REMOTE_OPUS_DECODER_ST
 #[cfg(feature = "ssh-device")]
 struct RemoteOpusPlaybackDecoder {
     #[cfg(all(windows, feature = "native-audio"))]
-    decoder: voice_desktop_common::native_opus::OpusDecoder, // decoder（该播放键独占的 48 kHz Opus 解码状态）。
+    decoder: asonai_desktop_common::native_opus::OpusDecoder, // decoder（该播放键独占的 48 kHz Opus 解码状态）。
     #[cfg(all(windows, feature = "native-audio"))]
     pre_skip_remaining: u32, // pre_skip_remaining（首包需丢弃的编码器预延迟样本数）。
 }
@@ -321,7 +321,7 @@ impl RemoteOpusPlaybackDecoder {
         #[cfg(all(windows, feature = "native-audio"))]
         {
             Ok(Self {
-                decoder: voice_desktop_common::native_opus::OpusDecoder::new(48_000)?,
+                decoder: asonai_desktop_common::native_opus::OpusDecoder::new(48_000)?,
                 pre_skip_remaining: pre_skip_samples,
             })
         }
@@ -387,7 +387,7 @@ struct RemotePlaybackControlState {
     connection_generation: u64, // connection_generation（固定媒体流连接代次）。
     executor_generation: u64,  // executor_generation（固定设备执行器代次）。
     interaction_generation: u64, // interaction_generation（固定语音媒体租约代次）。
-    downlink_codec: voice_desktop_common::device_protocol::AudioCodec, // downlink_codec（签名握手固定的下行编码模式）。
+    downlink_codec: asonai_desktop_common::device_protocol::AudioCodec, // downlink_codec（签名握手固定的下行编码模式）。
     downlink_encoder_pre_skip_samples: u32, // downlink_encoder_pre_skip_samples（下行首包应丢弃的预延迟样本数）。
     active_key: Option<String>,             // active_key（当前正在写入原生播放队列的播放键）。
     paused: bool,                           // paused（已由本机设备线程确认的暂停状态）。
@@ -400,7 +400,7 @@ struct RemotePlaybackControlState {
     pending_replacement: Option<RemoteReplacementBinding>, // pending_replacement（需按设备事实结算的单一替换事务）。
     samples: HashMap<String, (u32, u64)>,        // samples（各播放键采样率与实际接收入队采样数）。
     client_tts: HashMap<String, ClientTtsPlaybackLedger>, // client_tts（同一媒体租约内的直放采样台账）。
-    client_tts_cancellation: Option<(String, Vec<voice_desktop_common::client_tts::MiniMaxTtsCancellation>)>, // 同一播放键的生成及预取取消信号。
+    client_tts_cancellation: Option<(String, Vec<asonai_desktop_common::client_tts::MiniMaxTtsCancellation>)>, // 同一播放键的生成及预取取消信号。
     opus_decoders: HashMap<String, RemoteOpusPlaybackDecoder>, // opus_decoders（按播放键隔离的下行 Opus 解码状态）。
 }
 
@@ -590,7 +590,7 @@ fn floating_publisher_capability(normalized_origin: &str, epoch: u64) -> serde_j
 }
 
 struct Desktop {
-    privilege: Arc<voice_desktop_common::device_privilege::DevicePrivilegeService>, // privilege（本桌面实例唯一的设备权限服务）。
+    privilege: Arc<asonai_desktop_common::device_privilege::DevicePrivilegeService>, // privilege（本桌面实例唯一的设备权限服务）。
     context: Mutex<Option<LaunchContext>>, // context（产品模式的业务启动上下文）；预览模式不读取。
     initialization: Mutex<serde_json::Value>, // initialization（启动画面状态）。
     initialization_cancel: Arc<AtomicBool>, // initialization_cancel（本体展开取消信号）。
@@ -603,47 +603,47 @@ struct Desktop {
     instance_identifier: String, // instance_identifier（工作区单实例标识；演示单独隔离）。
     service: Mutex<Option<Service>>,
     #[cfg(feature = "ssh-device")]
-    device_receipt_journal: Mutex<Option<(PathBuf, Arc<voice_desktop_common::device_receipts::DeviceTaskReceiptJournal>)>>,
+    device_receipt_journal: Mutex<Option<(PathBuf, Arc<asonai_desktop_common::device_receipts::DeviceTaskReceiptJournal>)>>,
     #[cfg(feature = "ssh-device")]
     speaker_capture: Mutex<Option<Arc<speaker_capture::Recording>>>,
     #[cfg(feature = "ssh-device")]
     speaker_intents: Mutex<HashMap<String, speaker_capture::Intent>>, // speaker_capture（设备独占声纹录音）。
-    device_worker: Mutex<Option<voice_desktop_common::device_worker::ManagedWorker>>, // device_worker（设备工作进程）：独立于核心服务的受管生命周期。
+    device_worker: Mutex<Option<asonai_desktop_common::device_worker::ManagedWorker>>, // device_worker（设备工作进程）：独立于核心服务的受管生命周期。
     #[cfg(feature = "ssh-device")]
-    window_capture: voice_desktop_common::native_screen::WindowCaptureRuntime,
-    screen_capture: voice_desktop_common::native_screen::ScreenCaptureRuntime,
+    window_capture: asonai_desktop_common::native_screen::WindowCaptureRuntime,
+    screen_capture: asonai_desktop_common::native_screen::ScreenCaptureRuntime,
     #[cfg(feature = "ssh-device")]
-    remote_desktop_helper: Mutex<Option<voice_desktop_common::device_helper::DeviceHelper>>, // remote_desktop_helper（远端桌面辅助进程）：与录放音隔离。
+    remote_desktop_helper: Mutex<Option<asonai_desktop_common::device_helper::DeviceHelper>>, // remote_desktop_helper（远端桌面辅助进程）：与录放音隔离。
     #[cfg(feature = "ssh-device")]
-    ssh_device: Arc<voice_desktop_common::ssh_device::SshDeviceManager>, // ssh_device（SSH 设备管理器）：私钥仅由原生层读取。
+    ssh_device: Arc<asonai_desktop_common::ssh_device::SshDeviceManager>, // ssh_device（SSH 设备管理器）：私钥仅由原生层读取。
     #[cfg(feature = "ssh-device")]
     pairing_window: Mutex<
         Option<
-            Arc<std::sync::Mutex<Option<voice_desktop_common::device_pairing::PairingCodeWindow>>>,
+            Arc<std::sync::Mutex<Option<asonai_desktop_common::device_pairing::PairingCodeWindow>>>,
         >,
     >, // pairing_window（本机内存 OPAQUE 配对窗口，可原子关闭）。
     #[cfg(feature = "ssh-device")]
     pairing_listener:
-        tokio::sync::Mutex<Option<voice_desktop_common::device_pairing::PairingListener>>, // pairing_listener（受限局域网配对监听器）。
+        tokio::sync::Mutex<Option<asonai_desktop_common::device_pairing::PairingListener>>, // pairing_listener（受限局域网配对监听器）。
     #[cfg(feature = "ssh-device")]
     discovery_publication:
-        Mutex<Option<voice_desktop_common::device_discovery::DiscoveryPublication>>, // discovery_publication（当前 mDNS 公告租约）。
+        Mutex<Option<asonai_desktop_common::device_discovery::DiscoveryPublication>>, // discovery_publication（当前 mDNS 公告租约）。
     #[cfg(feature = "ssh-device")]
     client_discovery_started: AtomicBool, // client_discovery_started（每个桌面实例只运行一个客户端公告监督任务）。
     #[cfg(feature = "ssh-device")]
     remote_services: Mutex<Option<Arc<remote_services::RemoteServices>>>, // remote_services（广播开启期间的原生管理与文件回环服务）。
     #[cfg(feature = "ssh-device")]
-    service_endpoints: Arc<voice_desktop_common::service_endpoints::EndpointDirectory>, // service_endpoints（当前工作区正式服务端点目录）。
+    service_endpoints: Arc<asonai_desktop_common::service_endpoints::EndpointDirectory>, // service_endpoints（当前工作区正式服务端点目录）。
     #[cfg(feature = "ssh-device")]
     remote_import_transfers: Mutex<HashMap<String, Arc<AtomicBool>>>, // remote_import_transfers（客户端当前 FILE 上传及取消信号）。
     #[cfg(feature = "ssh-device")]
     discovery_targets: Mutex<
-        std::collections::HashMap<String, voice_desktop_common::device_discovery::DiscoveredDevice>,
+        std::collections::HashMap<String, asonai_desktop_common::device_discovery::DiscoveredDevice>,
     >, // discovery_targets（最近一次 mDNS 搜索结果，原生连接会回查此表）。
     discovery_search_expires_at_ms: AtomicU64, // discovery_search_expires_at_ms（最近一次发现结果的有限有效期）。
-    device_execution: voice_desktop_common::device_execution::DeviceExecutionManager,
+    device_execution: asonai_desktop_common::device_execution::DeviceExecutionManager,
     #[cfg(feature = "ssh-device")]
-    screen_observation: voice_desktop_common::observation_client::ObservationManager, // screen_observation（当前客户端持续观察周期）。
+    screen_observation: asonai_desktop_common::observation_client::ObservationManager, // screen_observation（当前客户端持续观察周期）。
     #[cfg(feature = "ssh-device")]
     remote_task_channel: Mutex<Option<RemoteDeviceTaskChannel>>, // remote_task_channel（当前远端设备任务通道）。
     #[cfg(feature = "ssh-device")]
@@ -662,7 +662,7 @@ struct Desktop {
     #[cfg(feature = "ssh-device")]
     remote_voice_forwarder: Mutex<Option<RemoteVoiceForwarder>>, // remote_voice_forwarder（本机 loopback 上受随机票据保护的语音事件 WebSocket 转发）。
     #[cfg(feature = "ssh-device")]
-    remote_dsh_console: tokio::sync::Mutex<Option<voice_desktop_common::dsh_console::DshConsoleForwarder>>, // remote_dsh_console（本机原生网页入口，不占用语音任务）。
+    remote_dsh_console: tokio::sync::Mutex<Option<asonai_desktop_common::dsh_console::DshConsoleForwarder>>, // remote_dsh_console（本机原生网页入口，不占用语音任务）。
     #[cfg(feature = "ssh-device")]
     remote_playback_control: tokio::sync::Mutex<RemotePlaybackControlState>, // remote_playback_control（任务通道与媒体流共用的播放控制状态）。
     #[cfg(feature = "ssh-device")]
@@ -671,7 +671,7 @@ struct Desktop {
     #[cfg(feature = "ssh-device")]
     gateway_control: device_operation::GatewayControl, // gateway_control（当前核心网关开关的私有管道回执）。
     #[cfg(feature = "ssh-device")]
-    broadcast_access: Mutex<Option<voice_desktop_common::system_feature::OpenSshServerStatus>>, // broadcast_access（当前广播生命周期内已核验的官方服务与精确规则）。
+    broadcast_access: Mutex<Option<asonai_desktop_common::system_feature::OpenSshServerStatus>>, // broadcast_access（当前广播生命周期内已核验的官方服务与精确规则）。
     broadcast_error: Mutex<Option<String>>, // broadcast_error（附属网络入口失败，不改变本地语音核心状态）。
     device_operation: device_operation::DeviceOperation, // device_operation（跨页面可读的互斥设备设置任务）。
     #[cfg(feature = "ssh-device")]
@@ -682,7 +682,7 @@ struct Desktop {
     device_gateway_status: Mutex<serde_json::Value>, // device_gateway_status（业务核心上报的共享网关启用、就绪及错误状态）。
     remote_client_connected: AtomicBool, // remote_client_connected（本机角色配置为远端客户端时已认证的固定主机连接）。
     locator: Option<Locator>,            // locator（当前工作区本地身份，不读写系统定位）。
-    workspace_guard: Mutex<Option<voice_desktop_common::installation::WorkspaceGuard>>, // workspace_guard（程序运行期间的本体互斥锁）。
+    workspace_guard: Mutex<Option<asonai_desktop_common::installation::WorkspaceGuard>>, // workspace_guard（程序运行期间的本体互斥锁）。
     workspace_busy: AtomicBool,  // workspace_busy（防止并行切换或迁移）。
     maintenance_gate: Mutex<()>, // maintenance_gate（维护准入锁）：更新与工作区交接互斥。
     log_export_busy: AtomicBool, // log_export_busy（防止重复打包日志）。
@@ -716,14 +716,14 @@ impl Desktop {
     fn receipt_journal_for(
         &self,
         data: &Path,
-    ) -> Result<Arc<voice_desktop_common::device_receipts::DeviceTaskReceiptJournal>, String> {
+    ) -> Result<Arc<asonai_desktop_common::device_receipts::DeviceTaskReceiptJournal>, String> {
         let mut slot = self.device_receipt_journal.lock().map_err(|error| error.to_string())?;
         if let Some((root, journal)) = slot.as_ref() {
             if root == data {
                 return Ok(journal.clone());
             }
         }
-        let journal = Arc::new(voice_desktop_common::device_receipts::DeviceTaskReceiptJournal::new(data.to_owned()));
+        let journal = Arc::new(asonai_desktop_common::device_receipts::DeviceTaskReceiptJournal::new(data.to_owned()));
         *slot = Some((data.to_owned(), journal.clone()));
         Ok(journal)
     }
@@ -883,7 +883,7 @@ impl Desktop {
             .get_webview_window("main")
             .or_else(|| app.get_webview_window("startup"))
             .map(|window| {
-                let _ = window.eval("window.dispatchEvent(new Event('voice-terminal:exiting'))");
+                let _ = window.eval("window.dispatchEvent(new Event('asonai:exiting'))");
                 true
             })
             .unwrap_or(false);
@@ -1131,7 +1131,7 @@ fn publish_floating_model(
     if let Some(windows) = app.try_state::<Arc<floating_windows::FloatingWindows>>() {
         windows.update_voice(&app, &projection["caption"], session_active)?;
     }
-    let _ = app.emit_to("floating", "voice-terminal:floating-model", projection);
+    let _ = app.emit_to("floating", "asonai:floating-model", projection);
     Ok(())
 }
 
@@ -1165,7 +1165,7 @@ fn return_to_workbench(
     trusted_floating(&window, &state)?;
     window
         .app_handle()
-        .emit_to("main", "voice-terminal:floating-workbench", ())
+        .emit_to("main", "asonai:floating-workbench", ())
         .map_err(|error| error.to_string())?;
     set_floating_mode(window.app_handle(), state.inner(), false)
 }
@@ -1185,7 +1185,7 @@ fn control_floating_session(
     }
     window
         .app_handle()
-        .emit_to("main", "voice-terminal:floating-control", action)
+        .emit_to("main", "asonai:floating-control", action)
         .map_err(|error| error.to_string())
 }
 
@@ -1206,7 +1206,7 @@ fn start_floating_drag(
 }
 
 fn device_runtime_status(state: &Desktop, data_root: &Path) -> serde_json::Value {
-    let snapshot = voice_desktop_common::device_config::inspect(data_root);
+    let snapshot = asonai_desktop_common::device_config::inspect(data_root);
     let core_ready = state
         .recovery
         .lock()
@@ -1228,9 +1228,9 @@ fn device_runtime_status(state: &Desktop, data_root: &Path) -> serde_json::Value
         .map(|value| value.clone())
         .unwrap_or(serde_json::Value::Null);
     let remote_client_selected =
-        snapshot.desired_role == Some(voice_desktop_common::device_config::Role::RemoteClient);
+        snapshot.desired_role == Some(asonai_desktop_common::device_config::Role::RemoteClient);
     let remote_client_connected = state.remote_client_connected.load(Ordering::Acquire);
-    let actual_role = voice_desktop_common::device_config::actual_role(
+    let actual_role = asonai_desktop_common::device_config::actual_role(
         service_alive,
         core_ready,
         gateway["enabled"] == true,
@@ -1277,7 +1277,7 @@ fn device_runtime_status(state: &Desktop, data_root: &Path) -> serde_json::Value
         "desired_role":snapshot.desired_role,"audio_mode":snapshot.audio_mode,"actual_role":actual_role,
         "core_ready":core_ready,"device_gateway":gateway,
         "remote_client_connected":remote_client_connected,
-        "config_accepted":voice_desktop_common::device_config::startup_block_reason(&snapshot).is_none() || remote_client_ready,
+        "config_accepted":asonai_desktop_common::device_config::startup_block_reason(&snapshot).is_none() || remote_client_ready,
         "error":runtime_error,
         "fields":{"config_state":"设备配置当前状态","device_id":"本机设备编号；缺少配置时为单机临时标识",
             "mode":"用户选择的本地运行或远程配对模式","broadcast_enabled":"本机广播开关保存状态",
@@ -1293,7 +1293,7 @@ fn device_runtime_status(state: &Desktop, data_root: &Path) -> serde_json::Value
 }
 
 fn mode_runtime_projection(
-    expected_mode: Option<voice_desktop_common::device_config::RunMode>,
+    expected_mode: Option<asonai_desktop_common::device_config::RunMode>,
     actual_role: &str,
     service_alive: bool,
     runtime_error: Option<String>,
@@ -1310,12 +1310,12 @@ fn mode_runtime_projection(
     } else if actual_mode.is_some_and(|value| {
         Some(value)
             == expected_mode.map(|mode| match mode {
-                voice_desktop_common::device_config::RunMode::Local => "local",
-                voice_desktop_common::device_config::RunMode::Remote => "remote",
+                asonai_desktop_common::device_config::RunMode::Local => "local",
+                asonai_desktop_common::device_config::RunMode::Remote => "remote",
             })
     }) {
         "ready"
-    } else if expected_mode == Some(voice_desktop_common::device_config::RunMode::Remote) {
+    } else if expected_mode == Some(asonai_desktop_common::device_config::RunMode::Remote) {
         "waiting_for_remote"
     } else if service_alive {
         "starting_local"
@@ -1356,8 +1356,8 @@ fn desktop_status(
             .as_ref()
             .is_some_and(remote_static_product_page_url)
         && state.context().is_some_and(|context| {
-            voice_desktop_common::device_config::inspect(&context.data).mode
-                == Some(voice_desktop_common::device_config::RunMode::Remote)
+            asonai_desktop_common::device_config::inspect(&context.data).mode
+                == Some(asonai_desktop_common::device_config::RunMode::Remote)
         });
     let ready = desktop_status_ready(
         state.mode,
@@ -1378,7 +1378,7 @@ fn desktop_status(
         "workspace_busy":state.workspace_busy.load(Ordering::Acquire),
         "initialization_failed":state.initialization.lock().unwrap()["failed"]==true,
         "initialization":*state.initialization.lock().unwrap(),
-        "runtime":state.context().and_then(|context|voice_desktop_common::runtime::status(&context).ok()),
+        "runtime":state.context().and_then(|context|asonai_desktop_common::runtime::status(&context).ok()),
         "device_runtime":state.context().map(|context|device_runtime_status(state.inner().as_ref(),&context.data)),
         "fields":{"role":"product（正式程序）或 ui-preview（隔离演示）","frontend_mode":"被授权的界面入口","development":"是否显式源码调试","ready":"受控远程静态入口已加载，或本机产品服务来源已建立","startup_skipped":"已选择跳过加载画面","runtime_recovery":"当前窗口的组件热更新与业务恢复","error":"启动失败原因","workspace_ready":"正式工作区已解析","workspace_busy":"正在切换或迁移","initialization_failed":"初始化失败标识","initialization":"启动阶段与进度","runtime":"本地语音环境状态","device_runtime":"设备配置、期望及实际模式、切换阶段与运行错误"}
     }))
@@ -1403,7 +1403,7 @@ async fn device_worker_start(
             }
             if slot.is_none() {
                 let helper = state.context().and_then(|context| packaged_device_helper_path(&context));
-                *slot = Some(voice_desktop_common::device_worker::ManagedWorker::start_with_helper_path(helper.as_deref())?);
+                *slot = Some(asonai_desktop_common::device_worker::ManagedWorker::start_with_helper_path(helper.as_deref())?);
             }
             if state.stopping.load(Ordering::Acquire) {
                 let retired = slot.take();
@@ -1419,21 +1419,21 @@ async fn device_worker_start(
     }).await.map_err(|error| error.to_string())?
 }
 
-fn ensure_device_worker(state: &Desktop) -> Result<voice_desktop_common::device_worker::WorkerClient, String> {
+fn ensure_device_worker(state: &Desktop) -> Result<asonai_desktop_common::device_worker::WorkerClient, String> {
     let mut slot = state.device_worker.lock().map_err(|error| error.to_string())?;
     if state.stopping.load(Ordering::Acquire) { return Err("应用正在退出".into()); }
     if slot.is_none() {
         let helper = state.context().and_then(|context| packaged_device_helper_path(&context));
-        *slot = Some(voice_desktop_common::device_worker::ManagedWorker::start_with_helper_path(helper.as_deref())?);
+        *slot = Some(asonai_desktop_common::device_worker::ManagedWorker::start_with_helper_path(helper.as_deref())?);
     }
     Ok(slot.as_ref().expect("工作进程已建立").client())
 }
 
-fn device_worker_client(state: &Desktop) -> Result<Option<voice_desktop_common::device_worker::WorkerClient>, String> {
+fn device_worker_client(state: &Desktop) -> Result<Option<asonai_desktop_common::device_worker::WorkerClient>, String> {
     Ok(state.device_worker.lock().map_err(|error| error.to_string())?.as_ref().map(|worker| worker.client()))
 }
 
-fn retire_device_worker_if_current(state: &Desktop, client: &voice_desktop_common::device_worker::WorkerClient) -> Result<(), String> {
+fn retire_device_worker_if_current(state: &Desktop, client: &asonai_desktop_common::device_worker::WorkerClient) -> Result<(), String> {
     let retired = {
         let mut slot = state.device_worker.lock().map_err(|error| error.to_string())?;
         if slot.as_ref().is_some_and(|worker| worker.client().is_same_worker(client)) { slot.take() } else { None }
@@ -1686,9 +1686,9 @@ fn device_config_status(
         return Err("只有正式程序可以读取设备角色配置。".into());
     }
     let context = state.context().ok_or("缺少正式工作区")?;
-    let snapshot = voice_desktop_common::device_config::inspect(&context.data);
-    let config = match voice_desktop_common::device_config::load_from_root(&context.data) {
-        voice_desktop_common::device_config::LoadResult::Valid(config) => {
+    let snapshot = asonai_desktop_common::device_config::inspect(&context.data);
+    let config = match asonai_desktop_common::device_config::load_from_root(&context.data) {
+        asonai_desktop_common::device_config::LoadResult::Valid(config) => {
             serde_json::to_value(config).ok()
         }
         _ => None,
@@ -1709,7 +1709,7 @@ async fn device_config_save(
     window: WebviewWindow,
     app: tauri::AppHandle,
     state: tauri::State<'_, Arc<Desktop>>,
-    mut config: voice_desktop_common::device_config::DeviceConfig, // config（设备角色、音频档及已确认主机身份）。
+    mut config: asonai_desktop_common::device_config::DeviceConfig, // config（设备角色、音频档及已确认主机身份）。
     preserve_invalid: Option<bool>, // preserve_invalid（明确确认后归档未知或损坏原件再修复）。
     select_host_id: Option<String>, // select_host_id（显式切换到已登记的服务端编号）。
 ) -> Result<serde_json::Value, String> {
@@ -1731,7 +1731,7 @@ async fn device_config_save(
             return Err("工作区或程序更新正在交接，请等待完成后保存设备设置。".into());
         }
         state.device_operation.begin(
-            if config.mode == voice_desktop_common::device_config::RunMode::Local {
+            if config.mode == asonai_desktop_common::device_config::RunMode::Local {
                 "local"
             } else {
                 "remote"
@@ -1740,22 +1740,22 @@ async fn device_config_save(
         )?
     };
     #[cfg(feature = "ssh-device")]
-    let publish_client = config.mode == voice_desktop_common::device_config::RunMode::Remote;
+    let publish_client = config.mode == asonai_desktop_common::device_config::RunMode::Remote;
     let outcome = async {
         let context = state.context().ok_or("缺少正式工作区")?;
-        let stored = voice_desktop_common::device_config::load_from_root(&context.data);
+        let stored = asonai_desktop_common::device_config::load_from_root(&context.data);
         if config.schema_version == 3 && config.other_paired_hosts.is_empty() {
-            config.schema_version = voice_desktop_common::device_config::SCHEMA_VERSION;
+            config.schema_version = asonai_desktop_common::device_config::SCHEMA_VERSION;
         }
         if let Some(id) = select_host_id {
-            if !matches!(&stored, voice_desktop_common::device_config::LoadResult::Valid(current) if current == &config)
-                || config.mode != voice_desktop_common::device_config::RunMode::Remote {
+            if !matches!(&stored, asonai_desktop_common::device_config::LoadResult::Valid(current) if current == &config)
+                || config.mode != asonai_desktop_common::device_config::RunMode::Remote {
                 return Err("服务端配置已变化，请刷新后再切换。".into());
             }
             let selected = config.other_paired_hosts.iter().find(|entry| entry.host.host_id.as_ref() == Some(&id))
                 .cloned().ok_or("所选服务端已不在登记列表中。")?;
             config.activate_host(selected.host, selected.reconnect_suspended_reason);
-        } else if let voice_desktop_common::device_config::LoadResult::Valid(current) = stored {
+        } else if let asonai_desktop_common::device_config::LoadResult::Valid(current) = stored {
             if current.other_paired_hosts != config.other_paired_hosts || current.host != config.host {
                 return Err("服务端登记已变化，请刷新设备设置后重试。".into());
             }
@@ -1804,11 +1804,11 @@ async fn device_pairing_remove(
         };
         let outcome = async {
             let context = state.context().ok_or("缺少正式工作区")?;
-            let voice_desktop_common::device_config::LoadResult::Valid(config) =
-                voice_desktop_common::device_config::load_from_root(&context.data) else {
+            let asonai_desktop_common::device_config::LoadResult::Valid(config) =
+                asonai_desktop_common::device_config::load_from_root(&context.data) else {
                 return Err("配对资料不可读，请刷新后重试。".into());
             };
-            if config.mode != voice_desktop_common::device_config::RunMode::Remote || config.find_host(&expected_host_id).is_none() {
+            if config.mode != asonai_desktop_common::device_config::RunMode::Remote || config.find_host(&expected_host_id).is_none() {
                 return Err("配对服务端已变化，未移除其他服务端的资料。".into());
             }
             if config.host.as_ref().and_then(|host| host.host_id.as_ref()) == Some(&expected_host_id) {
@@ -1816,9 +1816,9 @@ async fn device_pairing_remove(
                 stop_remote_device_runtime(state.inner()).await?;
             }
             operation.phase("removing_pairing", "正在清理该服务端的本机密钥与连接资料");
-            let snapshot = voice_desktop_common::device_config::remove_paired_host(
+            let snapshot = asonai_desktop_common::device_config::remove_paired_host(
                 &context.data, &expected_host_id,
-                |reference| voice_desktop_common::credentials::delete_device_ssh_key_at(Some(&context.data), reference),
+                |reference| asonai_desktop_common::credentials::delete_device_ssh_key_at(Some(&context.data), reference),
             )?;
             serde_json::to_value(snapshot).map_err(|_| "配对移除结果编码失败。".to_string())
         }.await;
@@ -1834,17 +1834,17 @@ async fn device_pairing_remove(
 
 /// device_core_restart_required（核心重启条件）：广播与本地共享角色由附属入口热交接。
 fn device_core_restart_required(
-    previous: Option<&voice_desktop_common::device_config::DeviceConfig>,
-    next: &voice_desktop_common::device_config::DeviceConfig,
+    previous: Option<&asonai_desktop_common::device_config::DeviceConfig>,
+    next: &asonai_desktop_common::device_config::DeviceConfig,
     force: bool,
 ) -> bool {
     force
         || previous.map_or(
-            next.mode == voice_desktop_common::device_config::RunMode::Remote,
+            next.mode == asonai_desktop_common::device_config::RunMode::Remote,
             |old| {
                 old.mode != next.mode
                     || old.device_id != next.device_id
-                    || next.mode == voice_desktop_common::device_config::RunMode::Remote
+                    || next.mode == asonai_desktop_common::device_config::RunMode::Remote
                         && !old.same_target(next)
             },
         )
@@ -1852,10 +1852,10 @@ fn device_core_restart_required(
 
 #[cfg(feature = "ssh-device")]
 fn remote_audio_preference_changes(
-    previous: Option<&voice_desktop_common::device_config::DeviceConfig>,
-    next: &voice_desktop_common::device_config::DeviceConfig,
+    previous: Option<&asonai_desktop_common::device_config::DeviceConfig>,
+    next: &asonai_desktop_common::device_config::DeviceConfig,
 ) -> (bool, bool) {
-    use voice_desktop_common::device_config::RunMode;
+    use asonai_desktop_common::device_config::RunMode;
     let Some(old) = previous.filter(|old| old.mode == RunMode::Remote && next.mode == RunMode::Remote
         && old.same_target(next)) else { return (false, false); };
     let task = old.client_online_tts_local != next.client_online_tts_local;
@@ -1877,8 +1877,8 @@ async fn with_remote_channel_transition<T>(
 async fn apply_remote_audio_preferences(
     state: Arc<Desktop>,
     app: tauri::AppHandle,
-    previous: Option<&voice_desktop_common::device_config::DeviceConfig>,
-    next: &voice_desktop_common::device_config::DeviceConfig,
+    previous: Option<&asonai_desktop_common::device_config::DeviceConfig>,
+    next: &asonai_desktop_common::device_config::DeviceConfig,
     operation: &device_operation::DeviceOperationGuard<'_>,
 ) -> Result<(), String> {
     let (task_changed, media_changed) = remote_audio_preference_changes(previous, next);
@@ -1916,12 +1916,12 @@ async fn apply_remote_audio_preferences(
 
 #[cfg(feature = "ssh-device")]
 fn state_gateway_endpoint(
-    directory: &voice_desktop_common::service_endpoints::EndpointDirectory,
+    directory: &asonai_desktop_common::service_endpoints::EndpointDirectory,
     row: &serde_json::Value,
     epoch: u64,
     revision: u64,
 ) {
-    use voice_desktop_common::service_endpoints::ServiceEndpoint;
+    use asonai_desktop_common::service_endpoints::ServiceEndpoint;
     let endpoint = (|| {
         let url = row["url"].as_str()?.parse::<tauri::Url>().ok()?;
         if url.scheme() != "http" || url.host_str() != Some("127.0.0.1")
@@ -1932,7 +1932,7 @@ fn state_gateway_endpoint(
         let pid = u32::try_from(row["pid"].as_u64()?).ok()?;
         let created = row["created_at"].as_f64()?;
         let generation = row["generation"].as_str()?;
-        let (actual_created, _) = voice_desktop_common::workspace::process_identity(pid).ok()??;
+        let (actual_created, _) = asonai_desktop_common::workspace::process_identity(pid).ok()??;
         // FILETIME（系统创建时间）转为 Unix（统一纪元）秒，与后端已核验报告比对。
         let actual_seconds = actual_created as f64 / 10_000_000.0 - 11_644_473_600.0;
         if !created.is_finite() || (created - actual_seconds).abs() > 2.0 { return None; }
@@ -1948,7 +1948,7 @@ fn state_gateway_endpoint(
 #[cfg(test)]
 mod gateway_endpoint_tests {
     use super::*;
-    use voice_desktop_common::service_endpoints::{BridgeChannel, EndpointDirectory};
+    use asonai_desktop_common::service_endpoints::{BridgeChannel, EndpointDirectory};
 
     #[test]
     fn private_gateway_reports_require_current_process_identity_and_endpoint_revision() {
@@ -1956,7 +1956,7 @@ mod gateway_endpoint_tests {
         let directory = EndpointDirectory::default();
         directory.begin_gateway_epoch(7);
         let pid = std::process::id();
-        let (created, _) = voice_desktop_common::workspace::process_identity(pid).unwrap().unwrap();
+        let (created, _) = asonai_desktop_common::workspace::process_identity(pid).unwrap().unwrap();
         let row = serde_json::json!({"url":format!("http://{}",listener.local_addr().unwrap()),
             "pid":pid,"created_at":created as f64 / 10_000_000.0 - 11_644_473_600.0,"generation":"voice-generation"});
         state_gateway_endpoint(&directory, &row, 7, 1);
@@ -2023,7 +2023,7 @@ async fn set_local_device_gateway(state: &Arc<Desktop>, enabled: bool) -> Result
 }
 
 #[cfg(feature = "ssh-device")]
-async fn publish_device_name(state: &Arc<Desktop>, config: &voice_desktop_common::device_config::DeviceConfig) -> Result<(), String> {
+async fn publish_device_name(state: &Arc<Desktop>, config: &asonai_desktop_common::device_config::DeviceConfig) -> Result<(), String> {
     let target = state.remote_task_channel.lock().map_err(|_| "设备通道状态不可用")?.as_ref()
         .filter(|channel| channel.running.load(Ordering::Acquire))
         .map(|channel|(channel.core_session_id.clone(),channel.connection_generation,channel.executor_generation));
@@ -2039,27 +2039,27 @@ async fn publish_device_name(state: &Arc<Desktop>, config: &voice_desktop_common
 async fn save_device_config_inner(
     app: tauri::AppHandle,
     state: Arc<Desktop>,
-    config: voice_desktop_common::device_config::DeviceConfig,
+    config: asonai_desktop_common::device_config::DeviceConfig,
     preserve_invalid: Option<bool>,
     operation: &device_operation::DeviceOperationGuard<'_>,
     force_restart: bool, // force_restart（启动参数显式要求把已保存模式重新应用到现有实例）。
 ) -> Result<serde_json::Value, String> {
     config.validate()?; // 非法配置必须在系统授权、停止监听或保存之前拒绝。
     let context = state.context().ok_or("缺少正式工作区")?;
-    voice_desktop_common::device_config::require_role_runtime(
+    asonai_desktop_common::device_config::require_role_runtime(
         config.desired_role,
         context.python.is_file(),
     )?;
-    let old_config = match voice_desktop_common::device_config::load_from_root(&context.data) {
-        voice_desktop_common::device_config::LoadResult::Valid(previous) => Some(previous),
-        voice_desktop_common::device_config::LoadResult::Missing => None,
-        voice_desktop_common::device_config::LoadResult::Invalid(error)
+    let old_config = match asonai_desktop_common::device_config::load_from_root(&context.data) {
+        asonai_desktop_common::device_config::LoadResult::Valid(previous) => Some(previous),
+        asonai_desktop_common::device_config::LoadResult::Missing => None,
+        asonai_desktop_common::device_config::LoadResult::Invalid(error)
             if preserve_invalid.unwrap_or(false) =>
         {
             let _ = error;
             None
         }
-        voice_desktop_common::device_config::LoadResult::Invalid(error) => {
+        asonai_desktop_common::device_config::LoadResult::Invalid(error) => {
             return Err(format!("已有设备配置无效且原件已保留：{error}"));
         }
     };
@@ -2082,14 +2082,14 @@ async fn save_device_config_inner(
             return Err("组件任务尚未结束，请等待任务完成后切换运行模式。".into());
         }
     }
-    if config.mode == voice_desktop_common::device_config::RunMode::Local
+    if config.mode == asonai_desktop_common::device_config::RunMode::Local
         && config.broadcast_enabled
         && !name_only_change
     {
         operation.phase("checking_components", "正在校验广播所需的本地组件");
         let component_context = context.clone();
         tauri::async_runtime::spawn_blocking(move || {
-            voice_desktop_common::resources::require_broadcast_readiness(&component_context)
+            asonai_desktop_common::resources::require_broadcast_readiness(&component_context)
         }).await.map_err(|_| "广播组件检查任务无法启动。".to_string())??;
         operation.phase(
             "preparing_access",
@@ -2097,7 +2097,7 @@ async fn save_device_config_inner(
         );
         // 合并 SSH（安全远程连接）与配对规则：由同一轮状态复核决定是否需要授权。
         let access = tauri::async_runtime::spawn_blocking(|| {
-            voice_desktop_common::system_feature::prepare_device_broadcast_access(true)
+            asonai_desktop_common::system_feature::prepare_device_broadcast_access(true)
         })
         .await
         .map_err(|_| "局域网受限防火墙准备任务无法启动。".to_string())??;
@@ -2129,7 +2129,7 @@ async fn save_device_config_inner(
             state.stop_service()?;
         }
     }
-    let snapshot = match voice_desktop_common::device_config::save_with_recovery(
+    let snapshot = match asonai_desktop_common::device_config::save_with_recovery(
         &context.data,
         &config,
         preserve_invalid.unwrap_or(false),
@@ -2138,7 +2138,7 @@ async fn save_device_config_inner(
         Err(error) => {
             if runtime_change
                 && old_config.as_ref().is_some_and(|previous| {
-                    previous.mode == voice_desktop_common::device_config::RunMode::Local
+                    previous.mode == asonai_desktop_common::device_config::RunMode::Local
                 })
             {
                 let _ = start_service(app.clone(), state.clone());
@@ -2150,7 +2150,7 @@ async fn save_device_config_inner(
         &state,
         "client.settings_saved",
         serde_json::json!({
-        "device_id":config.device_id,"mode":if config.mode == voice_desktop_common::device_config::RunMode::Remote {"remote"}else{"local"},
+        "device_id":config.device_id,"mode":if config.mode == asonai_desktop_common::device_config::RunMode::Remote {"remote"}else{"local"},
         "client_online_tts_local":config.client_online_tts_local,"audio_compression":config.audio_compression,
         "previous_client_online_tts_local":old_config.as_ref().map(|value| value.client_online_tts_local),
         "previous_audio_compression":old_config.as_ref().map(|value| value.audio_compression),"trigger":"device-config-save"}),
@@ -2167,7 +2167,7 @@ async fn save_device_config_inner(
         *state.error.lock().map_err(|_| "运行模式错误状态不可用。")? = None;
         match start_service(app.clone(), state.clone()) {
             Ok(()) => {
-                if config.mode == voice_desktop_common::device_config::RunMode::Remote {
+                if config.mode == asonai_desktop_common::device_config::RunMode::Remote {
                     *state
                         .initialization
                         .lock()
@@ -2181,7 +2181,7 @@ async fn save_device_config_inner(
             Err(error) => {
                 if let Some(previous) = old_config {
                     let restore =
-                        voice_desktop_common::device_config::save(&context.data, &previous);
+                        asonai_desktop_common::device_config::save(&context.data, &previous);
                     client_event(
                         &state,
                         "client.settings_restored",
@@ -2190,7 +2190,7 @@ async fn save_device_config_inner(
                         "result":if restore.is_ok(){"restored"}else{"failed"},"reason":"目标模式启动失败"}),
                     );
                     if restore.is_ok()
-                        && previous.mode == voice_desktop_common::device_config::RunMode::Local
+                        && previous.mode == asonai_desktop_common::device_config::RunMode::Local
                     {
                         let _ = start_service(app.clone(), state.clone());
                     }
@@ -2211,7 +2211,7 @@ async fn save_device_config_inner(
         }
     }
     #[cfg(feature = "ssh-device")]
-    if config.mode == voice_desktop_common::device_config::RunMode::Local
+    if config.mode == asonai_desktop_common::device_config::RunMode::Local
         && config.broadcast_enabled
     {
         if !runtime_change {
@@ -2244,7 +2244,7 @@ async fn save_device_config_inner(
     }
     #[cfg(feature = "ssh-device")]
     if name_only_change && !runtime_change {
-        if config.mode == voice_desktop_common::device_config::RunMode::Remote {
+        if config.mode == asonai_desktop_common::device_config::RunMode::Remote {
             publish_device_name(&state,&config).await?;
         } else if !config.broadcast_enabled && state.service_epoch.load(Ordering::Acquire) > 0 {
             set_local_device_gateway(&state,false).await?;
@@ -2269,9 +2269,9 @@ async fn device_inbound_status(
     #[cfg(feature = "ssh-device")]
     {
         let context = state.context().ok_or("缺少正式工作区")?;
-        let config = match voice_desktop_common::device_config::load_from_root(&context.data) {
-            voice_desktop_common::device_config::LoadResult::Valid(config)
-                if config.mode == voice_desktop_common::device_config::RunMode::Local => config,
+        let config = match asonai_desktop_common::device_config::load_from_root(&context.data) {
+            asonai_desktop_common::device_config::LoadResult::Valid(config)
+                if config.mode == asonai_desktop_common::device_config::RunMode::Local => config,
             _ => return Err("仅本地运行模式可读取入站客户端。".into()),
         };
         let discovery_available = config.broadcast_enabled
@@ -2281,13 +2281,13 @@ async fn device_inbound_status(
         let management = state.remote_services.lock().map_err(|_| "设备入口状态不可用。")?.as_ref()
             .and_then(|services| services.management_service());
         tauri::async_runtime::spawn_blocking(move || {
-            let store = voice_desktop_common::device_trust::DeviceTrustStore::open(&context.data)?;
+            let store = asonai_desktop_common::device_trust::DeviceTrustStore::open(&context.data)?;
             let trust = store.snapshot();
             if trust.state == "invalid" { return Err(trust.error.unwrap_or_else(|| "设备信任登记无效。".into())); }
             let discovered = if discovery_available {
-                voice_desktop_common::device_discovery::search_clients(&config.device_id, Duration::from_millis(1500))?
+                asonai_desktop_common::device_discovery::search_clients(&config.device_id, Duration::from_millis(1500))?
             } else { Vec::new() };
-            let devices = voice_desktop_common::device_discovery::inbound_clients(&trust, &discovered)?;
+            let devices = asonai_desktop_common::device_discovery::inbound_clients(&trust, &discovered)?;
             let mut devices = devices.iter().map(|device| serde_json::json!({"device_id":device.device_id,
                 "display_name":device.display_name,"online":device.online,"record_token":store.record_token(&device.device_id),
                 "removal_pending":false,
@@ -2342,13 +2342,13 @@ async fn control_local_inbound(state: &Arc<Desktop>, device_id: &str, action: &s
 async fn device_inbound_control(
     window: WebviewWindow, state: tauri::State<'_, Arc<Desktop>>,
     expected_host_id: String, device_id: String, expected_record_token: String,
-    action: voice_desktop_common::device_management_contract::ConnectionAction, confirmed: bool,
+    action: asonai_desktop_common::device_management_contract::ConnectionAction, confirmed: bool,
 ) -> Result<serde_json::Value, String> {
     trusted(&window, &state)?;
     if state.mode != FrontendMode::Product || !confirmed { return Err("请在正式程序中确认入站客户端操作。".into()); }
     #[cfg(feature = "ssh-device")]
     {
-        use voice_desktop_common::{device_config::{self, LoadResult, RunMode}, device_management_contract::ConnectionAction, device_trust::DeviceTrustStore};
+        use asonai_desktop_common::{device_config::{self, LoadResult, RunMode}, device_management_contract::ConnectionAction, device_trust::DeviceTrustStore};
         let operation = {
             let _gate = state.maintenance_gate.lock().map_err(|_| "维护操作锁不可用。")?;
             if state.stopping.load(Ordering::Acquire) || state.workspace_busy.load(Ordering::Acquire) || state.app_update.busy.load(Ordering::Acquire) {
@@ -2376,12 +2376,12 @@ async fn device_inbound_control(
                 let cleanup_token = trust.record_token(&device_id).ok_or("客户端撤销登记缺失。")?;
                 let cleanup_public_key = trust.snapshot().devices.into_iter().find(|record| record.device_id == device_id)
                     .ok_or("客户端撤销公钥缺失。")?.public_key;
-                let build = voice_desktop_common::resources::load(&context.installed_program().join("release.json"))?["build"].as_str()
+                let build = asonai_desktop_common::resources::load(&context.installed_program().join("release.json"))?["build"].as_str()
                     .filter(|value| !value.is_empty()).ok_or("正式程序缺少有效构建编号。")?.to_owned();
                 let executable = std::env::current_exe().map_err(|error| error.to_string())?;
-                let owner_sid = voice_desktop_common::system_feature::current_user_sid()?;
+                let owner_sid = asonai_desktop_common::system_feature::current_user_sid()?;
                 let workspace_id = context.workspace_id.clone(); let key_device_id = device_id.clone();
-                tauri::async_runtime::spawn_blocking(move || voice_desktop_common::system_feature::remove_project_device_key(
+                tauri::async_runtime::spawn_blocking(move || asonai_desktop_common::system_feature::remove_project_device_key(
                     &cleanup_public_key, &workspace_id, &key_device_id, &build, &executable, &owner_sid))
                     .await.map_err(|_| "客户端公钥清理任务无法启动。".to_string())??;
                 trust.remove_expected(&device_id, &cleanup_token)?;
@@ -2428,8 +2428,8 @@ async fn device_discovery_search(
         return Err("当前应用状态不能搜索局域网设备。".into());
     }
     let context = state.context().ok_or("缺少正式工作区")?;
-    if let voice_desktop_common::device_config::LoadResult::Invalid(error) =
-        voice_desktop_common::device_config::load_from_root(&context.data)
+    if let asonai_desktop_common::device_config::LoadResult::Invalid(error) =
+        asonai_desktop_common::device_config::load_from_root(&context.data)
     {
         return Err(error);
     }
@@ -2439,7 +2439,7 @@ async fn device_discovery_search(
             std::time::Duration::from_millis(timeout_ms.unwrap_or(3_000).clamp(1_000, 10_000));
         let desktop = state.inner().clone();
         let devices = tauri::async_runtime::spawn_blocking(move || {
-            voice_desktop_common::device_discovery::search(timeout)
+            asonai_desktop_common::device_discovery::search(timeout)
         })
         .await
         .map_err(|_| "局域网设备搜索任务无法启动。".to_string())??;
@@ -2462,7 +2462,7 @@ async fn device_discovery_search(
             .discovery_search_expires_at_ms
             .store(expires_at_ms, Ordering::Release);
         let result = serde_json::json!({
-            "protocol_version":voice_desktop_common::device_discovery::DISCOVERY_PROTOCOL_VERSION,
+            "protocol_version":asonai_desktop_common::device_discovery::DISCOVERY_PROTOCOL_VERSION,
             "devices":devices,
             "fields":{"protocol_version":"固定 mDNS 发现协议版本","devices":"搜索到的服务端身份、配对入口、能力及局域网地址记录"}
         });
@@ -2492,14 +2492,14 @@ async fn device_pairing_window_open(
             return Err("设备设置任务尚未完成，请等待广播就绪后再获取配对码。".into());
         }
         let context = state.context().ok_or("缺少正式工作区")?;
-        let config = match voice_desktop_common::device_config::load_from_root(&context.data) {
-            voice_desktop_common::device_config::LoadResult::Valid(config) => config,
-            voice_desktop_common::device_config::LoadResult::Missing => {
+        let config = match asonai_desktop_common::device_config::load_from_root(&context.data) {
+            asonai_desktop_common::device_config::LoadResult::Valid(config) => config,
+            asonai_desktop_common::device_config::LoadResult::Missing => {
                 return Err("请先保存本地运行模式和广播开关。".into())
             }
-            voice_desktop_common::device_config::LoadResult::Invalid(error) => return Err(error),
+            asonai_desktop_common::device_config::LoadResult::Invalid(error) => return Err(error),
         };
-        if config.mode != voice_desktop_common::device_config::RunMode::Local
+        if config.mode != asonai_desktop_common::device_config::RunMode::Local
             || !config.broadcast_enabled
         {
             return Err("配对窗口只在本地运行且已开启广播时可用。".into());
@@ -2529,7 +2529,7 @@ async fn device_pairing_window_open(
             .account_ssh_username
             .clone()
             .ok_or("无法从当前账户 SID 解析受支持的 OpenSSH 登录名；没有使用邮箱或用户目录名。")?;
-        let host_identity = voice_desktop_common::system_feature::open_ssh_server_identity(
+        let host_identity = asonai_desktop_common::system_feature::open_ssh_server_identity(
             status.effective_port.ok_or("微软 SSH 有效端口尚未验证。")?,
         )
         .await?;
@@ -2542,7 +2542,7 @@ async fn device_pairing_window_open(
             .lock()
             .map_err(|_| "配对窗口状态不可用。")? = None;
         let (code_window, opened) =
-            voice_desktop_common::device_pairing::PairingCodeWindow::open()?;
+            asonai_desktop_common::device_pairing::PairingCodeWindow::open()?;
         let window_slot = Arc::new(std::sync::Mutex::new(Some(code_window)));
         let addresses = status
             .local_lan_addresses
@@ -2550,7 +2550,7 @@ async fn device_pairing_window_open(
             .filter_map(|address| address.parse::<std::net::IpAddr>().ok())
             .collect::<Vec<_>>();
         let display_name = config.server_display_name();
-        let server_info = voice_desktop_common::device_pairing::PairingServerInfo {
+        let server_info = asonai_desktop_common::device_pairing::PairingServerInfo {
             host_id: config.device_id.clone(),
             display_name,
             username,
@@ -2585,7 +2585,7 @@ async fn device_pairing_window_open(
             .account_sid
             .clone()
             .ok_or("当前 Windows 账户 SID 不可用。")?;
-        let build = voice_desktop_common::resources::load(&context.installed_program().join("release.json"))?
+        let build = asonai_desktop_common::resources::load(&context.installed_program().join("release.json"))?
             .get("build")
             .and_then(serde_json::Value::as_str)
             .filter(|value| !value.is_empty())
@@ -2597,7 +2597,7 @@ async fn device_pairing_window_open(
         let pairing_desktop = Arc::downgrade(state.inner());
         let registering_window = window_slot.clone();
         let register: Arc<
-            dyn Fn(&voice_desktop_common::device_pairing::PairingIdentity) -> Result<(), String>
+            dyn Fn(&asonai_desktop_common::device_pairing::PairingIdentity) -> Result<(), String>
                 + Send
                 + Sync,
         > = Arc::new(move |identity| {
@@ -2630,7 +2630,7 @@ async fn device_pairing_window_open(
             );
             let result = (|| {
                 let mut trust =
-                    voice_desktop_common::device_trust::DeviceTrustStore::open(&data_root)?;
+                    asonai_desktop_common::device_trust::DeviceTrustStore::open(&data_root)?;
                 let snapshot = trust.snapshot();
                 if snapshot.state == "invalid" {
                     return Err("服务端设备信任文件无效且已保留；产品授权保持拒绝。".into());
@@ -2640,7 +2640,7 @@ async fn device_pairing_window_open(
                 });
                 // 此回调只在一次性配对码验证成功后执行；受管授权行按设备标记替换旧公钥。
                 let replace_identity = old_record.is_none_or(|record| record.public_key != identity.public_key);
-                voice_desktop_common::system_feature::install_project_device_key(
+                asonai_desktop_common::system_feature::install_project_device_key(
                     &identity.public_key,
                     &workspace_id,
                     &identity.device_id,
@@ -2664,7 +2664,7 @@ async fn device_pairing_window_open(
             operation.finish(result.as_ref().err().cloned());
             result
         });
-        let listener = voice_desktop_common::device_pairing::start_pairing_listener(
+        let listener = asonai_desktop_common::device_pairing::start_pairing_listener(
             &addresses,
             window_slot.clone(),
             server_info,
@@ -2733,10 +2733,10 @@ fn device_pairing_window_status(
             let window = slot.lock().map_err(|_| "配对窗口状态不可用。")?;
             let open = window
                 .as_ref()
-                .is_some_and(voice_desktop_common::device_pairing::PairingCodeWindow::is_open);
+                .is_some_and(asonai_desktop_common::device_pairing::PairingCodeWindow::is_open);
             let expires = window
                 .as_ref()
-                .map(voice_desktop_common::device_pairing::PairingCodeWindow::expires_in_ms)
+                .map(asonai_desktop_common::device_pairing::PairingCodeWindow::expires_in_ms)
                 .unwrap_or(0);
             (open, expires)
         } else {
@@ -2788,19 +2788,19 @@ async fn device_pairing_connect(
             return Err("配对码必须为六位数字。".into());
         }
         let context = state.context().ok_or("缺少正式工作区")?;
-        let previous = match voice_desktop_common::device_config::load_from_root(&context.data) {
-            voice_desktop_common::device_config::LoadResult::Valid(config)
-                if config.mode == voice_desktop_common::device_config::RunMode::Remote =>
+        let previous = match asonai_desktop_common::device_config::load_from_root(&context.data) {
+            asonai_desktop_common::device_config::LoadResult::Valid(config)
+                if config.mode == asonai_desktop_common::device_config::RunMode::Remote =>
             {
                 config
             }
-            voice_desktop_common::device_config::LoadResult::Valid(_) => {
+            asonai_desktop_common::device_config::LoadResult::Valid(_) => {
                 return Err("请先切换到远程配对模式。".into())
             }
-            voice_desktop_common::device_config::LoadResult::Missing => {
+            asonai_desktop_common::device_config::LoadResult::Missing => {
                 return Err("请先保存远程配对模式，再连接服务端。".into())
             },
-            voice_desktop_common::device_config::LoadResult::Invalid(error) => return Err(error),
+            asonai_desktop_common::device_config::LoadResult::Invalid(error) => return Err(error),
         };
         if app
             .try_state::<Arc<ResourceManager>>()
@@ -2827,13 +2827,13 @@ async fn device_pairing_connect(
             return Err("服务端协议版本不兼容或当前不可用；请更新服务端或重新搜索。".into());
         }
         let device_id = previous.device_id.clone();
-        let identity = voice_desktop_common::ssh_device::pairing_identity(&context.data, &previous, &host_id)?;
+        let identity = asonai_desktop_common::ssh_device::pairing_identity(&context.data, &previous, &host_id)?;
         let mut addresses = target
             .addresses
             .iter()
             .filter_map(|address| address.parse::<std::net::IpAddr>().ok())
             .filter(|address| {
-                voice_desktop_common::device_discovery::is_private_lan_address(*address)
+                asonai_desktop_common::device_discovery::is_private_lan_address(*address)
             })
             .collect::<Vec<_>>();
         addresses.sort();
@@ -2843,7 +2843,7 @@ async fn device_pairing_connect(
             return Err("服务端没有可用的私有局域网地址；没有尝试其他网络地址。".into());
         }
         let (server, connected_address) =
-            voice_desktop_common::device_pairing::connect_pairing_with_address(
+            asonai_desktop_common::device_pairing::connect_pairing_with_address(
                 &addresses,
                 target.pairing_port,
                 &pairing_code,
@@ -2856,13 +2856,13 @@ async fn device_pairing_connect(
             return Err("配对回执的服务端编号或 SSH 端口与刚才发现的设备不一致。".into());
         }
         if state.stopping.load(Ordering::Acquire)
-            || !matches!(voice_desktop_common::device_config::load_from_root(&context.data),
-                voice_desktop_common::device_config::LoadResult::Valid(ref current) if current == &previous)
+            || !matches!(asonai_desktop_common::device_config::load_from_root(&context.data),
+                asonai_desktop_common::device_config::LoadResult::Valid(ref current) if current == &previous)
         {
             return Err("配对期间设备配置已变化或应用正在退出；未覆盖新的设置。".into());
         }
         let mut config = previous;
-        config.activate_host(voice_desktop_common::device_config::HostTrust {
+        config.activate_host(asonai_desktop_common::device_config::HostTrust {
             host_id: Some(server.host_id.clone()),
             display_name: Some(server.display_name.clone()),
             addresses: addresses.iter().map(ToString::to_string).collect(),
@@ -2877,7 +2877,7 @@ async fn device_pairing_connect(
         identity.persist(&context.data)?;
         // 新目标已通过一次性配对验证，此时才交接旧会话；失败的配对保留旧连接。
         stop_remote_device_runtime(state.inner()).await?;
-        voice_desktop_common::device_config::save(&context.data, &config)?;
+        asonai_desktop_common::device_config::save(&context.data, &config)?;
         operation.phase("connecting", "配对身份已保存，正在连接已验证的服务端。");
         let host = config.host.as_ref().ok_or("配对后缺少已验证服务端身份。")?;
         let connection_error = state.ssh_device.connect_paired(host, &device_id, Duration::from_secs(15)).await.err();
@@ -2926,9 +2926,9 @@ async fn sync_local_discovery(state: Arc<Desktop>) -> Result<(), String> {
         return Err("当前应用状态不能发布局域网服务。".into());
     }
     let context = state.context().ok_or("缺少正式工作区")?;
-    let config = match voice_desktop_common::device_config::load_from_root(&context.data) {
-        voice_desktop_common::device_config::LoadResult::Valid(config) => config,
-        voice_desktop_common::device_config::LoadResult::Missing => {
+    let config = match asonai_desktop_common::device_config::load_from_root(&context.data) {
+        asonai_desktop_common::device_config::LoadResult::Valid(config) => config,
+        asonai_desktop_common::device_config::LoadResult::Missing => {
             if let Some(publication) = state
                 .discovery_publication
                 .lock()
@@ -2940,21 +2940,21 @@ async fn sync_local_discovery(state: Arc<Desktop>) -> Result<(), String> {
             stop_local_remote_services(&state).await?;
             return Ok(());
         }
-        voice_desktop_common::device_config::LoadResult::Invalid(error) => {
+        asonai_desktop_common::device_config::LoadResult::Invalid(error) => {
             if let Some(publication) = state.discovery_publication.lock().map_err(|_| "局域网公告状态不可用。")?.take() {
                 publication.stop()?;
             }
             return Err(error);
         }
     };
-    if config.mode == voice_desktop_common::device_config::RunMode::Remote {
+    if config.mode == asonai_desktop_common::device_config::RunMode::Remote {
         stop_local_remote_services(&state).await?;
         let previous = state.discovery_publication.lock().map_err(|_| "局域网公告状态不可用。")?.take();
         if let Some(host_id) = config.host.as_ref().and_then(|host| host.host_id.as_deref()) {
             let host_id = host_id.to_owned();
             let name = config.server_display_name();
             let publication = tauri::async_runtime::spawn_blocking(move || {
-                voice_desktop_common::device_discovery::refresh_client(previous, &config.device_id, &host_id, &name)
+                asonai_desktop_common::device_discovery::refresh_client(previous, &config.device_id, &host_id, &name)
             }).await.map_err(|_| "客户端状态公告任务无法启动。".to_string())??;
             *state.discovery_publication.lock().map_err(|_| "局域网公告状态不可用。")? = Some(publication);
         }
@@ -2994,7 +2994,7 @@ async fn sync_local_discovery(state: Arc<Desktop>) -> Result<(), String> {
         .map(|snapshot| snapshot["ready"] == true)
         .unwrap_or(false);
     let gateway_ready = gateway_ready && state.service_endpoints
-        .resolve(voice_desktop_common::service_endpoints::BridgeChannel::Gateway).is_ok();
+        .resolve(asonai_desktop_common::service_endpoints::BridgeChannel::Gateway).is_ok();
     let state_name = if gateway_ready { "ready" } else { "starting" };
     let remote_services_active = state
         .remote_services
@@ -3020,7 +3020,7 @@ async fn sync_local_discovery(state: Arc<Desktop>) -> Result<(), String> {
     }
     let component_context = context.clone();
     if let Err(error) = tauri::async_runtime::spawn_blocking(move || {
-        voice_desktop_common::resources::require_broadcast_readiness(&component_context)
+        asonai_desktop_common::resources::require_broadcast_readiness(&component_context)
     }).await.map_err(|_| "广播组件检查任务无法启动。".to_string())? {
         return Err(error);
     }
@@ -3034,7 +3034,7 @@ async fn sync_local_discovery(state: Arc<Desktop>) -> Result<(), String> {
         status
     } else {
         let status = tauri::async_runtime::spawn_blocking(|| {
-            voice_desktop_common::system_feature::prepare_device_broadcast_access(false)
+            asonai_desktop_common::system_feature::prepare_device_broadcast_access(false)
         })
         .await
         .map_err(|_| "SSH 服务状态检查任务无法启动。".to_string())??;
@@ -3049,8 +3049,8 @@ async fn sync_local_discovery(state: Arc<Desktop>) -> Result<(), String> {
         || epoch != state.service_epoch.load(Ordering::Acquire)
         || state.device_operation.snapshot()["revision"] != operation["revision"]
         || state.recovery.lock().map_err(|_| "运行状态不可用。")?.broadcast_ready != Some(true)
-        || voice_desktop_common::device_config::load_from_root(&context.data)
-            != voice_desktop_common::device_config::LoadResult::Valid(config.clone())
+        || asonai_desktop_common::device_config::load_from_root(&context.data)
+            != asonai_desktop_common::device_config::LoadResult::Valid(config.clone())
     {
         return Ok(()); // 丢弃耗时检查期间已过期的角色或公告，不能重新打开旧入口。
     }
@@ -3071,7 +3071,7 @@ async fn sync_local_discovery(state: Arc<Desktop>) -> Result<(), String> {
         .local_lan_addresses
         .iter()
         .filter_map(|address| address.parse::<std::net::IpAddr>().ok())
-        .filter(|address| voice_desktop_common::device_discovery::is_private_lan_address(*address))
+        .filter(|address| asonai_desktop_common::device_discovery::is_private_lan_address(*address))
         .collect::<Vec<_>>();
     if addresses.is_empty() {
         return Err("没有符合当前局域网范围的有效地址；未启动远程服务或发布设备公告。".into());
@@ -3097,14 +3097,14 @@ async fn sync_local_discovery(state: Arc<Desktop>) -> Result<(), String> {
     }
     let host_id = config.device_id.clone();
     let display_name = config.server_display_name();
-    let hostname = format!("voice-terminal-{token}.local.");
+    let hostname = format!("asonai-{token}.local.");
     let publication = tauri::async_runtime::spawn_blocking(move || {
-        voice_desktop_common::device_discovery::publish(
+        asonai_desktop_common::device_discovery::publish(
             &host_id,
             &display_name,
             &hostname,
             &addresses,
-            voice_desktop_common::device_pairing::DEFAULT_PAIRING_PORT,
+            asonai_desktop_common::device_pairing::DEFAULT_PAIRING_PORT,
             status.effective_port.unwrap_or(22),
             state_name,
             &["remote_management", "device_tasks", "audio"],
@@ -3128,8 +3128,8 @@ async fn sync_local_discovery(state: Arc<Desktop>) -> Result<(), String> {
         || epoch != state.service_epoch.load(Ordering::Acquire)
         || state.recovery.lock().map_err(|_| "运行状态不可用。")?.broadcast_ready != Some(true)
         || state.device_operation.snapshot()["revision"] != operation["revision"]
-        || voice_desktop_common::device_config::load_from_root(&context.data)
-            != voice_desktop_common::device_config::LoadResult::Valid(config.clone())
+        || asonai_desktop_common::device_config::load_from_root(&context.data)
+            != asonai_desktop_common::device_config::LoadResult::Valid(config.clone())
     {
         drop(publication);
         if !remote_services_active { remote_services.stop()?; }
@@ -3246,7 +3246,7 @@ async fn apply_saved_device_runtime(
             return Err("工作区或程序更新正在交接，请等待完成后切换设备模式。".into());
         }
         state.device_operation.begin(
-            if config.mode == voice_desktop_common::device_config::RunMode::Local {
+            if config.mode == asonai_desktop_common::device_config::RunMode::Local {
                 "local"
             } else {
                 "remote"
@@ -3254,7 +3254,7 @@ async fn apply_saved_device_runtime(
             config.broadcast_enabled,
         )?
     };
-    let local_core_missing = config.mode == voice_desktop_common::device_config::RunMode::Local
+    let local_core_missing = config.mode == asonai_desktop_common::device_config::RunMode::Local
         && state
             .service
             .lock()
@@ -3291,7 +3291,7 @@ async fn device_ssh_probe(
     }
     #[cfg(feature = "ssh-device")]
     {
-        let fingerprint = voice_desktop_common::ssh_device::probe_host_key(
+        let fingerprint = asonai_desktop_common::ssh_device::probe_host_key(
             &address,
             port,
             std::time::Duration::from_secs(10),
@@ -3325,7 +3325,7 @@ async fn device_ssh_identity_create(
         if state.ssh_device.connected().await {
             return Err("请先断开 SSH 主机连接，再轮换设备身份。".into());
         }
-        let identity = voice_desktop_common::ssh_device::create_device_identity_in(
+        let identity = asonai_desktop_common::ssh_device::create_device_identity_in(
             Some(&state.context().ok_or("缺少正式工作区")?.data),
             &device_id,
         )?;
@@ -3351,7 +3351,7 @@ fn device_ssh_identity_status(
     }
     #[cfg(feature = "ssh-device")]
     {
-        let identity = voice_desktop_common::ssh_device::device_identity_status_in(
+        let identity = asonai_desktop_common::ssh_device::device_identity_status_in(
             Some(&state.context().ok_or("缺少正式工作区")?.data),
             &device_id,
         )?;
@@ -3380,7 +3380,7 @@ async fn device_ssh_identity_delete(
         if state.ssh_device.connected().await {
             return Err("请先断开 SSH 主机连接，再删除设备身份。".into());
         }
-        voice_desktop_common::ssh_device::delete_device_identity_in(
+        asonai_desktop_common::ssh_device::delete_device_identity_in(
             Some(&state.context().ok_or("缺少正式工作区")?.data),
             &device_id,
         )
@@ -3411,7 +3411,7 @@ async fn device_ssh_transport_identity_import(
         if state.ssh_device.connected().await {
             return Err("导入 SSH 登录密钥前，请先断开主机连接。".into());
         }
-        let identity = voice_desktop_common::ssh_device::import_transport_identity_in(
+        let identity = asonai_desktop_common::ssh_device::import_transport_identity_in(
             Some(&state.context().ok_or("缺少正式工作区")?.data),
             Path::new(&path),
         )?;
@@ -3437,7 +3437,7 @@ fn device_ssh_transport_identity_status(
     }
     #[cfg(feature = "ssh-device")]
     {
-        let identity = voice_desktop_common::ssh_device::transport_identity_status_in(
+        let identity = asonai_desktop_common::ssh_device::transport_identity_status_in(
             Some(&state.context().ok_or("缺少正式工作区")?.data),
             &credential_ref,
         )?;
@@ -3466,7 +3466,7 @@ async fn device_ssh_transport_identity_delete(
         if state.ssh_device.connected().await {
             return Err("删除 SSH 登录密钥前，请先断开主机连接。".into());
         }
-        voice_desktop_common::ssh_device::delete_transport_identity_in(
+        asonai_desktop_common::ssh_device::delete_transport_identity_in(
             Some(&state.context().ok_or("缺少正式工作区")?.data),
             &credential_ref,
         )
@@ -3511,12 +3511,12 @@ async fn device_ssh_connect(
         let debug_call = agent_debug::window_operation(&window);
         let outcome = async {
         let context = state.context().ok_or("缺少正式工作区")?;
-        let config = match voice_desktop_common::device_config::load_from_root(&context.data) {
-            voice_desktop_common::device_config::LoadResult::Valid(config) => config,
-            voice_desktop_common::device_config::LoadResult::Missing => {
+        let config = match asonai_desktop_common::device_config::load_from_root(&context.data) {
+            asonai_desktop_common::device_config::LoadResult::Valid(config) => config,
+            asonai_desktop_common::device_config::LoadResult::Missing => {
                 return Err("尚未保存设备角色配置。".into());
             }
-            voice_desktop_common::device_config::LoadResult::Invalid(error) => return Err(error),
+            asonai_desktop_common::device_config::LoadResult::Invalid(error) => return Err(error),
         };
         let local_service_running = match state.service.lock() {
             Ok(mut service) => service
@@ -3525,7 +3525,7 @@ async fn device_ssh_connect(
             Err(_) => true,
         };
         if let Some(reason) =
-            voice_desktop_common::device_config::remote_client_connect_block_reason(
+            asonai_desktop_common::device_config::remote_client_connect_block_reason(
                 Some(config.desired_role),
                 local_service_running,
             )
@@ -3563,13 +3563,13 @@ async fn device_ssh_connect(
             if let Some(reason) = reason {
                 let mut paused = require_remote_request_context(state.inner(), &context.data, &config)?;
                 paused.reconnect_suspended_reason = Some(reason.into());
-                voice_desktop_common::device_config::save(&context.data, &paused)?;
+                asonai_desktop_common::device_config::save(&context.data, &paused)?;
                 return Err(format!("{error} 已保留旧配对资料，请在远程配对区域输入有效配对码重新配对。"));
             }
             return Err(error);
         }
-        if !matches!(voice_desktop_common::device_config::load_from_root(&context.data),
-            voice_desktop_common::device_config::LoadResult::Valid(ref current) if current.same_target(&config))
+        if !matches!(asonai_desktop_common::device_config::load_from_root(&context.data),
+            asonai_desktop_common::device_config::LoadResult::Valid(ref current) if current.same_target(&config))
         {
             let _ = state.ssh_device.disconnect().await;
             return Err("远端客户端配置在 SSH 认证期间发生变化；连接已关闭。".into());
@@ -3577,7 +3577,7 @@ async fn device_ssh_connect(
         state.remote_client_connected.store(true, Ordering::Release);
         Ok(
             serde_json::json!({"state":"ready","device_id":device_id,"address":host.address,"port":host.port,
-            "host_key_sha256":host.host_key_sha256,"gateway_port":voice_desktop_common::ssh_device::DEFAULT_GATEWAY_PORT,
+            "host_key_sha256":host.host_key_sha256,"gateway_port":asonai_desktop_common::ssh_device::DEFAULT_GATEWAY_PORT,
             "transport_credential_ref":transport_credential_ref,
             "fields":{"state":"原生 SSH 设备连接状态","device_id":"本机设备编号","address":"已连接主机名称或 IP 地址",
                 "port":"SSH 端口","host_key_sha256":"已确认的主机公钥指纹","gateway_port":"业务请求地址的兼容端口，实际监听由服务端解析",
@@ -3620,14 +3620,14 @@ async fn device_ssh_pairing_request(
     #[cfg(feature = "ssh-device")]
     {
         let context = state.context().ok_or("缺少正式工作区")?;
-        let config = match voice_desktop_common::device_config::load_from_root(&context.data) {
-            voice_desktop_common::device_config::LoadResult::Valid(config) => config,
-            voice_desktop_common::device_config::LoadResult::Missing => {
+        let config = match asonai_desktop_common::device_config::load_from_root(&context.data) {
+            asonai_desktop_common::device_config::LoadResult::Valid(config) => config,
+            asonai_desktop_common::device_config::LoadResult::Missing => {
                 return Err("尚未保存设备角色配置。".into());
             }
-            voice_desktop_common::device_config::LoadResult::Invalid(error) => return Err(error),
+            asonai_desktop_common::device_config::LoadResult::Invalid(error) => return Err(error),
         };
-        if config.desired_role != voice_desktop_common::device_config::Role::RemoteClient {
+        if config.desired_role != asonai_desktop_common::device_config::Role::RemoteClient {
             return Err("只有远端客户端角色可以提交设备配对申请。".into());
         }
         let _host = config.host.ok_or("远端客户端配置缺少已确认主机身份")?;
@@ -3829,19 +3829,19 @@ async fn device_ssh_management_request(
             return Err("远程业务参数必须是小于 512 KiB 的 JSON 对象。".into());
         }
         let context = state.context().ok_or("缺少正式工作区")?;
-        let config = match voice_desktop_common::device_config::load_from_root(&context.data) {
-            voice_desktop_common::device_config::LoadResult::Valid(config)
-                if config.mode == voice_desktop_common::device_config::RunMode::Remote =>
+        let config = match asonai_desktop_common::device_config::load_from_root(&context.data) {
+            asonai_desktop_common::device_config::LoadResult::Valid(config)
+                if config.mode == asonai_desktop_common::device_config::RunMode::Remote =>
             {
                 config
             }
-            voice_desktop_common::device_config::LoadResult::Valid(_) => {
+            asonai_desktop_common::device_config::LoadResult::Valid(_) => {
                 return Err("只有远程配对模式可以提交服务端业务操作。".into());
             }
-            voice_desktop_common::device_config::LoadResult::Missing => {
+            asonai_desktop_common::device_config::LoadResult::Missing => {
                 return Err("尚未保存远程配对设备配置。".into());
             }
-            voice_desktop_common::device_config::LoadResult::Invalid(error) => return Err(error),
+            asonai_desktop_common::device_config::LoadResult::Invalid(error) => return Err(error),
         };
         let expected_config = config.clone();
         let host = config.host.ok_or("远程配置缺少配对服务端身份。")?;
@@ -3854,7 +3854,7 @@ async fn device_ssh_management_request(
         }
         let request_id = match request_id {
             Some(value)
-                if voice_desktop_common::device_management_contract::valid_request_id(&value) =>
+                if asonai_desktop_common::device_management_contract::valid_request_id(&value) =>
             {
                 value
             }
@@ -3891,7 +3891,7 @@ async fn device_ssh_management_request(
                         let transition = state.device_operation.begin("remote", false)?;
                         let mut paused = require_remote_request_context(state.inner(), &context.data, &expected_config)?;
                         paused.reconnect_suspended_reason = Some(reason.into());
-                        voice_desktop_common::device_config::save(&context.data, &paused)?;
+                        asonai_desktop_common::device_config::save(&context.data, &paused)?;
                         stop_remote_device_runtime(state.inner()).await?;
                         transition.finish(None);
                         return Err(format!("{error} 已保留旧配对资料，请输入有效配对码重新配对。"));
@@ -4037,10 +4037,10 @@ async fn device_ssh_management_request(
 fn require_remote_request_context(
     state: &Arc<Desktop>,
     data: &std::path::Path,
-    config: &voice_desktop_common::device_config::DeviceConfig,
-) -> Result<voice_desktop_common::device_config::DeviceConfig, String> {
+    config: &asonai_desktop_common::device_config::DeviceConfig,
+) -> Result<asonai_desktop_common::device_config::DeviceConfig, String> {
     if !state.stopping.load(Ordering::Acquire) && state.context().is_some_and(|current| current.data == data) {
-        if let voice_desktop_common::device_config::LoadResult::Valid(current) = voice_desktop_common::device_config::load_from_root(data) {
+        if let asonai_desktop_common::device_config::LoadResult::Valid(current) = asonai_desktop_common::device_config::load_from_root(data) {
             // 非当前目标的登记清理不影响当前业务请求；写回时保留最新的其他登记。
             if current.same_target(config) { return Ok(current); }
         }
@@ -4052,10 +4052,10 @@ fn require_remote_request_context(
 #[cfg(feature = "ssh-device")]
 async fn consume_connection_notice(
     state: &Arc<Desktop>, data: &std::path::Path,
-    expected: &voice_desktop_common::device_config::DeviceConfig,
-    response: &voice_desktop_common::device_management_contract::RemoteManagementResponse,
+    expected: &asonai_desktop_common::device_config::DeviceConfig,
+    response: &asonai_desktop_common::device_management_contract::RemoteManagementResponse,
 ) -> Result<bool, String> {
-    use voice_desktop_common::{device_config, device_management_contract::{ConnectionAction, ConnectionNotice}};
+    use asonai_desktop_common::{device_config, device_management_contract::{ConnectionAction, ConnectionNotice}};
     let host_id = expected.host.as_ref().and_then(|host| host.host_id.as_deref()).ok_or("配对服务端身份缺失。")?;
     let Some(notice) = ConnectionNotice::from_response(response, host_id, &expected.device_id)? else { return Ok(false); };
     let operation = state.device_operation.begin("remote", false)?;
@@ -4074,7 +4074,7 @@ async fn consume_connection_notice(
         if notice.action == ConnectionAction::Remove {
             require_remote_request_context(state, data, &paused)?;
             device_config::remove_paired_host(data, host_id,
-                |reference| voice_desktop_common::credentials::delete_device_ssh_key_at(Some(data), reference))?;
+                |reference| asonai_desktop_common::credentials::delete_device_ssh_key_at(Some(data), reference))?;
         }
         client_event(state, "client.disconnected", serde_json::json!({"reason":if notice.action == ConnectionAction::Remove { "server_removed_pairing" } else { "server_disconnected" }}));
         Ok::<_, String>(true)
@@ -4101,8 +4101,8 @@ async fn remote_core_management_request(
     operation: &str,
     arguments: serde_json::Value,
 ) -> Result<serde_json::Value, String> {
-    if !voice_desktop_common::device_management_contract::valid_request_id(request_id)
-        || !voice_desktop_common::device_management_contract::valid_host_id(target_host_id)
+    if !asonai_desktop_common::device_management_contract::valid_request_id(request_id)
+        || !asonai_desktop_common::device_management_contract::valid_host_id(target_host_id)
         || !matches!(
             operation,
             "product.devices.name" | "tts.assets.import.prepare"
@@ -4198,10 +4198,10 @@ async fn remote_core_management_request(
 /// validate_tts_asset_upload_receipt（校验 TTS 上传回执）：校验原传输编号、长度与小写摘要。
 #[cfg(feature = "ssh-device")]
 fn validate_tts_asset_upload_receipt(
-    receipt: voice_desktop_common::ssh_device::SftpTransferReceipt,
+    receipt: asonai_desktop_common::ssh_device::SftpTransferReceipt,
     transfer_id: &str,
     expected_bytes: u64,
-) -> Result<voice_desktop_common::ssh_device::SftpTransferReceipt, String> {
+) -> Result<asonai_desktop_common::ssh_device::SftpTransferReceipt, String> {
     let valid_sha256 = receipt.sha256.len() == 64
         && receipt
             .sha256
@@ -4224,11 +4224,11 @@ async fn recover_tts_asset_upload_receipt<F, Fut>(
     expected_bytes: u64,
     first_error: &str,
     retry_upload: F,
-) -> Result<voice_desktop_common::ssh_device::SftpTransferReceipt, String>
+) -> Result<asonai_desktop_common::ssh_device::SftpTransferReceipt, String>
 where
     F: FnOnce() -> Fut,
     Fut: std::future::Future<
-        Output = Result<voice_desktop_common::ssh_device::SftpTransferReceipt, String>,
+        Output = Result<asonai_desktop_common::ssh_device::SftpTransferReceipt, String>,
     >,
 {
     let receipt = retry_upload().await.map_err(|_| {
@@ -4290,19 +4290,19 @@ async fn device_ssh_tts_asset_import(
             return Err("服务端 TTS 音色库或固定导入用途无效。".into());
         }
         let context = state.context().ok_or("缺少正式工作区")?;
-        let config = match voice_desktop_common::device_config::load_from_root(&context.data) {
-            voice_desktop_common::device_config::LoadResult::Valid(config)
-                if config.mode == voice_desktop_common::device_config::RunMode::Remote =>
+        let config = match asonai_desktop_common::device_config::load_from_root(&context.data) {
+            asonai_desktop_common::device_config::LoadResult::Valid(config)
+                if config.mode == asonai_desktop_common::device_config::RunMode::Remote =>
             {
                 config
             }
-            voice_desktop_common::device_config::LoadResult::Valid(_) => {
+            asonai_desktop_common::device_config::LoadResult::Valid(_) => {
                 return Err("请先切换到远程配对模式。".into())
             }
-            voice_desktop_common::device_config::LoadResult::Missing => {
+            asonai_desktop_common::device_config::LoadResult::Missing => {
                 return Err("尚未保存远程配对配置。".into())
             }
-            voice_desktop_common::device_config::LoadResult::Invalid(error) => return Err(error),
+            asonai_desktop_common::device_config::LoadResult::Invalid(error) => return Err(error),
         };
         if !state.ssh_device.connected().await {
             return Err("服务端连接已断开；音频文件未选择或上传。".into());
@@ -4324,7 +4324,7 @@ async fn device_ssh_tts_asset_import(
             (channel.connection_generation, channel.executor_generation, channel.core_session_id.clone())
         };
         let selected =
-            tauri::async_runtime::spawn_blocking(voice_desktop_common::native_ui::choose_tts_asset)
+            tauri::async_runtime::spawn_blocking(asonai_desktop_common::native_ui::choose_tts_asset)
                 .await
                 .map_err(|_| "客户端本机音频选择器无法启动。")??;
         let Some(local_path) = selected else {
@@ -4332,7 +4332,7 @@ async fn device_ssh_tts_asset_import(
                 serde_json::json!({"cancelled":true,"fields":{"cancelled":"用户取消客户端本机参考音频选择"}}),
             );
         };
-        voice_desktop_common::device_file_channel::reject_reparse_chain(&local_path)?;
+        asonai_desktop_common::device_file_channel::reject_reparse_chain(&local_path)?;
         let metadata = std::fs::symlink_metadata(&local_path)
             .map_err(|_| "客户端所选音频文件不可访问。".to_string())?;
         if metadata.file_type().is_symlink() || !metadata.is_file() {
@@ -4388,7 +4388,7 @@ async fn device_ssh_tts_asset_import(
             .get("transfer_id")
             .and_then(serde_json::Value::as_str)
             .filter(|value| {
-                voice_desktop_common::device_management_contract::valid_request_id(value)
+                asonai_desktop_common::device_management_contract::valid_request_id(value)
             })
             .ok_or("服务端没有签发有效 TTS 文件传输编号。")?
             .to_owned();
@@ -4518,19 +4518,19 @@ async fn device_ssh_import_start(
         }
         lan_update::require_compatible(&state).await?;
         let context = state.context().ok_or("缺少正式工作区")?;
-        let config = match voice_desktop_common::device_config::load_from_root(&context.data) {
-            voice_desktop_common::device_config::LoadResult::Valid(config)
-                if config.mode == voice_desktop_common::device_config::RunMode::Remote =>
+        let config = match asonai_desktop_common::device_config::load_from_root(&context.data) {
+            asonai_desktop_common::device_config::LoadResult::Valid(config)
+                if config.mode == asonai_desktop_common::device_config::RunMode::Remote =>
             {
                 config
             }
-            voice_desktop_common::device_config::LoadResult::Valid(_) => {
+            asonai_desktop_common::device_config::LoadResult::Valid(_) => {
                 return Err("请先切换到远程配对模式。".into())
             }
-            voice_desktop_common::device_config::LoadResult::Missing => {
+            asonai_desktop_common::device_config::LoadResult::Missing => {
                 return Err("尚未保存远程配对配置。".into())
             }
-            voice_desktop_common::device_config::LoadResult::Invalid(error) => return Err(error),
+            asonai_desktop_common::device_config::LoadResult::Invalid(error) => return Err(error),
         };
         if config.host.as_ref().and_then(|host|host.host_id.as_deref()) != expected_host_id.as_deref() || expected_management_generation.is_none() {
             return Err("资源导入目标已切换，已取消文件选择".into());
@@ -4558,7 +4558,7 @@ async fn device_ssh_import_start(
         }
         let selection_resource = resource_id.clone();
         let sources = tauri::async_runtime::spawn_blocking(move || {
-            voice_desktop_common::native_ui::choose_resource(selection_resource.as_deref())
+            asonai_desktop_common::native_ui::choose_resource(selection_resource.as_deref())
         })
         .await
         .map_err(|_| "客户端资源来源选择器无法启动。")??;
@@ -4596,7 +4596,7 @@ async fn device_ssh_import_start(
         }
         let source_id = reservation.body["source_id"]
             .as_str()
-            .filter(|value| voice_desktop_common::remote_import_contract::valid_source_id(value))
+            .filter(|value| asonai_desktop_common::remote_import_contract::valid_source_id(value))
             .ok_or("服务端来源预留回执缺少有效编号。")?
             .to_owned();
         let transfer_id = format!("remote-import-{request_id}");
@@ -4849,15 +4849,15 @@ async fn remote_desktop_helper_call(
     arguments: serde_json::Value,
     timeout_ms: u32,
 ) -> Result<serde_json::Value, String> {
-    remote_desktop_call_guarded(state, request_id, operation, arguments, timeout_ms, None, voice_desktop_common::device_privilege::Owner::Probe).await
+    remote_desktop_call_guarded(state, request_id, operation, arguments, timeout_ms, None, asonai_desktop_common::device_privilege::Owner::Probe).await
 }
 
 #[cfg(feature = "ssh-device")]
 async fn remote_desktop_call_guarded(
     state: Arc<Desktop>, request_id: String, operation: String,
     arguments: serde_json::Value, timeout_ms: u32,
-    guard: Option<voice_desktop_common::device_helper::BatchGuard>,
-    owner: voice_desktop_common::device_privilege::Owner,
+    guard: Option<asonai_desktop_common::device_helper::BatchGuard>,
+    owner: asonai_desktop_common::device_privilege::Owner,
 ) -> Result<serde_json::Value, String> {
     if state.stopping.load(Ordering::Acquire) {
         return Err("应用正在退出，远端桌面任务结果未知。".into());
@@ -4865,13 +4865,13 @@ async fn remote_desktop_call_guarded(
     let context = state.context().ok_or("缺少正式工作区")?;
     let helper_path = packaged_device_helper_path(&context).ok_or("缺少已安装原生桌面组件。")?;
     tauri::async_runtime::spawn_blocking(move || {
-        if voice_desktop_common::device_privilege::DevicePrivilegeService::manages(&operation) {
+        if asonai_desktop_common::device_privilege::DevicePrivilegeService::manages(&operation) {
             return state.privilege.call(&helper_path,owner,&request_id,&operation,&arguments,
                 Duration::from_millis(timeout_ms.into()),guard.as_ref());
         }
         let mut slot = state.remote_desktop_helper.lock().map_err(|error| error.to_string())?;
         if slot.is_none() {
-            *slot = Some(voice_desktop_common::device_helper::DeviceHelper::start(&helper_path)?);
+            *slot = Some(asonai_desktop_common::device_helper::DeviceHelper::start(&helper_path)?);
         }
         let helper = slot.as_mut().expect("远端桌面辅助进程已建立");
         let response = helper.call_guarded(
@@ -4887,8 +4887,8 @@ async fn remote_desktop_call_guarded(
 #[cfg(feature = "ssh-device")]
 async fn capture_remote_screen_file(
     state: Arc<Desktop>,
-    task: &voice_desktop_common::ssh_device::RemoteDeviceTask,
-) -> Result<voice_desktop_common::ssh_device::RemoteDeviceTaskResult, String> {
+    task: &asonai_desktop_common::ssh_device::RemoteDeviceTask,
+) -> Result<asonai_desktop_common::ssh_device::RemoteDeviceTaskResult, String> {
     use serde_json::{json, Value};
     let arguments = task.arguments.as_object().ok_or("截屏任务参数必须是对象。")?;
     let transfer_id = arguments.get("transfer_id").and_then(Value::as_str)
@@ -4906,12 +4906,12 @@ async fn capture_remote_screen_file(
     }
     let capture_state = state.clone();
     let (data, capture) = tauri::async_runtime::spawn_blocking(move ||
-        voice_desktop_common::native_screen::capture_with_runtime(&capture_state.screen_capture,
+        asonai_desktop_common::native_screen::capture_with_runtime(&capture_state.screen_capture,
             max_side as i32, (crop_width as i32, crop_height as i32)))
         .await.map_err(|error| error.to_string())??;
     let bytes=data.len() as u64;
-    if bytes <= voice_desktop_common::business_channel::DELIVERY_BYTES {
-        return voice_desktop_common::ssh_device::RemoteDeviceTaskResult::with_material(data,
+    if bytes <= asonai_desktop_common::business_channel::DELIVERY_BYTES {
+        return asonai_desktop_common::ssh_device::RemoteDeviceTaskResult::with_material(data,
             json!({"transfer_id":transfer_id,"capture":capture}));
     }
     let receipt = state.ssh_device.device_file_upload_bytes(
@@ -4921,7 +4921,7 @@ async fn capture_remote_screen_file(
     if receipt.path != format!("transfer:{transfer_id}") || receipt.bytes != bytes {
         return Err("双图文件上传回执与原任务不匹配。".into());
     }
-    Ok(voice_desktop_common::ssh_device::RemoteDeviceTaskResult { material: None, succeeded: true,
+    Ok(asonai_desktop_common::ssh_device::RemoteDeviceTaskResult { material: None, succeeded: true,
         result: json!({"transfer_id":transfer_id,"bytes":receipt.bytes,"sha256":receipt.sha256,"capture":capture,
         "fields":{"transfer_id":"原双图上传编号","bytes":"双图的完整字节数","sha256":"完整双图文件摘要",
         "capture":"产生双图时的屏幕与裁剪信息"}}) })
@@ -4930,33 +4930,33 @@ async fn capture_remote_screen_file(
 #[cfg(feature = "ssh-device")]
 async fn execute_observation_task(
     state: Arc<Desktop>,
-    task: &voice_desktop_common::ssh_device::RemoteDeviceTask,
+    task: &asonai_desktop_common::ssh_device::RemoteDeviceTask,
 ) -> Result<serde_json::Value, String> {
     observation_channel::start(state, task).await
 }
 
 #[cfg(feature = "ssh-device")]
-async fn collect_remote_device_material(state: Arc<Desktop>, task: &voice_desktop_common::ssh_device::RemoteDeviceTask)
-    -> Result<voice_desktop_common::ssh_device::RemoteDeviceTaskResult, String> {
+async fn collect_remote_device_material(state: Arc<Desktop>, task: &asonai_desktop_common::ssh_device::RemoteDeviceTask)
+    -> Result<asonai_desktop_common::ssh_device::RemoteDeviceTaskResult, String> {
     let mut args = task.arguments.clone();
     let ticket = args.as_object_mut().and_then(|v| v.remove("transfer_id")).ok_or("缺少资料传输编号")?;
     let section = args["section"].as_str().ok_or("缺少设备资料分项")?;
     let (bytes, facts) = if section == "cursor" {
         tauri::async_runtime::spawn_blocking(move ||
-            voice_desktop_common::native_screen::capture_cursor_material(&state.screen_capture))
+            asonai_desktop_common::native_screen::capture_cursor_material(&state.screen_capture))
             .await.map_err(|e| e.to_string())??
     } else {
         let result = remote_desktop_helper_call(state, task.task_id.clone(), "material.metadata".into(), args, 15_000).await?;
         if result["ok"] != true { return Err(result["error"].to_string()); }
         (serde_json::to_vec(&result["result"]).map_err(|e| e.to_string())?, serde_json::Value::Null)
     };
-    voice_desktop_common::ssh_device::RemoteDeviceTaskResult::with_material(bytes,
+    asonai_desktop_common::ssh_device::RemoteDeviceTaskResult::with_material(bytes,
         serde_json::json!({"transfer_id":ticket,"facts":facts}))
 }
 
 #[cfg(feature = "ssh-device")]
-fn unknown_desktop_result() -> voice_desktop_common::ssh_device::RemoteDeviceTaskResult {
-    voice_desktop_common::ssh_device::RemoteDeviceTaskResult { material: None, succeeded: false,
+fn unknown_desktop_result() -> asonai_desktop_common::ssh_device::RemoteDeviceTaskResult {
+    asonai_desktop_common::ssh_device::RemoteDeviceTaskResult { material: None, succeeded: false,
         result: serde_json::json!({"code":"DESKTOP_OUTCOME_UNKNOWN",
             "error":"桌面操作未取得可靠回执，需查询原任务，不可重做。"}) }
 }
@@ -4964,15 +4964,15 @@ fn unknown_desktop_result() -> voice_desktop_common::ssh_device::RemoteDeviceTas
 #[cfg(feature = "ssh-device")]
 async fn execute_remote_device_task(
     state: Arc<Desktop>,
-    owner: voice_desktop_common::device_privilege::Owner,
-    task: voice_desktop_common::ssh_device::RemoteDeviceTask,
-) -> Result<voice_desktop_common::ssh_device::RemoteDeviceTaskResult, String> {
+    owner: asonai_desktop_common::device_privilege::Owner,
+    task: asonai_desktop_common::ssh_device::RemoteDeviceTask,
+) -> Result<asonai_desktop_common::ssh_device::RemoteDeviceTaskResult, String> {
     if matches!(task.operation.as_str(), "audio.record" | "audio.record.stop") {
         return Ok(speaker_capture::execute(state, &task).await);
     }
     if task.operation == "desktop.material" {
         return Ok(collect_remote_device_material(state, &task).await.unwrap_or_else(|error|
-            voice_desktop_common::ssh_device::RemoteDeviceTaskResult {
+            asonai_desktop_common::ssh_device::RemoteDeviceTaskResult {
                 succeeded: false, material: None, result: serde_json::json!({"error":error}),
             }));
     }
@@ -4981,15 +4981,15 @@ async fn execute_remote_device_task(
         let root = context.install.join("tmp");
         let arguments = task.arguments.clone();
         let outcome = tauri::async_runtime::spawn_blocking(move ||
-            voice_desktop_common::native_screen::capture_window(&state.window_capture, &root, &arguments))
+            asonai_desktop_common::native_screen::capture_window(&state.window_capture, &root, &arguments))
             .await.map_err(|e| e.to_string())?;
-        return Ok(voice_desktop_common::ssh_device::RemoteDeviceTaskResult { material: None,
+        return Ok(asonai_desktop_common::ssh_device::RemoteDeviceTaskResult { material: None,
             succeeded: outcome.is_ok(), result: outcome.unwrap_or_else(|error| serde_json::json!({"error":error})),
         });
     }
     if task.operation == "observation.control" {
         let outcome = execute_observation_task(state, &task).await;
-        return Ok(voice_desktop_common::ssh_device::RemoteDeviceTaskResult { material: None,
+        return Ok(asonai_desktop_common::ssh_device::RemoteDeviceTaskResult { material: None,
             succeeded: outcome.is_ok(),
             result: outcome.unwrap_or_else(|error| serde_json::json!({"error":error,
                 "fields":{"error":"持续观察控制或冻结传输失败原因"}})),
@@ -4998,14 +4998,14 @@ async fn execute_remote_device_task(
 
     if task.operation == "screen.capture_file" {
         let outcome = capture_remote_screen_file(state, &task).await;
-        return Ok(outcome.unwrap_or_else(|error| voice_desktop_common::ssh_device::RemoteDeviceTaskResult {
+        return Ok(outcome.unwrap_or_else(|error| asonai_desktop_common::ssh_device::RemoteDeviceTaskResult {
             material: None, succeeded: false, result: serde_json::json!({
                 "error": error.chars().take(240).collect::<String>(),
                 "fields": {"error":"截图采集或双图文件上传失败原因"}
             }) }));
     }
     if task.operation.starts_with("execution.") || task.operation.starts_with("file.") {
-        return voice_desktop_common::device_execution::execute_remote_task(
+        return asonai_desktop_common::device_execution::execute_remote_task(
             state.device_execution.clone(), state.ssh_device.clone(), task).await;
     }
     {
@@ -5036,7 +5036,7 @@ async fn execute_remote_device_task(
         } else {
             response.get("error").cloned().unwrap_or(response)
         };
-        return Ok(voice_desktop_common::ssh_device::RemoteDeviceTaskResult { material: None, succeeded, result });
+        return Ok(asonai_desktop_common::ssh_device::RemoteDeviceTaskResult { material: None, succeeded, result });
     }
 }
 
@@ -5138,7 +5138,7 @@ fn prune_remote_opus_decoder_states(
 async fn device_worker_action<T, F>(state: Arc<Desktop>, action: F) -> Result<T, String>
 where
     T: Send + 'static,
-    F: FnOnce(&voice_desktop_common::device_worker::WorkerClient) -> Result<T, String>
+    F: FnOnce(&asonai_desktop_common::device_worker::WorkerClient) -> Result<T, String>
         + Send
         + 'static,
 {
@@ -5173,7 +5173,7 @@ impl OpusEncoderWorker {
             .name("voice-opus-uplink".into())
             .spawn(move || {
                 let mut encoder =
-                    match voice_desktop_common::native_opus::OpusEncoder::new(16_000, None) {
+                    match asonai_desktop_common::native_opus::OpusEncoder::new(16_000, None) {
                         Ok(encoder) => encoder,
                         Err(error) => {
                             let _ = ready_sender.send(Err(error));
@@ -5271,14 +5271,14 @@ fn decode_worker_playback_snapshot(
 
 #[cfg(feature = "ssh-device")]
 impl ClientTtsPlaybackLedger {
-    fn progress_from_fact(&mut self, fact:&voice_desktop_common::device_worker::PlaybackEvent, stopped:bool)
-        ->Result<voice_desktop_common::device_protocol::ClientTtsPlaybackProgress,String> {
+    fn progress_from_fact(&mut self, fact:&asonai_desktop_common::device_worker::PlaybackEvent, stopped:bool)
+        ->Result<asonai_desktop_common::device_protocol::ClientTtsPlaybackProgress,String> {
         if fact.source_sample_rate!=self.sample_rate || fact.played_samples>fact.accepted_samples {
             return Err("原生源采样事实与播放事务不匹配。".into());
         }
         self.accepted_samples=self.accepted_samples.max(fact.accepted_samples);
         self.played_samples=self.played_samples.max(fact.played_samples).min(self.accepted_samples);
-        Ok(voice_desktop_common::device_protocol::ClientTtsPlaybackProgress {
+        Ok(asonai_desktop_common::device_protocol::ClientTtsPlaybackProgress {
             playback_key:fact.playback_key.clone(), accepted_samples:self.accepted_samples,
             played_samples:self.played_samples,
             buffered_samples:if stopped || fact.terminal_reason.is_some(){0}else{self.accepted_samples-self.played_samples},
@@ -5390,7 +5390,7 @@ fn client_tts_playback_callbacks(
                     (control.admission(&playback_key),first,client)
                 };
                 let reply=native_downlink::submit_pcm(client.clone(),live.clone(),playback_key.clone(),sample_rate,pcm,first_audio).await?;
-                let fact=serde_json::from_value::<voice_desktop_common::device_worker::PlaybackEvent>(reply["playback_fact"].clone())
+                let fact=serde_json::from_value::<asonai_desktop_common::device_worker::PlaybackEvent>(reply["playback_fact"].clone())
                     .map_err(|_|"客户端直放受理回执缺少原生采样事实")?;
                 let mut control=scoped_client_tts_playback_control(&state,&identity,&scope).await?;
                 if !control.admits(&playback_key,&live)||!native_downlink::current_worker(&state,&client) {
@@ -5417,7 +5417,7 @@ fn client_tts_playback_callbacks(
                 let entry=control.client_tts.get(&playback_key).ok_or("客户端直放播放键已经清除。")?;
                 if sample_rate!=entry.sample_rate { return Err("客户端直放采样率与原键不匹配。".into()); }
                 if entry.accepted_samples==0 {
-                    return Ok(voice_desktop_common::device_protocol::ClientTtsPlaybackProgress {
+                    return Ok(asonai_desktop_common::device_protocol::ClientTtsPlaybackProgress {
                         playback_key,accepted_samples:0,played_samples:0,buffered_samples:0,
                         output_complete:false,device_time_us:0});
                 }
@@ -5432,7 +5432,7 @@ fn client_tts_playback_callbacks(
             }
             let entry=control.client_tts.get_mut(&playback_key).ok_or("客户端直放播放键已经清除。")?;
             entry.progress_from_fact(&fact,false)
-        }) as client_tts_relay::PlaybackFuture<voice_desktop_common::device_protocol::ClientTtsPlaybackProgress>
+        }) as client_tts_relay::PlaybackFuture<asonai_desktop_common::device_protocol::ClientTtsPlaybackProgress>
     });
 
     let finish_state = state.clone();
@@ -5466,7 +5466,7 @@ fn client_tts_playback_callbacks(
         let scope=scope.clone();
         Box::pin(async move {
             media_playback_control::stop_client_source(state, &identity,&scope, &playback_key, preserve_replacement).await
-        }) as client_tts_relay::PlaybackFuture<voice_desktop_common::device_protocol::ClientTtsPlaybackProgress>
+        }) as client_tts_relay::PlaybackFuture<asonai_desktop_common::device_protocol::ClientTtsPlaybackProgress>
     });
 
     client_tts_relay::DirectPlaybackCallbacks {
@@ -5479,7 +5479,7 @@ fn client_tts_playback_callbacks(
 }
 
 #[cfg(feature = "ssh-device")]
-fn bind_remote_playback_header(header:&voice_desktop_common::device_protocol::PlaybackMediaHeader,
+fn bind_remote_playback_header(header:&asonai_desktop_common::device_protocol::PlaybackMediaHeader,
     device_id:&str,core_session_id:&str,stream_id:&str,connection_generation:u64,
     executor_generation:u64,interaction_generation:u64,next_sequence:u64)->Result<(),String> {
     if header.device_id != device_id
@@ -5508,13 +5508,13 @@ fn fail_remote_playback(control: &mut RemotePlaybackControlState, key: &str) {
 
 #[cfg(feature = "ssh-device")]
 enum PreparedRemotePlayback {
-    Cancelled {header:voice_desktop_common::device_protocol::PlaybackMediaHeader,reason:&'static str},
-    Frame { header:voice_desktop_common::device_protocol::PlaybackMediaHeader, pcm:Vec<u8>, next_sample:u64 },
+    Cancelled {header:asonai_desktop_common::device_protocol::PlaybackMediaHeader,reason:&'static str},
+    Frame { header:asonai_desktop_common::device_protocol::PlaybackMediaHeader, pcm:Vec<u8>, next_sample:u64 },
 }
 
 #[cfg(feature = "ssh-device")]
 fn prepare_remote_playback_frame(
-    header:voice_desktop_common::device_protocol::PlaybackMediaHeader,encoded_payload:Vec<u8>,
+    header:asonai_desktop_common::device_protocol::PlaybackMediaHeader,encoded_payload:Vec<u8>,
     device_id:&str,core_session_id:&str,stream_id:&str,connection_generation:u64,
     executor_generation:u64,interaction_generation:u64,next_playback_sequence:&mut u64,
     playback_sample_positions:&mut HashMap<String,u64>,playback_latest_sequences:&mut HashMap<String,u64>,
@@ -5545,8 +5545,8 @@ fn prepare_remote_playback_frame(
         return Ok(PreparedRemotePlayback::Cancelled {header,reason:"stopped"});
     }
     let pcm = match header.audio_codec {
-        voice_desktop_common::device_protocol::AudioCodec::Pcm => encoded_payload,
-        voice_desktop_common::device_protocol::AudioCodec::Opus => {
+        asonai_desktop_common::device_protocol::AudioCodec::Pcm => encoded_payload,
+        asonai_desktop_common::device_protocol::AudioCodec::Opus => {
             if !playback_control
                 .opus_decoders
                 .contains_key(&header.playback_key)
@@ -5626,19 +5626,19 @@ fn prepare_remote_playback_frame(
 fn client_event(state: &Desktop, event: &str, details: serde_json::Value) {
     if let Some(context) = state.context() {
         // 诊断落盘失败不能中止连接或音频；日志只接收固定元数据，不接收报文正文。
-        let _ = voice_desktop_common::logs::record_client_event_background(&context.install, event, &details);
+        let _ = asonai_desktop_common::logs::record_client_event_background(&context.install, event, &details);
     }
 }
 
 #[cfg(feature = "ssh-device")]
 async fn run_remote_media_channel(
     state: Arc<Desktop>,
-    channel: voice_desktop_common::ssh_device::SshMediaChannel,
+    channel: asonai_desktop_common::ssh_device::SshMediaChannel,
     stop: Arc<AtomicBool>,
     physical_capture: Arc<AtomicBool>,
     app: tauri::AppHandle,
 ) -> Result<(), String> {
-    use voice_desktop_common::ssh_device::{SshMediaMessage, SshMediaWriter};
+    use asonai_desktop_common::ssh_device::{SshMediaMessage, SshMediaWriter};
     let device_id = channel.device_id.clone();
     let stream_id = channel.stream_id.clone();
     let core_session_id = channel.core_session_id.clone();
@@ -5650,11 +5650,11 @@ async fn run_remote_media_channel(
     let downlink_encoder_pre_skip_samples = channel.downlink_encoder_pre_skip_samples;
     let encoder_pre_skip_samples = channel.encoder_pre_skip_samples;
     #[cfg(not(feature = "native-audio"))]
-    if uplink_codec == voice_desktop_common::device_protocol::AudioCodec::Opus {
+    if uplink_codec == asonai_desktop_common::device_protocol::AudioCodec::Opus {
         return Err("当前构建没有原生 Opus 编码能力。".into());
     }
     #[cfg(not(feature = "native-audio"))]
-    if downlink_codec == voice_desktop_common::device_protocol::AudioCodec::Opus {
+    if downlink_codec == asonai_desktop_common::device_protocol::AudioCodec::Opus {
         return Err("当前构建没有原生 Opus 下行解码能力。".into());
     }
     let media_scope = {
@@ -5768,7 +5768,7 @@ async fn run_remote_media_channel(
             String,
             String,
             u64,
-            voice_desktop_common::client_tts::MiniMaxTtsCancellation,
+            asonai_desktop_common::client_tts::MiniMaxTtsCancellation,
         ),
     > = HashMap::new();
     let mut client_tts_tasks: HashMap<String, tauri::async_runtime::JoinHandle<()>> =
@@ -5831,9 +5831,9 @@ async fn run_remote_media_channel(
                         Some("clock.sync.request") => {
                             media_playback_control::acknowledge_results(state.clone(), &message);
                             let response = (|| {
-                                let received = voice_desktop_common::wasapi_capture::monotonic_device_time_us()?;
-                                let sent = voice_desktop_common::wasapi_capture::monotonic_device_time_us()?;
-                                voice_desktop_common::ssh_device::media_clock_response(&message, received, sent)
+                                let received = asonai_desktop_common::wasapi_capture::monotonic_device_time_us()?;
+                                let sent = asonai_desktop_common::wasapi_capture::monotonic_device_time_us()?;
+                                asonai_desktop_common::ssh_device::media_clock_response(&message, received, sent)
                             })();
                             match response {
                                 Ok(response) => {
@@ -5870,7 +5870,7 @@ async fn run_remote_media_channel(
                         Some("media.tts.authorize") => {
                             let authorization =
                                 client_tts_relay::parse_authorization(&mut message, &tts_identity);
-                            voice_desktop_common::client_tts::zeroize_temporary_secret_buffer(
+                            asonai_desktop_common::client_tts::zeroize_temporary_secret_buffer(
                                 &mut text,
                             );
                             let authorization = match authorization {
@@ -6232,7 +6232,7 @@ async fn stop_remote_device_task_channel(state: &Arc<Desktop>) -> Result<bool, S
 /// remote_client_tts_playback_enabled（远端客户端原生直放能力）：不依赖客户端供应商凭据。
 #[cfg(feature = "ssh-device")]
 fn remote_client_tts_playback_enabled(
-    config: &voice_desktop_common::device_config::DeviceConfig, // config（客户端设备配置，读取本地合成播放开关）。
+    config: &asonai_desktop_common::device_config::DeviceConfig, // config（客户端设备配置，读取本地合成播放开关）。
 ) -> bool {
     // Windows（视窗操作系统）构建包含远程媒体工作器使用的原生 PCM/WASAPI 播放器。
     config.client_online_tts_local && cfg!(windows)
@@ -6319,14 +6319,14 @@ async fn remote_task_channel_action(
     let _starting = ResetFlag(&desktop.remote_task_channel_starting);
     let context = desktop.context().ok_or("缺少正式工作区")?;
     let receipt_journal = desktop.receipt_journal_for(&context.data)?;
-    let config = match voice_desktop_common::device_config::load_from_root(&context.data) {
-        voice_desktop_common::device_config::LoadResult::Valid(config) => config,
-        voice_desktop_common::device_config::LoadResult::Missing => {
+    let config = match asonai_desktop_common::device_config::load_from_root(&context.data) {
+        asonai_desktop_common::device_config::LoadResult::Valid(config) => config,
+        asonai_desktop_common::device_config::LoadResult::Missing => {
             return Err("尚未保存设备角色配置。".into());
         }
-        voice_desktop_common::device_config::LoadResult::Invalid(error) => return Err(error),
+        asonai_desktop_common::device_config::LoadResult::Invalid(error) => return Err(error),
     };
-    if config.desired_role != voice_desktop_common::device_config::Role::RemoteClient {
+    if config.desired_role != asonai_desktop_common::device_config::Role::RemoteClient {
         return Err("只有远端客户端角色可以开启桌面任务通道。".into());
     }
     let helper = ensure_remote_desktop_helper(desktop.clone()).await;
@@ -6339,16 +6339,16 @@ async fn remote_task_channel_action(
     ];
     if desktop_control.is_ok() {
         capabilities.push("desktop_control".to_owned());
-        if desktop.context().is_some_and(|context|voice_desktop_common::app_cast::available(&context.installed_program())) {capabilities.push("window_preview_v2".to_owned());}
+        if desktop.context().is_some_and(|context|asonai_desktop_common::app_cast::available(&context.installed_program())) {capabilities.push("window_preview_v2".to_owned());}
         capabilities.push("desktop_identity_v1".to_owned()); // 只读桌面身份查询，注册前与主机协商。
         if remote_cua_ready(desktop.clone()).await {
-            capabilities.push(voice_desktop_common::desktop_contract::CUA_CAPABILITY.to_owned());
+            capabilities.push(asonai_desktop_common::desktop_contract::CUA_CAPABILITY.to_owned());
         }
     }
     if materials_ready {
         capabilities.push("desktop_materials".to_owned());
     }
-    if voice_desktop_common::native_screen::interactive_session() {
+    if asonai_desktop_common::native_screen::interactive_session() {
         capabilities.push("screen_capture".to_owned());
     }
     // client_tts（客户端原生直放能力）由开关和原生播放器支持决定；供应商凭据由服务端在线语音设置提供。
@@ -6357,7 +6357,7 @@ async fn remote_task_channel_action(
     }
     capabilities.push("speaker_capture".to_owned());
     capabilities.sort();
-    let workspaces = voice_desktop_common::execution_workspace::snapshot(&context.install, &context.workspace_id)?;
+    let workspaces = asonai_desktop_common::execution_workspace::snapshot(&context.install, &context.workspace_id)?;
     let lease = desktop
         .ssh_device
         .open_remote_device_session_with_workspaces(
@@ -6394,7 +6394,7 @@ async fn remote_task_channel_action(
     let task_app = app;
     let task_device_id = lease.device_id.clone();
     let task_core_session_id = lease.core_session_id.clone();
-    let desktop_cua = lease.capabilities.iter().any(|item| item == voice_desktop_common::desktop_contract::CUA_CAPABILITY);
+    let desktop_cua = lease.capabilities.iter().any(|item| item == asonai_desktop_common::desktop_contract::CUA_CAPABILITY);
     let desktop_materials = lease.capabilities.iter().any(|item| item == "desktop_materials");
     let loop_handle = tauri::async_runtime::spawn(async move {
         let executor_state = task_state.clone();
@@ -6573,34 +6573,34 @@ async fn remote_media_channel_action(
         .map(|channel| channel.connection_generation)
         .ok_or("请先启动已登记音频流能力的远端设备任务会话。")?;
     let context = desktop.context().ok_or("缺少正式工作区")?;
-    let config = match voice_desktop_common::device_config::load_from_root(&context.data) {
-        voice_desktop_common::device_config::LoadResult::Valid(config) => config,
-        voice_desktop_common::device_config::LoadResult::Missing => {
+    let config = match asonai_desktop_common::device_config::load_from_root(&context.data) {
+        asonai_desktop_common::device_config::LoadResult::Valid(config) => config,
+        asonai_desktop_common::device_config::LoadResult::Missing => {
             return Err("尚未保存设备角色配置。".into());
         }
-        voice_desktop_common::device_config::LoadResult::Invalid(error) => return Err(error),
+        asonai_desktop_common::device_config::LoadResult::Invalid(error) => return Err(error),
     };
-    if config.desired_role != voice_desktop_common::device_config::Role::RemoteClient {
+    if config.desired_role != asonai_desktop_common::device_config::Role::RemoteClient {
         return Err("只有远端客户端角色可以连接语音媒体流。".into());
     }
     let (uplink_codec, downlink_codec, encoder_pre_skip_samples, downlink_encoder_pre_skip_samples) =
         match config.audio_mode {
-            voice_desktop_common::device_config::AudioMode::Pcm => (
-                voice_desktop_common::device_protocol::AudioCodec::Pcm,
-                voice_desktop_common::device_protocol::AudioCodec::Pcm,
+            asonai_desktop_common::device_config::AudioMode::Pcm => (
+                asonai_desktop_common::device_protocol::AudioCodec::Pcm,
+                asonai_desktop_common::device_protocol::AudioCodec::Pcm,
                 0,
                 0,
             ),
-            voice_desktop_common::device_config::AudioMode::OpusExperimental => {
+            asonai_desktop_common::device_config::AudioMode::OpusExperimental => {
                 #[cfg(feature = "native-audio")]
                 {
                     let uplink_encoder =
-                        voice_desktop_common::native_opus::OpusEncoder::new(16_000, None)?;
+                        asonai_desktop_common::native_opus::OpusEncoder::new(16_000, None)?;
                     let downlink_encoder =
-                        voice_desktop_common::native_opus::OpusEncoder::new(48_000, None)?;
+                        asonai_desktop_common::native_opus::OpusEncoder::new(48_000, None)?;
                     (
-                        voice_desktop_common::device_protocol::AudioCodec::Opus,
-                        voice_desktop_common::device_protocol::AudioCodec::Opus,
+                        asonai_desktop_common::device_protocol::AudioCodec::Opus,
+                        asonai_desktop_common::device_protocol::AudioCodec::Opus,
                         uplink_encoder.lookahead_samples(),
                         downlink_encoder.lookahead_samples(),
                     )
@@ -6678,7 +6678,7 @@ async fn remote_media_channel_action(
             .map_err(|error| error.to_string())?;
         if slot.is_none() {
             let helper = worker_state.context().and_then(|context| packaged_device_helper_path(&context));
-            *slot = Some(voice_desktop_common::device_worker::ManagedWorker::start_with_helper_path(helper.as_deref())?);
+            *slot = Some(asonai_desktop_common::device_worker::ManagedWorker::start_with_helper_path(helper.as_deref())?);
         }
         Ok::<(), String>(()) // 工作进程只在此预热；媒体计时不再以额外 IPC（进程通信）读数作准入条件。
     })
@@ -6725,7 +6725,7 @@ async fn remote_media_channel_action(
     }
     let synchronized = tokio::time::timeout(
         Duration::from_secs(4),
-        media.synchronize_clock(|| async { voice_desktop_common::wasapi_capture::monotonic_device_time_us() }),
+        media.synchronize_clock(|| async { asonai_desktop_common::wasapi_capture::monotonic_device_time_us() }),
     ).await.unwrap_or_else(|_| Err("远端语音媒体时钟握手超时。".into()));
     if let Err(error) = synchronized {
         client_event(&desktop, "client.media_failed", serde_json::json!({"device_id":config.device_id,
@@ -6844,9 +6844,9 @@ async fn device_ssh_voice_forwarder(
         return Err("请先连接并认证共享主机。".into());
     }
     let context = desktop.context().ok_or("缺少正式工作区")?;
-    let _config = match voice_desktop_common::device_config::load_from_root(&context.data) {
-        voice_desktop_common::device_config::LoadResult::Valid(config)
-            if config.mode == voice_desktop_common::device_config::RunMode::Remote
+    let _config = match asonai_desktop_common::device_config::load_from_root(&context.data) {
+        asonai_desktop_common::device_config::LoadResult::Valid(config)
+            if config.mode == asonai_desktop_common::device_config::RunMode::Remote
                 && config
                     .host
                     .as_ref()
@@ -6854,13 +6854,13 @@ async fn device_ssh_voice_forwarder(
         {
             config
         }
-        voice_desktop_common::device_config::LoadResult::Valid(_) => {
+        asonai_desktop_common::device_config::LoadResult::Valid(_) => {
             return Err("语音转发只允许已配对的远程客户端模式。".into());
         }
-        voice_desktop_common::device_config::LoadResult::Missing => {
+        asonai_desktop_common::device_config::LoadResult::Missing => {
             return Err("尚未保存远程配对配置。".into())
         }
-        voice_desktop_common::device_config::LoadResult::Invalid(error) => return Err(error),
+        asonai_desktop_common::device_config::LoadResult::Invalid(error) => return Err(error),
     };
     {
         let mut slot = desktop
@@ -6980,9 +6980,9 @@ async fn device_ssh_dsh_console(
         }
         lan_update::require_compatible(&desktop).await?;
         let context = desktop.context().ok_or("缺少正式工作区。")?;
-        match voice_desktop_common::device_config::load_from_root(&context.data) {
-            voice_desktop_common::device_config::LoadResult::Valid(config)
-                if config.mode == voice_desktop_common::device_config::RunMode::Remote
+        match asonai_desktop_common::device_config::load_from_root(&context.data) {
+            asonai_desktop_common::device_config::LoadResult::Valid(config)
+                if config.mode == asonai_desktop_common::device_config::RunMode::Remote
                     && config.host.as_ref().is_some_and(|host| host.host_id.is_some()) => {}
             _ => return Err("远程控制台只允许已配对的客户端模式。".into()),
         }
@@ -6993,12 +6993,12 @@ async fn device_ssh_dsh_console(
         };
         if !reuse {
             if let Some(console) = slot.take() { console.stop().await; }
-            *slot = Some(voice_desktop_common::dsh_console::DshConsoleForwarder::start(desktop.ssh_device.clone()).await?);
+            *slot = Some(asonai_desktop_common::dsh_console::DshConsoleForwarder::start(desktop.ssh_device.clone()).await?);
         }
         let console = slot.as_ref().ok_or("远程控制台入口未就绪。")?;
         let url = console.bootstrap_url()?;
         // 入口只能由当前原生监听器生成；一次性票据不返回产品网页或调试回执。
-        voice_desktop_common::windows::open_url(&url)?;
+        asonai_desktop_common::windows::open_url(&url)?;
         Ok(serde_json::json!({"state":"running","opened":true,"origin":console.origin(),
             "fields":{"state":"客户端网页入口状态","opened":"本次是否已打开系统默认浏览器","origin":"不含登录凭据的本机网页来源"}}))
     }
@@ -7018,8 +7018,8 @@ fn desktop_page_ready(
     let management = url.path() == "/management.html" && boot_page_url(&url);
     let context = state.context().ok_or("缺少正式工作区")?;
     let remote_static_product = remote_static_product_page_url(&url)
-        && voice_desktop_common::device_config::inspect(&context.data).mode
-            == Some(voice_desktop_common::device_config::RunMode::Remote);
+        && asonai_desktop_common::device_config::inspect(&context.data).mode
+            == Some(asonai_desktop_common::device_config::RunMode::Remote);
     if !management
         && !remote_static_product
         && !(state.is_settled_frontend_url(&url) && state.allows_frontend_url(&url))
@@ -7083,12 +7083,12 @@ async fn export_logs(
         // service fallback（服务回退）：后端已退出时仍继续同步并导出磁盘上的日志。
         let _ = operation.flush_service_logs();
         let Some(destination) =
-            voice_desktop_common::native_ui::choose_folder("选择日志压缩包保存文件夹")?
+            asonai_desktop_common::native_ui::choose_folder("选择日志压缩包保存文件夹")?
         else {
             return Ok(None);
         };
         let context = operation.context().ok_or("缺少产品工作区")?;
-        let archive = voice_desktop_common::logs::archive_logs(
+        let archive = asonai_desktop_common::logs::archive_logs(
             &context.install.join("cache/logs"),
             &destination,
         )?;
@@ -7130,7 +7130,7 @@ fn open_console(
         return Err("控制台端口不属于当前工作区的受管 DSH（代理宿主）。".into());
     }
     // 通过系统默认浏览器打开 DSH（代理执行宿主）网页，使用完整令牌地址登录。
-    voice_desktop_common::windows::open_url(url.as_str())
+    asonai_desktop_common::windows::open_url(url.as_str())
 }
 
 // console_url（控制台地址校验）：限制桌面入口只能打开当前本机代理控制台。
@@ -7161,14 +7161,14 @@ fn workspace_info(
     require_command(state.mode, DesktopCommand::FocusMain)?;
     trusted(&window, &state)?;
     let context = state.context().ok_or("缺少产品工作区")?;
-    let allow_external_debug = voice_desktop_common::agent_debug::allowed(&context.data).unwrap_or(false);
+    let allow_external_debug = asonai_desktop_common::agent_debug::allowed(&context.data).unwrap_or(false);
     let desktop_elevated = state.privilege.startup();
     let permission = state.privilege.snapshot();
     Ok(
         serde_json::json!({"root":context.install,"data_dir":context.data,
         "version":env!("CARGO_PKG_VERSION"),"can_manage":true,"allow_external_debug":allow_external_debug,
         "desktop_elevated":desktop_elevated,"permission":permission,
-        "administrator_startup":voice_desktop_common::startup_identity::preferred(&context.data).ok(),
+        "administrator_startup":asonai_desktop_common::startup_identity::preferred(&context.data).ok(),
         "fields":{"root":"当前工作区根目录","data_dir":"用户数据目录","version":"程序版本","can_manage":"允许管理工作区","allow_external_debug":"允许外部调试","permission":"设备执行权限快照","desktop_elevated":"本机桌面程序是否以管理员权限运行，空值表示无法确认","administrator_startup":"下次正式启动是否请求系统管理员授权"}}),
     )
 }
@@ -7186,13 +7186,13 @@ fn desktop_startup_identity(
     }
     let context = state.context().ok_or("缺少产品工作区")?;
     if !restart {
-        return voice_desktop_common::startup_identity::save(&context.data, administrator);
+        return asonai_desktop_common::startup_identity::save(&context.data, administrator);
     }
-    if context.dev || !administrator || !voice_desktop_common::startup_identity::preferred(&context.data)?
-        || voice_desktop_common::system_maintenance::elevated()? {
+    if context.dev || !administrator || !asonai_desktop_common::startup_identity::preferred(&context.data)?
+        || asonai_desktop_common::system_maintenance::elevated()? {
         return Err("请从工作区入口重新启动，以应用新的运行身份。".into());
     }
-    let entry = voice_desktop_common::workspace::safe_path(&context.install, "VoiceTerminal.exe")?;
+    let entry = asonai_desktop_common::workspace::safe_path(&context.install, "Asonai.exe")?;
     let mut launch = std::process::Command::new(entry);
     launch.current_dir(&context.install).arg("--restart-after").arg(std::process::id().to_string());
     if std::env::args().any(|arg| arg == "--agent-debug") {
@@ -7228,11 +7228,11 @@ fn require_local_device_target(state: &Desktop) -> Result<(), String> {
 
 /// require_local_device_root（设备数据目录本地模式门禁）：未知配置拒绝本机变更。
 fn require_local_device_root(data_root: &Path) -> Result<(), String> {
-    let snapshot = voice_desktop_common::device_config::inspect(data_root);
+    let snapshot = asonai_desktop_common::device_config::inspect(data_root);
     if let Some(error) = snapshot.error {
         return Err(error);
     }
-    if snapshot.mode == Some(voice_desktop_common::device_config::RunMode::Remote) {
+    if snapshot.mode == Some(asonai_desktop_common::device_config::RunMode::Remote) {
         return Err("此操作只针对本机运行设备；远程配对时请通过服务端管理操作。".into());
     }
     Ok(())
@@ -7245,7 +7245,7 @@ async fn workspace_choose(
     require_local_workspace(&window, &state)?;
     let locator = state.locator.clone().ok_or("缺少本地工作区身份")?;
     tauri::async_runtime::spawn_blocking(move || {
-        let chosen = voice_desktop_common::native_ui::choose_folder(
+        let chosen = asonai_desktop_common::native_ui::choose_folder(
             "选择工作区（新工作区须为空，可使用中文文件夹）",
         )?;
         if let Some(root) = &chosen {
@@ -7367,7 +7367,7 @@ fn clean_workspace(
         return Err("工作区正在迁移、更新或退出，请稍后清理。".into());
     }
     manager.with_idle_cleanup(|| {
-        voice_desktop_common::workspace_cleanup::run(
+        asonai_desktop_common::workspace_cleanup::run(
             context,
             env!("CARGO_PKG_VERSION"),
             confirmation,
@@ -7412,9 +7412,9 @@ async fn workspace_storage_scan(window: WebviewWindow, state: tauri::State<'_, A
         if state.workspace_busy.load(Ordering::Acquire) || state.app_update.busy.load(Ordering::Acquire) || state.stopping.load(Ordering::Acquire) {
             return Err("工作区正在迁移、更新或退出，请稍后扫描。".into());
         }
-        let mut result = manager.with_idle_cleanup(|| voice_desktop_common::workspace_cleanup::run_selected(&context, env!("CARGO_PKG_VERSION"), None, true, None))?;
-        result["components"] = voice_desktop_common::workspace_cleanup::storage_components(&context, &result["entries"])?;
-        result["protected"] = voice_desktop_common::workspace_cleanup::storage_protected(&context);
+        let mut result = manager.with_idle_cleanup(|| asonai_desktop_common::workspace_cleanup::run_selected(&context, env!("CARGO_PKG_VERSION"), None, true, None))?;
+        result["components"] = asonai_desktop_common::workspace_cleanup::storage_components(&context, &result["entries"])?;
+        result["protected"] = asonai_desktop_common::workspace_cleanup::storage_protected(&context);
         result["fields"]["protected"] = serde_json::json!("受保护内容占用与保留原因");
         result["fields"]["components"] = serde_json::json!("本机可选组件卸载清单");
         result["root"] = serde_json::json!(context.install);
@@ -7442,12 +7442,12 @@ fn resource_uninstall_plan(window: WebviewWindow, state: tauri::State<'_, Arc<De
     require_local_workspace(&window, &state)?;
     // job_id（本机卸载任务编号）：仅查询此维护入口创建的任务，不放宽原有资源任务的模式门禁。
     if let Some(job_id) = job_id {
-        let expected = if resource_id == voice_desktop_common::runtime::GPU_RESOURCE {"env-remove-gpu".into()} else {format!("reset-uninstall-{resource_id}")};
+        let expected = if resource_id == asonai_desktop_common::runtime::GPU_RESOURCE {"env-remove-gpu".into()} else {format!("reset-uninstall-{resource_id}")};
         if job_id != expected { return Err("任务编号不属于此本机卸载组件。".into()); }
         let job = manager.snapshots().into_iter().find(|value| value["job_id"] == job_id).ok_or("本机卸载任务不存在，请重新扫描。")?;
         return Ok(serde_json::json!({"resource_id":resource_id,"job":job,"fields":{"resource_id":"本机维护组件编号","job":"本机卸载任务进度快照"}}));
     }
-    voice_desktop_common::component_reset::uninstall_plan(&state.context().ok_or("缺少本机工作区")?, &resource_id)
+    asonai_desktop_common::component_reset::uninstall_plan(&state.context().ok_or("缺少本机工作区")?, &resource_id)
 }
 #[tauri::command(rename_all = "snake_case")]
 fn resource_uninstall(window: WebviewWindow, state: tauri::State<'_, Arc<Desktop>>, manager: tauri::State<'_, Arc<ResourceManager>>, resource_id: String, token: String) -> Result<serde_json::Value, String> {
@@ -7457,7 +7457,7 @@ fn resource_uninstall(window: WebviewWindow, state: tauri::State<'_, Arc<Desktop
 
 fn app_update_payload(
     state_name: &str,
-    manifest: Option<&voice_desktop_common::app_update::AppUpdateManifest>,
+    manifest: Option<&asonai_desktop_common::app_update::AppUpdateManifest>,
     done: u64,
     total: u64,
     phase: Option<&str>,
@@ -7479,7 +7479,7 @@ fn project_open_repository(
     state: tauri::State<'_, Arc<Desktop>>,
 ) -> Result<(), String> {
     require_local_workspace(&window, &state)?;
-    voice_desktop_common::windows::open_url("https://github.com/wet86y/voice-terminal")
+    asonai_desktop_common::windows::open_url("https://github.com/wet86y/Asonai")
 }
 #[tauri::command]
 fn open_minimax_voice_library(
@@ -7487,7 +7487,7 @@ fn open_minimax_voice_library(
     state: tauri::State<'_, Arc<Desktop>>,
 ) -> Result<(), String> {
     require_workspace(&window, &state)?;
-    voice_desktop_common::windows::open_url("https://solutions.minimaxi.com/voices")
+    asonai_desktop_common::windows::open_url("https://solutions.minimaxi.com/voices")
         .map_err(|_| "无法打开 MiniMax 官方音色库。".into())
 }
 #[tauri::command]
@@ -7521,7 +7521,7 @@ async fn app_update_check(
         ),
     );
     let checked = tauri::async_runtime::spawn_blocking(move || {
-        voice_desktop_common::app_update::check_latest(env!("CARGO_PKG_VERSION"))
+        asonai_desktop_common::app_update::check_latest(env!("CARGO_PKG_VERSION"))
     })
     .await
     .map_err(|error| error.to_string())?;
@@ -7597,7 +7597,7 @@ fn app_update_cancel(
 fn download_and_handoff_update(
     state: Arc<Desktop>,
     app: tauri::AppHandle,
-    manifest: voice_desktop_common::app_update::AppUpdateManifest,
+    manifest: asonai_desktop_common::app_update::AppUpdateManifest,
     action: MaintenanceAction,
 ) {
     let result = (|| {
@@ -7606,25 +7606,25 @@ fn download_and_handoff_update(
             return Err("工作区正在切换或迁移，更新已停止。".into());
         }
         let installer = if action == MaintenanceAction::Update {
-            voice_desktop_common::app_update::update_installer_path(&context.install)?
+            asonai_desktop_common::app_update::update_installer_path(&context.install)?
         } else {
-            voice_desktop_common::app_update::installer_path(&context.install)?
+            asonai_desktop_common::app_update::installer_path(&context.install)?
         };
         fs::create_dir_all(installer.parent().ok_or("分发器目录无效")?)
             .map_err(|error| format!("无法准备分发器目录：{error}"))?;
         let installer = if action == MaintenanceAction::Update {
-            voice_desktop_common::app_update::update_installer_path(&context.install)?
+            asonai_desktop_common::app_update::update_installer_path(&context.install)?
         } else {
-            voice_desktop_common::app_update::installer_path(&context.install)?
+            asonai_desktop_common::app_update::installer_path(&context.install)?
         };
         let retained = if action == MaintenanceAction::CheckIntegrity {
-            voice_desktop_common::app_update::retained(
+            asonai_desktop_common::app_update::retained(
                 &context.install,
                 env!("CARGO_PKG_VERSION"),
                 &integrity_commands::local_build(&context)?,
             )?
         } else {
-            voice_desktop_common::app_update::delivery(&manifest)?
+            asonai_desktop_common::app_update::delivery(&manifest)?
         };
         if action != MaintenanceAction::Update
             && !retained.matches(
@@ -7635,7 +7635,7 @@ fn download_and_handoff_update(
             return Err("发行校验程序与当前本地构建不一致；不会下载或运行其他构建。".into());
         }
         let source = manifest.asset_url();
-        let file = voice_desktop_common::download::DownloadFile {
+        let file = asonai_desktop_common::download::DownloadFile {
             url: source,
             size: manifest.size,
             sha256: manifest.sha256.clone(),
@@ -7645,8 +7645,8 @@ fn download_and_handoff_update(
         };
         if action != MaintenanceAction::CheckIntegrity {
             for attempt in 1..=3 {
-                let result = voice_desktop_common::download::with_attempt(Some(attempt), || {
-                    voice_desktop_common::download::download_with_progress(
+                let result = asonai_desktop_common::download::with_attempt(Some(attempt), || {
+                    asonai_desktop_common::download::download_with_progress(
                         &file,
                         &installer,
                         state.app_update.cancel.clone(),
@@ -7714,7 +7714,7 @@ fn download_and_handoff_update(
             return Err("分发安装器大小或 SHA-256 摘要校验失败。".into());
         }
         if action != MaintenanceAction::Update {
-            voice_desktop_common::app_update::save_retained(&context.install, &retained)?;
+            asonai_desktop_common::app_update::save_retained(&context.install, &retained)?;
         }
         if action == MaintenanceAction::DownloadIntegrity {
             emit_app_update(
@@ -7760,12 +7760,12 @@ fn download_and_handoff_update(
 // handoff_local_update（共用本地分发器交接）：文件来源不影响工作区、进程、取消及安装校验。
 fn handoff_local_update(
     state: &Arc<Desktop>, app: &tauri::AppHandle, installer: &Path,
-    retained: &voice_desktop_common::app_update::RetainedInstaller, action: MaintenanceAction, source: Option<&str>, // source（局域网来源，在线发行更新省略）。
+    retained: &asonai_desktop_common::app_update::RetainedInstaller, action: MaintenanceAction, source: Option<&str>, // source（局域网来源，在线发行更新省略）。
 ) -> Result<(), String> {
     let context=state.context().ok_or("缺少当前工作区上下文")?;
     let manifest=&retained.manifest;
     if state.app_update.cancel.load(Ordering::Acquire) { return Err("更新交接已取消。".into()); }
-    voice_desktop_common::lan_update::verify_installer_cancellable(installer, retained, &state.app_update.cancel)?;
+    asonai_desktop_common::lan_update::verify_installer_cancellable(installer, retained, &state.app_update.cancel)?;
     if state.app_update.cancel.load(Ordering::Acquire) { return Err("更新交接已取消。".into()); }
         if let Some(manager) = app.try_state::<Arc<ResourceManager>>() {
             manager.pause_and_wait()?;
@@ -7776,8 +7776,8 @@ fn handoff_local_update(
         let pid = std::process::id();
         let (parent_create_time, parent_executable) =
             workspace::process_identity(pid)?.ok_or("当前程序进程身份不可用。")?;
-        let expected = voice_desktop_common::canonical_path(
-            &context.install.join("app/VoiceTerminalDesktop.exe"),
+        let expected = asonai_desktop_common::canonical_path(
+            &context.install.join("app/AsonaiDesktop.exe"),
         )?;
         if !parent_executable
             .to_string_lossy()
@@ -7953,7 +7953,7 @@ fn frontend_entry_url(
 
 fn instance_identifier(mode: FrontendMode, source_root: Option<&Path>) -> String {
     let Some(source_root) = source_root else {
-        return "com.voiceterminal.desktop".into();
+        return "com.asonai.desktop".into();
     };
     // FNV-1a（稳定路径散列）确保相同源码根目录跨进程得到同一标识。
     let normalized = source_root.to_string_lossy().to_lowercase();
@@ -7964,8 +7964,8 @@ fn instance_identifier(mode: FrontendMode, source_root: Option<&Path>) -> String
         });
     let suffix = format!("{hash:016x}");
     match mode {
-        FrontendMode::Product => format!("com.voiceterminal.desktop.source.{suffix}"),
-        FrontendMode::UiPreview => format!("com.voiceterminal.desktop.ui-preview.{suffix}"),
+        FrontendMode::Product => format!("com.asonai.desktop.source.{suffix}"),
+        FrontendMode::UiPreview => format!("com.asonai.desktop.ui-preview.{suffix}"),
     }
 }
 
@@ -8000,10 +8000,10 @@ fn ui_preview_context(args: &[String]) -> Result<(PathBuf, Option<PathBuf>, Path
         }
     }
     let root = arg_value(args, "--root")?.ok_or("桌面样例必须指定 --root（项目根目录）。")?;
-    let program = voice_desktop_common::canonical_path(Path::new(root))?;
+    let program = asonai_desktop_common::canonical_path(Path::new(root))?;
     let data = program.join(if floating { ".local/cache/floating-preview" } else { ".local/cache/ui-demo" });
     fs::create_dir_all(&data).map_err(|e| format!("桌面样例缓存目录不可用：{e}"))?;
-    let data = voice_desktop_common::canonical_path(&data)?;
+    let data = asonai_desktop_common::canonical_path(&data)?;
     if !data.starts_with(&program) {
         return Err("桌面样例缓存必须位于独立的项目运行目录。".into());
     }
@@ -8029,7 +8029,7 @@ fn pending_start_transaction(install: &Path, kind: ServiceStartKind) -> bool {
     }
     // 只有持有资源启用锁的内部恢复，才能验证本次已交换、尚待提交的候选。
     kind != ServiceStartKind::ResourceActivation
-        || voice_desktop_common::resources::load(&journal)
+        || asonai_desktop_common::resources::load(&journal)
             .map(|value| value["state"] != "swapped")
             .unwrap_or(true)
 }
@@ -8091,9 +8091,9 @@ fn start_service_for(
         state.ssh_device.set_key_root(&context.data)?;
         *state.error.lock().unwrap() = None;
         ensure_device_identity_for_start(&context.data)?;
-        let device_snapshot = voice_desktop_common::device_config::inspect(&context.data);
+        let device_snapshot = asonai_desktop_common::device_config::inspect(&context.data);
         if product_startup_kind(device_snapshot.mode) == ProductStartupKind::RemoteClient {
-            let build = voice_desktop_common::resources::load(&context.installed_program().join("release.json")).ok()
+            let build = asonai_desktop_common::resources::load(&context.installed_program().join("release.json")).ok()
                 .and_then(|value| value.get("build").cloned());
             client_event(&state, "client.start", serde_json::json!({"version":env!("CARGO_PKG_VERSION"),
                 "build":build,"device_id":device_snapshot.device_id,"mode":"remote"}));
@@ -8114,7 +8114,7 @@ fn start_service_for(
             return Ok(());
         }
         if let Some(reason) =
-            voice_desktop_common::device_config::startup_block_reason(&device_snapshot)
+            asonai_desktop_common::device_config::startup_block_reason(&device_snapshot)
         {
             if resource_recovery {
                 return Err(reason);
@@ -8129,7 +8129,7 @@ fn start_service_for(
             serde_json::json!({"phase":"检查必要启动条件","can_cancel":true});
         // 资源恢复只接纳管理器已验证并换入的候选，仍保留解释器、外部事务及凭据门禁。
         if !resource_recovery {
-            let readiness = voice_desktop_common::resources::startup_readiness_with_progress(
+            let readiness = asonai_desktop_common::resources::startup_readiness_with_progress(
                 &context,
                 &state.initialization_cancel,
                 &mut |phase, done, total| {
@@ -8156,7 +8156,7 @@ fn start_service_for(
         // 普通组件问题只作提示，业务按实际加载结果降级；解释器缺失或未完成事务仍保留管理界面。
         let pending = pending_start_transaction(&context.install, kind);
         let compatibility =
-            voice_desktop_common::resources::load(&context.data.join("state/compatibility.json"))
+            asonai_desktop_common::resources::load(&context.data.join("state/compatibility.json"))
                 .unwrap_or(serde_json::Value::Null);
         let unfinished = compatibility["enforcement"].is_object()
             && compatibility["enforcement"]["phase"] != "complete";
@@ -8167,7 +8167,7 @@ fn start_service_for(
             initialization::manage(&app, &state)?;
             return Ok(());
         }
-        let credentials = match voice_desktop_common::credentials::status_for_context(&context) {
+        let credentials = match asonai_desktop_common::credentials::status_for_context(&context) {
             Ok(value) => value,
             Err(error) => {
                 if resource_recovery {
@@ -8179,7 +8179,7 @@ fn start_service_for(
                 return Ok(());
             }
         };
-        if !voice_desktop_common::credentials::ready(&credentials) {
+        if !asonai_desktop_common::credentials::ready(&credentials) {
             if resource_recovery {
                 return Err("接口密钥尚未配置，无法恢复业务服务。".into());
             }
@@ -8227,17 +8227,17 @@ fn start_service_for(
         }
     } else {
         let context = state.context().ok_or("产品服务缺少桌面启动上下文。")?;
-        command = voice_desktop_common::process_host::python_command(&context.python);
+        command = asonai_desktop_common::process_host::python_command(&context.python);
         context.configure_command(&mut command);
         if let Some(debug) = app.try_state::<Arc<agent_debug::AgentDebug>>() {
             debug.configure_worker(&mut command, &context.install)?;
         }
-        if let voice_desktop_common::device_config::LoadResult::Valid(device_config) =
-            voice_desktop_common::device_config::load_from_root(&context.data)
+        if let asonai_desktop_common::device_config::LoadResult::Valid(device_config) =
+            asonai_desktop_common::device_config::load_from_root(&context.data)
         {
-            if device_config.mode == voice_desktop_common::device_config::RunMode::Local {
-                command.env("VOICE_TERMINAL_HOST_ID", &device_config.device_id);
-                command.env("VOICE_TERMINAL_DEVICE_NAME", device_config.server_display_name());
+            if device_config.mode == asonai_desktop_common::device_config::RunMode::Local {
+                command.env("ASONAI_HOST_ID", &device_config.device_id);
+                command.env("ASONAI_DEVICE_NAME", device_config.server_display_name());
             }
         }
         command
@@ -8247,7 +8247,7 @@ fn start_service_for(
                 context.install.join("cache/python").display()
             ))
             .arg(context.program.join("scripts/backend-entry.py"))
-            .arg("voice_terminal.application.launch")
+            .arg("asonai.application.launch")
             .arg("--root")
             .arg(&context.program)
             .arg("--python")
@@ -8259,7 +8259,7 @@ fn start_service_for(
         if context.dev {
             command.arg("--dev");
         }
-        if voice_desktop_common::device_config::inspect(&context.data).broadcast_enabled {
+        if asonai_desktop_common::device_config::inspect(&context.data).broadcast_enabled {
             command.arg("--share-device-gateway");
         }
         if context.diagnostic {
@@ -8346,7 +8346,7 @@ fn start_service_for(
                 return;
             }
             let Ok(line) = line else { break };
-            if line.len() > voice_desktop_common::device_helper::PROGRAM_REQUEST_BYTES + 4096 {
+            if line.len() > asonai_desktop_common::device_helper::PROGRAM_REQUEST_BYTES + 4096 {
                 *read_state.error.lock().unwrap() = Some("服务入口协议消息过长。".into());
                 break;
             }
@@ -8566,17 +8566,17 @@ fn start_service_for(
                         } else if operation == "preview.connect" {
                             #[cfg(feature="ssh-device")]
                             {
-                                let owner=voice_desktop_common::device_privilege::Owner::Local(connection_generation.unwrap(),executor_generation.unwrap(),epoch);
+                                let owner=asonai_desktop_common::device_privilege::Owner::Local(connection_generation.unwrap(),executor_generation.unwrap(),epoch);
                                 tauri::async_runtime::spawn(window_preview::local(preview_app,owner,arguments));
                                 Ok(serde_json::json!({"protocol_version":1,"request_id":request_id,"ok":true,"result":{}}))
                             }
                             #[cfg(not(feature="ssh-device"))]
                             { Err("当前版本不支持窗口预览".to_owned()) }
-                        } else if voice_desktop_common::device_privilege::DevicePrivilegeService::manages(&operation) {
+                        } else if asonai_desktop_common::device_privilege::DevicePrivilegeService::manages(&operation) {
                             (||{
                                 let context=response_state.context().ok_or("缺少正式工作区")?;
                                 let helper=packaged_device_helper_path(&context).ok_or("缺少已安装桌面辅助组件")?;
-                                let owner=voice_desktop_common::device_privilege::Owner::Local(
+                                let owner=asonai_desktop_common::device_privilege::Owner::Local(
                                     connection_generation.unwrap_or_default(),executor_generation.unwrap_or_default(),epoch);
                                 response_state.privilege.call(&helper,owner,&request_id,&operation,&arguments,
                                     Duration::from_millis(timeout_ms.unwrap_or(10_000).into()),None)
@@ -8585,7 +8585,7 @@ fn start_service_for(
                             #[cfg(feature = "ssh-device")]
                             {
                                 use base64::Engine as _;
-                                voice_desktop_common::native_screen::capture_cursor_material(&response_state.screen_capture)
+                                asonai_desktop_common::native_screen::capture_cursor_material(&response_state.screen_capture)
                                     .map(|(raw, facts)| serde_json::json!({"protocol_version":1, "request_id":request_id,
                                         "ok":true,"result":{"facts":facts,"jpeg":base64::engine::general_purpose::STANDARD.encode(raw)}}))
                             }
@@ -8596,14 +8596,14 @@ fn start_service_for(
                             {
                                 (|| {
                                     let context = response_state.context().ok_or("缺少正式工作区")?;
-                                    let result = voice_desktop_common::native_screen::capture_window(&response_state.window_capture, &context.install.join("tmp"), &arguments)?;
+                                    let result = asonai_desktop_common::native_screen::capture_window(&response_state.window_capture, &context.install.join("tmp"), &arguments)?;
                                     Ok(serde_json::json!({"protocol_version":1,"request_id":request_id,"ok":true,"result":result}))
                                 })()
                             }
                             #[cfg(not(feature = "ssh-device"))]
                             { Err("本机构建未包含窗口图像能力".to_owned()) }
                         } else if operation.starts_with("file.") {
-                            voice_desktop_common::device_files::DeviceFileManager.execute(
+                            asonai_desktop_common::device_files::DeviceFileManager.execute(
                                 &operation, &arguments, connection_generation.unwrap_or_default(),
                                 executor_generation.unwrap_or_default(),
                             ).map(|result| serde_json::json!({"protocol_version":1,"request_id":request_id,
@@ -8732,13 +8732,13 @@ fn create_window(
 ) -> Result<WebviewWindow, String> {
     let remote_product = management
         && build_state.context().is_some_and(|context| {
-            voice_desktop_common::device_config::inspect(&context.data).mode
-                == Some(voice_desktop_common::device_config::RunMode::Remote)
+            asonai_desktop_common::device_config::inspect(&context.data).mode
+                == Some(asonai_desktop_common::device_config::RunMode::Remote)
         });
     let repair_handoff = management
         && build_state.context().is_some_and(|context| {
             context.install.join("tmp/native-install.json").exists()
-                || voice_desktop_common::component_maintenance::pending_repairs(&context)
+                || asonai_desktop_common::component_maintenance::pending_repairs(&context)
                     .unwrap_or(false)
         });
     let pending = build_state.mode == FrontendMode::Product && build_state.context().is_none();
@@ -8759,14 +8759,14 @@ fn create_window(
     )
     .background_color(tauri::window::Color(14, 17, 24, 255))
     .visible(false)
-    .initialization_script(voice_desktop_common::webview::DISABLE_CONTEXT_MENU)
+    .initialization_script(asonai_desktop_common::webview::DISABLE_CONTEXT_MENU)
     .initialization_script(agent_debug::AgentDebug::window_script(app))
     .title(if build_state.floating_preview {
-        "语音终端 · 悬浮窗测试台"
+        "呼应 · 悬浮窗测试台"
     } else if build_state.mode == FrontendMode::UiPreview {
-        "Voice Terminal · 前端演示（无业务后端）"
+        "Asonai · 前端演示（无业务后端）"
     } else {
-        "Voice Terminal · 语音终端"
+        "Asonai · 呼应"
     })
     // inner_size（默认内容尺寸）：小窗口启动，前端按可用空间逐级收起侧栏。
     .inner_size(if build_state.floating_preview { 640. } else { 1000. }, 640.)
@@ -8807,7 +8807,7 @@ fn create_window(
             if let Some(context) = page_state.context() {
                 let arguments = std::env::args().skip(1).collect::<Vec<_>>();
                 let _ =
-                    voice_desktop_common::installation::acknowledge(&context.install, &arguments);
+                    asonai_desktop_common::installation::acknowledge(&context.install, &arguments);
             }
         }
         if repair_handoff {
@@ -8844,7 +8844,7 @@ fn cleanup_initialization_cache(path: &Path) {
     }
     for _ in 0..25 {
         if !path.exists()
-            || voice_desktop_common::workspace::remove_owned(path, path.parent().unwrap()).is_ok()
+            || asonai_desktop_common::workspace::remove_owned(path, path.parent().unwrap()).is_ok()
         {
             break;
         }
@@ -8865,9 +8865,9 @@ enum ProductStartupKind {
 
 /// product_startup_kind（选择正式程序服务路径）：远程客户端不经过本地核心启动门禁。
 fn product_startup_kind(
-    mode: Option<voice_desktop_common::device_config::RunMode>,
+    mode: Option<asonai_desktop_common::device_config::RunMode>,
 ) -> ProductStartupKind {
-    if mode == Some(voice_desktop_common::device_config::RunMode::Remote) {
+    if mode == Some(asonai_desktop_common::device_config::RunMode::Remote) {
         ProductStartupKind::RemoteClient
     } else {
         ProductStartupKind::LocalCore
@@ -8915,18 +8915,18 @@ fn launch_mode_arguments(args: &[String]) -> Result<(Option<&str>, Option<&str>)
 /// apply_launch_mode_override（应用正式启动模式覆盖）：只在参数明确请求时保存到设备配置。
 fn apply_launch_mode_override(data_root: &Path, args: &[String]) -> Result<(), String> {
     if let Some(config) = launch_device_config(data_root, args)? {
-        voice_desktop_common::device_config::save(data_root, &config)?;
+        asonai_desktop_common::device_config::save(data_root, &config)?;
     }
     Ok(())
 }
 
 /// default_device_config（默认设备配置）：启动和显式模式选择共用既有稳定编号生成方式。
-fn default_device_config() -> voice_desktop_common::device_config::DeviceConfig {
-    use voice_desktop_common::device_config::{self, AudioMode, DeviceConfig, Role, RunMode};
+fn default_device_config() -> asonai_desktop_common::device_config::DeviceConfig {
+    use asonai_desktop_common::device_config::{self, AudioMode, DeviceConfig, Role, RunMode};
     DeviceConfig {
         other_paired_hosts: Vec::new(),
         schema_version: device_config::SCHEMA_VERSION,
-        device_id: format!("device-{}", voice_desktop_common::workspace::new_id()),
+        device_id: format!("device-{}", asonai_desktop_common::workspace::new_id()),
         server_name: String::new(),
         mode: RunMode::Local,
         broadcast_enabled: false,
@@ -8941,7 +8941,7 @@ fn default_device_config() -> voice_desktop_common::device_config::DeviceConfig 
 
 /// ensure_device_identity_for_start（启动前持久化设备身份）：仅补缺失配置，无效原件仍由原启动门禁处理。
 fn ensure_device_identity_for_start(data_root: &Path) -> Result<(), String> {
-    use voice_desktop_common::device_config::{self, LoadResult};
+    use asonai_desktop_common::device_config::{self, LoadResult};
     if matches!(device_config::load_from_root(data_root), LoadResult::Missing) {
         device_config::save(data_root, &default_device_config())?;
     }
@@ -8951,13 +8951,13 @@ fn ensure_device_identity_for_start(data_root: &Path) -> Result<(), String> {
 fn launch_device_config(
     data_root: &Path,
     args: &[String],
-) -> Result<Option<voice_desktop_common::device_config::DeviceConfig>, String> {
+) -> Result<Option<asonai_desktop_common::device_config::DeviceConfig>, String> {
     let (requested_mode, requested_broadcast) = launch_mode_arguments(args)?;
     if requested_mode.is_none() && requested_broadcast.is_none() {
         return Ok(None);
     }
 
-    use voice_desktop_common::device_config::{self, LoadResult, Role, RunMode};
+    use asonai_desktop_common::device_config::{self, LoadResult, Role, RunMode};
     let mut config = match device_config::load_from_root(data_root) {
         LoadResult::Valid(config) => config,
         LoadResult::Invalid(error) => return Err(format!("无法安全应用启动模式：{error}")),
@@ -9010,7 +9010,7 @@ fn handle_tray_item(app: &tauri::AppHandle, state: &Arc<Desktop>, id: &str) {
             if let Err(error) = set_floating_mode(app, state, enabled) {
                 set_floating_menu_checked(state, false);
                 if enabled {
-                    let _ = app.emit_to("main", "voice-terminal:floating-error", error);
+                    let _ = app.emit_to("main", "asonai:floating-error", error);
                 }
             }
         }
@@ -9038,9 +9038,9 @@ fn run() -> Result<(), String> {
     let (context, mode, program, data, webview2) = if preview {
         let (program, _, data) = ui_preview_context(&args)?;
         if floating_preview && args.iter().any(|arg| arg == "--agent-stdio") {
-            return voice_desktop_common::agent_debug::relay_current_executable(&data);
+            return asonai_desktop_common::agent_debug::relay_current_executable(&data);
         }
-        voice_desktop_common::prepare_webview_access_paths(&data, None)?;
+        asonai_desktop_common::prepare_webview_access_paths(&data, None)?;
         (None, FrontendMode::UiPreview, program, data, None)
     } else {
         #[cfg(feature = "privilege-fixture")]
@@ -9051,12 +9051,12 @@ fn run() -> Result<(), String> {
         };
         #[cfg(not(feature = "privilege-fixture"))]
         let context = LaunchContext::from_args()?;
-        if agent_mode && (!voice_desktop_common::agent_debug::allowed(&context.data)?
-            || voice_desktop_common::agent_debug::session_id()? == 0 || context.diagnostic || exit_requested)
+        if agent_mode && (!asonai_desktop_common::agent_debug::allowed(&context.data)?
+            || asonai_desktop_common::agent_debug::session_id()? == 0 || context.diagnostic || exit_requested)
         {
             return Err("调试模式需要已授权的正式交互桌面。".into());
         }
-        voice_desktop_common::compatibility::migrate_device_runtime_config(&context.data)?;
+        asonai_desktop_common::compatibility::migrate_device_runtime_config(&context.data)?;
         apply_launch_mode_override(&context.data, &args)?;
         context.prepare_webview_access()?;
         for (name, value) in context.environment() {
@@ -9067,8 +9067,8 @@ fn run() -> Result<(), String> {
         (Some(context), FrontendMode::Product, program, data, None)
     };
     std::env::remove_var("WEBVIEW2_BROWSER_EXECUTABLE_FOLDER");
-    if voice_desktop_common::webview::version().is_none() {
-        voice_desktop_common::webview::guide("未检测到系统 WebView2（网页运行引擎）。");
+    if asonai_desktop_common::webview::version().is_none() {
+        asonai_desktop_common::webview::guide("未检测到系统 WebView2（网页运行引擎）。");
         return Ok(());
     }
     // 管理页无需脚本引擎就绪；运行环境沿用分发器检测，管理页不重复弹安装引导。
@@ -9085,7 +9085,7 @@ fn run() -> Result<(), String> {
         instance_identifier.push_str(".floating");
     }
     let development = preview || context.as_ref().is_some_and(|value| value.dev);
-    let privilege=Arc::new(voice_desktop_common::device_privilege::DevicePrivilegeService::default());
+    let privilege=Arc::new(asonai_desktop_common::device_privilege::DevicePrivilegeService::default());
     let state = Arc::new(Desktop {
         privilege:privilege.clone(),
         context: Mutex::new(context),
@@ -9114,7 +9114,7 @@ fn run() -> Result<(), String> {
         #[cfg(feature = "ssh-device")]
         remote_desktop_helper: Mutex::new(None),
         #[cfg(feature = "ssh-device")]
-        ssh_device: Arc::new(voice_desktop_common::ssh_device::SshDeviceManager::default()),
+        ssh_device: Arc::new(asonai_desktop_common::ssh_device::SshDeviceManager::default()),
         #[cfg(feature = "ssh-device")]
         pairing_window: Mutex::new(None),
         #[cfg(feature = "ssh-device")]
@@ -9126,15 +9126,15 @@ fn run() -> Result<(), String> {
         #[cfg(feature = "ssh-device")]
         remote_services: Mutex::new(None),
         #[cfg(feature = "ssh-device")]
-        service_endpoints: Arc::new(voice_desktop_common::service_endpoints::EndpointDirectory::default()),
+        service_endpoints: Arc::new(asonai_desktop_common::service_endpoints::EndpointDirectory::default()),
         #[cfg(feature = "ssh-device")]
         remote_import_transfers: Mutex::new(HashMap::new()),
         #[cfg(feature = "ssh-device")]
         discovery_targets: Mutex::new(std::collections::HashMap::new()),
         discovery_search_expires_at_ms: AtomicU64::new(0),
-        device_execution: voice_desktop_common::device_execution::DeviceExecutionManager::new(privilege),
+        device_execution: asonai_desktop_common::device_execution::DeviceExecutionManager::new(privilege),
         #[cfg(feature = "ssh-device")]
-        screen_observation: voice_desktop_common::observation_client::ObservationManager::default(),
+        screen_observation: asonai_desktop_common::observation_client::ObservationManager::default(),
         #[cfg(feature = "ssh-device")]
         remote_task_channel: Mutex::new(None),
         #[cfg(feature = "ssh-device")]
@@ -9205,7 +9205,7 @@ fn run() -> Result<(), String> {
         floating_menu: Mutex::new(None),
     });
     #[cfg(feature = "privilege-fixture")]
-    if std::env::var_os("VOICE_PRIVILEGE_FIXTURE").as_deref()==Some(std::ffi::OsStr::new("1"))
+    if std::env::var_os("ASONAI_PRIVILEGE_FIXTURE").as_deref()==Some(std::ffi::OsStr::new("1"))
         || args.iter().any(|arg| arg == "--privilege-fixture-startup") {
         return privilege_fixture::run(state);
     }
@@ -9246,10 +9246,10 @@ fn run() -> Result<(), String> {
                 });
             } else if instance_state.mode==FrontendMode::Product&&arguments.iter().any(|value|value=="--dev")!=instance_state.development {
                 if let Some(context)=instance_state.context(){let _=workspace::atomic_json(&context.data.join("state/instance-conflict.json"),&serde_json::json!({"pid":std::process::id(),"existing_development":instance_state.development,"requested_development":arguments.iter().any(|value|value=="--dev"),"fields":{"pid":"已有正式进程编号","existing_development":"当前显式调试模式","requested_development":"请求的显式调试模式"}}));}
-                std::thread::spawn(||voice_desktop_common::windows::error("当前工作区已运行另一种业务模式，请退出已有实例后重新启动。"));
+                std::thread::spawn(||asonai_desktop_common::windows::error("当前工作区已运行另一种业务模式，请退出已有实例后重新启动。"));
             } else {
                 show(app);
-                if let Some(context)=instance_state.context(){let _=voice_desktop_common::installation::acknowledge(&context.install,&arguments);}
+                if let Some(context)=instance_state.context(){let _=asonai_desktop_common::installation::acknowledge(&context.install,&arguments);}
             }
         }))
         .manage(state.clone())
@@ -9260,7 +9260,7 @@ fn run() -> Result<(), String> {
                 return Ok(());
             }
             if let Some(context)=build_state.context(){
-                *build_state.workspace_guard.lock().unwrap()=Some(voice_desktop_common::installation::WorkspaceGuard::acquire(&context.install).map_err(std::io::Error::other)?);
+                *build_state.workspace_guard.lock().unwrap()=Some(asonai_desktop_common::installation::WorkspaceGuard::acquire(&context.install).map_err(std::io::Error::other)?);
                 initialization::install_manager(app.handle(),build_state.clone(),&context).map_err(std::io::Error::other)?;
                 agent_debug::AgentDebug::install(app.handle(), build_state.clone(), agent_mode).map_err(std::io::Error::other)?;
             }
@@ -9270,10 +9270,10 @@ fn run() -> Result<(), String> {
             } else if build_state.mode == FrontendMode::Product {
                 app.manage(Arc::new(floating_windows::FloatingWindows::product()));
             }
-            let maintenance=build_state.context().map(|context|voice_desktop_common::component_maintenance::pending_repairs(&context).map(|pending|pending||context.install.join("tmp/native-install.json").exists())).transpose().map_err(std::io::Error::other)?.unwrap_or(false);
+            let maintenance=build_state.context().map(|context|asonai_desktop_common::component_maintenance::pending_repairs(&context).map(|pending|pending||context.install.join("tmp/native-install.json").exists())).transpose().map_err(std::io::Error::other)?.unwrap_or(false);
             create_window(app.handle(),build_state.clone(),maintenance).map_err(std::io::Error::other)?;
             if build_state.mode == FrontendMode::Product {
-                voice_desktop_common::capture_indicator::prepare();
+                asonai_desktop_common::capture_indicator::prepare();
                 let warm = build_state.clone();
                 tauri::async_runtime::spawn_blocking(move || {
                     if let Err(error) = warm.screen_capture.prepare() {
@@ -9292,9 +9292,9 @@ fn run() -> Result<(), String> {
                 *build_state.floating_menu.lock().unwrap() = Some(floating_item);
                 let icon = app_icon::tray();
                 let tray_state = build_state.clone();
-                let tray = TrayIconBuilder::with_id("voice-terminal")
+                let tray = TrayIconBuilder::with_id("asonai")
                     .icon(icon)
-                    .tooltip(if build_state.floating_preview { "语音终端 · 悬浮窗测试" } else { "Voice Terminal · 语音终端" })
+                    .tooltip(if build_state.floating_preview { "呼应 · 悬浮窗测试" } else { "Asonai · 呼应" })
                     .menu(&menu)
                     .on_menu_event(move |app, event| handle_tray_item(app, &tray_state, event.id.as_ref()))
                     .on_tray_icon_event(|tray, event| {
@@ -9324,7 +9324,7 @@ fn run() -> Result<(), String> {
                 if let Ok(handle) = window.hwnd() {
                     // 跨屏幕改变显示缩放时，重新选择标题栏与任务栏的原生图标尺寸。
                     let _ = app_icon::apply(handle.0);
-                    if let Some(tray) = window.app_handle().tray_by_id("voice-terminal") {
+                    if let Some(tray) = window.app_handle().tray_by_id("asonai") {
                         let _ = tray.set_icon(Some(app_icon::tray()));
                     }
                 }
@@ -9348,7 +9348,7 @@ fn run() -> Result<(), String> {
                             && !state.stopping.load(Ordering::Acquire) {
                             if let Err(error) = set_floating_mode(window.app_handle(), state.inner(), true) {
                                 if state.tray.load(Ordering::SeqCst) {
-                                    let _ = window.app_handle().emit_to("main", "voice-terminal:floating-error", error);
+                                    let _ = window.app_handle().emit_to("main", "asonai:floating-error", error);
                                 } else {
                                     state.inner().shutdown(window.app_handle());
                                 }
@@ -9385,7 +9385,7 @@ fn run() -> Result<(), String> {
     Ok(())
 }
 fn main() {
-    if let Some(result) = voice_desktop_common::system_maintenance::dispatch() {
+    if let Some(result) = asonai_desktop_common::system_maintenance::dispatch() {
         if let Err(error) = result {
             eprintln!("系统维护失败：{error}");
             std::process::exit(1);
@@ -9393,7 +9393,7 @@ fn main() {
         return;
     }
     #[cfg(feature = "ssh-device")]
-    if let Some(result) = voice_desktop_common::device_bridge::dispatch() {
+    if let Some(result) = asonai_desktop_common::device_bridge::dispatch() {
         let code = match result {
             Ok(()) => 0,
             Err(message) => {
@@ -9405,21 +9405,21 @@ fn main() {
     }
     #[cfg(all(windows, feature = "ssh-device"))]
     if std::env::args().nth(1).as_deref() == Some("--screen-capture") {
-        if let Err(error) = voice_desktop_common::native_screen::capture_command(&std::env::args().skip(2).collect::<Vec<_>>()) {
+        if let Err(error) = asonai_desktop_common::native_screen::capture_command(&std::env::args().skip(2).collect::<Vec<_>>()) {
             eprintln!("{error}");
             std::process::exit(1);
         }
         return;
     }
     #[cfg(all(windows, feature = "ssh-device"))]
-    if let Some(result) = voice_desktop_common::observation_client::dispatch() {
+    if let Some(result) = asonai_desktop_common::observation_client::dispatch() {
         if let Err(error) = result {
             eprintln!("持续观察工作进程失败：{error}");
             std::process::exit(1);
         }
         return;
     }
-    if let Some(result) = voice_desktop_common::device_worker::dispatch() {
+    if let Some(result) = asonai_desktop_common::device_worker::dispatch() {
         let code = match result {
             Ok(()) => 0,
             Err(message) => {
@@ -9429,7 +9429,7 @@ fn main() {
         };
         std::process::exit(code);
     }
-    if let Some(result) = voice_desktop_common::process_host::dispatch() {
+    if let Some(result) = asonai_desktop_common::process_host::dispatch() {
         let code = match result {
             Ok(code) => code,
             Err(message) => {
@@ -9439,7 +9439,7 @@ fn main() {
         };
         std::process::exit(code);
     }
-    if let Some(result) = voice_desktop_common::windows::run_url_helper_if_requested() {
+    if let Some(result) = asonai_desktop_common::windows::run_url_helper_if_requested() {
         if result.is_err() {
             std::process::exit(1);
         }
@@ -9449,15 +9449,15 @@ fn main() {
     if qualification::run_if_requested().is_some() {
         return;
     }
-    voice_desktop_common::process_host::set_identity();
+    asonai_desktop_common::process_host::set_identity();
     if let Err(message) = run() {
         if message.contains("WebView2")
             || message.contains("webview")
             || message.contains("网页引擎")
         {
-            voice_desktop_common::webview::guide(&message);
+            asonai_desktop_common::webview::guide(&message);
         } else {
-            voice_desktop_common::windows::error(&message);
+            asonai_desktop_common::windows::error(&message);
         }
     }
 }
@@ -9502,7 +9502,7 @@ mod tests {
 
     #[test]
     fn launch_mode_override_rejects_broadcast_on_remote_without_mutating_saved_config() {
-        use voice_desktop_common::device_config::{
+        use asonai_desktop_common::device_config::{
             self, AudioMode, DeviceConfig, LoadResult, Role, RunMode,
         };
         let root = isolated_launch_mode_root();
@@ -9580,7 +9580,7 @@ mod tests {
         let root = std::env::temp_dir().join(format!(
             "voice-launch-mode-{}-{}",
             std::process::id(),
-            voice_desktop_common::workspace::new_id(),
+            asonai_desktop_common::workspace::new_id(),
         ));
         std::fs::create_dir_all(&root).unwrap();
         root
@@ -9588,7 +9588,7 @@ mod tests {
 
     #[test]
     fn startup_device_identity_is_stable_before_the_first_broadcast() {
-        use voice_desktop_common::device_config::{self, LoadResult, RunMode};
+        use asonai_desktop_common::device_config::{self, LoadResult, RunMode};
         let root = isolated_launch_mode_root();
         super::ensure_device_identity_for_start(&root).unwrap();
         let before = match device_config::load_from_root(&root) {
@@ -9614,7 +9614,7 @@ mod tests {
 
     #[test]
     fn startup_device_identity_preserves_saved_pairing_and_invalid_originals() {
-        use voice_desktop_common::device_config::{self, Role, RunMode};
+        use asonai_desktop_common::device_config::{self, Role, RunMode};
         let root = isolated_launch_mode_root();
         let mut config = super::default_device_config();
         config.mode = RunMode::Remote;
@@ -9634,7 +9634,7 @@ mod tests {
 
     #[test]
     fn native_local_resource_gate_rejects_remote_config_and_allows_local_default() {
-        use voice_desktop_common::device_config::{self, AudioMode, DeviceConfig, Role, RunMode};
+        use asonai_desktop_common::device_config::{self, AudioMode, DeviceConfig, Role, RunMode};
         let root = isolated_launch_mode_root();
         assert!(
             require_local_device_root(&root).is_ok(),
@@ -9671,7 +9671,7 @@ mod tests {
     #[test]
     fn remote_launch_from_an_empty_data_workspace_selects_the_client_path_without_local_components()
     {
-        use voice_desktop_common::device_config::{self, LoadResult, Role, RunMode};
+        use asonai_desktop_common::device_config::{self, LoadResult, Role, RunMode};
 
         let root = isolated_launch_mode_root();
         apply_launch_mode_override(&root, &["--mode".into(), "remote".into()]).unwrap();
@@ -9696,7 +9696,7 @@ mod tests {
 
     #[test]
     fn local_launch_with_broadcast_off_selects_the_local_core_path_consistently() {
-        use voice_desktop_common::device_config::{self, LoadResult, Role, RunMode};
+        use asonai_desktop_common::device_config::{self, LoadResult, Role, RunMode};
 
         let root = isolated_launch_mode_root();
         apply_launch_mode_override(
@@ -9727,7 +9727,7 @@ mod tests {
 
     #[test]
     fn failed_mode_switch_keeps_the_runtime_error_and_the_observed_actual_mode() {
-        use voice_desktop_common::device_config::RunMode;
+        use asonai_desktop_common::device_config::RunMode;
 
         let (actual_mode, phase, error) = mode_runtime_projection(
             Some(RunMode::Remote),
@@ -9746,7 +9746,7 @@ mod tests {
 
     #[test]
     fn remote_mode_waits_for_a_host_without_claiming_an_actual_mode() {
-        use voice_desktop_common::device_config::RunMode;
+        use asonai_desktop_common::device_config::RunMode;
 
         let (actual_mode, phase, error) =
             mode_runtime_projection(Some(RunMode::Remote), "none", false, None, None);
@@ -9797,7 +9797,7 @@ mod tests {
     #[cfg(feature = "ssh-device")]
     #[test]
     fn client_tts_capability_uses_playback_setting_not_supplier_credentials() {
-        use voice_desktop_common::device_config::{
+        use asonai_desktop_common::device_config::{
             AudioMode, DeviceConfig, Role, RunMode, SCHEMA_VERSION,
         };
 
@@ -9826,7 +9826,7 @@ mod tests {
     #[tokio::test]
     async fn tts_upload_recovery_requires_a_matching_authenticated_receipt() {
         use std::sync::atomic::{AtomicUsize, Ordering};
-        use voice_desktop_common::ssh_device::SftpTransferReceipt;
+        use asonai_desktop_common::ssh_device::SftpTransferReceipt;
 
         let transfer_id = "a".repeat(32);
         let expected_bytes = 123;
@@ -9918,7 +9918,7 @@ mod tests {
     #[test]
     fn opus_uplink_worker_keeps_the_stateful_encoder_on_its_owned_thread() {
         use super::OpusEncoderWorker;
-        use voice_desktop_common::native_opus::{OpusDecoder, OpusEncoder};
+        use asonai_desktop_common::native_opus::{OpusDecoder, OpusEncoder};
 
         let expected_pre_skip = OpusEncoder::new(16_000, None).unwrap().lookahead_samples();
         let worker = OpusEncoderWorker::start(expected_pre_skip).unwrap();
@@ -9989,27 +9989,27 @@ mod tests {
     #[cfg(feature = "ssh-device")]
     pub(super) fn replacement_test_desktop() -> Arc<super::Desktop> {
         replacement_test_desktop_with_manager(
-            voice_desktop_common::ssh_device::SshDeviceManager::default(),
+            asonai_desktop_common::ssh_device::SshDeviceManager::default(),
         )
     }
 
     #[cfg(feature = "ssh-device")]
     #[test]
     fn device_connection_notice_pauses_without_deleting_and_only_explicit_remove_clears_pairing() {
-        use voice_desktop_common::{device_config::{self, DeviceConfig, HostTrust, RunMode, Role, AudioMode},
+        use asonai_desktop_common::{device_config::{self, DeviceConfig, HostTrust, RunMode, Role, AudioMode},
             device_management_contract::{ConnectionAction, ConnectionNotice, RemoteManagementResponse}};
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../.local/tmp")
-            .join(format!("native-connection-notice-{}", voice_desktop_common::workspace::new_id()));
+            .join(format!("native-connection-notice-{}", asonai_desktop_common::workspace::new_id()));
         std::fs::create_dir_all(&root).unwrap();
         let data = root.join("data");
         let desktop = replacement_test_desktop();
-        *desktop.context.lock().unwrap() = Some(voice_desktop_common::LaunchContext {
-            channel: voice_desktop_common::LaunchChannel::Product, workspace_id: "notice-test".into(),
+        *desktop.context.lock().unwrap() = Some(asonai_desktop_common::LaunchContext {
+            channel: asonai_desktop_common::LaunchChannel::Product, workspace_id: "notice-test".into(),
             install: root.clone(), program: root.clone(), data: data.clone(), python: root.join("missing-python.exe"),
             models: None, webview2: None, dsh: None, node: None, dev: false, diagnostic: false,
         });
-        let identity = voice_desktop_common::ssh_device::create_device_identity_in(Some(&data), "notice-client").unwrap();
-        let config = DeviceConfig { other_paired_hosts: Vec::new(), schema_version: voice_desktop_common::device_config::SCHEMA_VERSION, device_id: "notice-client".into(), server_name: String::new(),
+        let identity = asonai_desktop_common::ssh_device::create_device_identity_in(Some(&data), "notice-client").unwrap();
+        let config = DeviceConfig { other_paired_hosts: Vec::new(), schema_version: asonai_desktop_common::device_config::SCHEMA_VERSION, device_id: "notice-client".into(), server_name: String::new(),
             mode: RunMode::Remote, broadcast_enabled: false, client_online_tts_local: true, audio_compression: false,
             reconnect_suspended_reason: None, desired_role: Role::RemoteClient, audio_mode: AudioMode::Pcm,
             host: Some(HostTrust { host_id: Some("notice-host".into()), display_name: Some("测试服务端".into()),
@@ -10030,13 +10030,13 @@ mod tests {
             let device_config::LoadResult::Valid(paused) = device_config::load_from_root(&data) else { panic!("missing paused config") };
             assert_eq!(paused.reconnect_suspended_reason.as_deref(), Some("server_disconnected"));
             assert_eq!(paused.host, config.host);
-            assert!(voice_desktop_common::ssh_device::device_identity_status_in(Some(&data), "notice-client").unwrap().is_some());
+            assert!(asonai_desktop_common::ssh_device::device_identity_status_in(Some(&data), "notice-client").unwrap().is_some());
             reply.status = 410; reply.body["connection_notice"]["action"] = serde_json::json!("remove");
             assert!(super::consume_connection_notice(&desktop, &data, &config, &reply).await.is_err()); // 旧配置不能清除新代次。
             assert!(super::consume_connection_notice(&desktop, &data, &paused, &reply).await.unwrap());
             let device_config::LoadResult::Valid(removed) = device_config::load_from_root(&data) else { panic!("missing unpaired config") };
             assert!(removed.host.is_none());
-            assert!(voice_desktop_common::ssh_device::device_identity_status_in(Some(&data), "notice-client").unwrap().is_none());
+            assert!(asonai_desktop_common::ssh_device::device_identity_status_in(Some(&data), "notice-client").unwrap().is_none());
         });
         std::fs::remove_dir_all(root).unwrap();
     }
@@ -10052,9 +10052,9 @@ mod tests {
 
     #[cfg(feature = "ssh-device")]
     fn replacement_test_desktop_with_manager(
-        ssh_device: voice_desktop_common::ssh_device::SshDeviceManager,
+        ssh_device: asonai_desktop_common::ssh_device::SshDeviceManager,
     ) -> Arc<super::Desktop> {
-        let privilege=std::sync::Arc::new(voice_desktop_common::device_privilege::DevicePrivilegeService::default());
+        let privilege=std::sync::Arc::new(asonai_desktop_common::device_privilege::DevicePrivilegeService::default());
         Arc::new(super::Desktop {
             privilege:privilege.clone(),
             context: std::sync::Mutex::new(None),
@@ -10088,12 +10088,12 @@ mod tests {
             client_discovery_started: std::sync::atomic::AtomicBool::new(false),
             remote_services: std::sync::Mutex::new(None),
             #[cfg(feature = "ssh-device")]
-            service_endpoints: Arc::new(voice_desktop_common::service_endpoints::EndpointDirectory::default()),
+            service_endpoints: Arc::new(asonai_desktop_common::service_endpoints::EndpointDirectory::default()),
             remote_import_transfers: std::sync::Mutex::new(std::collections::HashMap::new()),
             discovery_targets: std::sync::Mutex::new(std::collections::HashMap::new()),
             discovery_search_expires_at_ms: std::sync::atomic::AtomicU64::new(0),
-            device_execution: voice_desktop_common::device_execution::DeviceExecutionManager::new(privilege),
-            screen_observation: voice_desktop_common::observation_client::ObservationManager::default(),
+            device_execution: asonai_desktop_common::device_execution::DeviceExecutionManager::new(privilege),
+            screen_observation: asonai_desktop_common::observation_client::ObservationManager::default(),
             remote_task_channel: std::sync::Mutex::new(None),
             remote_task_channel_starting: AtomicBool::new(false),
             remote_channel_transition: tokio::sync::Mutex::new(()),
@@ -10201,7 +10201,7 @@ mod tests {
             command: &[u8],
             session: &mut russh::server::Session,
         ) -> Result<(), Self::Error> {
-            if command != b"voice-terminal-v1-control" && command != b"voice-terminal-v1-media" {
+            if command != b"asonai-v1-control" && command != b"asonai-v1-media" {
                 self.channels.lock().await.remove(&channel_id);
                 let _ = session.channel_failure(channel_id);
                 return Ok(());
@@ -10333,11 +10333,11 @@ mod tests {
                 .args(["-B", "-X", "utf8"])
                 .arg(fixture)
                 .current_dir(&repository)
-                .env("VOICE_DEVICE_E2E_ID", "test-device")
-                .env("VOICE_DEVICE_E2E_PUBLIC_KEY", public_key)
-                .env("VOICE_TERMINAL_HOST_ID", "test-host")
-                .env("VOICE_DEVICE_E2E_GATEWAY_PORT", gateway_port.to_string())
-                .env("VOICE_DEVICE_E2E_CONTROL_PORT", control_port.to_string())
+                .env("ASONAI_DEVICE_E2E_ID", "test-device")
+                .env("ASONAI_DEVICE_E2E_PUBLIC_KEY", public_key)
+                .env("ASONAI_HOST_ID", "test-host")
+                .env("ASONAI_DEVICE_E2E_GATEWAY_PORT", gateway_port.to_string())
+                .env("ASONAI_DEVICE_E2E_CONTROL_PORT", control_port.to_string())
                 .stdout(Stdio::null())
                 .stderr(Stdio::piped())
                 .spawn()
@@ -10433,7 +10433,7 @@ mod tests {
     fn tauri_task_result_survives_disconnect_and_reconciles_without_reexecution() {
         use russh::keys::ssh_key::LineEnding;
         use russh::keys::{Algorithm, PrivateKey};
-        use voice_desktop_common::{
+        use asonai_desktop_common::{
             device_receipts::DeviceTaskReceiptJournal, ssh_device::SshDeviceTarget,
         };
 
@@ -10461,7 +10461,7 @@ mod tests {
                 host_key_sha256: tunnel.host_key_sha256.clone(),
                 gateway_port: gateway.gateway_port,
             };
-            let manager = voice_desktop_common::ssh_device::SshDeviceManager::default();
+            let manager = asonai_desktop_common::ssh_device::SshDeviceManager::default();
             manager
                 .connect_with_test_credentials(
                     "test-device",
@@ -10498,9 +10498,9 @@ mod tests {
             assert_eq!(task.operation,"file.stat");
             let mut unsupported=task.clone();
             unsupported.operation="unregistered-operation".into();
-            assert!(super::execute_remote_device_task(desktop.clone(),voice_desktop_common::device_privilege::Owner::Probe,unsupported).await.is_err());
+            assert!(super::execute_remote_device_task(desktop.clone(),asonai_desktop_common::device_privilege::Owner::Probe,unsupported).await.is_err());
 
-            let outcome = super::execute_remote_device_task(desktop.clone(),voice_desktop_common::device_privilege::Owner::Probe, task.clone())
+            let outcome = super::execute_remote_device_task(desktop.clone(),asonai_desktop_common::device_privilege::Owner::Probe, task.clone())
                 .await
                 .unwrap();
             assert!(outcome.succeeded);
@@ -10511,7 +10511,7 @@ mod tests {
                 .join("../../../.local/tmp")
                 .join(format!(
                     "tauri-receipts-{}",
-                    voice_desktop_common::workspace::new_id()
+                    asonai_desktop_common::workspace::new_id()
                 ));
             let receipt_journal = DeviceTaskReceiptJournal::new(journal_root.clone());
             receipt_journal.record(&task, &outcome).unwrap();
@@ -10589,7 +10589,7 @@ mod tests {
     fn tauri_task_channel_does_not_poll_when_receipt_journal_is_full_or_corrupt() {
         use russh::keys::ssh_key::LineEnding;
         use russh::keys::{Algorithm, PrivateKey};
-        use voice_desktop_common::{
+        use asonai_desktop_common::{
             device_receipts::DeviceTaskReceiptJournal,
             ssh_device::{RemoteDeviceTask, RemoteDeviceTaskResult, SshDeviceTarget},
         };
@@ -10618,7 +10618,7 @@ mod tests {
                 host_key_sha256: tunnel.host_key_sha256.clone(),
                 gateway_port: gateway.gateway_port,
             };
-            let manager = voice_desktop_common::ssh_device::SshDeviceManager::default();
+            let manager = asonai_desktop_common::ssh_device::SshDeviceManager::default();
             manager
                 .connect_with_test_credentials(
                     "test-device",
@@ -10634,7 +10634,7 @@ mod tests {
                 .join("../../../.local/tmp")
                 .join(format!(
                     "tauri-receipt-admission-{}",
-                    voice_desktop_common::workspace::new_id()
+                    asonai_desktop_common::workspace::new_id()
                 ));
             let journal = DeviceTaskReceiptJournal::new(journal_root.clone());
             let outcome = RemoteDeviceTaskResult { material: None,
@@ -10754,7 +10754,7 @@ mod tests {
             .join("../../../.local/tmp")
             .join(format!(
                 "startup-transaction-{}",
-                voice_desktop_common::workspace::new_id()
+                asonai_desktop_common::workspace::new_id()
             ));
         std::fs::create_dir_all(root.join("tmp")).unwrap();
         let journal = root.join("tmp/native-install.json");
@@ -11361,7 +11361,7 @@ mod tests {
         );
         assert_eq!(
             instance_identifier(FrontendMode::Product, None),
-            "com.voiceterminal.desktop"
+            "com.asonai.desktop"
         );
         assert_eq!(
             product,
@@ -11411,7 +11411,7 @@ mod tests {
     #[tokio::test]
     async fn native_downlink_routes_twenty_frame_window_and_urgent_control_while_audio_owner_waits() {
         use super::{native_downlink,MediaReadEvent,RemotePlaybackControlState,ClientTtsPlaybackLedger};
-        use voice_desktop_common::{device_protocol::{PlaybackMediaHeader,AudioCodec,MEDIA_PROTOCOL_VERSION,encode_playback_frame},ssh_device::SshMediaMessage};
+        use asonai_desktop_common::{device_protocol::{PlaybackMediaHeader,AudioCodec,MEDIA_PROTOCOL_VERSION,encode_playback_frame},ssh_device::SshMediaMessage};
         let state=replacement_test_desktop();
         let identity=super::client_tts_relay::MediaIdentity {device_id:"device-a".into(),core_session_id:"core-a".into(),
             connection_generation:2,executor_generation:3,interaction_generation:4,stream_id:"media-a".into()};
@@ -11518,9 +11518,9 @@ mod tests {
             connection_generation:identity.connection_generation,executor_generation:identity.executor_generation,interaction_generation:identity.interaction_generation,
             active_key:Some("new-key".into()),..Default::default()
         };
-        assert!(router.receive(voice_desktop_common::ssh_device::SshMediaMessage::Text("{\"type\":\"media.tts.request\"}".into())).await.is_err());
+        assert!(router.receive(asonai_desktop_common::ssh_device::SshMediaMessage::Text("{\"type\":\"media.tts.request\"}".into())).await.is_err());
         assert!(control_events.try_recv().is_err());
-        let cancellation=voice_desktop_common::client_tts::MiniMaxTtsCancellation::pending_for_test();
+        let cancellation=asonai_desktop_common::client_tts::MiniMaxTtsCancellation::pending_for_test();
         assert!((callbacks.begin)("old-provider".into(),24_000,cancellation).await.is_err());
         native_downlink::run(state.clone(),identity,scope,input,writer,Arc::new(std::sync::atomic::AtomicBool::new(false))).await.unwrap();
         let control=state.remote_playback_control.lock().await;
@@ -11535,7 +11535,7 @@ mod tests {
         let (state,identity,_)=replacement_direct_tail_test_state().await;
         let scope=state.remote_playback_control.lock().await.media_owner.0.clone();
         let callbacks=super::client_tts_playback_callbacks(state.clone(),identity,scope.clone());
-        let cancellation=voice_desktop_common::client_tts::MiniMaxTtsCancellation::pending_for_test();
+        let cancellation=asonai_desktop_common::client_tts::MiniMaxTtsCancellation::pending_for_test();
         (callbacks.begin)("pending-provider".into(),24_000,cancellation).await.unwrap();
         {
             let mut control=state.remote_playback_control.lock().await;
@@ -11553,7 +11553,7 @@ mod tests {
 
     #[cfg(feature = "ssh-device")]
     async fn replacement_direct_tail_test_state() -> (Arc<super::Desktop>, super::client_tts_relay::MediaIdentity,
-        voice_desktop_common::device_worker::PlaybackEvent) {
+        asonai_desktop_common::device_worker::PlaybackEvent) {
         use super::{ClientTtsPlaybackLedger,  RemotePlaybackControlState, RemoteReplacementBinding};
         let state = replacement_test_desktop();
         let identity = super::client_tts_relay::MediaIdentity {
@@ -11577,7 +11577,7 @@ mod tests {
             })]),
             ..RemotePlaybackControlState::default()
         };
-        let fact = voice_desktop_common::device_worker::PlaybackEvent {
+        let fact = asonai_desktop_common::device_worker::PlaybackEvent {
             playback_key:"speech-old".into(),source_sample_rate:24_000,accepted_samples:80_000,
             played_samples:44_583,rendered_frames:89_166,output_frames:89_166,output_sample_rate:48_000,
             output_generation:9,input_finished:false,output_complete:false,device_time_us:9_120_000,
@@ -11726,7 +11726,7 @@ mod tests {
         }
         assert_eq!(receipts,[0,1]);assert_eq!(frames,[0,1,2,3]);
         assert!(encode_media_control(serde_json::json!({"text":"x".repeat(
-            voice_desktop_common::device_protocol::MAX_CONTROL_BYTES)})).is_err());
+            asonai_desktop_common::device_protocol::MAX_CONTROL_BYTES)})).is_err());
     }
 
     #[cfg(feature = "ssh-device")]
@@ -11773,14 +11773,14 @@ mod tests {
     #[test]
     fn remote_media_playback_frame_is_bound_to_lease_and_global_sequence() {
         use super::bind_remote_playback_header;
-        use voice_desktop_common::device_protocol::{decode_playback_frame, encode_playback_frame, PlaybackMediaHeader};
+        use asonai_desktop_common::device_protocol::{decode_playback_frame, encode_playback_frame, PlaybackMediaHeader};
         let header = PlaybackMediaHeader {
-            protocol_version: voice_desktop_common::device_protocol::MEDIA_PROTOCOL_VERSION,
+            protocol_version: asonai_desktop_common::device_protocol::MEDIA_PROTOCOL_VERSION,
             direction: "playback".into(), device_id: "device-a".into(), delivery_device_id: "device-a".into(),
             core_session_id: "core-a".into(), connection_generation: 2, executor_generation: 3,
             interaction_generation: 4, stream_id: "media-a".into(), playback_key: "speech-a".into(),
             sequence: 0, start_sample: 0, sample_count: 320, sample_rate: 16_000, host_send_time_us: 100,
-            audio_codec: voice_desktop_common::device_protocol::AudioCodec::Pcm,
+            audio_codec: asonai_desktop_common::device_protocol::AudioCodec::Pcm,
         };
         let pcm = [7_u8; 640];
         let bytes = encode_playback_frame(&header, &pcm).unwrap();
@@ -11801,7 +11801,7 @@ mod tests {
     fn remote_playback_rejects_opus_that_was_not_negotiated() {
         use super::{prepare_remote_playback_frame,RemotePlaybackControlState};
         use std::collections::HashMap;
-        use voice_desktop_common::device_protocol::{AudioCodec,PlaybackMediaHeader,MEDIA_PROTOCOL_VERSION};
+        use asonai_desktop_common::device_protocol::{AudioCodec,PlaybackMediaHeader,MEDIA_PROTOCOL_VERSION};
         let header=PlaybackMediaHeader {
             protocol_version:MEDIA_PROTOCOL_VERSION,direction:"playback".into(),device_id:"device-a".into(),
             delivery_device_id:"device-a".into(),core_session_id:"core-a".into(),connection_generation:2,
@@ -11824,7 +11824,7 @@ mod tests {
     fn remote_playback_decodes_opus_per_key_drops_pre_skip_once_and_rejects_retired_frames() {
         use super::{prepare_remote_playback_frame,PreparedRemotePlayback,RemotePlaybackControlState};
         use std::collections::HashMap;
-        use voice_desktop_common::{device_protocol::{AudioCodec,PlaybackMediaHeader,MEDIA_PROTOCOL_VERSION},
+        use asonai_desktop_common::{device_protocol::{AudioCodec,PlaybackMediaHeader,MEDIA_PROTOCOL_VERSION},
             native_opus::{OpusDecoder,OpusEncoder}};
         let mut encoder=OpusEncoder::new(48_000,None).unwrap();
         let pre_skip=encoder.lookahead_samples();
@@ -11894,7 +11894,7 @@ mod tests {
 mod broadcast_lifecycle_tests {
     #[test]
     fn broadcast_and_local_preferences_do_not_restart_the_core() {
-        use voice_desktop_common::device_config::*;
+        use asonai_desktop_common::device_config::*;
         let local = DeviceConfig {
             other_paired_hosts: Vec::new(),
             schema_version: SCHEMA_VERSION,

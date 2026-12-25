@@ -6,7 +6,7 @@
 
 客户端浏览器直接运行服务端提供的 HTML（网页文档）、JavaScript（网页脚本）、样式和插件模块。模型、插件宿主、工作区及业务执行继续属于同一个服务端 DSH 实例。多个标签页、浏览器和已授权设备连接该实例；打开网页不另外启动 DSH。
 
-客户端需运行已配对的 Voice Terminal（语音终端）原生客户端，不安装 DSH、Python（后端解释器）或模型。工作台的“代理控制台”按钮在服务端 DSH 就绪后启用，由客户端原生程序打开系统默认浏览器。
+客户端需运行已配对的 Asonai（呼应）原生客户端，不安装 DSH、Python（后端解释器）或模型。工作台的“代理控制台”按钮在服务端 DSH 就绪后启用，由客户端原生程序打开系统默认浏览器。
 
 网页内容、业务消息、路径与查询保持上游实现。项目只负责设备授权、登录交接、固定目标传输及生命周期；不单独实现会话、设置、审批或每个插件的业务接口。
 
@@ -59,13 +59,13 @@ Windows（操作系统）的 SSH 登录与交互桌面使用不同登录会话�
 - 上传、下载使用流式二进制正文，保留内容类型、下载文件名及业务缓存头。DSH 认证 Cookie 不下发客户端；插件自有 Cookie 可继续使用，项目和 DSH 的认证名称空间单独过滤。
 - 浏览器选择的上传文件和下载目的地属于客户端。DSH 工作区、命令及服务端原生目录操作仍属于服务端，不自动改变插件执行位置。
 
-本项目插件的[网页入口](../../integrations/dsh/voice-terminal/src/client/index.ts)通过 DSH 插槽接入设置分区和会话节点，随原站模块加载。标准网页插件可沿同源链路使用；另开独立端口、写死本机地址或依赖原生窗口的插件，需要按自身实现验证。
+本项目插件的[网页入口](../../integrations/dsh/asonai/src/client/index.ts)通过 DSH 插槽接入设置分区和会话节点，随原站模块加载。标准网页插件可沿同源链路使用；另开独立端口、写死本机地址或依赖原生窗口的插件，需要按自身实现验证。
 
 多个网页共用服务端 DSH 的浏览器所属身份、会话集合、插件与设置，不产生独立账户或工作区。上游有明确的[多标签页用例](https://github.com/deepseek-ai/deepseek-harness/blob/b830ec950faba0a46dda564be3e2d854afed94f1/packages/client/connection/tests/node-half.host.spec.ts#L854)。浏览器草稿及布局继续遵循上游本地存储；重启客户端或切换目标后来源变化，浏览器偏好不作迁移承诺。
 
 完整网页具有 DSH（代理执行宿主）原生管理能力。项目插件的设备绑定、模型工具只读策略及[执行审批规则](approvals.md)继续生效。独立控制台会话沿用宿主审批，不能继承语音代理的本轮权限。网页管理界面仍可执行管理操作。
 
-Voice Terminal（语音终端）插件的模型及推理强度与 DSH 共用 `agent-default-model`（全局模型设置）条目，选项由 `session.modelCatalog()`（正式模型目录接口）提供，不维护插件专属覆盖或等级枚举。新建语音会话读取当前全局选择，已有和恢复的会话保留原选择；详见[插件设置说明](../guides/dsh-console.md#voice-terminal-插件设置)。
+Asonai（呼应）插件的模型及推理强度与 DSH 共用 `agent-default-model`（全局模型设置）条目，选项由 `session.modelCatalog()`（正式模型目录接口）提供，不维护插件专属覆盖或等级枚举。新建语音会话读取当前全局选择，已有和恢复的会话保留原选择；详见[插件设置说明](../guides/dsh-console.md#asonai-插件设置)。
 
 ## 生命周期与资源边界
 
@@ -82,14 +82,14 @@ Voice Terminal（语音终端）插件的模型及推理强度与 DSH 共用 `ag
 
 | 部位 | 文件与职责 |
 | --- | --- |
-| 服务端代理 | [console.py](../../voice_terminal/dsh/console.py)：目标快照、内存凭据、授权监视、HTTP 与升级字节流 |
-| 受管生命周期 | [runtime.py](../../voice_terminal/dsh/runtime.py)、[device_gateway.py](../../voice_terminal/server/device_gateway.py)：实例变化、网关关闭及退出回收 |
-| 正式设备入口 | [http_api.py](../../voice_terminal/server/http_api.py)、[trust.py](../../voice_terminal/devices/trust.py)：路径、签名挑战、会话及撤销检查 |
+| 服务端代理 | [console.py](../../asonai/dsh/console.py)：目标快照、内存凭据、授权监视、HTTP 与升级字节流 |
+| 受管生命周期 | [runtime.py](../../asonai/dsh/runtime.py)、[device_gateway.py](../../asonai/server/device_gateway.py)：实例变化、网关关闭及退出回收 |
+| 正式设备入口 | [http_api.py](../../asonai/server/http_api.py)、[trust.py](../../asonai/devices/trust.py)：路径、签名挑战、会话及撤销检查 |
 | 原生网页入口 | [dsh_console.rs](../../apps/desktop/common/src/dsh_console.rs)：回环主机、浏览器凭据、完整网页及多连接 |
 | 固定传输 | [ssh_device.rs](../../apps/desktop/common/src/ssh_device.rs)：授权绑定、专用 SSH 连接与签名升级 |
 | 产品入口 | [main.rs](../../apps/desktop/src-tauri/src/main.rs)、[commands.rs](../../apps/desktop/src-tauri/src/commands.rs)、[ProductApp.vue](../../apps/frontend/src/product/ProductApp.vue)、[useProductAdapter.ts](../../apps/frontend/src/product/useProductAdapter.ts) |
 
-后端验证见 [test_dsh_console.py](../../tests/test_dsh_console.py)，覆盖插件组合查询、二进制附件、并行请求、来源、跨设备、签名、撤销、心跳及到期回收。原生网页模块中的跨层测试使用真实固定标记 SSH 服务和正式设备网关；开启 VOICE_TEST_REAL_DSH_BROWSER（真实宿主浏览器验收开关）后，再加载当前锁定的正式 DSH 运行包及项目插件，用 Playwright（浏览器自动化）验证两个网页、插件设置、原生实时连接与刷新。
+后端验证见 [test_dsh_console.py](../../tests/test_dsh_console.py)，覆盖插件组合查询、二进制附件、并行请求、来源、跨设备、签名、撤销、心跳及到期回收。原生网页模块中的跨层测试使用真实固定标记 SSH 服务和正式设备网关；开启 ASONAI_TEST_REAL_DSH_BROWSER（真实宿主浏览器验收开关）后，再加载当前锁定的正式 DSH 运行包及项目插件，用 Playwright（浏览器自动化）验证两个网页、插件设置、原生实时连接与刷新。
 
 连接复用回归还覆盖同一浏览器连接上的网页和二进制传输不新增 SSH 连接、八秒空闲回收、连续中断大正文下载后仍可打开网页。实际设备验收时，两端均以普通模式运行。客户端通过保存的配对身份和同一正式原生实现，对 38,882 字节原站文档连续读取五次：优化前为 682、741、618、653、646 毫秒，优化后为 584、9、11、7、8 毫秒。首个请求仍包含建连，后四次复用平均 8.75 毫秒；采样只统计文档完整传输，不等同于浏览器整页渲染时间。原始回执保留在受管本机报告目录。
 

@@ -201,7 +201,7 @@ def _qualification_marker(workspace: Path, app_root: Path) -> bool:
 
 def _default_test_documents(app_root: Path, workspace: Path) -> tuple[dict, dict, dict, dict]:
     """Load immutable defaults and the automatic registry seed（程序默认值与自动注册表种子），without reading credentials."""
-    override_prefixes = ("VOICE_", "ASR_WORKER_")
+    override_prefixes = ("ASONAI_", "ASR_WORKER_")
     override_names = {name for name in os.environ
                       if name.startswith(override_prefixes) or name == "MINIMAX_API_HOST"}
     saved_environment = {name: os.environ[name] for name in override_names}
@@ -211,17 +211,17 @@ def _default_test_documents(app_root: Path, workspace: Path) -> tuple[dict, dict
     try:
         import asyncio
         os.environ.update({
-            "VOICE_PROGRAM_ROOT": str(app_root),
-            "VOICE_INSTALL_ROOT": str(workspace),
-            "VOICE_LAUNCH_CHANNEL": "distribution",
-            "VOICE_DATA_DIR": str(workspace / "data"),
-            "VOICE_MODEL_DIR": str(workspace / "models"),
+            "ASONAI_PROGRAM_ROOT": str(app_root),
+            "ASONAI_INSTALL_ROOT": str(workspace),
+            "ASONAI_LAUNCH_CHANNEL": "distribution",
+            "ASONAI_DATA_DIR": str(workspace / "data"),
+            "ASONAI_MODEL_DIR": str(workspace / "models"),
         })
         sys.path.insert(0, str(app_root))
         import yaml
-        from voice_terminal.config import AppConfig
-        from voice_terminal.model_registry.service import ModelRegistryService
-        from voice_terminal.server.product import _default_settings
+        from asonai.config import AppConfig
+        from asonai.model_registry.service import ModelRegistryService
+        from asonai.server.product import _default_settings
 
         default_config_path = app_root / "config/default.yaml"
         default_config = yaml.safe_load(default_config_path.read_text(encoding="utf-8-sig"))
@@ -543,12 +543,12 @@ def _minimal_environment(workspace: Path, app_root: Path, python: Path, workspac
         if not _inside(folder.resolve(), workspace):
             raise QualificationError("workspace_write_path_invalid")
     env.update({
-        "VOICE_PROGRAM_ROOT": str(app_root),
-        "VOICE_INSTALL_ROOT": str(workspace),
-        "VOICE_DATA_DIR": str(data),
-        "VOICE_LAUNCH_CHANNEL": "distribution",
-        "VOICE_WORKSPACE_ID": workspace_id,
-        "VOICE_RESOURCE_POLICY": str(data / "config/runtime-resources.json"),
+        "ASONAI_PROGRAM_ROOT": str(app_root),
+        "ASONAI_INSTALL_ROOT": str(workspace),
+        "ASONAI_DATA_DIR": str(data),
+        "ASONAI_LAUNCH_CHANNEL": "distribution",
+        "ASONAI_WORKSPACE_ID": workspace_id,
+        "ASONAI_RESOURCE_POLICY": str(data / "config/runtime-resources.json"),
         "PYTHONUTF8": "1",
         "PYTHONUNBUFFERED": "1",
         "PYTHONNOUSERSITE": "1",
@@ -1276,7 +1276,7 @@ def main(argv: list[str] | None = None) -> int:
                 result["blocked_preferred_ports"].append({"component": component, "port": port})
         command = [str(python), "-B", "-X", "utf8", "-X",
                    "pycache_prefix=" + str(workspace / "cache/python"),
-                   str(app_root / "scripts/backend-entry.py"), "voice_terminal.application.launch",
+                   str(app_root / "scripts/backend-entry.py"), "asonai.application.launch",
                    "--root", str(app_root), "--python", str(python), "--data-dir", str(workspace / "data"),
                    "--desktop-managed"]
         app = ManagedApplication(command, app_root, env, args.startup_timeout)

@@ -19,9 +19,9 @@
 
 用独立临时会话和合成消息复演。分别记录真实模型请求次数、实际设备调用次数、原任务编号与消费位置。无需重发用户语音或历史提示词。
 
-1. **回执先于终态。** 在无需动作的终态前送入观察回执，同时让第五次有效推理的进度维护到期。空收件检查应产生零次额外模型请求。下一次有实际工作时可读回执并收到到期提醒。见[上下文合并测试](../../integrations/dsh/voice-terminal/test/bridge/context-merge.test.mjs)。
-2. **新评估先于旧回调。** 保持原步骤在途，启动后继评估，随后返回旧终态。旧步骤仍能在有效范围内查询观察历史，旧终态不能清除新评估。撤销根执行范围后重试，旧身份应失效。见[运行协议测试](../../tests/test_runtime_protocol_integration.py)和[模型活动测试](../../integrations/dsh/voice-terminal/test/bridge/runtime-activity.test.mjs)。
-3. **等待期间有独立工作。** 发起作业和普通委派，处理另一项工作后自然空闲。让同一来源产生两份有效结果，重复投递其中一份。一次窗口可合并唤醒，两份结果应各交付一次。分别验证消费确认先到、交付未写入及冷恢复。见[根信箱测试](../../tests/test_root_scheduler.py)和[作业续接测试](../../integrations/dsh/voice-terminal/test/bridge/job-continuation.test.mjs)。
-4. **动作执行与回传交错。** 派发后结束评估或进入新评估，确认原动作只执行一次。同一步重试沿用原回执，后续独立步骤可复用调用编号。再切换设备，检查旧对象失效、持续输入按原目标释放、共享变量仍可复用。见[设备执行测试](../../tests/test_device_cua.py)、[请求生命周期测试](../../integrations/dsh/voice-terminal/test/bridge/request-lifecycle.test.mjs)和[常驻程序测试](../../integrations/dsh/voice-terminal/test/bridge/hybrid.test.mjs)。
+1. **回执先于终态。** 在无需动作的终态前送入观察回执，同时让第五次有效推理的进度维护到期。空收件检查应产生零次额外模型请求。下一次有实际工作时可读回执并收到到期提醒。见[上下文合并测试](../../integrations/dsh/asonai/test/bridge/context-merge.test.mjs)。
+2. **新评估先于旧回调。** 保持原步骤在途，启动后继评估，随后返回旧终态。旧步骤仍能在有效范围内查询观察历史，旧终态不能清除新评估。撤销根执行范围后重试，旧身份应失效。见[运行协议测试](../../tests/test_runtime_protocol_integration.py)和[模型活动测试](../../integrations/dsh/asonai/test/bridge/runtime-activity.test.mjs)。
+3. **等待期间有独立工作。** 发起作业和普通委派，处理另一项工作后自然空闲。让同一来源产生两份有效结果，重复投递其中一份。一次窗口可合并唤醒，两份结果应各交付一次。分别验证消费确认先到、交付未写入及冷恢复。见[根信箱测试](../../tests/test_root_scheduler.py)和[作业续接测试](../../integrations/dsh/asonai/test/bridge/job-continuation.test.mjs)。
+4. **动作执行与回传交错。** 派发后结束评估或进入新评估，确认原动作只执行一次。同一步重试沿用原回执，后续独立步骤可复用调用编号。再切换设备，检查旧对象失效、持续输入按原目标释放、共享变量仍可复用。见[设备执行测试](../../tests/test_device_cua.py)、[请求生命周期测试](../../integrations/dsh/asonai/test/bridge/request-lifecycle.test.mjs)和[常驻程序测试](../../integrations/dsh/asonai/test/bridge/hybrid.test.mjs)。
 
 实机验收另按[电脑程序验收](operations-and-quality.md#根代理混合运行与电脑程序验收)核对设备与真实输入。合成场景只能验证调度与调用次数，不能推算实际模型费用。

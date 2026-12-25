@@ -16,7 +16,7 @@
 
 | 任务 | 入口及用途 |
 | --- | --- |
-| 后台操作与焦点保护 | [统一操作指南](../integrations/dsh/voice-terminal/computer-use.md)、[动作超时与恢复](guides/device-window-control.md#动作超时与恢复)、[动作询问验收](testing/operations-and-quality.md#动作询问验收)、[分项超时验收](development/dsh-rc3.md#分项超时验收) |
+| 后台操作与焦点保护 | [统一操作指南](../integrations/dsh/asonai/computer-use.md)、[动作超时与恢复](guides/device-window-control.md#动作超时与恢复)、[动作询问验收](testing/operations-and-quality.md#动作询问验收)、[分项超时验收](development/dsh-rc3.md#分项超时验收) |
 | 执行权限与主语音提醒 | [主语音权限提醒](architecture/approvals.md#权限不足时的主语音提醒)、[手动开关和作业验收](testing/operations-and-quality.md#执行审批验收) |
 | 接入、替换或移除插件与代理功能 | 先查[兼容性核对与登记](guides/dsh-plugin-maintenance.md#兼容性核对与登记)和[官方能力清单](../config/dsh/plugin-compatibility.json)，再按[工具接入规范](development/tool-integration.md)实现，按[兼容性专项验收](testing/operations-and-quality.md#插件兼容性验收)回归 |
 | 首次安装、组件配置 | [统一正式程序与安装器](guides/unified-product-installer.md)、[组件设置](guides/component-settings.md)、[模型运行环境](guides/模型运行环境配置指南.md) |
@@ -125,7 +125,7 @@
 ## 模块维护与来源说明
 
 - [DSH（代理执行宿主）项目基线](../config/dsh/README.md)
-- [DSH 统一插件与测试](../integrations/dsh/voice-terminal/README.md)
+- [DSH 统一插件与测试](../integrations/dsh/asonai/README.md)
 - [DSH 诊断工具](../scripts/dsh-diagnose/README.md)
 - [保音高音频处理包](../packages/voice-audio-dsp/README.md)
 - [WebRTC AEC（回声消除）适配层](../apps/desktop/common/native/webrtc_aec/README.md)

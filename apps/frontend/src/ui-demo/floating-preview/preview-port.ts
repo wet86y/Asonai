@@ -59,7 +59,7 @@ export function useFloatingPreview(initial: 'attach' | 'ready' | 'snapshot') {
 
   onMounted(async () => {
     try {
-      unlisten = await listenDesktopEvent<PreviewSnapshot>('voice-terminal:floating-preview', event => accept(event.payload))
+      unlisten = await listenDesktopEvent<PreviewSnapshot>('asonai:floating-preview', event => accept(event.payload))
       if (disposed) { unlisten(); return }
       await run({ kind: initial })
     } catch {

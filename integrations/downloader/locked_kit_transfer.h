@@ -3,11 +3,11 @@
 
 using ResourceProgress = int (*)(void*, int, std::uint64_t, std::uint64_t, const char*); // ResourceProgress（阶段、字节及中文详情回调）。
 using ResourceCancel = int (*)(const void*); // ResourceCancel（独立原子取消信号）。
-extern "C" int vt_download(const char*, const wchar_t*, std::uint64_t, const char*, int, int, std::uint64_t,
+extern "C" int asonai_download(const char*, const wchar_t*, std::uint64_t, const char*, int, int, std::uint64_t,
     ResourceProgress, void*, ResourceCancel, const void*, char*, std::size_t) noexcept;
-extern "C" int vt_download_github(const char*, const wchar_t*, std::uint64_t, const char*, int, const char*,
+extern "C" int asonai_download_github(const char*, const wchar_t*, std::uint64_t, const char*, int, const char*,
     ResourceProgress, void*, ResourceCancel, const void*, char*, std::size_t) noexcept;
-extern "C" int vt_resource_cached(const wchar_t*, std::uint64_t, const char*, int,
+extern "C" int asonai_resource_cached(const wchar_t*, std::uint64_t, const char*, int,
     ResourceProgress, void*, ResourceCancel, const void*, char*, std::size_t) noexcept;
 
 namespace voice_resource_download {

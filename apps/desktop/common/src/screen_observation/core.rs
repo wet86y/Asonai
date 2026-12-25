@@ -113,7 +113,7 @@ mod tests {
         assert_eq!(subtitle,8);
         assert!(game>0);
         assert!(assets.iter().any(|asset|asset.metadata["watch_region"]["name"]=="subtitle" && asset.metadata["frames"].as_array().unwrap().len()==8));
-        if let Some(directory)=std::env::var_os("VOXLOCK_OBSERVATION_SAMPLE_DIR") {
+        if let Some(directory)=std::env::var_os("ASONAI_OBSERVATION_SAMPLE_DIR") {
             let directory=std::path::PathBuf::from(directory);
             std::fs::create_dir_all(&directory).unwrap();
             let asset=assets.iter().find(|asset|asset.metadata["watch_region"]["name"]=="subtitle" && asset.metadata["frames"].as_array().unwrap().len()==8).unwrap();
@@ -173,7 +173,7 @@ mod tests {
     #[test]
     #[ignore = "复用显式指定的离线合成字幕字形夹具"]
     fn explicit_region_replay_prior_synthetic_glyphs() {
-        let path=std::env::var_os("VOXLOCK_OBSERVATION_GLYPHS").expect("缺少合成字幕夹具路径");
+        let path=std::env::var_os("ASONAI_OBSERVATION_GLYPHS").expect("缺少合成字幕夹具路径");
         let glyphs=std::fs::read(path).unwrap();
         assert_eq!(glyphs.len(),12*720*64*4);
         let (width,height)=(2560,1380);

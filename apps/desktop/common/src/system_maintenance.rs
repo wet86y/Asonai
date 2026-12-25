@@ -181,7 +181,7 @@ mod native {
         fn start(mode: &str) -> Result<Self, String> {
             let executable = std::env::current_exe().map_err(|error| error.to_string())?;
             if executable.file_name().and_then(|value| value.to_str())
-                != Some("VoiceTerminalDesktop.exe")
+                != Some("AsonaiDesktop.exe")
             {
                 return Err("系统维护只能由正式桌面程序发起。".into());
             }
@@ -190,7 +190,7 @@ mod native {
                 .build()
                 .map_err(|error| error.to_string())?;
             let name = format!(
-                r"\\.\pipe\VoiceTerminal-Maintenance-{}",
+                r"\\.\pipe\Asonai-Maintenance-{}",
                 crate::workspace::new_id()
             );
             let pipe = {
@@ -345,9 +345,9 @@ mod native {
 
     fn run(arguments: &[String]) -> Result<(), String> {
         if arguments.len() != 3
-            || !arguments[2].starts_with(r"\\.\pipe\VoiceTerminal-Maintenance-")
+            || !arguments[2].starts_with(r"\\.\pipe\Asonai-Maintenance-")
             || arguments[2].len() > 160
-            || !arguments[2][r"\\.\pipe\VoiceTerminal-Maintenance-".len()..]
+            || !arguments[2][r"\\.\pipe\Asonai-Maintenance-".len()..]
                 .bytes()
                 .all(|value| value.is_ascii_hexdigit() || value == b'-')
         {
@@ -429,7 +429,7 @@ mod native {
                         &request.powershell,
                         crate::powershell::Purpose::Maintenance,
                     )?;
-                    std::env::set_var("VOICE_POWERSHELL_PATH", &host.executable);
+                    std::env::set_var("ASONAI_POWERSHELL_PATH", &host.executable);
                     selected_host = Some(request.powershell.clone());
                 }
                 let result = crate::system_feature::execute_maintenance_operation(request.action);
@@ -457,7 +457,7 @@ mod native {
         #[tokio::test]
         async fn local_pipe_verifies_actual_peer_and_preserves_request_boundaries() {
             let name = format!(
-                r"\\.\pipe\VoiceTerminal-Maintenance-{}",
+                r"\\.\pipe\Asonai-Maintenance-{}",
                 crate::workspace::new_id()
             );
             let server = create_pipe(&name).unwrap();

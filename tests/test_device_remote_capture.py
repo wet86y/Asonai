@@ -3,10 +3,10 @@ import asyncio
 from dataclasses import replace
 import pytest
 
-from voice_terminal.devices.media_protocol import MediaFrame, MediaProtocolError
-from voice_terminal.devices.pcm_stream import PcmInputStream
-from voice_terminal.devices.manager import Devices
-from voice_terminal.devices.remote_capture import RemoteAudioCapture, RemoteAudioCaptureError
+from asonai.devices.media_protocol import MediaFrame, MediaProtocolError
+from asonai.devices.pcm_stream import PcmInputStream
+from asonai.devices.manager import Devices
+from asonai.devices.remote_capture import RemoteAudioCapture, RemoteAudioCaptureError
 
 
 def _capture(*, on_audio_frame=None, restartable=False):

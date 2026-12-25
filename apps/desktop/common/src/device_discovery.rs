@@ -7,7 +7,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub const SERVICE_TYPE: &str = "_voiceterminal._tcp.local."; // SERVICE_TYPE（Voice Terminal 局域网服务类型）。
+pub const SERVICE_TYPE: &str = "_asonai._tcp.local."; // SERVICE_TYPE（Asonai 局域网服务类型）。
 pub const DISCOVERY_PROTOCOL_VERSION: u16 = 1; // DISCOVERY_PROTOCOL_VERSION（服务发现协议版本）。
 
 pub const CLIENT_SERVICE_TYPE: &str = "_vtclient._udp.local."; // CLIENT_SERVICE_TYPE（已配对客户端的存在公告，不提供入站业务入口）。
@@ -138,7 +138,7 @@ pub fn publish(
         ("capabilities", capability_text.as_str()),
     ];
     let instance = format!(
-        "VoiceTerminal-{}",
+        "Asonai-{}",
         host_id
             .chars()
             .filter(|ch| ch.is_ascii_alphanumeric())
@@ -480,8 +480,8 @@ mod tests {
     #[test]
     fn validates_fixed_host_names_ids_capabilities_and_ports() {
         assert!(validate_host_id("device-甲").is_err());
-        assert!(valid_host_name("voice-terminal.local."));
-        assert!(!valid_host_name("voice-terminal.example.com"));
+        assert!(valid_host_name("asonai.local."));
+        assert!(!valid_host_name("asonai.example.com"));
         assert!(valid_capability("voice.control"));
         assert!(!valid_capability("../command"));
         assert_eq!(parse_port("22"), Some(22));

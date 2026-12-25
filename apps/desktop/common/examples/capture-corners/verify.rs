@@ -1,5 +1,5 @@
 use super::desktop::*;
-use super::voice_desktop_common::native_screen::{self, ObservationFrame};
+use super::asonai_desktop_common::native_screen::{self, ObservationFrame};
 use std::{io::Cursor, time::Instant};
 use windows_sys::Win32::{
     Foundation::{GetLastError, POINT},

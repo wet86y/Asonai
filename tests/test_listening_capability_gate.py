@@ -6,14 +6,14 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from voice_terminal.config import AppConfig, DshConfig, PersonaConfig, WakeConfig
-from voice_terminal.server.product import ProductSettingsStore
-from voice_terminal.server.websocket import SessionRuntime
+from asonai.config import AppConfig, DshConfig, PersonaConfig, WakeConfig
+from asonai.server.product import ProductSettingsStore
+from asonai.server.websocket import SessionRuntime
 
 
 @pytest.fixture
 def runtime(tmp_path, monkeypatch):
-    monkeypatch.setenv("VOICE_APP_PHASED_STARTUP", "1")
+    monkeypatch.setenv("ASONAI_APP_PHASED_STARTUP", "1")
     config = AppConfig(model_dir=tmp_path / "models", persona=PersonaConfig(directory=tmp_path / "persona"),
         dsh=replace(DshConfig(), home_dir=tmp_path / "dsh/home"), wake=WakeConfig(enabled=False))
     settings = ProductSettingsStore(path=tmp_path / "config/product-settings.json", config=config)

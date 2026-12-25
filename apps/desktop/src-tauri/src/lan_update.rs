@@ -2,7 +2,7 @@
 use super::*;
 use base64::Engine;
 use std::{cmp::Ordering as VersionOrder, io::Read};
-use voice_desktop_common::{
+use asonai_desktop_common::{
     app_update::{self, RetainedInstaller},
     lan_update::{self as protocol, Handler, IncomingInstaller, Operation, Request, Response},
 };
@@ -10,9 +10,9 @@ use voice_desktop_common::{
 #[cfg(feature = "ssh-device")]
 fn paired_target(state: &Desktop) -> Result<(LaunchContext, String), String> {
     let context = state.context().ok_or("缺少当前工作区。")?;
-    match voice_desktop_common::device_config::load_from_root(&context.data) {
-        voice_desktop_common::device_config::LoadResult::Valid(config)
-            if config.mode == voice_desktop_common::device_config::RunMode::Remote
+    match asonai_desktop_common::device_config::load_from_root(&context.data) {
+        asonai_desktop_common::device_config::LoadResult::Valid(config)
+            if config.mode == asonai_desktop_common::device_config::RunMode::Remote
                 && config.reconnect_suspended_reason.is_none() =>
         {
             let host = config.host.ok_or("请先完成局域网配对。")?;
@@ -440,7 +440,7 @@ pub(super) struct ServerHandler {
     app: tauri::AppHandle,  // app（当前正式宿主）。
     state: Arc<Desktop>,    // state（正式维护准入与更新交接）。
     context: LaunchContext, // context（绑定当前工作区）。
-    peer: voice_desktop_common::device_file_channel::FileChannelPeer, // peer（强制命令已认证身份）。
+    peer: asonai_desktop_common::device_file_channel::FileChannelPeer, // peer（强制命令已认证身份）。
     host_id: String,                                                  // host_id（本机服务端编号）。
     client_version: Option<String>, // client_version（本条连接已交换的客户端版本）。
     outgoing: Option<(File, RetainedInstaller, u64)>, // outgoing（本机分发器的顺序读取状态）。
@@ -452,7 +452,7 @@ pub(super) struct ServerHandler {
 impl ServerHandler {
     pub(super) fn new(
         app: tauri::AppHandle,
-        peer: voice_desktop_common::device_file_channel::FileChannelPeer,
+        peer: asonai_desktop_common::device_file_channel::FileChannelPeer,
     ) -> Result<Box<dyn Handler>, String> {
         let state = app
             .try_state::<Arc<Desktop>>()
@@ -460,8 +460,8 @@ impl ServerHandler {
             .inner()
             .clone();
         let context = state.context().ok_or("缺少当前工作区。")?;
-        let config = match voice_desktop_common::device_config::load_from_root(&context.data) {
-            voice_desktop_common::device_config::LoadResult::Valid(config) => config,
+        let config = match asonai_desktop_common::device_config::load_from_root(&context.data) {
+            asonai_desktop_common::device_config::LoadResult::Valid(config) => config,
             _ => return Err("设备广播配置不可用。".into()),
         };
         Ok(Box::new(Self {
@@ -480,20 +480,20 @@ impl ServerHandler {
     fn validate_peer(&self) -> Result<(), String> {
         if self.state.stopping.load(Ordering::Acquire)
             || self.peer.workspace_id != self.context.workspace_id
-            || self.peer.owner_sid != voice_desktop_common::system_feature::current_user_sid()?
+            || self.peer.owner_sid != asonai_desktop_common::system_feature::current_user_sid()?
             || self.peer.build != integrity_commands::local_build(&self.context)?
         {
             return Err("本体同步的桥接身份已失效。".into());
         }
-        let trust = voice_desktop_common::device_trust::DeviceTrustStore::open(&self.context.data)?;
+        let trust = asonai_desktop_common::device_trust::DeviceTrustStore::open(&self.context.data)?;
         if trust.snapshot().state != "valid"
             || trust.trusted_public_key(&self.peer.device_id).is_none()
         {
             return Err("设备信任已被撤销。".into());
         }
-        match voice_desktop_common::device_config::load_from_root(&self.context.data) {
-            voice_desktop_common::device_config::LoadResult::Valid(config)
-                if config.mode == voice_desktop_common::device_config::RunMode::Local
+        match asonai_desktop_common::device_config::load_from_root(&self.context.data) {
+            asonai_desktop_common::device_config::LoadResult::Valid(config)
+                if config.mode == asonai_desktop_common::device_config::RunMode::Local
                     && config.broadcast_enabled
                     && config.device_id == self.host_id =>
             {

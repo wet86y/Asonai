@@ -205,8 +205,8 @@ let refreshRequest: Promise<void> | null = null
 let remoteApplicationStartedAt: number | null = null // remoteApplicationStartedAt（本窗口首次读取远程状态的时间）。
 let unlistenRemoteSnapshot: (() => void) | undefined
 
-if (typeof window !== 'undefined' && window.__VOICE_APPLICATION__) {
-  window.__VOICE_APPLICATION__.business_ready = false
+if (typeof window !== 'undefined' && window.__ASONAI_APPLICATION__) {
+  window.__ASONAI_APPLICATION__.business_ready = false
 }
 
 function closeEvents() {
@@ -224,7 +224,7 @@ function clearHostTimers() {
 
 function clearHostConfiguration() {
   void stopRemoteVoiceForwarder()
-  const configuration = typeof window === 'undefined' ? undefined : window.__VOICE_APPLICATION__
+  const configuration = typeof window === 'undefined' ? undefined : window.__ASONAI_APPLICATION__
   if (!configuration) return
   configuration.origin = ''
   configuration.voice_api_url = ''
@@ -240,7 +240,7 @@ function clearHostConfiguration() {
 
 function remoteModeSelected() {
   return applicationRemoteModeSelected(snapshot.value,
-    typeof window !== 'undefined' && window.__VOICE_APPLICATION__?.remote_mode === true)
+    typeof window !== 'undefined' && window.__ASONAI_APPLICATION__?.remote_mode === true)
 }
 
 function invalidateSession() {
@@ -261,17 +261,17 @@ function isSessionInvalidStatus(status: number) {
 function apply(value: ApplicationSnapshot) {
   if (sessionInvalid.value || recovery.value?.suspended) return
   if (!acceptApplicationSnapshot(snapshot.value, value)) return
-  if (window.__VOICE_APPLICATION__) {
-    window.__VOICE_APPLICATION__.voice_api_url = value.voice_api_url
-    window.__VOICE_APPLICATION__.voice_ws_url = value.voice_ws_url
-    window.__VOICE_APPLICATION__.remote_mode = value.remote_mode === true
-    window.__VOICE_APPLICATION__.host_id = value.host_id ?? null
-    window.__VOICE_APPLICATION__.management_connected = value.management_connected === true
-    window.__VOICE_APPLICATION__.remote_business_ready = value.remote_business_ready === true
-    window.__VOICE_APPLICATION__.voice_endpoint_identity = voiceEndpointIdentity(value)
-    if (value.endpoint_revision === undefined) delete window.__VOICE_APPLICATION__.endpoint_revision
-    else window.__VOICE_APPLICATION__.endpoint_revision = value.endpoint_revision
-    window.__VOICE_APPLICATION__.business_ready = applicationApiReady(value)
+  if (window.__ASONAI_APPLICATION__) {
+    window.__ASONAI_APPLICATION__.voice_api_url = value.voice_api_url
+    window.__ASONAI_APPLICATION__.voice_ws_url = value.voice_ws_url
+    window.__ASONAI_APPLICATION__.remote_mode = value.remote_mode === true
+    window.__ASONAI_APPLICATION__.host_id = value.host_id ?? null
+    window.__ASONAI_APPLICATION__.management_connected = value.management_connected === true
+    window.__ASONAI_APPLICATION__.remote_business_ready = value.remote_business_ready === true
+    window.__ASONAI_APPLICATION__.voice_endpoint_identity = voiceEndpointIdentity(value)
+    if (value.endpoint_revision === undefined) delete window.__ASONAI_APPLICATION__.endpoint_revision
+    else window.__ASONAI_APPLICATION__.endpoint_revision = value.endpoint_revision
+    window.__ASONAI_APPLICATION__.business_ready = applicationApiReady(value)
   }
   // Publish Host-provided addresses and permission before the synchronous
   // businessReady watcher can start product requests or the voice socket.
@@ -546,15 +546,15 @@ function applyRecovery(value: DesktopRecovery) {
   reconnect = undefined
   if (!value.suspended) snapshot.value = null
   recovery.value = value
-  const configuration = window.__VOICE_APPLICATION__
+  const configuration = window.__ASONAI_APPLICATION__
   if (configuration) {
     configuration.voice_api_url = ''; configuration.voice_ws_url = ''; configuration.business_ready = false
     delete configuration.endpoint_revision
     delete configuration.voice_endpoint_identity
   }
   if (value.suspended) {
-    // __VOICE_DESKTOP_RECOVERY__（计划内开发服务重启）：Vite（界面开发工具）仅重连，不刷新整个页面。
-    ;(window as Window & { __VOICE_DESKTOP_RECOVERY__?: boolean }).__VOICE_DESKTOP_RECOVERY__ = true
+    // __ASONAI_DESKTOP_RECOVERY__（计划内开发服务重启）：Vite（界面开发工具）仅重连，不刷新整个页面。
+    ;(window as Window & { __ASONAI_DESKTOP_RECOVERY__?: boolean }).__ASONAI_DESKTOP_RECOVERY__ = true
   }
   if (!value.suspended && started) {
     // 新宿主可能仍在加载模型；保留页面，先重新接入其轻量状态接口。

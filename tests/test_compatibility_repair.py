@@ -4,9 +4,9 @@ from pathlib import Path
 
 import pytest
 
-from voice_terminal.compatibility import repair
-from voice_terminal.config import load_config
-from voice_terminal.server.product import _settings_validation_warning, apply_settings_to_config
+from asonai.compatibility import repair
+from asonai.config import load_config
+from asonai.server.product import _settings_validation_warning, apply_settings_to_config
 
 
 def workspace(tmp_path):
@@ -18,8 +18,8 @@ def workspace(tmp_path):
 
 
 def test_missing_default_reference_is_valid_and_does_not_archive_imported_audio(tmp_path):
-    from voice_terminal.compatibility import Archive, _repair_voices
-    from voice_terminal.tts.voices import ModelVoiceLibraries
+    from asonai.compatibility import Archive, _repair_voices
+    from asonai.tts.voices import ModelVoiceLibraries
     from tests.test_tts_voices import _wav_bytes
     data = tmp_path / 'data'
     owner = ModelVoiceLibraries(data / 'tts')
@@ -136,7 +136,7 @@ def test_voice_archive_interruption_cannot_keep_a_dangling_selection(tmp_path):
 
 
 def test_session_archive_resumes_the_same_group_after_interruption(tmp_path, monkeypatch):
-    from voice_terminal.compatibility import Archive
+    from asonai.compatibility import Archive
     program, data = workspace(tmp_path)
     history = data / "history"
     history.mkdir()
@@ -162,7 +162,7 @@ def test_session_archive_resumes_the_same_group_after_interruption(tmp_path, mon
 
 
 def test_invalid_resource_policy_is_defaulted_before_startup(tmp_path):
-    from voice_terminal.resources import ResourcePolicy
+    from asonai.resources import ResourcePolicy
     program, data = workspace(tmp_path)
     path = data / "config/runtime-resources.json"
     path.write_text('{"policy_schema":99,"native_threads":{"voice":false}}', encoding="utf-8")
@@ -182,7 +182,7 @@ def test_repair_migrates_legacy_tts_selection_without_recreating_voice_libraries
         '{"tts":{"backend":"voxcpm1","local_model":"voxcpm2"}}', encoding="utf-8")
     result = repair(program, data)
     assert result["ready"] is True
-    from voice_terminal.tts.settings import DEFAULT_LOCAL_MODEL
+    from asonai.tts.settings import DEFAULT_LOCAL_MODEL
     settings = json.loads((data / "config/product-settings.json").read_text(encoding="utf-8"))
     assert settings["schema_version"] == 20
     assert settings["tts"]["backend"] == "aniflive"

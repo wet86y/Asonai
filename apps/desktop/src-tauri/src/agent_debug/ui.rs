@@ -460,8 +460,8 @@ fn desktop_commands(window: &WebviewWindow, state: &Desktop) -> Result<Vec<&'sta
     if window.label() == "main"
         && crate::remote_static_product_page_url(&url)
         && state.context().is_some_and(|context| {
-            voice_desktop_common::device_config::inspect(&context.data).mode
-                == Some(voice_desktop_common::device_config::RunMode::Remote)
+            asonai_desktop_common::device_config::inspect(&context.data).mode
+                == Some(asonai_desktop_common::device_config::RunMode::Remote)
         })
     {
         let imports: Value =
@@ -508,8 +508,8 @@ pub async fn modules(app: &AppHandle, state: &Desktop, params: &Value) -> Result
     #[cfg(feature = "ssh-device")]
     let remote = if desktop.contains(&"device_ssh_management_request")
         && state.context().is_some_and(|context| {
-            voice_desktop_common::device_config::inspect(&context.data).mode
-                == Some(voice_desktop_common::device_config::RunMode::Remote)
+            asonai_desktop_common::device_config::inspect(&context.data).mode
+                == Some(asonai_desktop_common::device_config::RunMode::Remote)
         }) {
         super::super::REMOTE_BUSINESS_OPERATIONS
     } else {

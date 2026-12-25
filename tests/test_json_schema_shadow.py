@@ -7,22 +7,22 @@ from types import SimpleNamespace
 
 import pytest
 
-from voice_terminal.agent.decision_envelope import Action, DecisionEnvelope, SpeechDecision
-from voice_terminal.agent.context_audit import build_context_snapshot
-from voice_terminal.agent.decision_envelope import (
+from asonai.agent.decision_envelope import Action, DecisionEnvelope, SpeechDecision
+from asonai.agent.context_audit import build_context_snapshot
+from asonai.agent.decision_envelope import (
     EnvelopeError, SpeechDecisionEnvelopeStream, envelope_error_diagnostics,
     json_structure_fingerprint, parse_compatible_decision_envelope,
     provider_schema_diagnostics,
 )
-from voice_terminal.agent.decision_schema import decision_schema
-from voice_terminal.agent.episode import AgentEpisodeRuntime, PROMPT
-from voice_terminal.providers.deepseek import DeepSeekClient, DeepSeekHttpError, DeepSeekTransportError
-from voice_terminal.providers.deepseek import DeepSeekError
-from voice_terminal.providers.deepseek import DeepSeekResponseTerminalError
-from voice_terminal.session.ledger import SessionLedger
-from voice_terminal.session.context_frames import ContextFrame, ContextLane
-from voice_terminal.session.runtime import ConversationRuntime
-from voice_terminal.shadow_agent.contracts import ShadowEvent
+from asonai.agent.decision_schema import decision_schema
+from asonai.agent.episode import AgentEpisodeRuntime, PROMPT
+from asonai.providers.deepseek import DeepSeekClient, DeepSeekHttpError, DeepSeekTransportError
+from asonai.providers.deepseek import DeepSeekError
+from asonai.providers.deepseek import DeepSeekResponseTerminalError
+from asonai.session.ledger import SessionLedger
+from asonai.session.context_frames import ContextFrame, ContextLane
+from asonai.session.runtime import ConversationRuntime
+from asonai.shadow_agent.contracts import ShadowEvent
 
 
 def history(role: str, content: str) -> dict[str, str]:
@@ -769,7 +769,7 @@ def test_runtime_does_not_ask_model_to_correct_content_filter():
 
 
 def test_responses_runtime_commits_bounded_json_repair_without_recovery(monkeypatch, audit_writer):
-    from voice_terminal.logging_setup import flush_audit_logs
+    from asonai.logging_setup import flush_audit_logs
     async def scenario():
         raw = (
             '\ufeff```json\n'
@@ -795,11 +795,11 @@ def test_responses_runtime_commits_bounded_json_repair_without_recovery(monkeypa
         outcomes = []
 
         monkeypatch.setattr(
-            "voice_terminal.agent.context_audit.capture_context_snapshot",
+            "asonai.agent.context_audit.capture_context_snapshot",
             lambda *_args, **_kwargs: "wire-digest-a",
         )
         monkeypatch.setattr(
-            "voice_terminal.agent.context_audit.capture_request_outcome",
+            "asonai.agent.context_audit.capture_request_outcome",
             lambda **kwargs: outcomes.append(kwargs),
         )
 
@@ -859,7 +859,7 @@ def test_responses_runtime_commits_bounded_json_repair_without_recovery(monkeypa
 
 
 def test_cancelled_request_audit_retains_reason_and_partial_output(monkeypatch, audit_writer):
-    from voice_terminal.logging_setup import flush_audit_logs
+    from asonai.logging_setup import flush_audit_logs
     async def scenario():
         started = asyncio.Event()
 
@@ -878,11 +878,11 @@ def test_cancelled_request_audit_retains_reason_and_partial_output(monkeypatch, 
 
         outcomes = []
         monkeypatch.setattr(
-            "voice_terminal.agent.context_audit.capture_context_snapshot",
+            "asonai.agent.context_audit.capture_context_snapshot",
             lambda *_args, **_kwargs: "wire-digest-cancelled",
         )
         monkeypatch.setattr(
-            "voice_terminal.agent.context_audit.capture_request_outcome",
+            "asonai.agent.context_audit.capture_request_outcome",
             lambda **kwargs: outcomes.append(kwargs),
         )
         runtime = _runtime(Provider())
@@ -1004,7 +1004,7 @@ def _runtime(provider):
 def test_secondary_mailbox_shadow_actions_follow_normal_dispatch_rules():
     async def scenario():
         runtime = _runtime(SimpleNamespace())
-        from voice_terminal.agent.shadow_registry import VoiceShadowRegistry
+        from asonai.agent.shadow_registry import VoiceShadowRegistry
         runtime.registry = VoiceShadowRegistry(available=True)
         runtime._frozen_action_definitions = None
         shadow_wakes = []

@@ -8,8 +8,8 @@ from types import SimpleNamespace
 import pytest
 from fastapi.testclient import TestClient
 
-from voice_terminal.analysis.client import AnalysisClient
-from voice_terminal.analysis.worker import AnalysisLane, create_analysis_app
+from asonai.analysis.client import AnalysisClient
+from asonai.analysis.worker import AnalysisLane, create_analysis_app
 
 
 class TerminableModel:

@@ -2,12 +2,12 @@
 import asyncio
 from types import SimpleNamespace
 
-from voice_terminal.server.websocket import SessionRuntime
-from voice_terminal.server.product import ShadowProductProjection
-from voice_terminal.shadow_agent.contracts import ShadowEvent
-from voice_terminal.session.ledger import SessionLedger
-from voice_terminal.session.runtime import ConversationRuntime
-from voice_terminal.shadow_agent.durable_mailbox import DurableVoiceMailbox
+from asonai.server.websocket import SessionRuntime
+from asonai.server.product import ShadowProductProjection
+from asonai.shadow_agent.contracts import ShadowEvent
+from asonai.session.ledger import SessionLedger
+from asonai.session.runtime import ConversationRuntime
+from asonai.shadow_agent.durable_mailbox import DurableVoiceMailbox
 
 
 def runtime(tmp_path):
