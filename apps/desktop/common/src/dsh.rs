@@ -96,7 +96,7 @@ pub fn check_plugin(program: &Path, spec: &Value) -> Result<(), String> {
     }) || peer_dependencies
         .get("@deepseek-ai/cordis")
         .and_then(Value::as_str)
-        != Some("~4.2.1")
+        != Some("~4.2.2-alpha.3")
     {
         return Err("项目插件的宿主依赖版本与 DSH（代理宿主）目标不一致。".into());
     }
@@ -694,8 +694,12 @@ mod tests {
             "wake_tasks_locale_en":"./lib/wake-tasks/locale/en.json",
             "wake_tasks_locale_zh_cn":"./lib/wake-tasks/locale/zh-CN.json"
         });
+        let plugin: Value = serde_json::from_str(include_str!(
+            "../../../../integrations/dsh/asonai/package.json"
+        ))
+        .unwrap();
         let peer_dependencies = json!({
-            "@deepseek-ai/cordis":"~4.2.1",
+            "@deepseek-ai/cordis":plugin["peerDependencies"]["@deepseek-ai/cordis"],
             "@deepseek-ai/dsh-tools":spec["version"],
             "@deepseek-ai/dsh-schedule":spec["version"]
         });

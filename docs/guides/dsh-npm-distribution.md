@@ -27,7 +27,7 @@ DSH（代理执行宿主）通过 npm（包管理器）在线安装精确版本�
 
 目标 DSH（代理执行宿主）固定为 `0.4.0-alpha.1`，源码标签为 `dsh-v0.4.0-alpha.1`，提交为 `e018ed8b99eca2bef24dcd5299146e4e9ab002c4`；不跟随浮动 RC 或 alpha（早期预览）接口。公开接口迁移及官方能力合并见[插件维护手册](dsh-plugin-maintenance.md#宿主接口适配)。
 
-项目插件为 `0.4.0-alpha.1`，桥接协议保持 `2.0`。所有 DSH 宿主包的 `peerDependencies`（宿主依赖版本）和 `devDependencies`（开发依赖版本）均锁定到目标预览版；Cordis（插件服务容器）使用 `~4.2.1`，Loader（加载器）使用 `~1.2.1`，Schemastery（配置模式库）使用 `~3.20.1`，Zod（数据模式库）使用 `4.6.6`。精确声明以[插件清单](../../integrations/dsh/asonai/package.json)与依赖锁为准。
+项目插件为 `0.4.0-alpha.1`，桥接协议保持 `2.0`。所有 DSH 宿主包的 `peerDependencies`（宿主依赖版本）和 `devDependencies`（开发依赖版本）均锁定到目标预览版；Cordis（插件服务容器）使用 `~4.2.2-alpha.3`，Loader（加载器）使用 `~1.2.2-alpha.3`，Schemastery（配置模式库）使用 `~3.20.2-alpha.3`，Zod（数据模式库）使用 `4.6.6`。精确声明以[插件清单](../../integrations/dsh/asonai/package.json)与依赖锁为准。
 
 兼容记录仍为 `schema: 2`（记录格式版本），核验桥接、设备控制、唤醒任务、独立研究及语言元数据导出；完整入口由[构建脚本](../../integrations/dsh/asonai/build.mjs)从清单和组件声明派生。会话继续使用 V4（第四代会话格式），项目任务和会话映射不作无必要的格式升级；官方自动化与项目唤醒任务保持独立。
 
