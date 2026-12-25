@@ -1,7 +1,10 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import type { ResponseLatencySnapshot, ResponseLatencyStage } from '../types'
-import SettingsPageHeader from './SettingsPageHeader.vue'
+import UiDialog from './UiDialog.vue'
+import UiButton from './UiButton.vue'
+
+const emit = defineEmits<{ close: [] }>() // 请求关闭监控弹窗
 
 const props = defineProps<{ snapshot: ResponseLatencySnapshot | null; connected: boolean; active: boolean }>()
 
@@ -38,49 +41,50 @@ const insight = computed(() => {
 </script>
 
 <template>
-  <section class="response-monitor" aria-labelledby="response-latency-title">
-    <SettingsPageHeader section="latency" title-id="response-latency-title">
-      <template #actions>
-        <span class="monitor-status" :class="{ live: connected && active }" role="status">
-          <i aria-hidden="true"></i>{{ status }}
-        </span>
-      </template>
-    </SettingsPageHeader>
-    <div class="metric-grid">
-      <article v-for="row in rows" :key="row.key" class="latency-stage" :class="row.key"
-        :aria-labelledby="`latency-${row.key}`">
-        <header>
-          <span class="metric-icon" aria-hidden="true">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"
-              stroke-linecap="round" stroke-linejoin="round"><path :d="row.icon" /></svg>
-          </span>
-          <h3 :id="`latency-${row.key}`">{{ row.name }}</h3>
-          <span class="sample-count">{{ row.sample?.count ?? 0 }} 个样本</span>
-        </header>
-        <p class="metric-range">{{ row.range }}</p>
-        <dl class="latest">
-          <dt>最新一轮</dt>
-          <dd>{{ row.sample?.latest_ms != null ? milliseconds.format(row.sample.latest_ms) : '—' }}<small v-if="row.sample?.latest_ms != null">ms</small></dd>
-        </dl>
-        <dl v-if="row.sample?.average_ms != null && row.sample.max_ms != null" class="metric-summary">
-          <div><dt>平均值</dt><dd>{{ milliseconds.format(row.sample.average_ms) }} <small>ms</small></dd></div>
-          <div><dt>最大延迟</dt><dd>{{ milliseconds.format(row.sample.max_ms) }} <small>ms</small></dd></div>
-        </dl>
-      </article>
-    </div>
-    <p v-if="insight" class="latency-insight" role="status">{{ insight }}</p>
-    <p class="sampling-note">每项满 5 个有效样本后显示平均值和最大延迟。停止会话后清空。</p>
-  </section>
+  <UiDialog open wide title="延迟监控" title-id="response-latency-title" @close="emit('close')">
+    <template #header-actions>
+      <span class="monitor-status" :class="{ live: connected && active }" role="status">
+        <i aria-hidden="true"></i>{{ status }}
+      </span>
+      <UiButton variant="quiet" @click="emit('close')">关闭</UiButton>
+    </template>
+    <section class="response-monitor" aria-labelledby="response-latency-title">
+      <div class="metric-grid">
+        <article v-for="row in rows" :key="row.key" class="latency-stage" :class="row.key"
+          :aria-labelledby="`latency-${row.key}`">
+          <header>
+            <span class="metric-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"
+                stroke-linecap="round" stroke-linejoin="round"><path :d="row.icon" /></svg>
+            </span>
+            <h3 :id="`latency-${row.key}`">{{ row.name }}</h3>
+            <span class="sample-count">{{ row.sample?.count ?? 0 }} 个样本</span>
+          </header>
+          <p class="metric-range">{{ row.range }}</p>
+          <dl class="latest">
+            <dt>最新一轮</dt>
+            <dd>{{ row.sample?.latest_ms != null ? milliseconds.format(row.sample.latest_ms) : '—' }}<small v-if="row.sample?.latest_ms != null">ms</small></dd>
+          </dl>
+          <dl v-if="row.sample?.average_ms != null && row.sample.max_ms != null" class="metric-summary">
+            <div><dt>平均值</dt><dd>{{ milliseconds.format(row.sample.average_ms) }} <small>ms</small></dd></div>
+            <div><dt>最大延迟</dt><dd>{{ milliseconds.format(row.sample.max_ms) }} <small>ms</small></dd></div>
+          </dl>
+        </article>
+      </div>
+      <p v-if="insight" class="latency-insight" role="status">{{ insight }}</p>
+      <p class="sampling-note">每项满 5 个有效样本后显示平均值和最大延迟。停止会话后清空。</p>
+    </section>
+  </UiDialog>
 </template>
 
 <style scoped>
-.response-monitor { display: grid; gap: 20px; min-width: 0; container-type: inline-size; }
+.response-monitor { display: grid; gap: 12px; min-width: 0; container-type: inline-size; }
 .monitor-status { display: inline-flex; align-items: center; gap: 7px; padding: 5px 10px; border: 1px solid var(--line-strong);
   border-radius: 999px; color: var(--muted); font-size: var(--font-caption); }
 .monitor-status i { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
 .monitor-status.live { color: var(--mint); background: color-mix(in srgb, var(--mint) 6%, transparent); }
 .metric-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; align-items: start; }
-.latency-stage { --stage-color: var(--accent); min-width: 0; padding: 17px 18px; border: 1px solid var(--line-strong);
+.latency-stage { --stage-color: var(--accent); min-width: 0; padding: 14px 18px; border: 1px solid var(--line-strong);
   border-radius: 14px; background: linear-gradient(125deg, color-mix(in srgb, var(--stage-color) 5%, var(--panel)) 0%, var(--panel) 75%); }
 .latency-stage.synthesis, .latency-stage.playback { --stage-color: var(--mint); }
 .latency-stage header { display: flex; align-items: center; gap: 9px; }
@@ -90,7 +94,7 @@ const insight = computed(() => {
 .latency-stage h3 { margin: 0; font-size: var(--font-section); font-weight: 600; }
 .sample-count, .metric-range, .latency-stage dt, .sampling-note { color: var(--muted); font-size: var(--font-caption); }
 .sample-count { margin-left: auto; white-space: nowrap; font-variant-numeric: tabular-nums; }
-.metric-range { margin: 10px 0 16px; line-height: 1.5; }
+.metric-range { margin: 10px 0 12px; line-height: 1.5; }
 .latency-stage dl, .latency-stage dd { margin: 0; }
 .latest { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; }
 .latest dd { font-size: var(--font-metric); line-height: 1.3; font-weight: 600; color: var(--text); letter-spacing: -.035em; }

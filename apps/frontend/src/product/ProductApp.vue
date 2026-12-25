@@ -21,7 +21,6 @@ import { useApplicationHost } from './application-host';
 import AppFrame from "../interface/AppFrame.vue";
 import SettingsFrame from "../interface/SettingsFrame.vue";
 import Workbench from "../interface/Workbench.vue";
-import ResponseLatencyPanel from "../interface/ResponseLatencyPanel.vue";
 import type { DesktopSettingsSection } from "../interface/settings";
 import { desktopPort } from "./desktop-port";
 import "./application.css";
@@ -76,11 +75,6 @@ const {
   floatingSessionAction,
 } = controls;
 const desktop = desktopPort();
-function showFloatingOrb() {
-  void desktop.floatingWindow?.({ kind: 'enter_floating' }).catch(error => {
-    setNotice(error instanceof Error ? error.message : '悬浮球暂时无法打开。', true)
-  })
-}
 const expandAnifLiveTtsCard = ref(false) // expandAnifLiveTtsCard（从音色设置跳转时展开本地合成卡片）。
 const operations = computed(() => [
   ...(controls.voice.runtimeOperations?.value ?? []),
@@ -416,8 +410,11 @@ function exportLogs() {
       @settings="activePage = 'settings'"
       @console="openDshConsole"
       @permissions="setFullAccess"
-      :floating-available="desktop.available && !!desktop.floatingWindow"
-      @floating="showFloatingOrb"
+      :latency-monitor="{
+        snapshot: controls.voice.responseLatency.value,
+        connected: controls.voice.connection.value === 'connected',
+        active: controls.voice.listening.value && controls.voice.inputOwner.value === 'asr'
+      }"
       @silence="floatingSessionAction($event ? 'silence' : 'start')"
       @dialogue="controls.voice.setDialogue({ mode: $event })"
       @action="runtimeAction"
@@ -453,10 +450,6 @@ function exportLogs() {
         <TtsSettings :key="devices.ownerKey.value" v-if="activeSettingsTab === 'tts'" @open-aniflive-components="openAnifLiveComponentCard" />
         <SpeakerSettings v-if="activeSettingsTab === 'speaker'" />
         <HotwordSettings v-if="activeSettingsTab === 'speaker'" />
-        <ResponseLatencyPanel v-if="activeSettingsTab === 'latency'"
-          :snapshot="controls.voice.responseLatency.value"
-          :connected="controls.voice.connection.value === 'connected'"
-          :active="controls.voice.listening.value && controls.voice.inputOwner.value === 'asr'" />
         <WakeTasksSettings v-if="activeSettingsTab === 'wakes'" />
         <ComputeSettings v-if="activeSettingsTab === 'compute' || activeSettingsTab === 'system'" :resource-controller="workspaceResources" :operations="operations" :expand-anif-live-tts="expandAnifLiveTtsCard" />
         <WorkspaceSettings v-if="activeSettingsTab === 'workspace'" :controller="workspaceResources" @open-settings="setSettingsTab" />

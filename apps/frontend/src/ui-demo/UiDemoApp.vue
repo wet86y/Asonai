@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import type { ResponseLatencySnapshot } from "../types";
 import { demoInferenceBackend } from "./inference-demo"
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import AppFrame from "../interface/AppFrame.vue";
@@ -202,6 +203,18 @@ onMounted(() => window.addEventListener("keydown", handleEscape));
 onBeforeUnmount(() => { cancelSessionOperation(); window.removeEventListener("keydown", handleEscape); });
 
 // conversationModel（会话条目）、traceModel（活动条目）不随音量帧重建，避免动效期间反复滚动列表。
+const latencyPreview = computed<ResponseLatencySnapshot | null>(() => {
+  if (scene.value === 'empty' || scene.value === 'error') return null
+  const collecting = scene.value === 'loading'
+  function stage(latest: number | null, average: number, peak: number) {
+    return { count: collecting ? (latest === null ? 1 : 2) : 8, latest_ms: latest,
+      average_ms: collecting ? null : average, max_ms: collecting ? null : peak }
+  }
+  return { turn: collecting ? 2 : 8, hold_ms: null, stages: {
+    recognition: stage(628, 670, 914), inference: stage(collecting ? null : 812, 715, 963),
+    synthesis: stage(collecting ? null : 236, 248, 316), playback: stage(collecting ? null : 62, 54, 107),
+  } }
+})
 const conversationModel = computed<WorkbenchModel['conversation']>(() => messages.value.map((item) => ({
   key: item.id,
   role: item.role,
@@ -263,6 +276,7 @@ const workbenchModel = computed<WorkbenchModel>(() => ({
     preview
   >
     <Workbench
+      :latency-monitor="{ snapshot: latencyPreview, connected: scene !== 'error', active: scene !== 'empty' && scene !== 'error' }"
       v-show="page === 'home'"
       :model="workbenchModel"
       console-enabled

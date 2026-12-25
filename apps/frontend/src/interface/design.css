@@ -998,20 +998,21 @@ time {
 .session-management[open] summary svg { transform: rotate(180deg); }
 .voice-session-options {
   position: absolute;
-  inset: auto auto calc(100% + 6px) 0;
+  inset: auto 0 calc(100% + 6px) 0;
   z-index: 4;
   background: var(--panel);
   border: 1px solid var(--line-strong);
   border-radius: 12px;
   padding: 6px;
-  min-width: 9em;
+  grid-template-columns: minmax(0, 1fr);
   box-shadow: 0 8px 26px #0003;
   display: grid;
   gap: 4px;
 }
 .voice-session-options > .ghost-action {
   width: 100%;
-  padding: 8px 12px;
+  font-size: var(--font-body);
+  padding: 8px 0;
 }
 .voice-session-options > .ghost-action:last-child { color: var(--danger, #d36b78); }
 .voice-session-options > .ghost-action:disabled {
@@ -1090,20 +1091,31 @@ time {
   align-items: center;
 }
 .voice-controls .ui-button.voice-session-action {
-  width: 38px;
-  min-height: 38px;
-  height: 38px;
+  position: relative;
+  width: 44px;
+  min-height: 44px;
+  height: 44px;
   padding: 0;
-  border-radius: 50%;
+  border: none;
+  background: transparent;
+  box-shadow: none;
   color: var(--danger, #ed7687);
+}
+.voice-controls .voice-session-action::before {
+  content: "";
+  position: absolute;
+  inset: 4px;
+  transform: rotate(45deg);
+  border-radius: 10px;
   background: color-mix(in srgb, currentColor 8%, transparent);
   border: 1px solid color-mix(in srgb, currentColor 30%, transparent);
   box-shadow: none;
 }
 .voice-controls .ui-button.power-on { color: #799ff7; }
-.voice-session-action svg, .floating-entry svg {
-  width: 19px;
-  height: 19px;
+.voice-session-action svg {
+  position: relative;
+  width: 21px;
+  height: 21px;
   fill: none;
   stroke: currentColor;
   stroke-linecap: round;
@@ -1116,7 +1128,7 @@ time {
   height: 1px;
   overflow: hidden;
 }
-.voice-controls .session-management summary, .voice-heading-actions .floating-entry {
+.voice-controls .session-management summary {
   min-height: 36px;
   padding: 6px 10px;
   border: 1px solid var(--line-strong);
@@ -1129,7 +1141,13 @@ time {
 .dialogue-modes button:disabled { cursor: default; }
 .footer-mic.power-off i { background: var(--danger); }
 .footer-mic.silenced i { background: var(--subtle); }
+.system-column .voice-controls .metric-card:is(:hover, :focus-visible) {
+  background: #95aafa14;
+}
 .system-column .voice-controls .metric-card {
+  color: var(--text);
+  border-radius: 10px;
+  min-height: 36px;
   border: none;
   background: none;
   flex-direction: row;

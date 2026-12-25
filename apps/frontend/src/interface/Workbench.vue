@@ -4,15 +4,17 @@ import AgentProgress from './AgentProgress.vue';
 import { pendingApprovals, type ApprovalDecision } from './approval';
 import { computed, nextTick, onBeforeUnmount, onMounted, provide, ref, watch } from "vue";
 import type { WorkbenchModel } from "./workbench";
-import type { ImageAttachment, ReasoningMode } from "../types";
+import type { ImageAttachment, ReasoningMode, ResponseLatencySnapshot } from "../types";
 import UiButton from "./UiButton.vue";
 import ConversationMessage from "./ConversationMessage.vue";
 import CaptureImageViewer from './CaptureImageViewer.vue';
 import { captureGalleryKey } from './capture-gallery';
 import VoiceOrb from "./VoiceOrb.vue";
+import ResponseLatencyPanel from "./ResponseLatencyPanel.vue";
+const latencyOpen = ref(false); // 延迟监控弹窗是否展开
 const props = defineProps<{
   model: WorkbenchModel; // model（工作台呈现数据）。
-  floatingAvailable?: boolean; // 桌面宿主支持切换悬浮球
+  latencyMonitor?: { snapshot: ResponseLatencySnapshot | null; connected: boolean; active: boolean }; // 延迟快照、连接与会话状态
   remoteMode?: boolean; // remoteMode（已保存的远程配对运行模式）。
   consoleEnabled?: boolean; // consoleEnabled（代理控制台是否可用）。
   consoleLabel?: string; // consoleLabel（代理控制台按钮文案）。
@@ -47,7 +49,6 @@ const emit = defineEmits<{
   action: [];
   silence: [value: boolean];
   dialogue: [value: 'continuous' | 'wake'];
-  floating: [];
   compact: [];
   clear: []; // clear（归档旧会话并开启全新会话）。
   rootWake: [enabled: boolean];
@@ -263,10 +264,6 @@ onBeforeUnmount(() => {
         <div class="voice-heading-row">
           <h2 id="voice-panel-title" class="panel-kicker">语音助手</h2>
           <div class="voice-heading-actions">
-            <button v-if="floatingAvailable" type="button" class="outline-button floating-entry" title="切换到悬浮球"
-              aria-label="切换到悬浮球" @click="emit('floating')">
-              <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="15" rx="3"/><circle cx="15.5" cy="13.5" r="2.7"/></svg>
-            </button>
             <span class="status-pill">{{
               remoteMode ? "远程配对" : model.state === "offline"
                 ? "离线"
@@ -321,13 +318,13 @@ onBeforeUnmount(() => {
                 title="结束本会话任务，归档正式对话并删除持续转写" @click="closeSessionMenu(true); emit('clear')">清除会话</button>
             </div>
           </details>
-          <div
-            class="metric-card"
+          <button type="button" class="metric-card" aria-haspopup="dialog"
+            :aria-expanded="latencyOpen" @click="latencyOpen = true"
             :title="model.latencyPending ? '等待开始播报' : '从说完到开口的响应时间'"
           >
             <span>{{ model.latencyPending ? '延迟计时' : '首音延迟' }}</span><strong>{{ latencyLabel }}</strong>
             <small v-if="model.latencyPending && !sessionActive">等待开始播报</small>
-          </div>
+          </button>
         </div>
       </div>
     </section>
@@ -408,6 +405,8 @@ onBeforeUnmount(() => {
         </div>
       </footer>
     </section>
+    <ResponseLatencyPanel v-if="latencyOpen" :snapshot="latencyMonitor?.snapshot ?? null"
+      :connected="!!latencyMonitor?.connected" :active="!!latencyMonitor?.active" @close="latencyOpen = false" />
     <CaptureImageViewer v-if="selectedImage" :attachments="conversationImages" :initial-attachment="selectedImage" @close="selectedImage = null" />
   </section>
 </template>
