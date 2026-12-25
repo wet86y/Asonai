@@ -706,7 +706,6 @@ where
                 {
                     let error = "文件分块长度或 SHA-256 摘要格式无效。";
                     let _ = receiver.abort(&peer, source_id);
-                    active_source = None;
                     let _ = write_error(&mut stream, error, "byte_length");
                     return Err(error.into());
                 }
@@ -714,7 +713,6 @@ where
                 if stream.read_exact(&mut bytes).is_err() {
                     let error = "文件分块负载中断或长度不足。";
                     let _ = receiver.abort(&peer, source_id);
-                    active_source = None;
                     let _ = write_error(&mut stream, error, "byte_length");
                     return Err(error.into());
                 }
@@ -722,7 +720,6 @@ where
                 if validated.is_err() {
                     let error = "文件分块 SHA-256 摘要不匹配。";
                     let _ = receiver.abort(&peer, source_id);
-                    active_source = None;
                     let _ = write_error(&mut stream, error, "chunk_sha256");
                     return Err(error.into());
                 }
@@ -732,7 +729,6 @@ where
                     Ok(next_offset) => next_offset,
                     Err(error) => {
                         let _ = receiver.abort(&peer, source_id);
-                        active_source = None;
                         let _ = write_error(&mut stream, &error, "offset");
                         return Err(error);
                     }
@@ -1683,12 +1679,14 @@ enum ServerFrameIn {
         next_offset: u64,                 // next_offset（原票据确认的下一上传偏移）。
         sha256: Option<String>,           // sha256（服务端已锁定或复核的完整摘要）。
         ready: bool,                      // ready（原票据内容是否已完整复核）。
-        fields: BTreeMap<String, String>, // fields（字段中文说明）。
+        #[serde(rename = "fields")]
+        _fields: BTreeMap<String, String>, // fields（字段中文说明）。
     },
     DeviceFileChunkAck {
         transfer_id: String,              // transfer_id（原 DSH 文件票据编号）。
         next_offset: u64,                 // next_offset（原票据确认的下一上传偏移）。
-        fields: BTreeMap<String, String>, // fields（字段中文说明）。
+        #[serde(rename = "fields")]
+        _fields: BTreeMap<String, String>, // fields（字段中文说明）。
     },
     DeviceFileChunk {
         transfer_id: String,              // transfer_id（原 DSH 文件票据编号）。
@@ -1697,16 +1695,20 @@ enum ServerFrameIn {
         total_bytes: u64,                 // total_bytes（原票据锁定的完整长度）。
         sha256: String,                   // sha256（原票据锁定的完整摘要）。
         chunk_sha256: String,             // chunk_sha256（当前原始分块摘要）。
-        fields: BTreeMap<String, String>, // fields（字段中文说明）。
+        #[serde(rename = "fields")]
+        _fields: BTreeMap<String, String>, // fields（字段中文说明）。
     },
     DeviceFileComplete {
         transfer_id: String,              // transfer_id（原 DSH 文件票据编号）。
         result: Value,                    // result（原 DFT 完整性复核回执）。
-        fields: BTreeMap<String, String>, // fields（字段中文说明）。
+        #[serde(rename = "fields")]
+        _fields: BTreeMap<String, String>, // fields（字段中文说明）。
     },
     DeviceFileCancelled {
-        transfer_id: String,              // transfer_id（已取消的原 DSH 文件票据编号）。
-        fields: BTreeMap<String, String>, // fields（字段中文说明）。
+        #[serde(rename = "transfer_id")]
+        _transfer_id: String,              // transfer_id（已取消的原 DSH 文件票据编号）。
+        #[serde(rename = "fields")]
+        _fields: BTreeMap<String, String>, // fields（字段中文说明）。
     },
 }
 

@@ -176,7 +176,7 @@ fn open_ssh_server_wait_phase(elapsed: Duration) -> String {
 
 struct ProcessError {
     message: String,
-    installed: Vec<String>,
+    _installed: Vec<String>, // 保留资源进程回执中的已安装项目编号。
     cancelled: bool,
 }
 
@@ -3035,7 +3035,7 @@ impl ResourceManager {
         if !script.is_file() {
             return Err(ProcessError {
                 message: "资源管理脚本缺失。".into(),
-                installed: vec![],
+                _installed: vec![],
                 cancelled: false,
             });
         }
@@ -3080,12 +3080,12 @@ impl ResourceManager {
         }
         let mut child = ControlledProcess::spawn(&mut command).map_err(|_| ProcessError {
             message: "无法建立受管资源进程。".into(),
-            installed: vec![],
+            _installed: vec![],
             cancelled: false,
         })?;
         let stdout = child.child.stdout.take().ok_or_else(|| ProcessError {
             message: "资源管理器输出不可用。".into(),
-            installed: vec![],
+            _installed: vec![],
             cancelled: false,
         })?;
         let mut child_stdin = child.child.stdin.take();
@@ -3117,13 +3117,13 @@ impl ResourceManager {
             .lock()
             .map_err(|_| ProcessError {
                 message: "资源管理进程状态不可用。".into(),
-                installed: vec![],
+                _installed: vec![],
                 cancelled: false,
             })?
             .wait()
             .map_err(|_| ProcessError {
                 message: "资源管理进程无法正常结束。".into(),
-                installed: vec![],
+                _installed: vec![],
                 cancelled: false,
             })?;
         if !job_id.is_empty() {
@@ -3133,14 +3133,14 @@ impl ResourceManager {
             let cancelled = !job_id.is_empty() && self.cancelled(job_id);
             return Err(ProcessError {
                 message,
-                installed: Vec::new(),
+                _installed: Vec::new(),
                 cancelled,
             });
         }
         if !job_id.is_empty() && self.cancelled(job_id) {
             return Err(ProcessError {
                 message: "资源任务已取消。".into(),
-                installed: Vec::new(),
+                _installed: Vec::new(),
                 cancelled: true,
             });
         }
@@ -3152,7 +3152,7 @@ impl ResourceManager {
                     "资源管理操作失败。"
                 }
                 .into(),
-                installed: vec![],
+                _installed: vec![],
                 cancelled: false,
             });
         };
@@ -4306,7 +4306,7 @@ fn response_result(record: Value) -> Result<Value, ProcessError> {
         .to_owned();
     Err(ProcessError {
         message,
-        installed,
+        _installed: installed,
         cancelled: false,
     })
 }

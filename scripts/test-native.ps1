@@ -18,6 +18,7 @@ try {
   $env:CARGO_HOME=Join-Path $NativeTestRoot '.local/tools/rust/cargo'
   $env:RUSTUP_HOME=Join-Path $NativeTestRoot '.local/tools/rust/rustup'
   $env:CARGO_TARGET_DIR=Join-Path $NativeTestRoot '.local/build/desktop/product'
+  Initialize-DesktopWindowsSdk
   $env:RUSTFLAGS=Get-DesktopRustFlags $SavedNativeTestEnv['RUSTFLAGS']
   $env:CARGO_ENCODED_RUSTFLAGS=$null
   Push-Location $NativeTestRoot

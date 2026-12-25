@@ -269,14 +269,6 @@ impl RemoteImportCoordinator {
         ))
     }
 
-    /// serve_connection（服务 FILE 通道连接）：先验证本机强制命令桥接前导，再进入有界文件协议。
-    pub fn serve_connection<S: std::io::Read + std::io::Write>(
-        &self,
-        stream: S,
-    ) -> Result<(), String> {
-        device_file_channel::serve_file_channel_connection(stream, self)
-    }
-
     /// abort_reserved_source（取消远程来源）：管理通道按 SSH 前导身份撤销尚未提交的预留或上传。
     pub fn abort_reserved_source(
         &self,
@@ -1086,6 +1078,7 @@ fn is_reparse_metadata(metadata: &fs::Metadata) -> bool {
     device_file_channel::metadata_is_reparse(metadata)
 }
 
+#[cfg(test)]
 fn sha256_hex(bytes: &[u8]) -> String {
     Sha256::digest(bytes)
         .iter()

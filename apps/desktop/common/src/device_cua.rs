@@ -229,12 +229,6 @@ impl Computer {
         Self { root: installed_root(helper), session, child: None }
     }
 
-    #[cfg(feature="ssh-device")]
-    pub(crate) fn feedback_frame(&self, args: &Value) -> Result<Value, String> {
-        let root = self.root.as_ref().ok_or("未安装原生组件")?;
-        crate::native_screen::capture_window(&Default::default(), &root.join("tmp"), args)
-    }
-
     pub(super) fn has_installation(&self) -> bool {
         self.root.is_some()
     }

@@ -22,7 +22,6 @@ use asonai_desktop_common::{
     device_trust::DeviceTrustStore,
 };
 
-const DEFAULT_REMOTE_MANAGEMENT_ADDRESS: &str = "127.0.0.1:0"; // DEFAULT_REMOTE_MANAGEMENT_ADDRESS（系统分配的回环监听地址）。
 const MAX_OPEN_LINE_BYTES: usize = 16 * 1024; // MAX_OPEN_LINE_BYTES（握手行最大字节数）。
 const MAX_REQUEST_LINE_BYTES: usize = 528 * 1024; // MAX_REQUEST_LINE_BYTES（512 KiB 参数上限外加管理信封空间）。
 const MAX_RESPONSE_LINE_BYTES: usize = 2 * 1024 * 1024; // MAX_RESPONSE_LINE_BYTES（管理响应行最大字节数）。
@@ -237,14 +236,6 @@ impl RemoteManagementService {
             workers,
             accept_worker: Some(accept_worker),
         })
-    }
-
-    /// start_default（启动默认服务）：绑定 127.0.0.1:0 并返回实际端口。
-    pub fn start_default(self: &Arc<Self>) -> Result<RemoteManagementHandle, String> {
-        let address = DEFAULT_REMOTE_MANAGEMENT_ADDRESS
-            .parse::<SocketAddr>()
-            .map_err(|_| "远程管理默认回环地址无效。")?;
-        self.start(address)
     }
 
     /// serve_connection（处理单个 SSH 桥接连接）：先验证 bridge.prelude（桥接前导帧），再处理管理 JSON 行。

@@ -5,7 +5,7 @@ use asonai_desktop_common::device_worker::{CaptureEvent, WorkerCaptureFrame};
 pub(super) struct NativeCapturePacket {
     pub stream_id: String,
     pub bytes: Arc<Vec<u8>>,
-    pub budget: Option<Arc<tokio::sync::OwnedSemaphorePermit>>,
+    pub _budget: Option<Arc<tokio::sync::OwnedSemaphorePermit>>, // 持有上传许可，发送结束后随包释放。
 }
 
 #[derive(Default)]
@@ -228,7 +228,7 @@ pub(super) async fn run_remote_capture_uplink(
             #[cfg(not(feature = "native-audio"))]
             let (payload, source_pcm_all_zero) = (frame.pcm.clone(), false);
             let bytes = encode_capture_packet(&identity,&capture_stream_id,&frame,uplink_codec,&payload,source_pcm_all_zero)?;
-            let packet = NativeCapturePacket {stream_id:capture_stream_id.clone(),bytes:Arc::new(bytes),budget:frame.budget.take()};
+            let packet = NativeCapturePacket {stream_id:capture_stream_id.clone(),bytes:Arc::new(bytes),_budget:frame.budget.take()};
             match audio_sender.try_send(packet) {
                 Ok(()) => {},
                 Err(tokio::sync::mpsc::error::TrySendError::Full(_)) => cursor.gap_pending = true,

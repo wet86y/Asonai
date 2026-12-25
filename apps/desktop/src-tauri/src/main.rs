@@ -211,7 +211,6 @@ struct RemoteVoiceForwarder {
 
 #[cfg(feature = "ssh-device")]
 enum MediaWriteCommand {
-    Binary(Arc<Vec<u8>>), // Explicit non-capture binary traffic.
     Capture(NativeCapturePacket), // Holds the shared upload permit until sent.
     Control(EncodedMediaControl), // Producer failures stay within the original TTS task.
     Text(String),    // text（有界媒体确认控制消息）。
@@ -238,7 +237,6 @@ fn encode_media_control(value: serde_json::Value) -> Result<EncodedMediaControl,
 enum MediaReadEvent {
     Control { text:String,value:serde_json::Value,_budget:tokio::sync::OwnedSemaphorePermit },
     Message(asonai_desktop_common::ssh_device::SshMediaMessage), // message（主机媒体控制或下行数据）。
-    Failed(String),                                             // failed（媒体读通道错误）。
 }
 
 #[cfg(feature = "ssh-device")]
@@ -5723,7 +5721,6 @@ async fn run_remote_media_channel(
             let mut finished_control=None;
             let result = tokio::time::timeout(Duration::from_secs(2), async {
                 match command {
-                MediaWriteCommand::Binary(bytes) => writer.send_binary(&bytes).await,
                 MediaWriteCommand::Capture(packet) => writer.send_binary(&packet.bytes).await,
                 MediaWriteCommand::Text(value) => writer.send_text(&value).await,
                 MediaWriteCommand::Control(EncodedMediaControl{message:control,encoded:value}) => {
@@ -5816,10 +5813,6 @@ async fn run_remote_media_channel(
         }
         loop {
             match pending_media_event.take().map(Ok).unwrap_or_else(|| read_receiver.try_recv()) {
-                Ok(MediaReadEvent::Failed(error)) => {
-                    outcome = Err(error);
-                    break;
-                }
                 Ok(MediaReadEvent::Message(SshMediaMessage::Closed)) => {
                     outcome = Err("主机关闭了语音媒体通道。".into());
                     break;
@@ -6024,7 +6017,7 @@ async fn run_remote_media_channel(
                                 authorization_id,
                                 playback_key,
                                 segment_index,
-                                cancellation,
+                                _,
                             )) = client_tts_cancellations.get(&request_id)
                             {
                                 if authorization_id != &parsed.authorization_id
@@ -7461,7 +7454,7 @@ async fn workspace_storage_scan(window: WebviewWindow, state: tauri::State<'_, A
 async fn workspace_storage_cleanup(window: WebviewWindow, state: tauri::State<'_, Arc<Desktop>>,
     manager: tauri::State<'_, Arc<ResourceManager>>, token: String, entry_ids: Vec<String>) -> Result<serde_json::Value, String> {
     require_local_workspace(&window, &state)?;
-    let context = state.context().ok_or("缺少本机工作区")?;
+    state.context().ok_or("缺少本机工作区")?;
     let state = state.inner().clone(); let manager = manager.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
         let _gate = state.maintenance_gate.try_lock().map_err(|_|"另一项维护正在执行。")?;
@@ -11746,7 +11739,7 @@ mod tests {
             controls.send(MediaWriteCommand::Control(encode_media_control(serde_json::json!({"sequence":sequence,"text":"控制回执"})).unwrap())).await.unwrap();
         }
         for sequence in 0..4_u8 {
-            sender.send(NativeCapturePacket{stream_id:"input-a".into(),bytes:Arc::new(vec![sequence]),budget:None}).await.unwrap();
+            sender.send(NativeCapturePacket{stream_id:"input-a".into(),bytes:Arc::new(vec![sequence]),_budget:None}).await.unwrap();
         }
         let mut receipts=Vec::new();let mut frames=Vec::new();
         for _ in 0..6 {
@@ -11775,7 +11768,7 @@ mod tests {
         // A writer waiting for transport completion cannot read its next item.
         // Feed the same 400 ms source window that used to collapse to one watch value.
         for sequence in 0..20_u8 {
-            sender.try_send(super::NativeCapturePacket { stream_id:"input-a".into(), bytes:Arc::new(vec![sequence]), budget:None }).unwrap();
+            sender.try_send(super::NativeCapturePacket { stream_id:"input-a".into(), bytes:Arc::new(vec![sequence]), _budget:None }).unwrap();
         }
         for sequence in 0..20_u8 {
             match next_media_write(&mut control, &mut audio, &capture).await {
@@ -11794,9 +11787,9 @@ mod tests {
         let (_controls, mut control) = tokio::sync::mpsc::channel(6);
         let (sender, mut audio) = tokio::sync::mpsc::channel(MEDIA_UPLINK_QUEUE_FRAMES);
         let (request, capture) = tokio::sync::watch::channel(Some((true, "old-input".to_owned())));
-        sender.try_send(super::NativeCapturePacket { stream_id:"old-input".into(), bytes:Arc::new(vec![1]), budget:None }).unwrap();
+        sender.try_send(super::NativeCapturePacket { stream_id:"old-input".into(), bytes:Arc::new(vec![1]), _budget:None }).unwrap();
         request.send_replace(Some((true, "new-input".into())));
-        sender.try_send(super::NativeCapturePacket { stream_id:"new-input".into(), bytes:Arc::new(vec![2]), budget:None }).unwrap();
+        sender.try_send(super::NativeCapturePacket { stream_id:"new-input".into(), bytes:Arc::new(vec![2]), _budget:None }).unwrap();
         match next_media_write(&mut control, &mut audio, &capture).await {
             Some(MediaWriteCommand::Capture(packet)) => assert_eq!(&**packet.bytes, &[2]),
             _ => panic!("new capture stream was not delivered"),

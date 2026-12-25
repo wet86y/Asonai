@@ -31,6 +31,7 @@ try {
   $OutputRoot=Join-Path $DesktopRepo ".local/build/desktop/$CacheTarget"
   if ($BuildTarget -eq 'product' -and ($OptimizationLevel -eq 'debug' -or $DesktopOnly -or $BootstrapOnly -or $DemoLauncherOnly)) {$OutputRoot=Join-Path $DesktopRepo ".local/build/desktop/product/stamps/$OptimizationLevel"}
   $env:CARGO_TARGET_DIR=Join-Path $DesktopRepo ".local/build/desktop/product" # 两个职责复用原生依赖编译缓存。
+  Initialize-DesktopWindowsSdk
   $env:RUSTFLAGS=Get-DesktopRustFlags $SavedFlags;$env:CARGO_ENCODED_RUSTFLAGS=$null
   $env:ASONAI_PROGRAM_PACKAGE=if ($ProgramPackage) {[IO.Path]::GetFullPath($ProgramPackage)} else {$null}
   $env:ASONAI_EMBEDDED_APP=$null # 正式程序不嵌入自身；旧分发路径不再参与构建。

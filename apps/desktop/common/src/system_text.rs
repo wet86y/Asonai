@@ -52,11 +52,13 @@ fn decode(bytes: &[u8], code_page: u32) -> String {
     String::from_utf8_lossy(bytes).into_owned()
 }
 
+#[cfg(test)]
 pub(crate) struct Decoder {
     code_page: u32,   // code_page（输出来源的系统代码页）。
     pending: Vec<u8>, // pending（尚未收齐的多字节字符）。
 }
 
+#[cfg(test)]
 impl Decoder {
     pub(crate) fn new(code_page: u32) -> Self {
         Self {

@@ -117,6 +117,7 @@ impl ClientTtsAuthorizationStore {
         sequence.input_finished = true;
         Ok((entry.playback.clone(), entry.output_tail.take()))
     }
+    #[cfg(test)]
     pub fn new(max_seen_requests: usize) -> Result<Self, String> {
         if !(1..=MAX_SEEN_REQUESTS).contains(&max_seen_requests) {
             return Err("客户端直放请求去重上限无效。".into());
@@ -249,7 +250,6 @@ impl ClientTtsAuthorizationStore {
         self.pending_outputs.fetch_add(1, Ordering::AcqRel);
         let permit = RequestPermit {
             playback: entry.playback.clone(),
-            request_id: request.request_id.clone(),
             segment_index: request.segment_index,
             start_sample: request.playback_start_sample,
             settled: false,
@@ -275,7 +275,6 @@ impl Drop for ClientTtsAuthorizationStore {
 
 struct RequestPermit {
     playback: Arc<Mutex<PlaybackSequence>>, // playback（该键唯一的生产顺序状态）。
-    request_id: String,                     // request_id（此生产者的唯一分段编号）。
     segment_index: u64,                     // segment_index（此生产者持有的分段顺序）。
     start_sample: u64,                      // start_sample（此生产者持有的累计采样起点）。
     settled: bool,                          // settled（生成完成或终止状态已记账）。

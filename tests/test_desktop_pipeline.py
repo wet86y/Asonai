@@ -13,6 +13,7 @@ import zipfile
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
+POWERSHELL = Path(os.environ.get('SystemRoot', 'C:/Windows')) / 'System32/WindowsPowerShell/v1.0/powershell.exe'
 
 
 def load_script(name):
@@ -28,6 +29,20 @@ def state(monkeypatch):
     monkeypatch.setattr(module, 'tool_identity', lambda *_: {'compiler': 'fixture（测试编译器）'})
     monkeypatch.setattr(module, 'paths_for', lambda *_: (['source'], ['output']))
     return module
+
+
+def test_frontend_cache_changes_do_not_invalidate_source_or_package(tmp_path):
+    module = load_script('desktop-build-state')
+    frontend = tmp_path / 'apps/frontend'
+    logs = frontend / '.local/cache/npm/_logs'
+    logs.mkdir(parents=True)
+    source = frontend / 'index.html'
+    source.write_bytes(b'first')
+    baseline = module.inventory(tmp_path, ['apps/frontend'])
+    (logs / 'debug.log').write_bytes(b'generated')
+    assert module.inventory(tmp_path, ['apps/frontend']) == baseline
+    source.write_bytes(b'other')
+    assert module.inventory(tmp_path, ['apps/frontend']) != baseline
 
 
 def test_content_identity_detects_same_size_edits_and_output_corruption(tmp_path, state):
@@ -174,7 +189,7 @@ def test_archive_reuses_identical_bytes_across_timestamp_changes(tmp_path):
 
 
 def ps(root, script, timeout=30):
-    return subprocess.run(['powershell.exe', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
+    return subprocess.run([POWERSHELL, '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
                            '-Command', script], cwd=root, capture_output=True, timeout=timeout)
 
 
@@ -237,6 +252,38 @@ def pipeline_root(tmp_path):
     (voice / '__init__.py').write_text('')
     (voice / 'distribution.py').write_text('def require_stopped(*args): pass\n')
     return root
+
+
+def test_sdk_fallback_preserves_caller_environment(pipeline_root):
+    for part, filename in [('um', 'advapi32.lib'), ('ucrt', 'ucrt.lib')]:
+        directory = pipeline_root / 'Lib/10.0.12345.0' / part / 'x64'
+        directory.mkdir(parents=True)
+        (directory / filename).touch()
+    for part, filename in [('ucrt', 'string.h'), ('shared', 'sdkddkver.h'), ('um', 'Windows.h')]:
+        directory = pipeline_root / 'Include/10.0.12345.0' / part
+        directory.mkdir(parents=True)
+        (directory / filename).touch()
+    result = ps(pipeline_root, r'''
+        $ErrorActionPreference = 'Stop'
+        . ./scripts/desktop-pipeline.ps1
+        function Get-ItemPropertyValue { (Get-ProjectRoot) }
+        $env:LIB = 'caller'
+        $env:INCLUDE = 'original'
+        $before = $env:Path
+        Enter-DesktopPipeline
+        try {
+            Initialize-DesktopWindowsSdk
+            $base = Join-Path (Get-ProjectRoot) 'Lib\10.0.12345.0'
+            if ($env:LIB -ne "caller;$base\um\x64;$base\ucrt\x64") { throw $env:LIB }
+            $headers = Join-Path (Get-ProjectRoot) 'Include\10.0.12345.0'
+            if ($env:INCLUDE -ne "original;$headers\ucrt;$headers\shared;$headers\um") { throw $env:INCLUDE }
+            $configured = $env:LIB
+            Initialize-DesktopWindowsSdk
+            if ($env:LIB -ne $configured) { throw 'duplicate paths' }
+        } finally { Exit-DesktopPipeline }
+        if ($env:INCLUDE -ne 'original' -or $env:LIB -ne 'caller' -or $env:Path -ne $before) { throw 'leaked environment' }
+    ''')
+    assert result.returncode == 0, result.stderr
 
 
 def test_combined_delivery_assembles_once_and_skip_build_never_repackages(pipeline_root):
@@ -375,7 +422,7 @@ def test_release_target_is_checked_before_any_remote_write(pipeline_root, target
 def test_concurrent_pipeline_is_rejected_without_overwriting_artifacts(pipeline_root):
     root = pipeline_root
     command = ". ./scripts/desktop-pipeline.ps1; Enter-DesktopPipeline; try {[IO.File]::WriteAllText((Join-Path (Get-ProjectRoot) '.local/ready'),'ready'); while(-not (Test-Path .local/release)){Start-Sleep -Milliseconds 50}} finally {Exit-DesktopPipeline}"
-    owner = subprocess.Popen(['powershell.exe', '-NoProfile', '-NonInteractive', '-Command', command], cwd=root,
+    owner = subprocess.Popen([POWERSHELL, '-NoProfile', '-NonInteractive', '-Command', command], cwd=root,
                              stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     try:
         deadline = time.monotonic() + 8

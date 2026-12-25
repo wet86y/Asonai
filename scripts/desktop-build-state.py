@@ -50,6 +50,9 @@ def inventory(root: Path, paths: list[str]) -> dict[str, str]:
             with os.scandir(path) as stream:
                 children = sorted(stream, key=lambda child: child.name)
             for child in children:
+                # 前端工作区的本机缓存含每次运行都会变化的包管理日志。
+                if name == 'apps/frontend/.local' and child.name == 'cache':
+                    continue
                 if child.name not in IGNORED:
                     collect(Path(child.path), child.stat(follow_symlinks=False))
         else:

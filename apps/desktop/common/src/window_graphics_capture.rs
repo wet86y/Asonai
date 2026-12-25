@@ -121,14 +121,6 @@ impl WindowSession {
         Ok(Self { scope, device, context, hwnd, staging: Default::default(), size: (size.Width, size.Height), _apartment })
     }
 
-    pub(crate) fn on_frame(&self, signal: std::sync::mpsc::SyncSender<()>) -> WinResult<()> {
-        self.scope.pool.FrameArrived(&windows::Foundation::TypedEventHandler::new(move |_,_| {
-            let _ = signal.try_send(());
-            Ok(())
-        }))?;
-        Ok(())
-    }
-
     pub(crate) fn next(&self, window_rect: [i32; 4], wait_for_frame: bool) -> WinResult<Option<(WindowFrame, u64)>> {
         // 帧池最多两张；持续采集只排空本次可能积压的帧，不在采样内等新帧。
         let mut remaining = 2;

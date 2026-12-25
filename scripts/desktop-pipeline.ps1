@@ -6,6 +6,39 @@ function Get-DesktopRustFlags {
   $Other=[regex]::Replace($Existing,'(?<!\S)(?:-C\s*|--codegen(?:=|\s+))target-feature=\+crt-static(?!\S)\s*','').Trim()
   return ($Other+' -C target-feature=+crt-static').Trim()
 }
+function Initialize-DesktopWindowsSdk {
+  # 已有开发环境优先。仅为缺少系统库的原生构建进程补充同一版本的 x64（64 位）库和头文件。
+  $Libraries = $env:LIB -split ';' | Where-Object { $_ }
+  $Missing = @()
+  foreach ($Part in @('um','ucrt')) {
+    $File = if ($Part -eq 'um') { 'advapi32.lib' } else { 'ucrt.lib' }
+    if (-not ($Libraries | Where-Object { [IO.File]::Exists([IO.Path]::Combine($_,$File)) })) { $Missing += $Part }
+  }
+  $Includes = @($env:INCLUDE -split ';' | Where-Object { $_ })
+  $Headers = @{ucrt='string.h';shared='sdkddkver.h';um='Windows.h'}
+  $MissingHeaders = foreach ($Part in @('ucrt','shared','um')) {
+    if (-not ($Includes | Where-Object { [IO.File]::Exists([IO.Path]::Combine($_,$Headers[$Part])) })) { $Part }
+  }
+  if (-not $Missing -and -not $MissingHeaders) { return }
+  $Kits = Get-ItemPropertyValue -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows Kits\Installed Roots' -Name KitsRoot10 -ErrorAction SilentlyContinue
+  if (-not $Kits) { return }
+  $Versions = Get-ChildItem -LiteralPath (Join-Path $Kits 'Lib') -Directory -ErrorAction SilentlyContinue |
+    Where-Object { $_.Name -match '^\d+\.\d+\.\d+\.\d+$' } | Sort-Object { [version]$_.Name } -Descending
+  $Preferred = ([string]$env:WindowsSDKVersion).TrimEnd('\')
+  foreach ($Version in @($Versions | Where-Object Name -eq $Preferred) + @($Versions | Where-Object Name -ne $Preferred)) {
+    $Base = $Version.FullName
+    if ([IO.File]::Exists("$Base\um\x64\advapi32.lib") -and [IO.File]::Exists("$Base\ucrt\x64\ucrt.lib")) {
+      foreach ($Part in $Missing) { $Libraries = @($Libraries) + "$Base\$Part\x64" }
+      if ($Missing) { $env:LIB = $Libraries -join ';' }
+      foreach ($Part in $MissingHeaders) {
+        $Dir = Join-Path $Kits "Include\$($Version.Name)\$Part"
+        if ([IO.File]::Exists("$Dir\$($Headers[$Part])")) { $Includes += $Dir }
+      }
+      if ($MissingHeaders) { $env:INCLUDE = $Includes -join ';' }
+      return
+    }
+  }
+}
 function Enter-DesktopPipeline {
   $Root=Get-ProjectRoot
   if ($global:AsonaiDesktopPipeline) {
@@ -16,7 +49,8 @@ function Enter-DesktopPipeline {
   $Directory=Join-Path $Root '.local/build/desktop';[IO.Directory]::CreateDirectory($Directory) | Out-Null
   try {$Lock=[IO.File]::Open((Join-Path $Directory 'pipeline.lock'),[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)}
   catch {throw '本仓库已有构建或发布流程正在运行，请等待该流程结束后重试；未修改构建产物。'}
-  $global:AsonaiDesktopPipeline=@{Root=$Root;Depth=1;Lock=$Lock;Started=[DateTime]::UtcNow;Timer=[Diagnostics.Stopwatch]::StartNew();Stages=[Collections.Generic.List[object]]::new()}
+  $global:AsonaiDesktopPipeline=@{Root=$Root;OriginalLib=$env:LIB;OriginalInclude=$env:INCLUDE;OriginalPath=$env:Path;Depth=1;Lock=$Lock;Started=[DateTime]::UtcNow;Timer=[Diagnostics.Stopwatch]::StartNew();Stages=[Collections.Generic.List[object]]::new()}
+  $env:Path += ";$PSHOME;$env:SystemRoot\System32;$env:SystemRoot"
 }
 function Exit-DesktopPipeline {
   $Pipeline=$global:AsonaiDesktopPipeline
@@ -28,7 +62,7 @@ function Exit-DesktopPipeline {
     $Directory=Join-Path $Pipeline.Root '.local/cache/reports';[IO.Directory]::CreateDirectory($Directory) | Out-Null
     [IO.File]::WriteAllText((Join-Path $Directory 'desktop-pipeline-latest.json'),($Report | ConvertTo-Json -Depth 8),[Text.UTF8Encoding]::new($false))
     Write-Host ('流水线总用时：{0:N1} 秒；阶段记录：.local/cache/reports/desktop-pipeline-latest.json' -f $Pipeline.Timer.Elapsed.TotalSeconds)
-  } finally {$Pipeline.Lock.Dispose();$global:AsonaiDesktopPipeline=$null}
+  } finally {$env:LIB=$Pipeline.OriginalLib;$env:INCLUDE=$Pipeline.OriginalInclude;$env:Path=$Pipeline.OriginalPath;$Pipeline.Lock.Dispose();$global:AsonaiDesktopPipeline=$null}
 }
 function Invoke-DesktopStage {
   param([string]$Name,[scriptblock]$Action)

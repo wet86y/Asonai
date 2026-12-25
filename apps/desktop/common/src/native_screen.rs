@@ -1086,6 +1086,5 @@ pub(crate) fn preview_jpeg(runtime:&ScreenCaptureRuntime, pixels:&[u8], width:i3
         .as_ref()
         .unwrap_or(&frame)
         .encode(&JPEG, Some(&parameters))?;
-    let global_bytes = bytes.len();
     Ok(bytes)
 }

@@ -332,6 +332,7 @@ impl Placement {
         self.dock == other.dock && self.area == other.area && (x, y) == (next_x, next_y)
     }
 
+    #[cfg(test)]
     pub fn display_surface(
         self, caption: bool, document: bool, focused: bool, notification_height: f64,
     ) -> DisplaySurface {
