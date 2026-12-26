@@ -488,15 +488,15 @@ test('实际请求统一复用同批区间、自动图片与可见长期单点�
     const first=await recall('range-one',range), second=await recall('range-two',range)
     const options={...input,messages:[task,...first,...second]}
     const rangeView=await runtime.project(options)
-    assert.equal(rangeView.options.messages[2].content[1].type,'image')
+    assert.equal(rangeView.options.messages[1].content[1].type,'image')
+    assert.match(rangeView.options.messages[3].content[1].text,/内容复用.*range-one/u)
     assert.match(rangeView.options.messages[4].content[1].text,/内容复用.*range-one/u)
-    assert.match(rangeView.options.messages[5].content[1].text,/内容复用.*range-one/u)
-    assert.match(rangeView.options.messages[5].content[0].text,/"asset_id":"asset","from":1,"to":2/u)
+    assert.deepEqual(JSON.parse(rangeView.options.messages[4].content[0].text.split('：')[1]).按图序,[{图号:'asset',格数:1}])
     assert.deepEqual((await runtime.project(options)).options.messages,rangeView.options.messages)
     const single=await recall('point',point)
     const persistent=await runtime.project({...options,messages:[...options.messages,...single]})
-    assert.match(persistent.options.messages[2].content[1].text,/本次请求中.*point/u)
-    assert.equal(persistent.options.messages[6].content[1].type,'image')
+    assert.match(persistent.options.messages[1].content[1].text,/本次请求中.*point/u)
+    assert.equal(persistent.options.messages[5].content[1].type,'image')
     assert.equal(persistent.options.messages.flatMap(message=>message.content).filter(part=>part.type==='image').length,1)
     await runtime.finishBatch('child','batch')
     worker.activeRequest='next'
@@ -508,7 +508,7 @@ test('实际请求统一复用同批区间、自动图片与可见长期单点�
   } finally { reuse.close() }
 })
 
-test('单点主动读取持久原件跨批保留，旧批自动引用只显示索引', async () => {
+test('单点主动读取持久原件跨批保留，旧批自动引用不留索引', async () => {
   const {runtime,original,events}=fixture()
   const binding=runtime.bindings.get('dsh')
   const worker={handle:{agent:{id:'child'}},activeRequest:'first'}
@@ -532,15 +532,15 @@ test('单点主动读取持久原件跨批保留，旧批自动引用只显示�
     {role:'user',source:{kind:'plugin:voice-agent-task',task:'second'},content:[{type:'text',text:'第二批字幕'}]}]}
   for (const purpose of [undefined,'compaction']) {
     const view=await runtime.project({...options,purpose})
-    assert.match(view.options.messages[0].content[0].text,/屏幕观察时间索引/)
-    assert.deepEqual(view.options.messages[2],options.messages[2])
-    assert.equal(view.options.messages.length,4)
+    assert.doesNotMatch(JSON.stringify(view.options.messages),/屏幕观察时间索引/)
+    assert.deepEqual(view.options.messages[1],options.messages[2])
+    assert.equal(view.options.messages.length,3)
     assert.equal(events.filter(event=>event==='source-pin').length,1)
     await view.release()
   }
 })
 
-test('真实宿主压缩器在独立预设作用域发送历史索引及长期原件，无临时附件和冻结请求', async () => {
+test('旧会话宿主压缩保留主动单点及工具配对，自动图索引退出，无临时附件和冻结请求', async () => {
   const {runtime,original,events}=fixture()
   const session={id:'child',requestHeader:()=>({config:{provider:'synthetic-summary',model:'fixture'}}),toolHistory:()=>[],surface:{contentGeneration:0}}
   const agent={id:'child',session}
@@ -578,10 +578,10 @@ test('真实宿主压缩器在独立预设作用域发送历史索引及长期�
     assert.ok(result.summary.some(part=>part.text.includes('已压缩历史摘要')))
     assert.equal(sent.length,1)
     assert.equal(sent[0].purpose,'compaction')
-    assert.match(sent[0].messages[0].content[0].text,/屏幕观察时间索引/)
-    assert.equal(sent[0].messages[2].toolCallId,'temporary')
-    assert.match(sent[0].messages[2].content[1].text,/临时图片已结束/)
-    assert.equal(sent[0].messages[4].content[1].attachment.attachmentId,'persistent')
+    assert.doesNotMatch(JSON.stringify(sent[0].messages),/屏幕观察时间索引/)
+    assert.equal(sent[0].messages[1].toolCallId,'temporary')
+    assert.match(sent[0].messages[1].content[1].text,/临时图片已结束/)
+    assert.equal(sent[0].messages[3].content[1].attachment.attachmentId,'persistent')
     assert.deepEqual(events,[])
   } finally { await ctx.fiber.dispose() }
 })
@@ -615,7 +615,7 @@ test('同次观察推理按任务分别冻结图片、历史和字幕，重试�
   assert.deepEqual(first.options.messages,retry.options.messages)
   assert.deepEqual(pins,['frozen-1','frozen-2'])
   for(const row of members) {
-    const parts=first.options.messages[Number(row.id)].content
+    const parts=first.options.messages[Number(row.id)-1].content
     assert.equal(parts[1].attachment.attachmentId,row.cycle)
     assert.ok(parts[0].text.includes('字幕'+row.id))
     assert.ok(parts[0].text.includes('"task_id":"'+row.id+'"'))
@@ -665,7 +665,7 @@ test('本步独立字幕、图片配对和历史补证正文只交付一次，�
   const paired={...line,cycle_id:'archive',capture_cycle_id:'capture',route:'offline'}
   const status={state:'pending',pending_ranges:[{from_time:2,to_time:3}]}
   const gap={from:0,to:1,reason:'capture_discontinuity'}
-  const asset=id=>({asset_id:id,bytes:9,from:1,to:2,sha256:'0'.repeat(64)})
+  const asset=id=>({asset_id:id,short_id:'图'+id.slice(-1),bytes:9,from:1,to:2,sha256:'0'.repeat(64)})
   binding.callbacks.send=async(path,body)=>{
     if(path.endsWith('.release')) return {}
     if(path.endsWith('.query')) return {query_result:{cycle_id:'cycle',assets:[asset('history')]}}
@@ -673,7 +673,7 @@ test('本步独立字幕、图片配对和历史补证正文只交付一次，�
     const history=body.worker_history_request_id!==undefined
     const rows=history ? [paired,{...paired,revision:3,text:'同版本正文'},{...paired,sequence:5,text:'补交新正文'}] : [paired]
     return {lease_id:history?'history-lease':body.worker_request_id,dsh_budget_bytes:64*1024**2,
-      subtitles:[{asset_id:body.asset_ids[0],audio_transcripts:rows,audio_status:status,audio_gaps:[gap]}]}
+      subtitles:[{asset_id:body.asset_ids[0],frames:[{captured_at:1.01}],sha256:"不能重复的摘要",audio_transcripts:rows,audio_status:status,audio_gaps:[gap]}]}
   }
   runtime.attachments.findCycleImage=(_cycle,id)=>({attachmentId:id,mediaType:'image/png',width:1,height:1})
   const task={role:'user',source:{kind:'plugin:voice-agent-task',task:'group'},content:members.flatMap(row=>[
@@ -682,7 +682,9 @@ test('本步独立字幕、图片配对和历史补证正文只交付一次，�
   const input={...original,sessionId:'child',messages:[task]}
   const first=await runtime.project(input)
   const firstPair=JSON.parse(first.options.messages[1].content[0].text.split('：')[1])
-  assert.deepEqual(firstPair.ranges,[{asset_id:'asset-1',from:1,to:2,'时间（UTC协调世界时）':'1970-01-01T00:00:01.000Z ~ 1970-01-01T00:00:02.000Z'}])
+  assert.deepEqual(firstPair.按图序,[{图号:'图1',格数:1}])
+  assert.equal(firstPair.ranges,undefined)
+  assert.doesNotMatch(JSON.stringify(firstPair),/不能重复的摘要|asset-1|captured_at/u)
   const historyPage=await runtime.history('child','frozen-1','image-call',{start:'1',end:'2',at:'',offset:0,limit:1},new AbortController().signal)
   const next={...input,messages:[task,{role:'assistant',content:[
     {type:'tool-call',id:'audio-call',name:'recall_observation',arguments:JSON.stringify({task_id:'1',material:'audio'})},

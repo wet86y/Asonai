@@ -1222,7 +1222,7 @@ test('统一交互：根只声明四个管理入口，普通委派和子代理�
 
 test('统一交互：真实根模型连续改派，选区或额外字段失败仍收到正文和实际通道',{timeout:12000},async t=>{
   const {installDispatch}=await import('../../../../../.local/build/dsh/bundles/asonai-test/lib/subagents/dispatch-tools.js')
-  const region={x:1,y:2,width:3,height:4,reference_width:10,reference_height:10,focus_color:'#00Aa33',color_tolerance:32}
+  const region={x:1,y:2,width:3,height:4,reference_width:10,reference_height:10,detection:'local'}
   const steps=[
     ['agent_create',{type:'observer',message:'翻译字幕',options:{target:'窗口甲',capture_images:true,region,wake_voice_when:'只在结束时'}}],
     ['agent_guide',{target:'T01',message:'只看底部',options:{capture_images:true,worker_id:'不使用'}}],
@@ -1261,10 +1261,11 @@ test('统一交互：真实根模型连续改派，选区或额外字段失败�
     const tool=f.requests[0].tools.find(tool=>tool.name===name)
     const description=tool.parameters.properties.options.description
     assert.match(description,/regions（观察区域列表）.*scene_changes（场景变化检测）.*element_changes（视觉元素变化检测）.*整个委派范围/u)
-    assert.match(description,/focus_color（专注色.*color_tolerance（颜色容差.*0至127.*默认32/u)
+    assert.doesNotMatch(description,/focus_color|专注色|color_tolerance/u)
+    if(name==='agent_guide') assert.match(description,/restart（重新开始）/u)
     assert.doesNotMatch(description,/\bwatch_regions\b|\balgorithm\b|\badaptive\b|\bscene\b|\bregion（选区）/u)
   }
-  assert.match(current.observer.assignment.focus,/只看底部.*[\s\S]*改为总结同一视频/u)
+  assert.equal(current.observer.assignment.focus,'改为总结同一视频')
   assert.equal(current.observer.assignment.wake_voice_when,'只在结束时')
   assert.deepEqual(actions.filter(action=>action!=='status'),['start','update','start','update'])
   assert.equal(f.requests.length,5,'没有额外确认推理')

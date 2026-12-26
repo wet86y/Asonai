@@ -161,7 +161,13 @@ def validate_region(region):
         tolerance = region["color_tolerance"]
         if not has_color or type(tolerance) is not int or not 0 <= tolerance <= 127:
             raise ValueError("color_tolerance（颜色容差）仅适用于专注色，须为 0 至 127 的整数")
-    return dict(region)
+    # 旧单框颜色配置仅用于识别原本的局部模式，不再下发到设备。
+    result = dict(region)
+    if has_color:
+        result.pop("focus_color")
+        result.pop("color_tolerance", None)
+        result["detection"] = "local"
+    return result
 
 
 def independent(regions):
@@ -201,7 +207,7 @@ def validate_watch_regions(regions):
             raise ValueError("局部跟踪区域名称须为唯一的1至32字字符串，不含控制字符")
         name = name.strip()
         names.add(name)
-        checked.append({**region, "name": name})
+        checked.append({**{k: v for k, v in region.items() if k not in ("focus_color", "color_tolerance")}, "name": name})
     return checked
 
 

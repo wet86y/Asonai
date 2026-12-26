@@ -4,11 +4,14 @@ from __future__ import annotations
 import asyncio
 from copy import deepcopy
 from dataclasses import dataclass
+from itertools import count
 import logging
 import time
 from uuid import uuid4
 
 log = logging.getLogger(__name__)
+# 同一服务进程内跨任务、跨采集段不复用。重启时整个在途领取与观察实例同时失效。
+_source_numbers = count(1)
 
 
 @dataclass
@@ -27,11 +30,10 @@ class MaterialUpdate:
 
     @property
     def sources(self):
-        return [*self.view["assets"], *self.view["recalled"],
-                *(row for key, row in self.rows.items() if key.startswith(("audio:", "structure:")))]
+        return list(self.rows.values())
 
     def packet(self):
-        assets = [{k: row[k] for k in ("asset_id", "sha256", "bytes", "from", "to", "width", "height", "watch_region") if k in row}
+        assets = [{k: row[k] for k in ("asset_id", "short_id", "sha256", "bytes", "from", "to", "width", "height", "watch_region") if k in row}
                   for row in self.rows.values() if "sha256" in row and "bytes" in row
                   and not row["asset_id"].startswith(("audio:", "structure:"))]
         for asset in assets:
@@ -45,7 +47,8 @@ class MaterialUpdate:
         if assets:
             result["reference"] = {"cycle_id": self.view["cycle_id"], "assets": assets}
         if self.transcripts:
-            result["transcripts"] = self.transcripts
+            result["transcripts"] = [{**line, "short_id": self.rows[
+                f"audio:{line['cycle_id']}:{line['sequence']}"]["short_id"]} for line in self.transcripts]
         if self.structure:
             result["structure"] = self.structure
         if self.structure_events:
@@ -105,16 +108,6 @@ class ObservationWake:
             batches, view = [], {"assets": [], "points": [], "recalled": [], "cycle_id": cycle.archive.cycle_id}
         else:
             batches, view = service.freeze(key, service.ready_materials.snapshot(), worker=True)
-            if not prior and worker.translations.pending:
-                known = {a["asset_id"] for a in view["assets"] + view["recalled"]}
-                size = sum(a["bytes"] for a in view["assets"] + view["recalled"])
-                for identity, row in worker.translations.pending.items():
-                    if identity not in known and row.get("capture_cycle_id", row["cycle_id"]) == cycle.cycle_id:
-                        if len(known) >= 600 or size + row["bytes"] > 200 * 1024 ** 2:
-                            break
-                        known.add(identity)
-                        size += row["bytes"]
-                        view["recalled"].append({**row, "delivery_source": "待补译"})
         if prior:
             taken = {identity for v in prior for identity in v.batches}
             batches = [identity for identity in batches if identity not in taken]
@@ -128,12 +121,17 @@ class ObservationWake:
             return None
         rows = {}
         if sources:
-            for row in [*(p["asset"] for p in view["points"] if p.get("asset")), *sources]:
+            for row in sources:
                 rows[row["asset_id"]] = {**row, "audio_transcripts": []}
         for kind, items in (("audio", transcripts), ("structure", structure_events or ([structure] if structure else []))):
             for item in items:
                 identity = f"{kind}:{item['cycle_id']}:{item['sequence']}"
                 rows[identity] = {**item, "asset_id": identity}
+        # 只标记本次领取副本，保持真实档案和字幕消费水位不变。
+        for identity, row in rows.items():
+            if "sha256" in row or identity.startswith("audio:"):
+                prefix = "音" if identity.startswith("audio:") else "图"
+                row["short_id"] = prefix + str(next(_source_numbers))
         # 记录冻结时刻而不是模型调用时刻，增量另有独立快照。
         audio = getattr(cycle, "audio", None)
         native_audio = cycle.state.get("audio")
@@ -240,7 +238,7 @@ class ObservationWake:
                 w.model_changed()
             elif not w.model_block["images"] or not (w.service.pending_transcripts or structure and structure.pending_rows()):
                 return
-        if (cycle.ready_through <= cycle.consumed_through and not w.service.pending_transcripts and not w.translations.retry
+        if (cycle.ready_through <= cycle.consumed_through and not w.service.pending_transcripts
                 and not (structure and structure.pending_rows()) and not any(k.startswith("subtitle:") for k in w.service._recalls)):
             return
         if busy:

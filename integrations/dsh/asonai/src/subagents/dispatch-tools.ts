@@ -14,7 +14,7 @@ import { regionsDescription } from '../shared/region-parameters.js'
 const replaced = new Set(['subagent','subagent_fork','send_message','list_agents','interrupt_agent','screen_companion','research_tasks'])
 const target = {description:'target（管理对象）：代理短编号或任务短编号，也可传编号数组。名称仅用于查询。',
   oneOf:[{type:'string'},{type:'array',items:{type:'string'}}]}
-const message = { type:'string',description:'message（任务要求）：用自然语言说明目标、交付和结束条件。持续字幕翻译请让观察代理按来源时间提交逐句译文，自动展示后继续观察。' }
+const message = { type:'string',description:'message（任务要求）：用自然语言说明目标、交付和结束条件。持续字幕翻译请让观察代理按本批来源短号提交逐句译文，自动展示后继续观察。' }
 function materialParameter(ordinary: boolean, research: boolean) {
   const uses = [ordinary && '核查传已读日记编号', research && '调研传授权工作区文件路径']
   return {description:'materials（资料引用字符串数组）。' + (uses.filter(Boolean).join('，') || '当前无可接收独立资料的角色') + '。'}
@@ -70,6 +70,7 @@ export function installDispatch(root: Agent,binding: Binding) {
         if (observer && optionsText) {
           const audio = binding.audioAvailable ? '、capture_audio（程序音采集）' : ''
           // 专业选项逐项交给适配器，避免一个无效选区让有效引导在宿主校验时整条丢失。
+          if (name === 'agent_guide') optionsText += '观察默认延续。改变目的时按任务号指定单槽，用 restart（重新开始）为真并写完整要求，同目标沿用已确认采集范围。可按需用 agent_query（任务查询）加 detail（详情）读取 effective_assignment（生效要求）。'
           optionsText += '观察可用 target（从当前电脑程序 observationTarget 取得窗口短引用或 desktop 整屏）、device_id（设备）、monitor_id（显示器）、capture_images（采图）、capture_structure（完整窗口结构）、structure_target（控件引用）、structure_property（控件属性）'+audio+
             '。'+regionsDescription+'record_display（普通展示与日记同文，布尔值），要求卡片与日记写同一正文时设为真。wake_voice_when（主语音通知条件）和 wake_root_when（根通知条件）可分别省略。'
         }
@@ -81,8 +82,8 @@ export function installDispatch(root: Agent,binding: Binding) {
   add('agent_create','按需创建专项代理或独立并发的后台子代理，不停止已有工作。返回任务短编号，实际分配后才有代理短编号。受理不代表完成。',
     {message,name:{type:'string',description:'name（可读标题，默认从任务正文生成）'},materials},
     ['type','message'])
-  add('agent_guide','修订或追加相关工作。只写发生的变化；可同时附资料或配置，正文优先交付。未领取不等于已执行。无关任务另行创建。',
-    {target,message,materials},['target','message'],'persist（指定代理编号时为真则后续任务沿用正文，为假则清除，省略仅改本次）、upgrade（预调研升级为详细调研）。区域变更沿用可核实的原目标')
+  add('agent_guide','修订或追加相关工作。观察任务须整合仍有效的全部要求为完整新版，替换旧正文。只改配置时正文可为空。其他任务只写变化。可同时附资料或配置。未领取不等于已执行。无关任务另行创建。',
+    {target,message,materials},['target'],'persist（指定代理编号时为真则后续任务沿用正文，为假则清除，省略仅改本次）、upgrade（预调研升级为详细调研）。区域变更沿用可核实的原目标')
   add('agent_query','只读当前任务和代理。省略对象列目录，已知编号可直接引导或控制。结果由原信箱交付，不轮询。delivery（交付状态）中 inbox 表示入箱、claimed 表示领取、next_step 表示待步骤读取、unknown 表示未确认。',
     {target,subscribe:{type:'boolean',description:'subscribe（登记指定调研的后续结果，不阻塞）'},search:{type:'string',description:'search（名称检索）'},detail:{type:'boolean',description:'detail（展开详情）：默认简要，指定编号也一样。为真时含原始委派、最近交互及详细状态。'}},[])
   add('agent_control','按原能力中断当前执行、停止指定任务或继续工作。控制请求与执行器实际停止分别确认。不能用停止代替中断。',

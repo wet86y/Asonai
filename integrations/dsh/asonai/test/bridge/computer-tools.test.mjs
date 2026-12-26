@@ -384,8 +384,8 @@ test('旧持续观察选区内部兼容且不再公布，单次观察仍只有�
   assert.deepEqual(Object.keys(captureRegion.properties), coordinates)
   assert.equal(properties.region,undefined)
   assert.deepEqual(properties.regions.items.properties.detection.enum,['scene_changes','element_changes'])
-  assert.match(properties.regions.items.properties.focus_color.description, /#RRGGBB.*位置变化.*完整彩图/u)
-  assert.match(properties.regions.items.properties.color_tolerance.description, /0至127.*默认32/u)
+  assert.equal(properties.regions.items.properties.focus_color,undefined)
+  assert.equal(properties.regions.items.properties.color_tolerance,undefined)
   const bounds = {x:1,y:2,width:3,height:4,reference_width:10,reference_height:10}
   const guide = {operation:'start',target:'desktop',monitor_id:'display-1',focus:'检查指示灯',
     wake_voice_when:'完成',wake_root_when:'异常'}
@@ -414,11 +414,13 @@ test('持续观察局部列表仅包含名称及六个坐标，开启与热更�
 test('统一观察区域不传主选区，场景全幅与自适应小框经原观察列表送达',async()=>{
   const f=fixture(), tool=f.tools.get('screen_companion')
   assert.deepEqual(tool.parameters.properties.regions.items.required,['name','detection'])
-  const regions=[{name:'场景',detection:'scene_changes'},{name:'字幕',detection:'element_changes',x:0,y:500,width:1000,height:100,reference_width:1050,reference_height:600,focus_color:'#FFFFFF',color_tolerance:12}]
+  const regions=[{name:'场景',detection:'scene_changes'},{name:'字幕',detection:'element_changes',x:0,y:500,width:1000,height:100,reference_width:1050,reference_height:600}]
   const wire=regions.map(({detection,...row})=>({...row,algorithm:detection==='scene_changes'?'scene':'adaptive'}))
   const guide={focus:'持续翻译',wake_voice_when:'无需',wake_root_when:'异常'}
   await f.call('screen_companion',{...guide,operation:'start',target:'desktop',regions})
   assert.deepEqual(f.calls.at(-1).watch_regions,wire)
+  await assert.rejects(f.call('screen_companion',{...guide,operation:'start',target:'desktop',
+    regions:[{...regions[1],focus_color:'#ffffff',color_tolerance:12}]}),/not a declared property/u)
   assert.equal(f.calls.at(-1).region,undefined)
   await f.call('screen_companion',{...guide,operation:'update',task_id:'1',regions:[regions[1]]})
   assert.deepEqual(f.calls.at(-1).watch_regions,[wire[1]])

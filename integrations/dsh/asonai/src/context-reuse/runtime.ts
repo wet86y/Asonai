@@ -226,10 +226,12 @@ import { finishStep, projectManaged } from './managed.js'
 export class ReuseRuntime {
   readonly preparer = new BlockPreparer()
   private views = new WeakMap<Session, SessionView>()
+  private readonly projections = new WeakMap<Session,(options:GenerateOptions)=>GenerateOptions>()
   private requestImages = new Map<number, { sessionId: string; owners: BlockOwner[] }>()
   constructor(private readonly projection: ProjectionHandle<DecisionNode>) {}
-  bind(agent: Agent, integrated = false): void {
+  bind(agent: Agent, integrated = false, prepare?: (options:GenerateOptions)=>GenerateOptions): void {
     const session = agent.session
+    if (prepare) this.projections.set(session,prepare)
     if (this.views.has(session)) return
     const view = new SessionView(session, this.preparer)
     this.views.set(session, view); view.sync()
@@ -246,7 +248,7 @@ export class ReuseRuntime {
           yield* next(); return
         }
         // 子代理没有根资料装配循环；在原有正式流边界保存决定，再走既有发前检查点。
-        const request = projectManaged(agent, runtime.project(session, options, true))
+        const request = projectManaged(agent, runtime.project(session, runtime.projections.get(session)?.(options) ?? options, true))
         yield* agent.ctx.llm.stream({ ...request, contextReuseProjection: true } as GenerateOptions)
       })
     }

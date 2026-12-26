@@ -15,7 +15,12 @@ from asonai.session.ledger import SessionLedger
 def test_observation_region_preserves_legacy_geometry_and_explicit_detection_fields(options):
     region = dict(x=0, y=1, width=9, height=9, reference_width=10, reference_height=10, **options)
     validated = validate_region(region)
-    assert validated == region and validated is not region
+    expected = dict(region)
+    if "focus_color" in expected:
+        expected.pop("focus_color")
+        expected.pop("color_tolerance", None)
+        expected["detection"] = "local"
+    assert validated == expected and validated is not region
 
 
 @pytest.mark.parametrize("options", [

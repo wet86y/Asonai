@@ -205,8 +205,9 @@ def test_forced_stop_and_replayed_restart_respect_listening_boundary(tmp_path, m
                 args["region"] = region
             first = await service.delegate(episode, "start", **args)
             assert await service.delegate(episode, "start", **args) == first
+            normalized = {k:v for k,v in region.items() if k not in ("focus_color","color_tolerance")} if region else None
             if region is not None:
-                assert first["region"] == region
+                assert first["region"] == normalized
                 with pytest.raises(ValueError, match="重复观察委派"):
                     await service.delegate(episode, "start", **{**args, "region": {**region, "color_tolerance": 19}})
             assert sum(op == "observation.open" for op, _ in calls) == 1
@@ -217,8 +218,10 @@ def test_forced_stop_and_replayed_restart_respect_listening_boundary(tmp_path, m
             worker = service.worker
             step = worker.task
             request = next(body for op, body in calls if op == "observation.step")
-            assert request["assignment"]["region"] == region
-            assert worker.frozen_subtitles(request["request_id"], ["1"])[0]["asset_id"] == "1"
+            assert request["assignment"]["region"] == normalized
+            paired = worker.frozen_subtitles(request["request_id"], ["1"])[0]
+            assert paired["asset_id"] == "1"
+            assert not {"frames", "sha256", "capture_cycle_id"} & paired.keys()
             episode.input_scope_closed = True
             service.tick(episode)
             gate.set()
@@ -314,8 +317,17 @@ def test_audio_adjustment_preserves_task_instance_and_bound_scope(tmp_path, monk
                 assert service.worker.task_instance_id == instance
             assert flags == [True, False, True]
             assert service.capture_revision == 3
+            gate.set()
+            await image(service.cycle, 1)
+            service.worker.major()
+            await service.worker.task
+            prior = dict(service.worker.settled)
+            assert prior
             await service.delegate(episode, "start", target="desktop", device_id="server", assignment=GUIDE, capture_audio=False)
             await service.task
+            assert initial == (service.worker.session_id, service.cycle.archive, service._bound_device)
+            assert service.worker.task_instance_id == instance
+            assert service.worker.settled == prior
             try:
                 await service.adjust_channels(episode, {"capture_audio": True})
             except ValueError:
@@ -740,4 +752,33 @@ def test_observation_capacity_counts_live_members_including_default_and_sparse_s
             assert other.status()["requested"]
         finally:
             await other.delegate(episode, "stop")
+    asyncio.run(run())
+
+
+def test_published_action_survives_a_guide_before_formal_submission(tmp_path, monkeypatch):
+    async def run():
+        service, episode, _, gate, started, calls, decision = setup(tmp_path, monkeypatch)
+        decision.clear()
+        decision.update(status="running")
+        await service.delegate(episode, "start", target="desktop", assignment=GUIDE)
+        try:
+            await service.task
+            worker = service.worker
+            await image(service.cycle, 1)
+            worker.major()
+            await asyncio.wait_for(started.wait(), 2)
+            running, request = worker.task, worker.frozen[0]
+            await worker.act(request, "notify", "wake_root", {"content": "安装已停止"})
+            await service.delegate(episode, "update", assignment={**GUIDE, "focus": "核实错误码"})
+            gate.set()
+            await running
+            worker.major()
+            await worker.task
+            next_batch = [row for op, row in calls if op == "observation.step"][-1]
+            assert next_batch["settled"][request]["发现"] == ["安装已停止"]
+            assert next_batch["settled"][request + ":action:notify"]["动作"][0]["动作"] == "wake_root"
+            assert not worker.settled
+        finally:
+            gate.set()
+            await service.close()
     asyncio.run(run())

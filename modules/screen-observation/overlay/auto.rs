@@ -16,9 +16,12 @@ pub struct AutoFilter {
     previous: Vec<u8>, // previous（原始上一帧）。
     baseline: Vec<u8>, // baseline（上一次留帧）。
     counts: Vec<u16>,  // counts（重叠块内的有效变化像素数）。
+    recolored: Vec<u16>, // recolored（同位置换色）：复用重叠块，不依赖全图主色。
     movement: Vec<u8>, // movement（检测块的近期连续运动证据）。
     age: Vec<u8>, // age（各像素颜色的连续稳定帧数）。
+    strong: Vec<u16>, // strong（局部强反差），区分灯态反转与轻微明暗波动。
     motion: u8, // motion（广域运动历史）。
+    slide: Option<(usize, usize, usize, isize)>, // slide（灰度移动边界的首尾位置、像素数和位移）。
     panel: OverlayFilter,
     ink: Option<Ink>, // ink（动态背景中的稳定前景色及其位置范围）。
     stroke: Option<OverlayFilter>,
@@ -45,9 +48,12 @@ impl AutoFilter {
             previous: Vec::new(),
             baseline: Vec::new(),
             counts: vec![0; blocks],
+            recolored: vec![0; blocks],
             movement: vec![0; blocks],
             age: vec![0; size],
+            strong: vec![0; blocks],
             motion: 0,
+            slide: None,
             panel: OverlayFilter::for_panel(width, height)?,
             ink: None,
             stroke: None,
@@ -73,10 +79,13 @@ impl AutoFilter {
         let limit = size.min(8);
         let cols = self.width.div_ceil(STEP) + 1;
         self.counts.fill(0);
+        self.recolored.fill(0);
         let mut moving = 0;
         let mut colored = 0;
         let mut previous_colored = 0;
         let mut residual = false;
+        let (mut first_moved, mut last_moved, mut lighter, mut darker) = (size, 0, 0, 0);
+        self.strong.fill(0);
         // 记录变化像素的主导颜色对。全框同色状态切换与空间运动使用不同的证据。
         let mut color_pair = 0;
         let mut pair_votes = 0usize;
@@ -92,8 +101,18 @@ impl AutoFilter {
             if delta >= COLOR_DELTA {
                 moving += 1;
                 add_block(&mut self.counts, cols, self.width, i);
-                residual |= chroma(p) < 32 && chroma(q) < 32;
+                if delta >= 128 {
+                    add_block(&mut self.strong, cols, self.width, i);
+                }
+                if chroma(p) < 32 && chroma(q) < 32 {
+                    residual = true;
+                    first_moved = first_moved.min(i);
+                    last_moved = i;
+                    if p > q { lighter += 1; } else { darker += 1; }
+                }
                 if chroma(p) >= 32 && chroma(q) >= 32 {
+                    // 彩色形状可能完全没变，保留同一位置的显著换色证据。
+                    add_block(&mut self.recolored, cols, self.width, i);
                     let pair = (bin(q) << 12) | bin(p);
                     if pair_votes == 0 {
                         color_pair = pair;
@@ -127,6 +146,29 @@ impl AutoFilter {
         let new_motion = !dynamic && broad;
         let has_quiet_change = self.counts.iter().zip(&self.movement)
             .any(|(&n, &m)| n as usize >= limit && m <= 1);
+        // 亮块平移时亮起、熄灭面积相等，边界连续同向移动。其它位置出现独立
+        // 笔画或换色会打破这种平衡，立即交给局部检测。停止后仍和上次留帧比较。
+        let mut sliding = false;
+        if !broad && moving >= limit && lighter == darker && lighter + darker == moving {
+            let mut shift = 0;
+            if let Some((first,last,count,prior)) = self.slide {
+                shift = first_moved as isize - first as isize;
+                sliding = shift != 0 && shift == prior && moving == count &&
+                    last_moved as isize - last as isize == shift;
+            }
+            self.slide = Some((first_moved,last_moved,moving,shift));
+        } else {
+            self.slide = None;
+        }
+        // 小块强反差连续反转时保留原帧，包括两灯互换及同框其它位置的运动。
+        let strong_signal = !broad && moving <= 256 && !dynamic && self.strong.iter().zip(&self.counts)
+            .any(|(&n,&total)| n as usize >= limit && n == total);
+        let local_color = self.recolored.iter().zip(&self.movement)
+            .any(|(&n, &m)| n as usize >= limit && m <= 2);
+        // 反复闪烁的灰块不应使其它安静位置的单帧事件丢失。
+        let repeated_motion = !broad && residual && moving >= limit && !has_quiet_change
+            && self.counts.iter().zip(&self.movement)
+                .all(|(&n, &m)| (n as usize) < limit || m >= 4);
         for (m, &n) in self.movement.iter_mut().zip(&self.counts) {
             *m = if n as usize >= limit {
                 (*m + 2).min(8)
@@ -146,14 +188,35 @@ impl AutoFilter {
             && !dynamic && !residual;
         let panel_changed = panel_result.changed;
 
-        let mut local = false;
+        let mut low = (self.width, self.height);
+        let mut high = (0, 0);
         self.counts.fill(0);
         for (i, (p, q)) in rgb.chunks_exact(3).zip(self.baseline.chunks_exact(3)).enumerate() {
             if distance(p, q) >= COLOR_DELTA {
+                let (x,y) = (i % self.width, i / self.width);
+                low = (low.0.min(x), low.1.min(y));
+                high = (high.0.max(x), high.1.max(y));
                 add_block(&mut self.counts, cols, self.width, i);
             }
         }
-        local |= self.counts.iter().any(|&n| n as usize >= limit);
+        let local = self.counts.iter().any(|&n| n as usize >= limit);
+        // 仅在一条像素线上扩缩既有边缘。独立细笔画旁没有相同前景，仍按留帧基准累计。
+        let edge = local && (low.0 == high.0 || low.1 == high.1) && (low.0..=high.0).all(|x|
+            (low.1..=high.1).all(|y| {
+                let i = (y*self.width+x)*3;
+                let a = &rgb[i..i+3];
+                let b = &self.baseline[i..i+3];
+                if distance(a,b) < COLOR_DELTA { return true; }
+                let neighbors = if low.0 == high.0 {
+                    [x.checked_sub(1).map(|_| i-3), (x+1 < self.width).then_some(i+3)]
+                } else {
+                    [y.checked_sub(1).map(|_| i-self.width*3), (y+1 < self.height).then_some(i+self.width*3)]
+                };
+                let [Some(left),Some(right)] = neighbors else { return false; };
+                let stable = |j:usize, color:&[u8]| distance(&rgb[j..j+3],color) < COLOR_DELTA &&
+                    distance(&self.baseline[j..j+3],color) < COLOR_DELTA;
+                (stable(left,a) && stable(right,b)) || (stable(left,b) && stable(right,a))
+            }));
         let mut decision = AutoDecision { changed: local, method: "local" };
         if uniform_change {
             decision = AutoDecision { changed: local, method: "local" };
@@ -217,7 +280,15 @@ impl AutoFilter {
         }
         // 彩色检测和笔画检测自有参考。对于没有新原始证据的换档，不额外发出事件；
         // 笔画的投票可能在第二帧才确认真实变化，因此单独保留它的时序输出。
-        if rgb == self.previous && decision.method != "stroke" && !local {
+        if (local_color || strong_signal && local || moving*10 > size*9 && residual && colored == 0 && previous_colored == 0)
+            && !uniform_change {
+            decision.changed = true;
+        } else if repeated_motion && decision.method == "local" && !uniform_change {
+            decision.changed = false;
+        }
+        if (decision.method == "local" && (edge || sliding)) ||
+            (decision.method == "panel" && !dynamic && !local && !tight_panel) ||
+            (rgb == self.previous && decision.method != "stroke" && !local) {
             decision.changed = false;
         }
         if decision.changed {

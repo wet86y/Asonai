@@ -95,12 +95,13 @@ test('两个角色只在有区域入口时收到一致的变化检测指引，�
     assert.equal(prompt.split('element_changes').length,2)
     assert.doesNotMatch(prompt,/\b(?:algorithm|adaptive|watch_regions|scene|local)\b/u)
   }
-  assert.match(regionsDescription,/1至4.*专注色|1至4.*focus_color/u)
+  assert.match(regionsDescription,/1至4.*视觉元素变化/u)
+  assert.doesNotMatch(regionsDescription,/专注色|focus_color|color_tolerance/u)
   assert.match(regionsDescription,/921600.*4096/u)
   assert.deepEqual(observerRegionsParameter.items.properties.detection.enum,['scene_changes','element_changes'])
   assert.match(root(step('agent_create')), /只传字幕框.*原图.*勿用拼图坐标/u)
   assert.match(observer(step('observation_capture')), /受托范围.*relative_to.*单格.*检测只负责选帧.*彩图/u)
-  assert.match(observer(step('structured_output')),/translations（逐句译文）.*pending_translation_ids（待补译图片编号列表）.*迟到旧句只补日记/u)
+  assert.match(observer(step('structured_output')),/translations（逐句译文）.*source_id（来源短号）.*cell（格号.*迟到旧句只补日记/u)
   for (const other of [root(step('agent_query','device_materials')),observer(step('structured_output')),
     rolePrompt('delegate','核查')(step('agent_create','agent_guide','screen_companion'))])
     assert.doesNotMatch(other,/专注色|scene_changes|element_changes|relative_to/u)

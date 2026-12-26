@@ -270,9 +270,9 @@ class ScreenObservationService:
             if restart and previous is not None and previous is self.cycle:
                 await self._retain_capture()
                 self.tick(episode)
-            resume = self.worker.outcome == "blocked" and self.worker.episode is episode and not restart
-            rebind = (restart or (previous is not self.cycle and not resume) or not self.worker.session_id
-                      or selected is not None and selected is not self.worker.group)
+            # 采音或图像通道切换可重开采集段，同一受托目标仍沿用原观察实例。
+            changed_target = previous_target != (self._bound_device, self._window, self._region, self._monitor_id)
+            rebind = new_task or changed_target or selected is not None and selected is not self.worker.group
             # 同时发起的同一重点只创建一个宿主会话。已有任务修订不占用分配锁。
             async with self._pool._agent_lock if rebind else nullcontext():
                 require_owner()
@@ -281,11 +281,13 @@ class ScreenObservationService:
                     if group is None or group is not self.worker.group:
                         await self.worker.open(episode, group=group, recovery_used=recovery_used)
                         require_owner()
-                changed_target = previous_target != (self._bound_device, self._window, self._region, self._monitor_id)
                 instance = uuid4().hex if new_task or changed_target else self.worker.task_instance_id
                 await self.worker.sync_assignment(assignment, instance)
                 require_owner()
-                if previous is not self.cycle:
+                if instance != self.worker.task_instance_id:
+                    self.worker.settled.clear()
+                    self.worker.action_updates.clear()
+                    self.worker.translations.clear()
                     self.worker.history_target = uuid4().hex
                 self.worker.task_instance_id = instance
                 self.worker.assign(assignment)
@@ -1162,7 +1164,6 @@ class ScreenObservationService:
         self._watch_regions_error = "等待设备确认局部跟踪列表。" if self._watch_regions else None
 
     def _retire_worker_delivery(self, cycle):
-        self.worker.translations.clear()
         if self.worker.managed:
             cycle.retire_delivery()
             for identity, asset in list(self._audio_delivered.items()):

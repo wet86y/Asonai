@@ -33,7 +33,7 @@ pub const UPSTREAM_NOTICE: &str =
 pub(crate) enum Detection {
     #[default]
     Scene, // Scene（场景切换与积分留帧）。
-    Local { focus: Option<([u8; 3], u8)> }, // Local（局部变化，可指定专注色与容差）。
+    Local, // Local（旧单框的自适应视觉元素检测）。
 }
 
 pub struct Frame {

@@ -427,6 +427,16 @@ try {
         return
       }
       if (options.sessionId === 'dsh-screen-observer-test') {
+        if (options.purpose==='compaction') {
+          const input=JSON.stringify(options.messages)
+          assert.match(input,/已确认的必要术语/u)
+          assert.doesNotMatch(input,/根代理委派|正在安装|ASONAI_|fixture-caption|structured_output/u)
+          yield {type:'block-start',index:0,blockType:'text'}
+          yield {type:'text-delta',index:0,text:'合并后的有效进度'}
+          yield {type:'block-end',index:0,block:{type:'text',text:'合并后的有效进度'}}
+          yield {type:'finish',reason:{kind:'stop'}}
+          return
+        }
         assert.equal(options.reasoningEffort, 'low')
         assert.ok(!options.tools.some(tool=>tool.name==='read_observation_materials'))
         assert.ok(options.tools.some(tool=>tool.name==='recall_observation'))
@@ -449,22 +459,23 @@ try {
         assert.doesNotMatch(observerSystem,/按路径找文件|按内容定位|分段查看原文/u)
         assert.ok(options.tools.some(tool => tool.name === 'structured_output'))
         assert.ok(!options.tools.some(tool => ['write', 'edit', 'pwsh', 'bash'].includes(tool.name)))
-        // 此处为提供商投影前的宿主消息。旧批轻引用留在历史，仅本批可展开。
+        // 此处为提供商投影前的宿主消息。仅本批引用可展开，旧批图片、固定索引和工具流水不重放。
         const inputs = options.messages.filter(row=>row.source?.kind==='plugin:voice-agent-task')
+        assert.doesNotMatch(JSON.stringify(inputs.slice(0,-1)),/ASONAI_SCREEN_OBSERVATION_REFERENCE|本步观察状态/u)
+        assert.doesNotMatch(JSON.stringify(inputs),/ASONAI_OBSERVER_ENTRY/u)
         const references = inputs.at(-1).content.filter(part => part.text?.startsWith('ASONAI_SCREEN_OBSERVATION_REFERENCE'))
         assert.ok(inputs.every(row=>row.content.every(part=>part.type!=='image')), '会话中不得持久化临时图片')
         const grouped = options.messages.some(row=>row.content.some(part=>part.text?.includes('本批提交要求')))
         const singleRemaining = options.messages.some(row=>row.content.some(part=>part.text?.includes('仅剩原任务')))
         assert.equal(references.length, grouped && !singleRemaining ? 2 : 1, '检查点只展开当前观察批次')
         assert.ok(!JSON.stringify(options.messages).includes('过期项不应进入模型'))
-        assert.match(observerSystem,/translations（逐句译文）.*pending_translation_ids（待补译图片编号列表）/u)
+        assert.match(observerSystem,/translations（逐句译文）.*source_id（来源短号）/u)
         assert.match(observerSystem,/scene_changes（场景变化检测）.*element_changes（视觉元素变化检测）/u)
         assert.doesNotMatch(observerSystem,/\bwatch_regions\b|\balgorithm\b|\badaptive\b|\bscene\b/u)
         assert.doesNotMatch(JSON.stringify(options.tools.find(tool=>tool.name==='observation_capture')),/\bwatch_regions\b|\bwatch_region\b|\balgorithm\b|\badaptive\b|\bscene\b/u)
         await observationPromptExcerpt('观察',options)
         const current = { finding: '正在安装', status: 'running',
-          translations:[{at:'2026-12-21T10:10:12+08:00',text:'合成译文',source_id:'fixture-caption'}],
-          pending_translation_ids:['fixture-image'] }
+          translations:[{at:'2026-12-21T10:10:12+08:00',text:'合成译文',source_id:'fixture-caption'}] }
         const argumentsText = JSON.stringify(singleRemaining ? {'1':current}
           : grouped ? {'1':current,'2':{...current,finding:'下载中'}} : current)
         const id = `observe-${options.messages.length}`
@@ -653,10 +664,11 @@ try {
   assert.ok(agent, '完整官方预设创建代理成功')
   // 压缩器挂在子会话的独立作用域。记录正式步骤调用的实例，不能从父作用域查找。
   const { default: Compressor } = await import(pathToFileURL(join(installed, 'lib/shared/compaction.js')).href)
-  const invoked = new WeakMap()
+  const invoked = new WeakMap(), engines = new WeakMap()
   const originalCompact = Compressor.prototype.compactIfNeeded
   Compressor.prototype.compactIfNeeded = function (target, ...args) {
     invoked.set(target, this.settings)
+    engines.set(target,this)
     return originalCompact.call(this, target, ...args)
   }
   const rolePolicy = await import(pathToFileURL(join(installed, 'lib/subagents/roles.js')).href)
@@ -737,7 +749,8 @@ try {
     setSandboxMode(child.session, 'workspace-write')
     for (const [index, model] of models.entries()) {
       agent.model.select({provider, model, reasoningEffort: 'high'})
-      const body = { ...envelope(), worker_id, assignment: {focus: '进度'}, observation_protocol: 2, step_number: index + 1,
+      const body = { ...envelope(), worker_id, assignment: {focus: index ? '第二版观察正文' : '首版观察正文'}, observation_protocol: 2, step_number: index + 1,
+        ...(index ? {settled:{'first':{发现:['已确认的必要术语'.repeat(100)]}}} : {}),
         model_policy:{requires_images:false}, reference:{cycle_id:'fixture',assets:[]}, transcripts:[{text:'正在安装'}], display_available: false }
       const response = await api(prefix + 'observation.step', body)
       assert.equal(invoked.get(child)?.observerContextTokens, 128000)
@@ -750,7 +763,7 @@ try {
       assert.ok(response.decision,JSON.stringify(response).slice(0,400))
       assert.equal(response.decision.finding, '正在安装')
       assert.deepEqual(response.decision.translations,[{at:'2026-12-21T10:10:12+08:00',text:'合成译文',source_id:'fixture-caption'}])
-      assert.deepEqual(response.decision.pending_translation_ids,['fixture-image'])
+      assert.deepEqual(response.decision.pending_translation_ids,undefined)
       const duplicate = await api(prefix + 'observation.step', body)
       assert.equal(duplicate.result, 'duplicate')
       assert.deepEqual(duplicate.original.decision,response.decision)
@@ -758,6 +771,11 @@ try {
       assert.equal(child.model.current().model, model)
       assert.equal(child.model.current().reasoningEffort, 'low')
     }
+    const engine=engines.get(child)
+    assert.equal(await engine.requestSessionCompaction(child,'manual',new AbortController().signal),'published')
+    const after=child.session.surface.nodes.map(seq=>child.session.deriveEventMessage(child.session.eventAt(seq))).filter(Boolean)
+    assert.match(JSON.stringify(after),/第二版观察正文.*合并后的有效进度/u)
+    assert.doesNotMatch(JSON.stringify(after),/首版观察正文|已确认的必要术语|fixture-caption|正在安装/u)
     const read = id => api(prefix + 'checklist.read', { ...envelope(), ...(id ? { id } : {}) })
     assert.deepEqual((await read(agent.id)).checklist.todos, rootList, '观察进度不改写根待办')
     assert.ok((await read()).entries.every(entry => !Object.hasOwn(entry, 'todos') && entry.role !== 'screen'))
@@ -770,7 +788,7 @@ try {
     assert.equal(together.decision['2'].finding,'下载中')
     for (const id of ['1','2']) {
       assert.deepEqual(together.decision[id].translations,[{at:'2026-12-21T10:10:12+08:00',text:'合成译文',source_id:'fixture-caption'}])
-      assert.deepEqual(together.decision[id].pending_translation_ids,['fixture-image'])
+      assert.deepEqual(together.decision[id].pending_translation_ids,undefined)
     }
     const duplicateGroup=await api(prefix+'observation.step',grouped)
     assert.equal(duplicateGroup.result,'duplicate')

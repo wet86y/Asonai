@@ -7,11 +7,11 @@ const findingText = z.string().trim().min(1).max(2000)
 const observationFormal = z.object({
   finding: findingText.nullable().default(null).describe('finding（写入观察日记的新发现，供根代理和主语音读取。简述对象、变化和可核实证据，使其脱离原图也可读。最多2000字符，无变化可为空）。'),
   translations: z.array(z.object({
-    at: z.iso.datetime({offset:true}).describe('at（该句原始采集时间）：带时区的完整 ISO 日期时间。'),
+    cell: z.number().optional().describe('cell（图中格号，从1开始，先横后纵）。多格图按格提交，单格图或音频省略。'),
+    at: z.string().optional().describe('at（指定区间内时刻，可选），带时区的完整日期时间。按格或音频提交时程序自动还原。'),
     text: z.string().min(1).max(2000).refine(value=>Boolean(value.trim())).describe('text（该句完整译文）：最多2000字符。'),
-    source_id: z.string().min(1).max(128).optional().describe('source_id（来源材料编号）：复制实际可见的图片或字幕材料编号。'),
-  }).strict()).optional().describe('translations（逐句译文）：实时字幕翻译时填写所有新译及补译，按来源时间排列。程序保存日记并更新最新字幕卡片。'),
-  pending_translation_ids: z.array(z.string().min(1).max(128)).optional().describe('pending_translation_ids（待补译图片编号）：实际收到但尚未辨认或完成翻译的图片编号，程序保留原件供补译。'),
+    source_id: z.string().min(1).max(128).optional().describe('source_id（来源材料编号）：填本批图号或音频号，例如图2、音3。主动查证可用原编号。'),
+  }).strict()).optional().describe('translations（逐句译文）：实时字幕翻译时填写本批全部新译，按来源时间排列。程序保存日记并更新最新字幕卡片。'),
   status: z.enum(['running', 'completed', 'blocked']).describe('status（继续观察、完成或受阻）。'),
   interval_ticks: z.number().int().min(1).max(10).optional().describe('interval_ticks（下次观察间隔拍数，一拍400毫秒）。'),
 }).strict().refine(value => value.status === 'running' || Boolean(value.finding), {

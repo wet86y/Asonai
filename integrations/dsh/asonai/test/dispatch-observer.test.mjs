@@ -71,7 +71,7 @@ test('观察创建占用独立空闲槽、继承通知条件，仅发送一次�
   assert.notEqual(first.agent,second.agent)
   assert.ok(f.calls.filter(row=>row.operation==='start').every(row=>row.restart===true))
   const updated=await dispatchObserver(f.ctx,first,command('guide','另外记录错误码'))
-  assert.match(f.calls.at(-1).focus,/跟踪下载.*最新要求/s)
+  assert.doesNotMatch(f.calls.at(-1).focus,/跟踪下载|最新要求/s)
   assert.match(f.calls.at(-1).focus,/另外记录错误码/)
   assert.equal(f.calls.at(-1).wake_voice_when,'完成时告知')
   assert.equal(f.calls.at(-1).operation,'update')
@@ -113,12 +113,12 @@ test('观察专业配置成功后继承已确认目标与设备，停止后可�
   assert.deepEqual(f.calls.at(-1).region,region)
 })
 
-test('专注色作为完整选区继承，正文更新不改采集配置，显式切回场景后旧颜色不会遗留', async()=>{
+test('旧颜色配置仅保留局部检测含义，正文更新不改采集配置，显式切回场景后旧颜色不会遗留', async()=>{
   const task=newTask('T01'), f=fixture([task])
   const bounds={x:1,y:2,width:3,height:4,reference_width:10,reference_height:10}
   const focused={...bounds,focus_color:'#00aA33',color_tolerance:12}
   const created=await dispatchObserver(f.ctx,task,command('create','检查指示灯',{target:'desktop',region:focused}))
-  assert.deepEqual(created.existing_main_view,{name:'既有主画面（历史配置）',...focused,说明:'原主裁切仍生效，改用独立区域请由根代理引导原任务。',detection:'element_changes'})
+  assert.deepEqual(created.existing_main_view,{name:'既有主画面（历史配置）',...bounds,说明:'原主裁切仍生效，改用独立区域请由根代理引导原任务。',detection:'element_changes'})
   await dispatchObserver(f.ctx,task,command('guide','只记录位置变化'))
   assert.equal(f.calls.at(-1).operation,'update')
   assert.equal(f.calls.at(-1).region,undefined)
@@ -214,4 +214,22 @@ test('统一观察区域区分全幅场景及局部自适应，更新时不重�
   const queried=await dispatchObserver(f.ctx,task,command('query'))
   assert.deepEqual(queried.region_details,details)
   assert.deepEqual(queried.region_status,{字幕:{changes:3,method:'笔画变化'}})
+})
+
+test('同槽重新开始沿用已确认区域，失败时不回退为引导旧任务',async()=>{
+  const task=newTask('T01'),f=fixture([task])
+  const regions=[{name:'字幕',detection:'element_changes'}]
+  await dispatchObserver(f.ctx,task,command('create','翻译视频',{target:'desktop',regions}))
+  const previous=task.agent,slot=task.data.slot
+  await dispatchObserver(f.ctx,task,command('guide','只观察卡顿',{restart:true},'again'))
+  assert.equal(f.calls.at(-1).restart,true)
+  assert.equal(f.calls.at(-1).task_id,slot)
+  assert.deepEqual(f.calls.at(-1).regions,regions)
+  assert.notEqual(task.agent,previous)
+  assert.equal(task.data.assignment.focus,'只观察卡顿')
+  f.setStartError('采集失败')
+  const failed=await dispatchObserver(f.ctx,task,command('guide','新目标',{restart:true},'unknown'))
+  assert.match(failed.error,/采集失败/)
+  assert.equal(f.calls.at(-1).operation,'start')
+  assert.equal(task.data.assignment.focus,'只观察卡顿')
 })

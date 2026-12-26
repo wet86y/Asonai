@@ -9,7 +9,7 @@ export const regionParameter = { type: 'object', description: '参考图像内�
 export const regionsDescription = 'regions（观察区域列表）：1至4项，只检测和交付列表内的区域。每项填写 name（唯一名称，1至32字符）和 detection（检测方式）：scene_changes（场景变化检测）或 element_changes（视觉元素变化检测）。' +
   '省略全部六个坐标字段表示整个委派范围，否则同时填写 ' +
   Object.entries(coordinates).map(([key, label]) => key + '（' + label + '）').join('、') +
-  '，整数像素，参考原图有效内容区。每区超过921600像素或任一边超过4096像素时缩放。仅视觉元素变化检测可附 focus_color（专注色，#RRGGBB）及 color_tolerance（颜色容差，0至127，默认32），按目标色像素的位置变化触发。' +
+  '，整数像素，参考原图有效内容区。每区超过921600像素或任一边超过4096像素时缩放。视觉元素变化自动判断局部换色与运动。' +
   '图像观察建议显式指定，纯音频或结构任务省略。更新时整表替换，省略沿用；恢复全幅场景时提交一个省略坐标的场景变化检测区域。更换观察目标须重新定位。'
 
 export const regionsParameter = {
@@ -21,8 +21,6 @@ export const regionsParameter = {
       name: { type: 'string', description: 'name（唯一名称），去首尾空白后1至32字符，不含控制字符。', required: true },
       detection: { type: 'string', enum: ['scene_changes', 'element_changes'], required: true, description: 'detection（检测方式）：scene_changes（场景变化检测）、element_changes（视觉元素变化检测，按画面变化选帧，不自动寻找目标）。' },
       ...Object.fromEntries(Object.entries(coordinates).map(([key, description]) => [key, { type: 'integer' as const, description:description+'（原图有效内容区整数像素）' }])),
-      focus_color: {type:'string',description:'focus_color（专注色）：仅视觉元素变化检测可指定 #RRGGBB（红绿蓝十六进制颜色），按目标色像素的位置变化触发，仍交付完整彩图。'},
-      color_tolerance: {type:'integer',description:'color_tolerance（颜色容差）：仅指定专注色时有效，各颜色分量允许绝对差上限0至127，默认32。'},
     },
   },
 } as const
@@ -47,7 +45,7 @@ export function wireRegions(value: unknown): Record<string, unknown>[] {
   requireUnifiedRegions(value)
   return (value as Record<string,unknown>[]).map(raw=>{
     if (!raw || typeof raw!=='object' || Array.isArray(raw)) throw new Error('观察区域需要对象。')
-    const {detection,algorithm,...region}=raw
+    const {detection,algorithm,focus_color,color_tolerance,...region}=raw
     const mode=detection==='scene_changes' ? 'scene' : detection==='element_changes' ? 'adaptive'
       : detection===undefined && ['scene','adaptive'].includes(String(algorithm)) ? algorithm : undefined
     if (!mode || detection!==undefined && algorithm!==undefined) throw new Error('detection（检测方式）须为 scene_changes（场景变化检测）或 element_changes（视觉元素变化检测）。')
@@ -56,7 +54,7 @@ export function wireRegions(value: unknown): Record<string, unknown>[] {
 }
 
 export function regionRequestRows(value: unknown[]): Record<string, unknown>[] {
-  const keys = ['name', 'algorithm', ...Object.keys(coordinates), 'focus_color', 'color_tolerance']
+  const keys = ['name', 'algorithm', ...Object.keys(coordinates)]
   return value.map(item => Object.fromEntries(keys.flatMap(key => item && typeof item === 'object' && key in item
     ? [[key, (item as Record<string, unknown>)[key]]] : [])))
 }
@@ -87,7 +85,7 @@ function row(value:unknown):Record<string,unknown> {
 }
 
 function publicRegion(value:unknown, fallback?:string):unknown {
-  const source=row(value), {algorithm,detection,method,via,...result}=source
+  const source=row(value), {algorithm,detection,method,via,focus_color,color_tolerance,...result}=source
   const selection=algorithm ?? detection ?? fallback
   if (typeof selection==='string') result.detection=detectionNames[selection] ?? '未知检测方式'
   if (typeof method==='string') result.method=strategyNames[method] ?? method

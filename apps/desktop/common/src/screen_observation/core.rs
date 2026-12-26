@@ -478,7 +478,7 @@ impl ObservationCore {
         if !idle_only {
             // 真实缺口以后的第一帧重新按该帧绑定的列表建基准。
             self.tracks = Tracks::default();
-        } else if matches!(self.detection, Detection::Local { .. }) {
+        } else if matches!(self.detection, Detection::Local) {
             return Ok(());
         }
         if self.explicit_regions {
@@ -487,7 +487,7 @@ impl ObservationCore {
         }
         self.detector = Some(match self.detection {
             Detection::Scene => Selector::Scene(Box::new(Detector::new(self.width, self.height))),
-            Detection::Local { focus } => Selector::Local(LocalDetector::new(self.width, self.height, focus)),
+            Detection::Local => Selector::Local(LocalDetector::new(self.width, self.height)),
         });
         Ok(())
     }
@@ -508,7 +508,7 @@ impl ObservationCore {
             self.explicit_regions = explicit;
             self.detector = if explicit { None } else { Some(match self.detection {
                 Detection::Scene => Selector::Scene(Box::new(Detector::new(self.width,self.height))),
-                Detection::Local { focus } => Selector::Local(LocalDetector::new(self.width,self.height,focus)),
+                Detection::Local => Selector::Local(LocalDetector::new(self.width,self.height)),
             }) };
             self.coverage_through = None;
         }

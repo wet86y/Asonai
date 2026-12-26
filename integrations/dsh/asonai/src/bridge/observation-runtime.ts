@@ -75,11 +75,18 @@ function subtitleProjection() {
     const { text: _text, ...metadata } = row
     return { ...metadata, '正文位置': '同任务本步已提供相同字幕正文' } as Json
   })
-  const paired = (task: string, values: Json[]): Json[] => values.map(value => {
-    const row = record(value)
-    return Array.isArray(row.audio_transcripts)
-      ? { ...row, audio_transcripts: lines(task, row.audio_transcripts) } as Json : value
-  })
+  const paired = (task:string, values:Json[], assets?:readonly ObservationAsset[]):Json[] => {
+    const aliases = new Map(assets?.map(asset=>[asset.asset_id,asset.short_id ?? asset.asset_id]))
+    return values.flatMap(value=>{
+      const row = record(value)
+      if (!Array.isArray(row.audio_transcripts)) return [value]
+      const audio_transcripts = lines(task,row.audio_transcripts)
+      if (!assets) return [{...row,audio_transcripts} as Json]
+      if (!audio_transcripts.length && !row.audio_status && !row.audio_gaps) return []
+      return [{asset_id:aliases.get(String(row.asset_id)) ?? row.asset_id,
+        audio_transcripts,audio_status:row.audio_status,audio_gaps:row.audio_gaps} as Json]
+    })
+  }
   return { lines, paired }
 }
 
@@ -487,9 +494,10 @@ export class VoiceObservationRuntime {
             if (message.role === 'tool') recallCycles.add(reference.cycle_id)
           }
           changed = true
-          content.push(observationIndex(reference,relevant))
+          if (!(workerRequest && taskMessage)) content.push(observationIndex(reference,relevant))
         }
         // 浅复制仅触及content，原生source/replayState、工具关联与错误标记原样透传。
+        if (changed && !content.length && message.role === 'user') continue
         const selected = changed ? { ...message, content } : message
         let projected = reuse?.visit(selected) ?? selected
         if (workerRequest && options.purpose === undefined) {
@@ -624,9 +632,14 @@ export class VoiceObservationRuntime {
               ...(member ? {task_id: member.id} : {}),
               attention_points: (workerRequest ? [] : points).map(point => ({ point_key: point.point_key ?? '', focus: point.focus ?? '',
                 reference: publicObservation(point.reference ?? null) })),
-              ranges: activeAssets.map(asset => pictureRange(asset, workerRequest)),
+              ...(workerRequest ? {按图序:activeAssets.map(asset => {
+                const frames = asset.frames ?? []
+                const columns = new Set(frames.map(frame=>record(record(frame).cell).x)).size
+                return {图号:asset.short_id ?? asset.asset_id,区域:record(asset.source_region).name,
+                  格数:frames.length || 1, ...(columns > 1 ? {每行:columns} : {})}
+              })} : {ranges:activeAssets.map(asset=>pictureRange(asset,false))}),
               ...(audioAvailable ? {'audio_materials（与本轮图片配对的程序音字幕及识别状态）': workerRequest && (member?.id ?? batch)
-                ? subtitlesView.paired((member?.id ?? batch)!, subtitles) : subtitles} : {}),
+                ? subtitlesView.paired((member?.id ?? batch)!, subtitles,activeAssets) : subtitles} : {}),
             }) }]
             for (const asset of activeAssets) {
               let ref = frozen.images?.get(asset.asset_id) ?? this.attachments.findCycleImage(current, asset.asset_id)

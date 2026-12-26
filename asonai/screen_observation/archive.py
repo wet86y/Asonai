@@ -211,7 +211,7 @@ class ObservationArchive:
                     self.storage.make_reclaimable(self._image_key(row), lambda key=identity: self._evicted.append(key))
 
     def set_references(self, owner, asset_ids):
-        """独立的关注点、补译和在途视图持有原图，直至原引用释放。"""
+        """独立的关注点和在途视图持有原图，直至原引用释放。"""
         with self._lock, self.storage._lock:
             self._ensure_open()
             self.storage._apply_pending()

@@ -286,7 +286,7 @@ export class DispatchDirectory {
     const outcome = await this.dispatch(task,cmd,exec)
     if ((cmd.action === 'guide' || cmd.action === 'resume') && outcome.pending) task.pending.push(cmd)
     if (cmd.action === 'resume' && !outcome.pending && !outcome.error && task.pending.length) this.changed(task.type)
-    if (cmd.action === 'guide' && !outcome.pending && !outcome.error) task.data.latest_message = cmd.message
+    if (cmd.action === 'guide' && cmd.message && !outcome.pending && !outcome.error) task.data.latest_message = cmd.message
     if (!outcome.pending && task.data.commands) {
       const remaining = {...record(task.data.commands)}
       delete remaining[cmd.id]
@@ -421,7 +421,6 @@ export class DispatchDirectory {
     const action = query ? 'query' : name === 'agent_guide' ? 'guide' : args.action
     if (action !== 'guide' && action !== 'query' && action !== 'stop' && action !== 'resume' && action !== 'interrupt')
       throw new Error('请指定中断、停止或继续。')
-    if (action === 'guide' && !message) throw new Error('请提供自然语言引导。')
     const targets = args.target === undefined && query ? [] : Array.isArray(args.target) ? args.target : [args.target]
     const selected = new Set<Entry>(), unknown: Row[] = []
     if (!query && !targets.length) throw new Error('请指定代理或任务短编号。')
@@ -439,6 +438,8 @@ export class DispatchDirectory {
       for (const t of matched) selected.add(t)
     }
     if (!targets.length) for (const t of this.tasks.values()) selected.add(t)
+    if (action === 'guide' && !message && (!Object.keys(options).length || [...selected].some(t=>t.type!=='observer')))
+      throw new Error('请提供自然语言引导。')
     const owners = new Set<string>()
     if (action === 'guide' && typeof options.persist === 'boolean') {
       for (const task of selected) {

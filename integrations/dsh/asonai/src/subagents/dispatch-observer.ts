@@ -32,11 +32,10 @@ function guideIds(value: unknown): string[] {
 function assignment(task: Task, command: Command): Row {
   const pending = record(task.data.pendingGuide)
   if (guideIds(pending.ids).includes(command.id)) return record(pending.assignment)
-  const base = record(pending.assignment ?? task.data.assignment)
+  const base = command.options.restart === true ? {} : record(pending.assignment ?? task.data.assignment)
   const previous = text(base.focus)
   const message = command.message.trim()
-  const focus = previous && message && previous !== message
-    ? `${previous}\n最新要求（优先执行，未修改内容继续有效）：${message}` : message || previous
+  const focus = message || previous
   const wake = (v: unknown) => (text(v)?.length ?? 0) <= 2000 ? text(v) : undefined
   const recordDisplay = typeof command.options.record_display === 'boolean' ? command.options.record_display : base.record_display
   return { focus, ...(typeof recordDisplay === 'boolean' ? {record_display:recordDisplay} : {}), wake_voice_when: wake(command.options.wake_voice_when) ?? text(base.wake_voice_when) ?? defaultVoice,
@@ -44,7 +43,7 @@ function assignment(task: Task, command: Command): Row {
 }
 
 function selection(task: Task, options: Row): Row {
-  const previous = record(record(task.data.pendingGuide).selection ?? task.data.selection)
+  const previous = record(options.restart===true ? task.data.selection : record(task.data.pendingGuide).selection ?? task.data.selection)
   const same = options.target === undefined || options.target === previous.target
   const next: Row = same ? { ...previous } : {}
   for (const key of selectionKeys) {
@@ -172,7 +171,7 @@ function queue(ctx: DispatchContext, task: Task, command: Command, guide: Row, t
 function extras(command: Command): Outcome {
   const unsupported = Object.keys(command.options).filter(key => ['wake_voice_when','wake_root_when'].includes(key)
     ? !text(command.options[key]) || String(command.options[key]).length > 2000
-    : key === 'record_display' ? typeof command.options[key] !== 'boolean'
+    : key === 'record_display' || key === 'restart' ? typeof command.options[key] !== 'boolean'
     : !['regions','watch_regions'].includes(key) && !selectionKeys.includes(key as typeof selectionKeys[number]))
   return {
     ...(unsupported.length ? { unsupported_options: unsupported, options_detail: '这些专业配置没有既有观察入口，未直接应用。频率等要求可写入正文，由观察代理按原机制处理。' } : {}),
@@ -216,11 +215,17 @@ export const dispatchObserver: Adapter = async (ctx, task, command) => {
     if (!creates) before = await query(ctx, task, 'before-change')
     if (command.action === 'guide' && guideIds(task.data.guidanceIds).includes(command.id)) return projection(before!)
     const guide = assignment(task, command)
-    const queued = record(task.data.pendingGuide)
+    const queued = record(command.options.restart===true ? undefined : task.data.pendingGuide)
     const options = guideIds(queued.ids).includes(command.id) ? {} : command.options
+    const restart = command.action === 'guide' && options.restart === true
     const target = selection(task, options)
     const previous = record(task.data.selection)
-    const targetChanged = target.target !== previous.target
+    const targetChanged = target.target !== previous.target || target.device_id !== previous.device_id || target.monitor_id !== previous.monitor_id
+    if (restart && !targetChanged && before) {
+      for (const key of ['capture_audio','capture_images','capture_structure'] as const) {
+        if (options[key] === undefined && typeof before[key] === 'boolean') target[key] = before[key]
+      }
+    }
     if (Object.hasOwn(options, 'regions') && (Object.hasOwn(options, 'watch_regions') || Object.hasOwn(options, 'region')))
       return {error:'统一观察区域与旧选区字段不能混传。'}
     const watch = Object.hasOwn(options, 'regions') ? {regions:options.regions}
@@ -242,22 +247,23 @@ export const dispatchObserver: Adapter = async (ctx, task, command) => {
         && !Object.hasOwn(command.options, 'wake_voice_when') && !Object.hasOwn(command.options, 'wake_root_when') && !Object.hasOwn(command.options, 'record_display')
         && !task.data.pendingGuide && task.status !== 'blocked') return projection(before!)
 
-    const starts = creates || !active || profileChange
+    const starts = creates || !active || restart || profileChange
     if (starts && !text(target.target)) {
       if (command.action === 'guide') queue(ctx, task, command, guide, target, watch)
       return { ...extras(command), ...(command.action === 'guide' ? { pending: true } : {}), error: '当前没有可核实的观察目标，请提供有效窗口引用或 desktop（桌面）。' }
     }
     if (creates || !active) releaseSlot = await freeSlot(ctx, task)
-    // 运行中的配置以观察代理实时修改后的底层状态为准；仅停用后恢复同目标才继承最后确认的列表。
-    const savedWatch = task.data.watch_regions
-    const requestedWatch = watch ?? (!active && !targetChanged && Array.isArray(savedWatch)
-      ? isUnifiedRegions(savedWatch) ? {regions:regionRequestRows(savedWatch)} : {watch_regions:savedWatch} : undefined)
+    // 重建时底层会清空区域。显式沿用同目标已确认配置，不能把有框任务扩大为全屏。
+    const savedWatch = active ? before?.watch_regions ?? task.data.watch_regions : task.data.watch_regions
+    const requestedWatch = watch ?? ((!active || restart) && !targetChanged && Array.isArray(savedWatch)
+      ? isUnifiedRegions(savedWatch) ? {regions:regionRequestRows(savedWatch)}
+        : savedWatch.some(entry=>record(entry).detection) ? {regions:savedWatch} : {watch_regions:savedWatch} : undefined)
     const args: Row = { operation: starts ? 'start' : 'update', task_id: task.data.slot, ...guide,
-      ...(starts ? { ...target, restart: creates || !active } : {}),
+      ...(starts ? { ...target, restart: creates || !active || restart } : {}),
       ...requestedWatch }
     try {
       const facts = await companion(ctx, args, starts ? 'start' : 'guide')
-      if (!text(observer(facts).worker_id) || record(observer(facts).assignment).focus !== guide.focus) {
+      if (!text(observer(facts).worker_id) || restart && active && observer(facts).worker_id === observer(before!).worker_id || record(observer(facts).assignment).focus !== guide.focus) {
         if (creates) task.status = 'unknown'
         return {...projection(facts),...extras(command),delivery:'unknown',error:'尚无匹配的新委派回执，请核对原任务状态。'}
       }
@@ -265,6 +271,7 @@ export const dispatchObserver: Adapter = async (ctx, task, command) => {
       return { ...projection(facts), ...extras(command), guidance: '已由原观察入口确认新委派；观察代理将在后续实际推理中领取。' }
     } catch (error) {
       const failed = reason(error)
+      if (restart) return { ...extras(command), error:failed, guidance:'重新开始未获确认，未向旧任务追加要求。' }
       // 选区等专业配置失败时优先投递文字要求。先确认原槽位和真实状态，未知回执不重派不确定操作。
       if (creates || !active || !profileChange) {
         if (creates) task.status = /OUTCOME_UNKNOWN|回执未知|未获确认/.test(failed) ? 'unknown' : 'failed'
@@ -284,8 +291,6 @@ export const dispatchObserver: Adapter = async (ctx, task, command) => {
         return { ...projection(current), ...extras(command), error: failed, ...(task.data.pendingGuide ? { pending: true } : {}) }
       }
       try {
-        const note = '\n本次采集配置调整未确认，请以实际收到的画面为准。'
-        if (String(guide.focus).length + note.length <= 2000) guide.focus = String(guide.focus) + note
         const updated = await companion(ctx, { operation: 'update', task_id: task.data.slot, ...guide }, 'guide-after-selection-failed')
         confirm(ctx, task, updated, guide, command)
         return { ...projection(updated), ...extras(command), configuration_error: failed,

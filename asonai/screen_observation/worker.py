@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 from copy import deepcopy
 from datetime import datetime, timezone
 from .wakeup import ObservationWake
@@ -128,6 +129,7 @@ class ObservationWorker:
         self.outcome = None
         self.progress = None  # 仅用于界面展示，不产生清单通知。
         self.application_receipt = None  # application_receipt（上一批程序应用事实）。
+        self.settled = {}  # settled（待随下一批交付的已受理结果），按实例隔离。
         self.action_updates = {}  # action_updates（独立展示动作的迟到结果，待下次普通观察确认）。
         self.failure_reason = None
 
@@ -226,6 +228,10 @@ class ObservationWorker:
         self.outcome = None
         self.failure_reason = None
         self.application_receipt = None
+        # 原修订已确认动作并入对应历史，不再作为新修订的当前状态下发。
+        for key, update in self.action_updates.items():
+            self.settled[key] = {"动作": [{"动作": update["action"], "投递编号": update["delivery"],
+                                            "状态": update["state"]}]}
         self.action_updates.clear()
         self.interval = 3
         self.elapsed_ticks = 0
@@ -275,6 +281,7 @@ class ObservationWorker:
 
     def _detach(self):
         self.translations.clear()
+        self.settled.clear()
         self._revoke_display()
         if self.session_id:
             self.update_progress(self.outcome or "stopped")
@@ -369,6 +376,8 @@ class ObservationWorker:
             coalesce_key=None if wake == "voice" else self.task_instance_id)
         ledger.persist_state()
         event["published"] = True
+        # 独立唤醒可能先于正式提交。按发布时机交接，同文重入由上面的批次身份去重。
+        self.settled.setdefault(batch_id, {}).setdefault("发现", []).append(note)
         self.update_progress(self.outcome or "running", note)
         if receipt is not None:
             receipt["finding_publication"] = "published"
@@ -585,13 +594,10 @@ class ObservationWorker:
             raise ValueError(f"{path}（观察字段）：预期 {expected}；实际类型 {type(actual).__name__}（程序类型）")
         if not isinstance(decision, dict):
             invalid("decision", "对象", decision)
-        for key in decision.keys() - {"status", "finding", "interval_ticks", "translations", "pending_translation_ids"}:
+        for key in decision.keys() - {"status", "finding", "interval_ticks", "translations"}:
             invalid(str(key), "新版观察提交字段", decision[key])
         if not isinstance(decision.get("translations", []), list):
             invalid("translations", "逐句译文列表", decision["translations"])
-        pending = decision.get("pending_translation_ids", [])
-        if not isinstance(pending, list) or any(not isinstance(k, str) or not k for k in pending):
-            invalid("pending_translation_ids", "待补译图片编号列表", pending)
         status, note = decision.get("status"), decision.get("finding")
         interval = decision.get("interval_ticks", previous_interval)
         if status not in ("running", "completed", "blocked"):
@@ -648,6 +654,7 @@ class ObservationWorker:
             await asyncio.shield(finished)
             return result
         revision = self.revision
+        instance = self.task_instance_id
         receipt = self._new_receipt(f"{request_id}:action:{action_id}", revision)
         receipt.update(parent_request_id=request_id, action_id=action_id, action=action)
         result = {"state": "pending", "action": action}
@@ -659,6 +666,15 @@ class ObservationWorker:
                     raise ValueError("清除展示无需参数")
                 if action == "show_floating_display" and "content" not in parameters:
                     raise ValueError("展示缺少正文")
+                if (action == "show_floating_display" and isinstance(parameters.get("content"), str)
+                        and "](observation:图" in parameters["content"]):
+                    # 模型可直接引用本批图号。交给展示模块前恢复真实归档地址。
+                    selected = self.wakeup.selected(request_id, transmitted_updates or [])
+                    refs = {row["short_id"]: f'{version.view["cycle_id"]}/{row["asset_id"]}'
+                            for version in selected for row in version.sources
+                            if "sha256" in row and "short_id" in row}
+                    parameters = {**parameters, "content": re.sub(r"(?<=\]\(observation:)图[0-9]+(?=\))",
+                        lambda match: refs.get(match[0], match[0]), parameters["content"])}
                 card = parse_display([parameters if action == "show_floating_display" else {"cancel": True}])
                 display = self.service.owner.floating_display
                 await self._apply_display(display, self.display_target, display.delivery, self.episode,
@@ -719,6 +735,14 @@ class ObservationWorker:
                 result["receipt_id"] = receipt.get("id")
             raise
         finally:
+            if instance == self.task_instance_id and self.session_id == receipt["worker_id"] and action != "structure_query":
+                # 整批取消也不能抹掉已经执行的动作。独立编号与迟到的展示版本分别交接。
+                fact = {"动作": action, "状态": result["state"]}
+                if result.get("delivery") is not None:
+                    fact["投递编号"] = result["delivery"]
+                if result.get("reason"):
+                    fact["原因"] = result["reason"]
+                self.settled[receipt["request_id"]] = {"动作": [fact]}
             finished.set_result(None)
 
     def frozen_subtitles(self, request_id, asset_ids):
@@ -728,7 +752,9 @@ class ObservationWorker:
         rows = self.frozen[2] if request_id == self.frozen[0] else update.rows if update else {}
         if not rows or not isinstance(asset_ids, list) or any(not isinstance(k, str) or k not in rows for k in asset_ids):
             raise RuntimeError("观察请求的材料快照已过期")
-        return [rows[k] for k in asset_ids]
+        # 图片原件已单独冻结。配对字幕不得夹带原件摘要、分格索引与设备几何。
+        return [{field: rows[k][field] for field in ("asset_id", "audio_transcripts", "audio_status", "audio_gaps")
+                 if field in rows[k]} for k in asset_ids]
 
     def capture_scope(self, request_id):
         """capture_scope（实际采集段授权）：归档相同也不能跨窗口或跨委派读取。"""
@@ -835,6 +861,9 @@ class ObservationWorker:
                           observation_protocol=2, audio_available=service.audio_available, capture_cycle_id=initial.cycle.cycle_id, **packet)
             if self.application_receipt is not None:
                 values["application_receipt"] = deepcopy(self.application_receipt)
+            settled = dict(self.settled)
+            if settled:
+                values["settled"] = settled
             action_updates = list(self.action_updates.values())
             if action_updates:
                 values["action_updates"] = deepcopy(action_updates)
@@ -843,6 +872,8 @@ class ObservationWorker:
             response = await self.group.submit(self, values)
             if response.get("result") == "accepted":
                 # 只结算实际获确认的快照，等待响应时新到账的动作事实留给后续观察。
+                for key in settled:
+                    self.settled.pop(key, None)
                 for update in action_updates:
                     self.action_updates.pop(update["receipt_id"], None)
             if not self._current(revision):
@@ -875,12 +906,8 @@ class ObservationWorker:
             request_audit.write_record("observation_result", request_id=request_id,
                 translation_count=len(translations), translation_unmatched=receipt.get("translation_unmatched", 0),
                 capture_to=max((row["to"] for row in sources), default=None), status=status)
-            if service.cycle is initial.cycle:
-                requested = set(decision.get("pending_translation_ids", ()))
-                requested.update(receipt.pop("_retry_images", ()))
-                self.translations.retain(initial.cycle, sources, requested)
-                if self.translations.pending:
-                    receipt["pending_translation_ids"] = list(self.translations.pending)
+            if translations:
+                self.settled.setdefault(request_id, {})["译文"] = [[full_time(at), text] for at, _, text in translations]
             self._publish(note, "root" if status == "blocked" else None, request_id, sources, receipt)
             self.update_progress(status, note or (translations[-1][2] if translations else None))
             for version in consumed:

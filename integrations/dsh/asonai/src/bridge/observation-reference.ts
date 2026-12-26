@@ -12,6 +12,7 @@ export function observationReference(content: Json): ContentBlock {
 }
 
 export interface ObservationAsset {
+  readonly short_id?: string // short_id（本批图片短号）。
   readonly asset_id: string // asset_id（周期图片标识）。
   readonly bytes: number // bytes（成品图片字节数）。
   readonly sha256: string // sha256（原件摘要）。
@@ -46,7 +47,7 @@ export function parseObservationReference(text: string): ObservationReference | 
       || typeof row.to !== 'number' || !Number.isFinite(row.to) || row.from > row.to) throw new Error('周期拼图元数据无效')
     const dimensions=Object.fromEntries(['width','height','original_width','original_height'].flatMap(key=>
       Number.isSafeInteger(row[key]) && Number(row[key])>0 ? [[key,Number(row[key])]] : []))
-    return { asset_id: row.asset_id, bytes: row.bytes, sha256: row.sha256, from: row.from, to: row.to, ...dimensions,
+    return { asset_id: row.asset_id, ...(typeof row.short_id === 'string' ? {short_id:row.short_id} : {}), bytes: row.bytes, sha256: row.sha256, from: row.from, to: row.to, ...dimensions,
       ...(row.source_region ? { source_region: row.source_region as Json } : {}),
       ...(row.layout_version !== undefined ? {layout_version:row.layout_version as Json} : {}),
       ...(row.content_rect !== undefined ? {content_rect:row.content_rect as Json} : {}),

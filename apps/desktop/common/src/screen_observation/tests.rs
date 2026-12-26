@@ -8,7 +8,7 @@ fn core() -> ObservationCore {
 
 #[test]
 fn local_region_preserves_each_transition_in_color_and_resets_on_new_segment() {
-    let policy = Detection::Local { focus: Some(([255, 255, 255], 32)) };
+    let policy = Detection::Local;
     let mut core = ObservationCore::with_detection("region", 64, 36, BUFFER_BYTES, policy).unwrap();
     let panel = |background: [u8; 3], light: Option<(usize, [u8; 3])>| {
         let mut pixels = background.repeat(64 * 36);
@@ -23,11 +23,11 @@ fn local_region_preserves_each_transition_in_color_and_resets_on_new_segment() {
         pixels
     };
     let start = panel([10, 10, 10], None);
-    let on = panel([10, 50, 125], Some((7, [223, 255, 240])));
-    let moved = panel([170, 5, 170], Some((29, [255, 255, 255])));
-    let off = panel([120, 50, 70], Some((29, [255, 255, 222])));
-    for (i, pixels) in [start.clone(), panel([180, 120, 150], None), on.clone(),
-        panel([200, 190, 35], Some((7, [255, 255, 255]))), moved.clone(), off.clone()]
+    let on = panel([15, 15, 15], Some((7, [236, 244, 240])));
+    let moved = panel([15, 15, 15], Some((29, [255, 255, 255])));
+    let off = panel([15, 15, 15], None);
+    for (i, pixels) in [start.clone(), panel([15, 15, 15], None), on.clone(),
+        panel([15, 15, 15], Some((7, [255, 255, 255]))), moved.clone(), off.clone()]
         .into_iter().enumerate() {
         core.push(frame(i as u64, pixels)).unwrap();
     }
@@ -40,7 +40,7 @@ fn local_region_preserves_each_transition_in_color_and_resets_on_new_segment() {
         let asset = &batch.assets[i];
         assert_eq!(asset.metadata["frames"].as_array().unwrap().len(), 1);
         let row = &asset.metadata["frames"][0];
-        assert_eq!(row["via"], if i == 0 { "start" } else { "focus_color" });
+        assert_eq!(row["via"], if i == 0 { "start" } else { "local" });
         assert_eq!(row["t"], n as f64 / 12.);
         assert_eq!(image::decode(&asset.data, 64, 36).unwrap(), expected);
     }
@@ -49,13 +49,13 @@ fn local_region_preserves_each_transition_in_color_and_resets_on_new_segment() {
     assert!(core.drain_ready().is_empty(), "相同内容不因静态兜底重复交付");
     core.begin_segment().unwrap();
     core.push(frame(0, off)).unwrap();
-    core.push(frame(1, panel([10, 180, 25], None))).unwrap();
-    assert_eq!(core.drain_ready().len(), 1, "换段保留首帧并沿用专注色");
+    core.push(frame(1, panel([15, 15, 15], None))).unwrap();
+    assert_eq!(core.drain_ready().len(), 1, "换段按自适应模式保留首帧");
 }
 
 #[test]
 fn local_changes_cover_subtitles_and_ignore_sparse_noise() {
-    let mut detector = local::LocalDetector::new(1050, 600, None);
+    let mut detector = local::LocalDetector::new(1050, 600);
     let mut rgb = vec![0; 1050 * 600 * 3];
     assert_eq!(detector.select(&rgb), Some("start"));
     for x in (0..1050).step_by(31) {
@@ -80,8 +80,8 @@ fn local_changes_cover_subtitles_and_ignore_sparse_noise() {
 }
 
 #[test]
-fn focus_ignores_edge_flicker_but_observes_disappearance_and_reappearance() {
-    let mut detector = local::LocalDetector::new(64, 36, Some(([255, 255, 255], 0)));
+fn adaptive_ignores_edge_flicker_but_observes_disappearance_and_reappearance() {
+    let mut detector = local::LocalDetector::new(64, 36);
     let mut rgb = vec![0; 64 * 36 * 3];
     for y in 10..24 {
         let p = (y * 64 + 12) * 3;
@@ -94,8 +94,8 @@ fn focus_ignores_edge_flicker_but_observes_disappearance_and_reappearance() {
         edge[p..p + 3].fill(255);
     }
     assert_eq!(detector.select(&edge), None);
-    assert_eq!(detector.select(&vec![254; 64 * 36 * 3]), Some("focus_color"));
-    assert_eq!(detector.select(&rgb), Some("focus_color"));
+    assert_eq!(detector.select(&vec![254; 64 * 36 * 3]), Some("local"));
+    assert_eq!(detector.select(&rgb), Some("local"));
 }
 
 fn frame(n: u64, pixels: Vec<u8>) -> Frame {

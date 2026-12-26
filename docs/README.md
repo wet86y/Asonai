@@ -33,6 +33,7 @@
 | 开发、界面资产及调试 | [代理调试入口](guides/agent-debug.md)、[UI（用户界面）规范](development/ui-standards.md)、[本机目录](guides/local-layout.md) |
 | 新增或调整 Agent 工具、执行后端 | [工具接入与分布式适配规范](development/tool-integration.md)、[统一设备执行合同](architecture/device-execution.md)、[运行链路变更规则](architecture/approvals.md#运行链路变更规则) |
 | DSH（代理执行宿主）侧代理、权限及结果提交 | [统一运行与提交合同](architecture/dsh-agent-contracts.md)：固定角色、原生运行、任务回执、可靠交付和重启切换；[研究阶段恢复](architecture/presearch-cards.md#合并与通知一致性) |
+| 观察代理费用、历史与字幕来源 | [费用和缓存统计](architecture/screen-observation-principles.md#观察代理的缓存统计)、[观察历史与压缩边界](architecture/screen-observation-principles.md#观察历史与压缩边界)、[逐句译文与来源短号](architecture/observation-diary.md#实时字幕)、[观察链路验收](guides/dsh-plugin-maintenance.md#观察链路验收) |
 | 观察发现、调研失败与通知排查 | [观察决策与应用回执](architecture/screen-observation-principles.md#观察决策与应用回执)、[调研失败报告](architecture/presearch-cards.md#卡片与运行任务)、[根代理调度](architecture/bridge-2.0-protocol.md#观察回执与根代理调度)、[专项回归](testing/operations-and-quality.md#观察研究与通信契约回归) |
 | 根代理等待、子代理委派和重复调用排查 | [根与子代理统一调度](architecture/agent-dispatch.md)、[作业调度与结果交付](architecture/agent-job-scheduling.md)、[普通委派与插话验收](architecture/agent-job-scheduling.md#普通委派与插话验收)、[验收与成本口径](architecture/agent-job-scheduling.md#验收与成本口径)、[作业离线核算](../scripts/dsh-diagnose/README.md#作业调用核算) |
 | 根代理混合工具与电脑程序 | [独立运行环境、官方方法及结果交付](architecture/root-agent-hybrid-runtime.md)、[自适应等待与固定延时](architecture/root-agent-hybrid-runtime.md#电脑程序的自适应等待)、[等待专项验收](testing/operations-and-quality.md#电脑程序自适应等待验收)、[自动化与实机验收边界](testing/operations-and-quality.md#根代理混合运行与电脑程序验收) |

@@ -93,7 +93,7 @@ function toolGuidance(role: Role, names: ReadonlySet<string>, computer = false, 
       '按局部图定位时填 relative_to（原区域名），使用单格内容坐标和尺寸，勿用拼图坐标。检测只负责选帧，依据彩图判断实际变化。暂无新图时沿用原观察节拍。')
     if (has('computer_run')) lines.push('缺少当前证据时用 computer_run（受托只读电脑程序），例如 inspect(await observation.snapshot({}))（查证单帧），可附 region_name（观察区域名称）。窗口可用 observation.structure_query({search: "进度"})（结构查询），或传 ref（控件引用）及 property（属性）。observation.structure_watch（条件订阅）传 operation（add 添加、remove 移除、list 列出）；添加传 ref 或 search（精确名称）、property、condition（条件对象），删除传 subscription_id（订阅编号）。只有多项任务时附 task_id（任务编号）。请展示实际所需结果，等下一步读取后再引用。历史材料沿用观察回顾。')
     if (has('observation_reasoning')) lines.push('任务规律稳定时可一次调用 observation_reasoning（思考模式）设 stable（稳定），恢复复杂分析时设 analyze（分析）。自动模式在正常结算后改变下一批，无需每批声明。')
-    if (has('structured_output')) lines.push('实时字幕翻译用 translations（逐句译文），按每格或字幕原始时间提交全部新译与补译，附来源编号。同一句跨帧只记一次，再次出现另记。未译完的图片编号填 pending_translation_ids（待补译图片编号列表）。程序保存全文并展示最新一句，迟到旧句只补日记，无需另行展示。')
+    if (has('structured_output')) lines.push('同任务最后一条根代理委派取代此前要求。实时字幕翻译用 translations（逐句译文），在一次正式提交里填完本批新句。source_id（来源短号）照抄图号或音频号，多格图加 cell（格号，从1开始，先横后纵），程序还原采集时间。短号仅本批有效，展示本批图片可用 observation:图2（本批图号）。同句跨帧只记一次，再次出现另记。程序保存全文并展示最新一句，迟到旧句只补日记，无需另行展示。')
     const actions = [has('show_floating_display') && 'show_floating_display（更新观察卡片）', has('clear_floating_display') && 'clear_floating_display（清除展示）',
       has('wake_voice') && 'wake_voice（唤醒主语音）', has('wake_root') && 'wake_root（唤醒根代理）', has('observation_capture') && 'observation_capture（调整采集）'].filter(Boolean)
     if (actions.length) lines.push('按委派独立执行 ' + actions.join('、') + '，各动作即时提交，按真实工具回执判断结果。无依赖的调用尽量同一步并行发出，结论依赖查询时，先读结果再提交。')

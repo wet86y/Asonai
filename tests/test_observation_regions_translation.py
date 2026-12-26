@@ -70,14 +70,13 @@ def test_source_only_delivery_catches_up_across_host_limit(tmp_path, monkeypatch
     asyncio.run(run())
 
 
-def test_translation_backlog_and_late_replay(tmp_path, monkeypatch):
+def test_translation_settles_once_and_late_audio_does_not_replay_images(tmp_path, monkeypatch):
     async def run():
-        service, episode, _, gate, _, _, decision = setup(tmp_path, monkeypatch)
+        service, episode, _, gate, requested, calls, decision = setup(tmp_path, monkeypatch)
         worker = service.worker
         await service.delegate(episode, "start", target="desktop", assignment=GUIDE, watch_regions=[SUBTITLE])
         try:
             await service.task
-            gate.set()
             cycle = service.cycle
             for n in range(1, 5):
                 await image(cycle, n)
@@ -85,18 +84,45 @@ def test_translation_backlog_and_late_replay(tmp_path, monkeypatch):
             lines = [dict(at=full_time(row["from"]), source_id=row["asset_id"], text=text)
                      for row, text in zip(rows, ["甲" * 1100, "乙", "丙" * 1100, "丁"])]
             decision.clear()
-            decision.update(status="running", translations=[lines[3], lines[0], lines[2], lines[0]],
-                            pending_translation_ids=["2"])
             worker.major()
+            await asyncio.wait_for(requested.wait(), 2)
+            first = next(value for op, value in calls if op == "observation.step")
+            assets = first["reference"]["assets"]
+            ids = [row["short_id"] for row in assets]
+            assert len(set(ids)) == 4 and all(k.startswith("图") for k in ids)
+            earlier = dict(source_id=ids[0], cell=1, text=lines[0]["text"])
+            decision.update(status="running", translations=[
+                lines[3], earlier, lines[2], earlier,
+                dict(source_id=ids[1], cell=2, text="格号越界"),
+                dict(source_id=ids[1], at=lines[0]["at"], text="时间错位"),
+                dict(source_id="图0", text="未知")])
+            gate.set()
             await worker.task
             display = service.owner.floating_display
             assert display.submit.await_count == 1
             assert display.submit.await_args.args[3].content == "丁"
-            assert worker.translations.pending.keys() == {"2"}
-            decision.update(translations=[lines[1]], pending_translation_ids=[])
+            receipt = worker.application_receipt
+            assert receipt["translation_count"] == 3 and receipt["translation_unmatched"] == 3
+            assert [err["index"] for err in receipt["translation_errors"]] == [5, 6, 7]
             worker.major()
+            assert len([op for op, _ in calls if op == "observation.step"]) == 1
+            gate.clear()
+            requested.clear()
+            service._transcript_ready(dict(cycle_id=cycle.cycle_id, sequence=1, text="迟到",
+                                           **{"from": rows[1]["from"], "to": rows[1]["to"]}))
+            worker.major()
+            await asyncio.wait_for(requested.wait(), 2)
+            second = [value for op, value in calls if op == "observation.step"][-1]
+            assert "reference" not in second
+            assert [line[1] for line in second["settled"][first["request_id"]]["译文"]] == [
+                lines[k]["text"] for k in (0,2,3)]
+            audio = second["transcripts"][0]["short_id"]
+            assert audio.startswith("音")
+            decision.update(translations=[dict(source_id=audio, text="乙"), earlier])
+            gate.set()
             await worker.task
-            assert not worker.translations.pending
+            assert worker.application_receipt["translation_count"] == 1
+            assert worker.application_receipt["translation_unmatched"] == 1
             assert display.submit.await_count == 1
             diary = episode.ledger.observation_diary()
             assert [row["finding"]["text"] for row in diary["items"]] == [line["text"] for line in lines]
@@ -104,3 +130,50 @@ def test_translation_backlog_and_late_replay(tmp_path, monkeypatch):
         finally:
             await service.delegate(episode, "stop")
     asyncio.run(run())
+
+
+def test_short_image_display_restores_the_original_archive_address(tmp_path, monkeypatch):
+    async def run():
+        service, episode, _, gate, started, calls, _ = setup(tmp_path, monkeypatch)
+        await service.delegate(episode, "start", target="desktop", assignment=GUIDE)
+        try:
+            await service.task
+            await image(service.cycle, 1)
+            worker = service.worker
+            worker.major()
+            await asyncio.wait_for(started.wait(), 2)
+            body = next(value for op, value in calls if op == "observation.step")
+            ref = body["reference"]
+            asset = ref["assets"][0]
+            content = f'![原图](observation:{asset["short_id"]})'
+            action = (body["request_id"], "show", "show_floating_display", {"content": content, "duration_seconds": 10})
+            first = await worker.act(*action)
+            assert await worker.act(*action) == first
+            display = service.owner.floating_display
+            assert display.submit.await_count == 1
+            assert display.submit.await_args.args[3].content == f'![原图](observation:{ref["cycle_id"]}/{asset["asset_id"]})'
+            gate.set()
+            await worker.task
+        finally:
+            gate.set()
+            await service.delegate(episode, "stop")
+    asyncio.run(run())
+
+
+def test_translation_cells_intervals_and_multiple_sources():
+    from asonai.screen_observation.translations import TranslationTrack
+    image_row = {"asset_id": "original", "short_id": "图7", "from": 1., "to": 3.,
+                 "frames": [{"captured_at": at} for at in [1., 2., 3.]]}
+    audio = {"asset_id": "audio:cycle:2", "short_id": "音8", "from": 2., "to": 4.}
+    rows = [image_row, audio]
+    def resolve(**line):
+        return TranslationTrack.resolve(line, rows, {row[key]: row for row in rows for key in ("short_id", "asset_id")})
+    assert resolve(source_id="图7", cell=2) == (image_row, 2.)
+    assert resolve(source_id="图7", at=full_time(2.125)) == (image_row, 2.125)
+    assert resolve(source_id="音8") == (audio, 2.)
+    assert resolve(source_id="original", at=full_time(2.)) == (image_row, 2.)
+    for invalid in [dict(source_id="图7"), dict(source_id="图7", cell=0),
+                    dict(source_id="图7", cell=2, at=full_time(3.)), dict(at=full_time(2.)),
+                    dict(source_id="图8", at=full_time(2.)), dict(source_id="音8", cell=1)]:
+        with pytest.raises(ValueError):
+            resolve(**invalid)

@@ -14,7 +14,7 @@ struct Entry {
 
 pub struct Selected {
     pub frame: Frame,      // frame（已确认的原始帧）。
-    pub via: &'static str, // via（保留原因：起始、切点、积分、兜底、局部变化或专注色变化）。
+    pub via: &'static str, // via（保留原因：起始、切点、积分、兜底、局部变化）。
 }
 
 pub struct Detector {

@@ -1,6 +1,6 @@
 //! 独立区域直接从同一原始采样裁切，每个区域有自己的检测状态及配置修订。
-use super::{Frame, detector::Detector, local::LocalDetector};
-use crate::{native_screen::OriginalFrame, observation_client::parse_focus};
+use super::{Frame, detector::Detector};
+use crate::native_screen::OriginalFrame;
 use serde_json::{json, Value};
 use asonai_overlay_filter::{AutoFilter, MAX_PIXELS};
 
@@ -27,7 +27,6 @@ struct Track {
 
 enum RegionFilter {
     Auto(AutoFilter),
-    Local(LocalDetector),
     Scene(Box<Detector>),
 }
 
@@ -36,10 +35,6 @@ impl RegionFilter {
         let (width,height) = region.size();
         if region.request["algorithm"] == "scene" {
             return Ok(Self::Scene(Box::new(Detector::new(width,height))));
-        }
-        let focus = parse_focus(region.request.get("focus_color").cloned(),region.request.get("color_tolerance").cloned(),true)?;
-        if focus.is_some() || (!region.explicit() && width*height > 630_000) {
-            return Ok(Self::Local(LocalDetector::new(width,height,focus)));
         }
         Ok(Self::Auto(AutoFilter::new(width,height)?))
     }
@@ -194,7 +189,7 @@ impl Tracks {
                     source.monitor_bounds[1].as_i64().unwrap_or(0)+bottom as i64]) };
             let method = match &mut track.filter {
                 RegionFilter::Auto(filter) => { let result=filter.push(&track.pixels)?;result.changed.then_some(result.method) }
-                RegionFilter::Local(filter) => filter.select(&track.pixels).map(|method| if method == "start" { if track.region.request.get("focus_color").is_some() { "focus_color" } else { "local" } } else { method }),
+
                 RegionFilter::Scene(scene) => {
                     let absolute = source.device_time_us as f64/1e6;
                     track.origin = absolute-source.t;

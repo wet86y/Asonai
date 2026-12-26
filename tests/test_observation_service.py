@@ -407,17 +407,18 @@ def test_window_companion_binds_observed_device_and_shares_one_cycle(tmp_path):
             focused = {**region, "detection": "local", "focus_color": "#a1B2c3", "color_tolerance": 24}
             state = await control(service, episode, "start", window=window, route=route, region=focused)
             assert same.capture_stopped and not same.closed and service.cycle.archive is same.archive
-            assert state["region"] == focused and factory.call_args.kwargs == {"region": focused, "window": window}
+            normalized = {**region, "detection": "local"}
+            assert state["region"] == normalized and factory.call_args.kwargs == {"region": normalized, "window": window}
             focused_cycle = service.cycle
             await control(service, episode, "start", window=window, route=route, region=focused)
             assert service.cycle is focused_cycle
-            assert (await control(service, episode, "start"))["region"] == focused
+            assert (await control(service, episode, "start"))["region"] == normalized
             assert service.cycle is focused_cycle
             with pytest.raises(ValueError, match="专注色"):
                 await control(service, episode, "start", window=window, route=route, region={**focused, "detection": "scene"})
             with pytest.raises(RuntimeError, match="连接已变化"):
                 await control(service, episode, "start", window=window, route={**route, "executor_generation": 0}, region=focused)
-            assert service.cycle is focused_cycle and service.status()["region"] == focused
+            assert service.cycle is focused_cycle and service.status()["region"] == normalized
             state = await control(service, episode, "start", target="desktop", region=region, monitor_id="fixture-screen")
             assert focused_cycle.capture_stopped and not focused_cycle.closed
             assert state["region"] == region and factory.call_args.kwargs == {"region":region, "monitor_id":"fixture-screen"}

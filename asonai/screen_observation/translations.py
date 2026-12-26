@@ -8,33 +8,46 @@ from .attention import full_time
 
 
 class TranslationTrack:
-    """每个观察任务只保留显示水位和未完成的图片引用。"""
+    """每个观察任务只保留字幕显示水位，不持有图片。"""
 
     def __init__(self):
         self.latest = None
-        self.pending = {}
-        self.archive = None
-        self.retry = False
 
     def clear(self):
-        if self.archive is not None and self.pending:
-            self.archive.defer_references("translation", set())
-        self.__init__()
+        self.latest = None
 
-    def retain(self, cycle, sources, requested):
-        if not self.pending and not requested:
-            return
-        available = {row["asset_id"]: row for row in sources if "sha256" in row
-                     and row.get("capture_cycle_id", row.get("cycle_id")) == cycle.cycle_id}
-        pending = {key: row for key, row in self.pending.items() if key not in available}
-        for key in requested:
-            if key in available:
-                pending[key] = available[key]
-        # 只为新缺口主动补交一次。仍未完成的图跟随后续真实材料，避免空转。
-        self.retry = bool(pending.keys() - self.pending.keys())
-        self.archive = cycle.archive
-        self.archive.defer_references("translation", set(pending))
-        self.pending = pending
+    @staticmethod
+    def resolve(line, sources, by_id):
+        """短号只在实际领取范围有效。旧时间写法仅在对应唯一来源时可单独使用。"""
+        at = timestamp(line["at"]) if "at" in line and isinstance(line["at"], str) else None
+        if "at" in line and at is None:
+            raise ValueError("时间格式无效")
+        if "source_id" in line:
+            source = by_id.get(line["source_id"])
+            if source is None:
+                raise ValueError("来源编号未知或已过期")
+        else:
+            matches = {s["asset_id"]: s for s in sources
+                       if at is not None and s["from"] - .001 <= at <= s["to"] + .001}
+            if len(matches) != 1:
+                raise ValueError("来源缺失或时间对应多个来源")
+            source = next(iter(matches.values()))
+        frames = source.get("frames", ())
+        if "cell" in line:
+            cell = line["cell"]
+            if type(cell) is not int or not 1 <= cell <= len(frames):
+                raise ValueError("格号超出图片范围")
+            frame_at = timestamp(frames[cell - 1]["captured_at"])
+            if at is not None and abs(at - frame_at) > .001:
+                raise ValueError("指定时间与格号冲突")
+            at = frame_at
+        elif at is None:
+            if len(frames) > 1:
+                raise ValueError("多格图片需指定格号或区间内时间")
+            at = timestamp(frames[0]["captured_at"]) if frames else source["from"]
+        if not source["from"] - .001 <= at <= source["to"] + .001:
+            raise ValueError("时间超出来源范围")
+        return source, at
 
     def record(self, worker, request_id, sources, lines, receipt):
         """来源绑定到已领取的材料，按时间和正文去重，重复台词可在不同时间出现。"""
@@ -42,25 +55,19 @@ class TranslationTrack:
             return []
         ledger = worker.service.owner.history
         by_id = {row["asset_id"]: row for row in sources}
+        by_id.update({s["short_id"]: s for s in sources if s.get("short_id")})
         accepted = []
-        for line in lines:
-            source = None
+        for number, line in enumerate(lines, 1):
             try:
-                if not isinstance(line["at"], str):
-                    raise ValueError
-                at = timestamp(line["at"])
                 text = line["text"].strip()
                 if not text or len(text) > 2000:
-                    raise ValueError
-                source = by_id.get(line.get("source_id")) if "source_id" in line else min(
-                    sources, key=lambda s: max(s["from"] - at, at - s["to"], 0), default=None)
-                if source is None or not source["from"] - .001 <= at <= source["to"] + .001:
-                    raise ValueError
+                    raise ValueError("译文正文无效")
+                source, at = self.resolve(line, sources, by_id)
                 captured = full_time(at)
-            except (AttributeError, TypeError, KeyError, ValueError, OverflowError, OSError):
+            except (AttributeError, TypeError, KeyError, ValueError, OverflowError, OSError) as error:
                 receipt["translation_unmatched"] = receipt.get("translation_unmatched", 0) + 1
-                if source and "sha256" in source:
-                    receipt.setdefault("_retry_images", []).append(source["asset_id"])
+                receipt.setdefault("translation_errors", []).append({
+                    "index": number, "reason": str(error) if isinstance(error, ValueError) else "来源或译文格式无效"})
                 continue
             identity = sha256(f"{worker.task_instance_id}\0{captured}\0{text}".encode()).hexdigest()
             accepted.append((at, identity, {

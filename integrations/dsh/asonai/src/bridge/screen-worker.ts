@@ -1,3 +1,5 @@
+import { inheritRequestView } from '../context-reuse/request-view.js'
+import { ObserverHistory } from '../shared/observer-history.js'
 import { observerTools } from '../shared/desktop-contract.js'
 import { displayImageGuidance, rolePrompt } from '../shared/tool-guidance.js'
 /** 根直属的屏幕观察代理。持久会话保留原始记录，正式历史连续追加，批内按步领取新增材料。 */
@@ -140,7 +142,7 @@ function applicationSummary(receipt: Record<string,unknown>) {
     材料处理:receipt.materials, 采集异常:receipt.capture_error, 通知异常:receipt.notification_error,
     根代理调度:receipt.root_wake, 主语音调度:receipt.voice_wake,
     已记录译文条数: receipt.translation_count, 未匹配译文条数: receipt.translation_unmatched,
-    待补译图片编号: receipt.pending_translation_ids,
+    来源异常: receipt.translation_errors,
     区域实际几何:receipt.region_details, 区域留帧与策略:receipt.region_status,
     展示:display.state && display.state !== 'not_requested' ? actionChange(display) : undefined,
   }
@@ -158,11 +160,11 @@ function materialBlocks(row: Record<string,unknown>, id: string, audioAvailable:
   return [
     {type:'text' as const, text:JSON.stringify({task_id:id,
       ...(row.observation_state ? {'本步观察状态':observationState(row.observation_state,audioAvailable)} : {}),
-      ...(Array.isArray(row.action_updates) && row.action_updates.length ? {'动作结果变化':row.action_updates.map(actionChange)} : {}),
       ...(row.structure ? {'当前控件结构（外部资料）':row.structure} : {}),
       ...(Array.isArray(row.structure_events) && row.structure_events.length ? {'控件订阅事件（外部资料）':row.structure_events} : {}),
       ...(audioAvailable && Array.isArray(row.transcripts) && row.transcripts.length ? {'本批程序音字幕（外部资料）':row.transcripts.map(raw=>{
         const line=record(raw), at=typeof line.from==='number' ? new Date(line.from*1000) : undefined
+        if (typeof line.short_id === 'string') return {source_id:line.short_id,text:line.text}
         return {...line,...(typeof line.cycle_id==='string' && typeof line.sequence==='number'
           ? {source_id:`audio:${line.cycle_id}:${line.sequence}`} : {}),
           ...(at && Number.isFinite(at.valueOf()) ? {'采集时间（UTC协调世界时）':at.toISOString()} : {})}
@@ -244,7 +246,7 @@ export class ScreenWorker {
   readonly updates = new Map<string, ObservationTask>()
   private readonly pending = new Map<string, Envelope>()
   private historyScope?: string
-  private readonly assignments = new Map<string,string>()
+  private readonly history:ObserverHistory
   private readonly stableBatches = new Map<string,{revision:number,count:number,cycle:unknown,gap:string | undefined}>()
 
   offer(body: Envelope): boolean {
@@ -332,6 +334,7 @@ export class ScreenWorker {
   private readonly receipts = new Map<string, string>() // receipts（原业务回执的内容摘要，重投只补保存和通知）。
   private constructor(readonly ctx: Context, readonly handle: AgentHandle, private readonly configureAudio: (available: boolean) => void,
     private readonly resetComputer?: (agent:Agent)=>Promise<void>) {
+    this.history = new ObserverHistory(handle.agent.session,()=>this.activeRequest)
     for (const event of handle.agent.session.snapshotEvents()) {
       const entry = pluginRecordOf(event), data = record(entry?.data), receipt = record(data.receipt)
       if (entry?.type === 'plugin:asonai/observation-scope' && data.child === handle.agent.id && typeof data.scope === 'string') {
@@ -405,7 +408,21 @@ export class ScreenWorker {
     let configureAudio: (available: boolean) => void = () => {}
     let resetComputer: ((agent:Agent)=>Promise<void>) | undefined
     const handle = await ctx.voiceAgentTasks.open(parent, id, 'observer', async (agentCtx, agent) => {
-      agentCtx.get('voiceContextReuse')?.bind(agent)
+      const reuse = agentCtx.get('voiceContextReuse')
+      const project = (options:import('@deepseek-ai/dsh-llm').GenerateOptions) => {
+        if (!worker?.activeRequest) return options
+        const result=worker.history.project(options,worker.activeRequest)
+        inheritRequestView(options.messages,result.messages)
+        return result
+      }
+      if (reuse) reuse.bind(agent,false,project)
+      else agentCtx.on('llm/stream',async function* (options,next) {
+        if (options.sessionId!==agent.id || options.purpose!==undefined || (options as {observerView?:boolean}).observerView) {
+          yield* next()
+          return
+        }
+        yield* agentCtx.llm.stream({...project(options),observerView:true} as typeof options)
+      })
       agentCtx.on('agent/pre-step', async (step,next) => {
         const decision = await next()
         if (decision.kind !== 'reject' && step.agent === agent && worker?.activeRequest && ctx.voiceAgentTasks.acceptsGuidance(agent)) {
@@ -697,33 +714,35 @@ export class ScreenWorker {
       }
       if (agent.model.current()?.provider !== model.provider || agent.model.current()?.model !== model.model || agent.model.current()?.reasoningEffort !== model.reasoningEffort) agent.model.select(model)
       // 仅在实际受托目标集合变化时隔离旧范围；普通批次不重写历史前缀。
-      const scope = digest(body.history_scope ?? rows.map((row,index)=>[ids[index],row.capture_cycle_id ?? record(row.assignment).device_id]).sort())
+      const targets = body.history_scope ?? rows.map((row,index)=>[ids[index],row.capture_cycle_id ?? record(row.assignment).device_id]).sort()
+      const scope = digest(targets)
+      this.history.select(targets)
       const reset = this.historyScope !== scope
       if (reset) {
         if (this.historyScope!==undefined && this.resetComputer) {
           try {await this.resetComputer(agent)}
           catch(error){agent.ctx.logger.warn(`原受托电脑程序环境回收尚未确认 ${String(error)}`)}
         }
-        this.assignments.clear()
-        await agent.runMaintenance(async () => {
-          const session = agent.session
-          const nodes = [...session.surface.nodes]
-          if (nodes.length && session.eventAt(nodes[0]!)?.type === 'system/message') nodes.shift()
-          if (nodes.length) session.append('user/message',createBridgeUserMessage([{type:'text',text:'受托观察范围已切换。'}]),
-            {surfaceOp:{op:'replace',startSeq:nodes[0]!,endSeq:nodes.at(-1)!},sourceEventSeqs:nodes})
-        })
+        // 仅过期实例退出后续投影，不能连带抹掉同组成员的历史。
+        for (const id of this.stableBatches.keys())
+          if (!Array.isArray(targets) || !targets.some(pair=>Array.isArray(pair) && String(pair[0])===id)) this.stableBatches.delete(id)
         appendPluginRecord(agent.session,'plugin:asonai/observation-scope',{child:String(agent.id),scope})
         this.historyScope = scope
       }
       if (this.closed) throw new Error('观察任务已停止。')
       const packets = rows.flatMap((row,index)=>{
-        const id=ids[index]!, task=this.requests.get(id)!, identity=digest([row.assignment_revision,task.assignment])
-        const changed=this.assignments.get(id)!==identity
+        const id=ids[index]!, task=this.requests.get(id)!
+        const {focus,wake_voice_when,wake_root_when,record_display,task_id:_id,region_status:_status,
+          region_details:_details,regions:_regions,capture_revision:_revision,...target} = task.assignment
         const receipt=record(row.application_receipt)
+        const facts={...record(row.settled)}
+        if (Array.isArray(row.action_updates)) for (const update of row.action_updates) {
+          facts[String(record(update).receipt_id)] = {动作结果变化:actionChange(update)}
+        }
         return [
-          ...(changed ? [{type:'text' as const,text:JSON.stringify({
-            task_id:id, '根代理委派':task.assignment})}] : []),
-          ...(receipt.error || receipt.needs_root || receipt.translation_unmatched || receipt.translation_count || receipt.pending_translation_ids || record(receipt.display).state==='rejected'
+          ...this.history.append(id,facts,{focus,wake_voice_when,wake_root_when,record_display}),
+          ...(Object.keys(target).length ? [{type:'text' as const,text:JSON.stringify({task_id:id,当前采集范围:target})}] : []),
+          ...(receipt.error || receipt.needs_root || receipt.translation_unmatched || record(receipt.display).state==='rejected'
             ? [{type:'text' as const,text:JSON.stringify({task_id:id,'上次程序应用回执':applicationSummary(receipt)})}] : []),
           ...materialBlocks(row,id,task.audioAvailable),
         ]
@@ -732,7 +751,6 @@ export class ScreenWorker {
       const result = await this.ctx.voiceAgentTasks.run(agent, body.request_id, body,
         createBridgeUserMessage(packets,body.request_id), contract,
         () => !this.closed && !controller.signal.aborted && this.activeRequest === body.request_id, controller.signal, () => this.changes = this.submittedChanges(grouped))
-      rows.forEach((row,index)=>this.assignments.set(ids[index]!,digest([row.assignment_revision,this.requests.get(ids[index]!)!.assignment])))
       for (const [index,id] of ids.entries()) {
         const task=this.requests.get(id)!, row=rows[index]!, settled=record(grouped ? record(result)[id] : result)
         if (!this.ownsRequest(task.request)) continue

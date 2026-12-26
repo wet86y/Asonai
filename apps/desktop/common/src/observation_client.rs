@@ -48,10 +48,10 @@ impl CaptureRegion {
             Some(v) if v == "local" => true,
             _ => return Err("选区检测方式应为 scene（场景）或 local（局部）".into()),
         };
-        let focus = parse_focus(color, tolerance, local)?;
+        legacy_color(color, tolerance, local)?;
         let region: Self = serde_json::from_value(geometry).map_err(|_| "观察选区字段无效")?;
         region.bounds([0, 0, 1, 1])?;
-        Ok((region, if local { Detection::Local { focus } } else { Detection::Scene }))
+        Ok((region, if local { Detection::Local } else { Detection::Scene }))
     }
 
     pub(crate) fn bounds(self, bounds: [i32; 4]) -> Result<[i32; 4], String> {
@@ -94,26 +94,16 @@ impl CaptureRegion {
     }
 }
 
-pub(crate) fn parse_focus(color: Option<Value>, tolerance: Option<Value>, local: bool) -> Result<Option<([u8; 3], u8)>, String> {
-    Ok(match color {
-            Some(_) if !local => return Err("专注色仅用于局部检测".into()),
-            Some(value) => {
-                let hex = value.as_str().and_then(|v| v.strip_prefix('#'))
-                    .filter(|v| v.len() == 6 && v.bytes().all(|b| b.is_ascii_hexdigit()))
-                    .ok_or("专注色应为 #RRGGBB（六位十六进制红绿蓝）")?;
-                let [_, r, g, b] = u32::from_str_radix(hex, 16)
-                    .map_err(|_| "专注色数值无效")?.to_be_bytes();
-                let delta = match tolerance {
-                    Some(v) => v.as_u64().filter(|&n| n <= 127)
-                        .ok_or("专注色容差应为 0 至 127 的整数")? as u8,
-                    None => 32,
-                };
-                Some(([r, g, b], delta))
-            }
-            None if tolerance.is_some() => return Err("颜色容差需要专注色".into()),
-            None => None,
-    })
-
+// 旧配对端的历史选区仍可读取，颜色字段不进入新配置或选帧策略。
+fn legacy_color(color: Option<Value>, tolerance: Option<Value>, local: bool) -> Result<(), String> {
+    if color.is_none() && tolerance.is_none() { return Ok(()); }
+    if local && color.as_ref().and_then(Value::as_str).is_some_and(|s|
+        s.len() == 7 && s.starts_with('#') && s[1..].bytes().all(|b| b.is_ascii_hexdigit()))
+        && tolerance.is_none_or(|v| v.as_u64().is_some_and(|n| n <= 127)) {
+        Ok(())
+    } else {
+        Err("旧版选区配置无效".into())
+    }
 }
 
 fn parse_watch_regions(value: &Value) -> Result<Vec<Value>, String> {
@@ -132,7 +122,7 @@ fn parse_watch_regions(value: &Value) -> Result<Vec<Value>, String> {
         let tolerance = fields.remove("color_tolerance");
         match algorithm.as_ref().and_then(Value::as_str) {
             Some("scene" | "adaptive") if explicit => {
-                parse_focus(color.clone(), tolerance.clone(), algorithm.as_ref().is_some_and(|a| a == "adaptive"))?;
+                legacy_color(color, tolerance, algorithm.as_ref().is_some_and(|a| a == "adaptive"))?;
             }
             None if !explicit && algorithm.is_none() && color.is_none() && tolerance.is_none() => (),
             _ => return Err("区域须统一指定 scene（场景）或 adaptive（自适应）算法".into()),
@@ -143,8 +133,6 @@ fn parse_watch_regions(value: &Value) -> Result<Vec<Value>, String> {
         }
         geometry["name"] = json!(name);
         if let Some(a) = algorithm { geometry["algorithm"] = a; }
-        if let Some(c) = color { geometry["focus_color"] = c; }
-        if let Some(t) = tolerance { geometry["color_tolerance"] = t; }
         Ok(geometry)
     }).collect()
 }
@@ -1295,7 +1283,8 @@ mod tests {
         let rows=parse_watch_regions(&json!([{ "name":"full","algorithm":"scene" },
             {"name":"subtitle","algorithm":"adaptive","focus_color":"#ffaa00","color_tolerance":18,"x":12,"y":30,"width":90,"height":12,"reference_width":120,"reference_height":60}])).unwrap();
         assert!(rows[0].get("x").is_none());
-        assert_eq!(rows[1]["focus_color"],"#ffaa00");
+        assert!(rows[1].get("focus_color").is_none() && rows[1].get("color_tolerance").is_none());
+        assert_eq!(rows[1]["algorithm"],"adaptive");
         for invalid in [json!([{"name":"scene","algorithm":"scene","focus_color":"#ffffff"}]),
             json!([{"name":"scene","algorithm":"scene","width":100}]),
             json!([{"name":"scene","algorithm":"scene"},{"name":"old","x":0,"y":0,"width":1,"height":1,"reference_width":1,"reference_height":1}])] {
@@ -1390,13 +1379,13 @@ mod tests {
             CaptureRegion::observation(&region)
         };
         assert_eq!(parse(json!({"detection":"scene"})).unwrap().1, Detection::Scene);
-        assert_eq!(parse(json!({"detection":"local"})).unwrap().1, Detection::Local { focus: None });
+        assert_eq!(parse(json!({"detection":"local"})).unwrap().1, Detection::Local);
         let (region, mode) = parse(json!({"focus_color":"#00AaFf"})).unwrap();
         assert_eq!(region, plain);
-        assert_eq!(mode, Detection::Local { focus: Some(([0, 170, 255], 32)) });
+        assert_eq!(mode, Detection::Local);
         for tolerance in [0, 127] {
             assert_eq!(parse(json!({"detection":"local","focus_color":"#ff1100","color_tolerance":tolerance})).unwrap().1,
-                Detection::Local { focus: Some(([255, 17, 0], tolerance)) });
+                Detection::Local);
         }
         for invalid in [json!({"detection":"auto"}), json!({"detection":null}), json!({"focus_color":null}),
             json!({"focus_color":"#FFF"}), json!({"focus_color":"#12345X"}), json!({"focus_color":"ABCDEF"}),
@@ -1413,7 +1402,7 @@ mod tests {
     }
 
     #[test]
-    fn focused_capture_sends_only_selected_colors_transitions_and_retains_original_image() {
+    fn legacy_capture_uses_adaptive_transitions_and_retains_original_image() {
         struct Strip { index: u64, idle: bool }
         impl CaptureSource for Strip {
             fn capture(&mut self) -> Result<Option<ObservationFrame>, String> {
@@ -1425,7 +1414,7 @@ mod tests {
                 self.index += 1;
                 self.idle = matches!(n, 0 | 2);
                 if n >= 6 { return Ok(None); }
-                let mut rgb = vec![30 + 20 * n as u8; OBSERVATION_WIDTH * OBSERVATION_HEIGHT * 3];
+                let mut rgb = vec![30 + 3 * n as u8; OBSERVATION_WIDTH * OBSERVATION_HEIGHT * 3];
                 if (2..5).contains(&n) {
                     for y in 280..285 {
                         let start = (y * OBSERVATION_WIDTH + 520) * 3;
@@ -1461,7 +1450,7 @@ mod tests {
             frames[0]["device_time_us"].as_u64().unwrap()
         }).collect::<Vec<_>>();
         assert_eq!(times, [1_000_000, 1_166_666, 1_416_665]);
-        assert_eq!(delivery.images[1].metadata["frames"][0]["via"], "focus_color");
+        assert_eq!(delivery.images[1].metadata["frames"][0]["via"], "local");
         // 无帧后仅变背景不留帧，真实变化不跨无帧区间继承时间覆盖。
         for pair in delivery.images.iter().collect::<Vec<_>>().windows(2) {
             assert_ne!(pair[0].metadata["segment_id"], pair[1].metadata["segment_id"]);

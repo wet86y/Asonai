@@ -259,6 +259,16 @@ export class VoiceAgentTasks {
     if (admission !== undefined && admission !== hash || saved && saved.digest !== hash) throw new Error('同编号任务的冻结正文不一致。')
     if (saved) {
       if (!await this.ctx.sessions.flush(agent.session)) throw new Error('原任务回执等待落盘确认。')
+      if (saved.protocol === 2) {
+        // 退役的待补译意图只在读取旧回执时剥离，不恢复调度。
+        const clean = (value:unknown) => {
+          if (!value || typeof value !== 'object') return value
+          const {pending_translation_ids: _obsolete,...rest} = record(value)
+          return rest
+        }
+        return contract.parse(record(input).tasks === undefined ? clean(saved.value)
+          : Object.fromEntries(Object.entries(record(saved.value)).map(([id,value])=>[id,clean(value)])))
+      }
       return contract.parse(saved.value)
     }
     const failed = index.failed.get(id)

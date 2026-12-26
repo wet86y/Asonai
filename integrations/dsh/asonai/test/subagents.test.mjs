@@ -143,16 +143,19 @@ test('连续观察25批仅追加增量，委派不重复，任务槽暂时没有
     assert.doesNotMatch(JSON.stringify(submit),/唯一最终结构化结果|checkpoint/u)
     assert.match(JSON.stringify(submit),/finding_ref/u)
     const inputs=messages.filter(x=>x.source?.kind==='plugin:voice-agent-task')
-    assert.equal(inputs.length,index+1)
     const assignments=inputs.flatMap(x=>x.content).filter(x=>x.text?.includes('根代理委派'))
     assert.equal(assignments.length,Math.min(2,index+1))
-    assert.deepEqual(assignments.map(x=>JSON.parse(x.text)['根代理委派'].existing_main_view),regions.slice(0,Math.min(2,index+1))
-      .map(region=>({name:'既有主画面（历史配置）',...region,说明:'原主裁切仍生效，改用独立区域请由根代理引导原任务。',detection:'element_changes'})))
-    assert.doesNotMatch(JSON.stringify(assignments),/"region"|"watch_regions"|"algorithm"|"detection":"local"/u)
-    assert.equal(messages.filter(x=>x.role==='assistant').length,index)
-    assert.equal(messages.filter(x=>x.role==='tool').length,index)
-    assert.match(JSON.stringify(inputs.at(-1)),new RegExp('材料序号-'+index+'。','u'))
-    if(index) assert.ok(JSON.stringify(messages).includes('正式记录-'+(index-1)+'。'))
+    assert.deepEqual(assignments.map(x=>JSON.parse(x.text)['根代理委派'].focus),Array(Math.min(2,index+1)).fill('测试观察'))
+    assert.doesNotMatch(JSON.stringify(assignments),/existing_main_view|focus_color|color_tolerance|regions/u)
+    const target=JSON.parse(inputs.at(-1).content.find(p=>p.text?.includes('当前采集范围')).text)
+    assert.deepEqual(target.当前采集范围.existing_main_view,{name:'既有主画面（历史配置）',...bounds,
+      说明:'原主裁切仍生效，改用独立区域请由根代理引导原任务。',detection:'element_changes'})
+    assert.equal(messages.filter(x=>x.role==='assistant'||x.role==='tool').length,0)
+    const visible=JSON.stringify(inputs)
+    assert.equal((visible.match(/材料序号-/gu)??[]).length,1)
+    assert.match(visible,new RegExp('材料序号-'+index+'。','u'))
+    assert.equal((visible.match(/正式记录-/gu)??[]).length,Math.max(index-1,0))
+    if(index>1) assert.ok(visible.includes('正式记录-'+(index-2)+'。'))
     return [report({finding:'正式记录-'+index+'。',status:'running'},'submit-'+index)]
   })
   const f=await fixture(t,steps,undefined,true)
@@ -160,6 +163,7 @@ test('连续观察25批仅追加增量，委派不重复，任务槽暂时没有
     const slot=String(1+index%2)
     const body={request_id:'continuous-'+index,observation_protocol:2,assignment_revision:1,step_number:index+1,
       history_scope:[['1','target1'],['2','target2']],capture_cycle_id:'capture-'+slot,
+      ...(index>1?{settled:{['continuous-'+(index-2)]:{发现:['正式记录-'+(index-2)+'。']}}}:{}),
       assignment:{task_id:slot,focus:'测试观察',region:regions[index%2]},model_policy:{requires_images:false},transcripts:[{text:'材料序号-'+index+'。'}]}
     assert.equal((await f.worker.step(body,f.parent)).finding,'正式记录-'+index+'。')
   }
@@ -178,7 +182,8 @@ test('观察模型只读到本步可读进度和卡片结果变化，内部序�
     assert.deepEqual(status['画面']['最新'],{时刻:'2025-12-31T23:59:59.600Z',距本步秒:0.4})
     assert.equal(status['结构']['本批序号'],7)
     assert.equal(status['程序音字幕'],'关闭')
-    assert.deepEqual(packet['动作结果变化'],[{动作:'展示卡片',投递编号:15,状态:'设备已显示'}])
+    assert.deepEqual(JSON.parse(message.content.find(p=>p.text?.includes('动作结果变化')).text)
+      .已确认观察结果.动作结果变化,{动作:'展示卡片',投递编号:15,状态:'设备已显示'})
     assert.doesNotMatch(JSON.stringify(packet),/已消费序号|已就绪序号|internal-receipt/u)
     const tool=name=>options.tools.find(item=>item.name===name)
     assert.match(tool('wake_root').description,/证据及待处理事项/u)
@@ -209,12 +214,12 @@ test('同一观察会话按双路精修可用性撤下或恢复音频工具参�
     const system=JSON.stringify(options.messages.filter(row=>row.role==='system').at(-1))
     assert.equal(system.includes('程序音字幕'),available)
     const inputs=options.messages.filter(row=>row.source?.kind==='plugin:voice-agent-task')
-    assert.equal(inputs.length,index+1)
+    assert.equal(inputs.length,Math.min(index+1,2))
     const packet=JSON.stringify(inputs.at(-1))
     assert.equal(packet.includes('capture_audio'),available)
     assert.equal(packet.includes('程序音字幕'),available)
     assert.equal(packet.includes('字幕正文-'+index),available)
-    if(index===2) assert.match(JSON.stringify(inputs[1]),/字幕正文-1/u)
+    if(index===2) assert.doesNotMatch(JSON.stringify(inputs),/字幕正文-1/u)
     assert.ok(options.tools.some(tool=>tool.name==='wake_voice'))
     assert.ok(options.tools.some(tool=>tool.name==='wake_root'))
     return [report({status:'running'})]
@@ -263,14 +268,16 @@ test('观察代理在整体画面不足时调整局部跟踪，下一步仍使�
   assert.deepEqual(f.observedActions[0].args,{watch_regions:regions.map(({detection,...row})=>({...row,algorithm:'adaptive'}))})
 })
 
-test('新观察区域通过旧传输字段发送，字幕正式提交保留来源及待补译图片编号',async t=>{
+test('新观察区域通过旧传输字段发送，字幕正式提交按格号或时间指认当批来源',async t=>{
   const regions=[{name:'场景',detection:'scene_changes'},{name:'字幕',detection:'element_changes',relative_to:'字幕',x:2,y:4,width:80,height:20,reference_width:100,reference_height:40}]
-  const translations=[{at:'2026-12-21T10:10:12+08:00',text:'你好',source_id:'asset-1'},{at:'2026-12-21T10:10:14+08:00',text:'再见'}]
+  const translations=[{cell:2,text:'你好',source_id:'图1'},{at:'2026-12-21T10:10:14+08:00',text:'再见'}]
   const f=await fixture(t,[options=>{
     const capture=options.tools.find(tool=>tool.name==='observation_capture')
     assert.deepEqual(capture.parameters.properties.regions.items.required,['name','detection'])
     assert.ok(capture.parameters.properties.regions.items.properties.relative_to)
-    assert.ok(options.tools.find(tool=>tool.name==='structured_output').parameters.properties.translations)
+    const fields=options.tools.find(tool=>tool.name==='structured_output').parameters.properties
+    assert.ok(fields.translations.items.properties.cell)
+    assert.equal(fields.pending_translation_ids,undefined)
     const packets=options.messages.filter(row=>row.source?.kind==='plugin:voice-agent-task').flatMap(row=>row.content)
     const packet=JSON.parse(packets.find(part=>part.text?.includes('本步观察状态')).text)
     assert.deepEqual(packet['本步观察状态']['region_details（区域实际几何）'],{字幕:{width:80,height:20}})
@@ -278,13 +285,13 @@ test('新观察区域通过旧传输字段发送，字幕正式提交保留来�
     assert.equal(packet['本批程序音字幕（外部资料）'][0].source_id,'audio:cycle:7')
     assert.equal(packet['本批程序音字幕（外部资料）'][0]['采集时间（UTC协调世界时）'],'2026-01-01T00:00:00.000Z')
     return [{name:'observation_capture',id:'unified-region',arguments:{regions}}]
-  },()=>[report({status:'running',translations,pending_translation_ids:['asset-2']})]],undefined,true)
+  },()=>[report({status:'running',translations})]],undefined,true)
   const result=await f.worker.step({request_id:'translate',observation_protocol:2,assignment_revision:1,step_number:1,
     assignment:{task_id:'1',focus:'实时字幕翻译'},model_policy:{requires_images:false},
     observation_state:{本步时间:1767225601,watch_region_details:{字幕:{width:80,height:20}},watch_region_status:{字幕:{changes:2,method:'stroke'}}},
     transcripts:[{cycle_id:'cycle',sequence:7,from:1767225600,to:1767225601,text:'字幕原文'}]},f.parent)
   assert.deepEqual(f.observedActions[0].args,{watch_regions:regions.map(({detection,...row})=>({...row,algorithm:detection==='scene_changes'?'scene':'adaptive'}))})
-  assert.deepEqual(result,{status:'running',finding:null,translations,pending_translation_ids:['asset-2']})
+  assert.deepEqual(result,{status:'running',finding:null,translations})
   assert.equal(f.observedActions.length,1)
 })
 
@@ -1094,4 +1101,131 @@ test('合批按编号独立应用结果，无发现空值不产生通知，完�
   assert.deepEqual(contract.parse({'1':{...none,status:'completed'},'3':value}),{'1':null,'3':value})
   assert.equal(contract.safeParse({'1':{...none,wake:'root'},'3':{...none,status:'blocked'}}).success,false)
   assert.deepEqual(modelSchema(contract).required,['1','3'])
+})
+
+test('观察委派按内容追加并按任务恢复，压缩期间改派保留新要求和后到事实',async t=>{
+  const {ObserverHistory}=await import(new URL('shared/observer-history.js',build))
+  const checks = [
+    ['翻译人名',null],['翻译人名','结果甲'],['正式译文','结果乙'],['正式译文',null],
+  ]
+  const f=await fixture(t,checks.map((_,index)=>options=>{
+    const visible=JSON.stringify(options.messages.filter(m=>m.role!=='system'))
+    assert.equal((visible.match(/翻译人名/gu)??[]).length,1)
+    assert.equal((visible.match(/正式译文/gu)??[]).length,index>=2?1:0)
+    assert.equal((visible.match(/结果甲/gu)??[]).length,index>=1?1:0)
+    assert.equal((visible.match(/结果乙/gu)??[]).length,index>=2?1:0)
+    assert.equal((visible.match(/瞬时状态/gu)??[]).length,1)
+    assert.doesNotMatch(visible,/不应入账|ASONAI_OBSERVER_ENTRY/u)
+    return [report({finding:'不应入账',status:'running'},'formal-'+index)]
+  }),undefined,true)
+  const scope=[['1','one'],['2','two']]
+  const session=f.worker.handle.agent.session
+  const history=new ObserverHistory(session)
+  let prepared,end
+  for(const [index,[focus,fact]] of checks.entries()){
+    const body={request_id:'job-'+index,step_number:index+1,assignment_revision:index+1,history_scope:scope,
+      assignment:{task_id:'1',focus,capture_revision:index,watch_region_status:{字幕:{changes:index}}},
+      ...(fact?{settled:{['s'+index]:{发现:[fact]}}}:{}),observation_protocol:2,model_policy:{requires_images:false},
+      transcripts:[{text:'瞬时状态'+index}]}
+    await f.worker.step(body,f.parent)
+    if(index===1){
+      history.select(scope)
+      assert.equal(history.append('1',{s1:{发现:['结果甲']}},{focus}).length,0)
+      const messages=session.surface.nodes.map(seq=>session.deriveEventMessage(session.eventAt(seq))).filter(Boolean)
+      prepared=history.summaryInput(messages)
+      assert.doesNotMatch(JSON.stringify(prepared.facts),/瞬时状态|翻译人名|不应入账/u)
+      assert.match(JSON.stringify(prepared.facts),/结果甲/u)
+      end=session.surface.nodes.at(-1)
+    }
+  }
+  const published=history.publish(prepared.finish('保留术语。\n后续待核。'),end)
+  const active=session.surface.nodes.filter(seq=>seq>end).map(seq=>session.deriveEventMessage(session.eventAt(seq))).filter(Boolean)
+  const checkpoint={role:'user',content:published}
+  const projected=JSON.stringify(history.project({messages:[checkpoint,...active]},'下一批').messages)
+  assert.doesNotMatch(projected,/翻译人名|结果甲|瞬时状态|不应入账/u)
+  assert.match(projected,/保留术语。 后续待核。.*结果乙.*正式译文/u)
+  const next=history.summaryInput([checkpoint,...active])
+  const compacted=next.finish('术语已确认')
+  const other=history.append('2',{s4:{发现:['其他任务']}},{focus:'观察进度'})
+  history.select([['1','restarted'],['2','two']])
+  const after=history.project({messages:[{role:'user',content:[...compacted,...other]}]},'下一批')
+  assert.doesNotMatch(JSON.stringify(after),/术语已确认|正式译文/u)
+  assert.match(JSON.stringify(after),/其他任务.*观察进度/u)
+})
+
+test('被取消批次已入历史时恢复真实版本，检查点事件号倒序不误删委派',async()=>{
+  const {ObserverHistory}=await import(new URL('shared/observer-history.js',build))
+  const events=new Map()
+  const session={surface:{nodes:[],contentGeneration:0},eventAt:seq=>events.get(seq),deriveEventMessage:event=>event.data}
+  const history=new ObserverHistory(session)
+  const scope=[['1','same']]
+  const insert=(seq,content)=>{
+    session.surface.nodes.push(seq)
+    events.set(seq,{type:'user/message',data:{role:'user',content}})
+  }
+  history.select(scope)
+  insert(1,history.append('1',{},{focus:'甲'}))
+  history.select(scope)
+  insert(2,history.append('1',{receipt:{发现:['已受理']}},{focus:'乙'}))
+  history.select(scope)
+  const back=history.append('1',{receipt:{发现:['已受理']}},{focus:'甲'})
+  assert.equal(back.length,1)
+  assert.match(back[0].text,/甲/u)
+  assert.doesNotMatch(back[0].text,/已受理/u)
+  insert(3,back)
+  const summary=history.summaryInput([...events.values()].map(e=>e.data)).finish('进度')
+  session.surface.nodes=[]
+  session.surface.contentGeneration++
+  insert(30,summary)
+  insert(12,[])
+  history.select(scope)
+  assert.deepEqual(history.append('1',{},{focus:'甲'}),[])
+  assert.deepEqual(history.publish(summary,12),summary)
+  const live=new ObserverHistory(session,()=> 'active')
+  insert(31,[])
+  events.get(31).data.source={kind:'plugin:voice-agent-task',task:'active'}
+  events.set(32,{type:'assistant/message'})
+  events.set(33,{type:'tool/result'})
+  session.surface.nodes.push(32,33)
+  assert.deepEqual(live.closedRange(30,33),{start:30,end:12})
+  assert.equal(live.closedRange(31,33),undefined)
+})
+
+test('旧版观察回执恢复时只忽略补译意图，不重开推理',async t=>{
+  const f=await fixture(t,[],undefined,true)
+  const agent=f.worker.handle.agent
+  const body={request_id:'stored-old',observation_protocol:2,assignment_revision:1,step_number:1,
+    assignment:{task_id:'1',focus:'旧会话'},model_policy:{requires_images:false}}
+  const prior={finding:'已入账',status:'running',translations:[{at:'2026-01-02T15:04:05+08:00',text:'旧译文'}]}
+  appendPluginRecord(agent.session,'plugin:asonai/agent-result',{child:String(agent.id),id:body.request_id,
+    digest:digest(body),protocol:2,value:{...prior,pending_translation_ids:['old-image']}})
+  assert.deepEqual(await f.worker.step(body,f.parent),prior)
+  assert.equal(f.requests.length,0)
+})
+
+test('观察占用只按可见历史增量计算，忽略原图、原始字幕与提交工具记录',async()=>{
+  const {ObserverHistory}=await import(new URL('shared/observer-history.js',build))
+  const rows=[]
+  let reads=0
+  const session={surface:{nodes:[],contentGeneration:0},eventAt:seq=>rows[seq],
+    deriveEventMessage:event=>{reads++;return event.data}}
+  const insert=(role,content)=>{
+    session.surface.nodes.push(rows.length)
+    rows.push({type:role+'/message',data:{role,content}})
+  }
+  const history=new ObserverHistory(session),meter={estimateMessage:message=>JSON.stringify(message.content).length}
+  history.select([['1','one']])
+  insert('system',[{type:'text',text:'固定开头'}])
+  insert('user',[...history.append('1',{},{focus:'翻译'}),{type:'text',text:'索引'.repeat(120000)}])
+  insert('assistant',[{type:'text',text:'候选输出'.repeat(500)}])
+  const before=history.measure(meter,[]).totalTokens
+  assert.ok(before>0 && before<300)
+  assert.equal(history.measure(meter,[]).totalTokens,before)
+  assert.equal(reads,3)
+  insert('user',[{type:'text',text:'已退出的原始字幕'}])
+  assert.equal(history.measure(meter,[]).totalTokens,before)
+  assert.equal(reads,4)
+  insert('user',history.append('1',{accepted:{译文:['已确认译文']}},{focus:'翻译'}))
+  assert.ok(history.measure(meter,[]).totalTokens>before)
+  assert.equal(reads,5)
 })

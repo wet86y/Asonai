@@ -183,3 +183,74 @@ fn automatic_filter_retains_repeated_uniform_colored_status_transitions() {
         assert!(!filter.push(pixels).unwrap().changed);
     }
 }
+
+#[test]
+fn changing_small_indicators_survive_a_fixed_dominant_color_and_motion() {
+    for swap in [false, true] {
+        let mut filter = AutoFilter::new(88, 36).unwrap();
+        let mut extra = 0;
+        for step in 0..60 {
+            let mut rgb = rectangle(88,36,44,10,32,16,[0,0,220]);
+            let red = step == 20 || (30..45).contains(&step);
+            for y in 10..14 {
+                for x in 8..12 {
+                    let p = (y * 88 + x) * 3;
+                    rgb[p..p+3].copy_from_slice(if red { &[255,0,0] } else { &[0,255,0] });
+                    if swap {
+                        rgb[p+48..p+51].copy_from_slice(if red { &[0,255,0] } else { &[255,0,0] });
+                    }
+                }
+            }
+            let p = 28 * 88 * 3 + 50*3;
+            rgb[p..p+36].fill(if step%2 == 0 {60} else {160});
+            let keep = filter.push(&rgb).unwrap().changed;
+            if matches!(step, 0|20|21|30|45) { assert!(keep,"第 {step} 帧的灯态丢失"); }
+            else if keep { extra += 1; }
+        }
+        assert!(extra <= 2, "持续闪烁的背景不应淹没灯态变化");
+    }
+}
+
+#[test]
+fn consecutive_small_light_transitions_keep_the_final_state() {
+    let mut filter = AutoFilter::new(64,36).unwrap();
+    for (index,color) in [[0,255,0],[255,0,0],[0,255,0],[255,0,0],[255,0,0]].into_iter().enumerate() {
+        let frame = rectangle(64,36,8,10,4,4,color);
+        assert_eq!(filter.push(&frame).unwrap().changed, index < 4);
+    }
+}
+
+#[test]
+fn moving_patch_does_not_mask_an_independent_flash_or_final_position() {
+    let mut filter = AutoFilter::new(128,64).unwrap();
+    let mut extras = 0;
+    for step in 0..26 {
+        let mut frame = rectangle(128,64,step.min(24)*4,5,12,12,[246;3]);
+        if step == 12 {
+            for y in 36..40 { frame[(y*128+16)*3..(y*128+20)*3].fill(255); }
+        }
+        let keep = filter.push(&frame).unwrap().changed;
+        if matches!(step,0|12|13|25) { assert!(keep,"第 {step} 帧未保留"); }
+        else if keep { extras += 1; }
+    }
+    assert!(extras <= 4);
+}
+
+#[test]
+fn edge_jitter_is_symmetric_but_isolated_lines_are_evidence() {
+    for background in [0,255] {
+        for existing in [false,true] {
+            let mut filter=AutoFilter::new(64,36).unwrap();
+            for (step,extra) in [false,true,false].into_iter().enumerate() {
+                let mut frame=vec![background;64*36*3];
+                for y in 10..24 {
+                    let i=(y*64+15)*3;
+                    if existing { frame[i-9..i].fill(255-background); }
+                    if extra { frame[i..i+3].fill(255-background); }
+                }
+                let changed = filter.push(&frame).unwrap().changed;
+                assert_eq!(changed,step == 0 || !existing);
+            }
+        }
+    }
+}
