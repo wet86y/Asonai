@@ -397,6 +397,7 @@ test('连续工具步骤复用冻结观察材料，历史页独立持有租约�
   const first = await runtime.project(input)
   const history = await runtime.history('child', 'batch', 'history-call', {at:'',start:'2026-12-10T00:00:00Z',end:'2026-12-10T00:01:00Z',offset:0,limit:1}, new AbortController().signal)
   assert.equal(history.images.length, 1)
+  assert.equal(history.cycle_id, 'cycle')
   await runtime.history('child', 'batch', 'history-call', {at:'',start:'2026-12-10T00:00:00Z',end:'2026-12-10T00:01:00Z',offset:0,limit:1}, new AbortController().signal)
   const second = await runtime.project({ ...input, messages: [...input.messages, {role:'assistant',content:[{type:'text',text:'先查材料'}]}] })
   assert.equal(second.options.messages.at(-1).content.filter(part=>part.type==='image').length, 1)

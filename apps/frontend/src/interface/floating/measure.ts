@@ -25,7 +25,8 @@ export async function decodeImage(image: HTMLImageElement, signal: AbortSignal) 
         timeout = setTimeout(() => reject(new Error('图片加载超时。')), 3000)
       }),
     ])
-  } catch {
+  } catch (error) {
+    if (error instanceof Error && error.message === '图片加载超时。') throw error
     throw new Error('图片加载失败，请检查图片地址。')
   } finally {
     clearTimeout(timeout)

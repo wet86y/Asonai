@@ -909,7 +909,16 @@ node integrations/dsh/asonai/test-source.mjs test/subagents.test.mjs test/screen
 
 ## 统一图文与窗口预览
 
-运行 `npm run frontend:check-layout -- --scene=display,progress,approval`（展示、后台进展和审批布局验收）。展示场景使用合成像素验证画布绘制、预览与图文上下顺序、六四分区和会话半高。默认视口为 1200×680、960×540、840×540。报告与截图位于 `.local/cache/reports/frontend-dialog-layout`（本机布局报告目录）。
+运行 `npm run frontend:check-layout -- --scene=display`（展示区浏览器验收）。展示场景使用合成像素验证画布绘制、预览与图文上下顺序、六四分区和会话半高，再用正式展示组件解码 480×270 像素的测试图，核对图片原始尺寸及 `visible`（已显示）回执。默认视口为 1200×680、960×540、840×540。报告与截图位于 `.local/cache/reports/frontend-dialog-layout`（本机布局报告目录）。涉及后台进展与审批布局时使用 `--scene=display,progress,approval`（三场景联测）。
+
+按[图片来源协议](../architecture/websocket-protocol.md#桌面图文展示)核对下列场景。浏览器夹具提供合成图片字节，客户端原生读盘和跨设备传输另按[桌面现场清单](desktop-acceptance.md#现场检查清单)验收。
+
+| 场景 | 合格条件 |
+| --- | --- |
+| 客户端文件与服务端文件 | 用带空格、中文和括号的同名测试文件，分别核对绝对路径、相对路径与 `server:`（服务端来源前缀）。本机读图不向服务端回传文件，服务端分块仅送到当前交互窗口。 |
+| 会话附件和观察原图 | 框选或完成观察后切换画面，再取回原图。核对原件内容，切换会话后旧引用应失效。 |
+| 失败与替换 | 覆盖缺图、非图片文件、加载中清除、窗口拒绝和更换交互设备。失败保留原卡，已失效的图片不覆盖新卡，拒绝后停止剩余分块。 |
+| 根代理回执 | 按同一窗口代次和投递编号区分 `submitted`（已受理）与 `visible`（已显示）。失败时后续步骤能读取原因，回执本身不唤醒空闲根代理。 |
 
 原生专项 `official_preview_synthetic_window`（官方捕获临时窗口测试）需在可交互桌面显式运行，并传入 `--ignored`（运行默认忽略的现场测试）。它仅捕获本进程创建的测试窗口，分别核对同机像素和异机图片编码，不向其他设备发送画面。
 

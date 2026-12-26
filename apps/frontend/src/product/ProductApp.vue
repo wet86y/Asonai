@@ -99,7 +99,9 @@ if (desktop.available && desktop.listen) {
 // 主工作台持有唯一语音实时连接，子窗口只接收原生宿主的展示请求。
 const displayMode = ref<FloatingDisplayMode | null>(null)
 const surface = computed(() => displayMode.value?.enabled ? 'floating' : activePage.value)
-const display = useDisplaySession(surface, receipt => controls.voice.reportFloatingDisplay(receipt))
+const display = useDisplaySession(surface, receipt => controls.voice.reportFloatingDisplay(receipt),
+  source => desktop.floatingWindow?.<ArrayBuffer>({ ...source, kind: 'display_image' })
+    ?? Promise.reject(new Error('当前窗口无法读取本机图片。')))
 const { measure, candidate, card } = display
 const preview = ref<Preview|null>(null)
 const jump = ref('')

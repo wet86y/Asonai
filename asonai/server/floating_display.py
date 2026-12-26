@@ -8,6 +8,7 @@ from time import monotonic
 from ..agent.display_decision import DisplayDecision
 from ..core.events import event
 from ..devices.manager import Target
+from .display_images import image_reference, prepare_image
 
 log = logging.getLogger(__name__)
 
@@ -46,6 +47,7 @@ class FloatingDisplaySession:
         self._observation: ObservationCard | None = None  # 最新仍有效的观察卡。
         self._active_observation: ObservationCard | None = None  # 当前设备投递的观察归属。
         self._background = set()
+        self._ready_image = None  # 只持有当前窗口尚未取走的编码图片，不写入事件历史。
 
     @staticmethod
     def _notify(callback, delivery, status, reason=None):
@@ -81,6 +83,7 @@ class FloatingDisplaySession:
             self._notify(card.callback, card.delivery, status, reason)
 
     def _reset_observation(self, reason):
+        self._ready_image = None
         self._discard_observation("superseded", reason)
         self._active_observation = None
 
@@ -249,22 +252,54 @@ class FloatingDisplaySession:
         self.feedback = ""
         self._receipt_callback = on_receipt
         self._notify_receipt("pending")
-        timing = {}
+        self._ready_image = None
+        reference = image_reference(decision.content)
+        conversation = self.runtime.conversation.conversation_id
+        posting = self._send(target, conversation, turn_id, delivery, decision, observation, reference)
+        if reference is None:
+            await posting
+        else:
+            self._background_publish(posting)
+        return delivery
+
+    def send_image(self, delivery, send):
+        """仅当前定向窗口可以消费一次，分块发送不占用语音事件转发任务。"""
+        if delivery != self._delivery or self._ready_image is None:
+            return
+        encoded, self._ready_image = self._ready_image, None
+        self._background_publish(send(encoded))
+
+    async def _send(self, target, conversation, turn_id, delivery, decision, observation, reference):
+        fields = {}
+        if reference is not None:
+            try:
+                fields, encoded = await prepare_image(self.runtime, target, conversation, reference)
+            except (OSError, KeyError):
+                fields, encoded = {"image_error": "无法读取展示图片，请核对文件或归档图片编号。"}, None
+            except (ValueError, RuntimeError) as exc:
+                fields, encoded = {"image_error": str(exc)}, None
+            except Exception:
+                log.exception("display.image_prepare_failed")
+                fields, encoded = {"image_error": "展示图片准备失败。"}, None
+            if (delivery != self._delivery or target != self.target()
+                    or conversation != self.runtime.conversation.conversation_id):
+                return
+            self._ready_image = encoded
         if observation is not None:
-            timing["remaining_ms"] = max(0, math.floor((observation.deadline - monotonic()) * 1000))
+            fields["remaining_ms"] = max(0, math.floor((observation.deadline - monotonic()) * 1000))
         try:
             await self.runtime.bus.publish(event(
                 "display.command", turn_id, _display_connection=target.connection_id,
-                _display_target=target.binding.__dict__, _display_conversation=self.runtime.conversation.conversation_id,
+                _display_target=target.binding.__dict__, _display_conversation=conversation,
                 _display_clear=not bool(decision.content),
                 generation=target.generation, delivery=delivery,
                 content=decision.content, duration_seconds=decision.duration_seconds,
-                **timing,
+                **fields,
             ))
         except Exception as error:
             if self._delivery == delivery:
-                if observation is not None:
-                    self._notify_receipt("failed", str(error))
+                self._ready_image = None
+                self._notify_receipt("failed", str(error))
                 self._receipt_callback = None
                 self._status = "failed"
                 if self._observation is observation:
@@ -272,7 +307,6 @@ class FloatingDisplaySession:
                 elif observation is None and self._observation is not None:
                     self._background_publish(self._restore_observation(delivery))
             raise
-        return delivery
 
     def accepts_command(self, connection_id: str, payload: dict) -> bool:
         """发送前复核原设备、窗口及投递；清屏只清原窗，不重选目标。"""
@@ -290,6 +324,7 @@ class FloatingDisplaySession:
         target = self.target()
         return bool(target and target.connection_id == connection_id and target.binding == binding
                     and target.generation == payload.get("generation") and self._delivery == payload.get("delivery")
+                    and ("image" not in payload or self._status == "pending")
                     and self.runtime.conversation.conversation_id == payload.get("_display_conversation"))
 
     def receive(self, connection_id: str, payload: dict) -> bool:
@@ -309,7 +344,7 @@ class FloatingDisplaySession:
             return False
         self.feedback = {
             "visible": "图文已经显示。", "cleared": "图文已经收起。", "expired": "图文展示已到期。",
-            "rejected": "上一条图文无法加载或排版，仍可在需要时缩短内容或更换为可用的图片地址。",
+            "rejected": "上一条图文无法加载或排版。" + (reason or "请核对图片来源或缩短正文。"),
         }[status]
         self._notify_receipt(status, reason)
         if status in {"expired", "rejected", "cleared"}:

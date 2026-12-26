@@ -4373,7 +4373,19 @@ def create_app(runtime: SessionRuntime, *, lifespan: Any = None,
                     return {"result": "stale", "reason": "图文请求所属语音会话已变化。"}
                 if target is None:
                     return {"result": "unavailable", "reason": "当前交互设备没有展示连接。"}
-                delivery = await display.submit(target, conversation_id, None, decision)
+                settled = False
+
+                def acknowledge(row):
+                    nonlocal settled
+                    if (settled or row["status"] == "pending" or runtime.shadow_session is not session
+                            or conversation_id != runtime.conversation.conversation_id):
+                        return
+                    settled = True
+                    # 回执随根代理下一步领取，归因原操作，不单独唤醒。
+                    runtime.history.commit_runtime_context("display_receipt", {
+                        **row, "generation": target.generation, "root_cause": payload["request_id"]})
+
+                delivery = await display.submit(target, conversation_id, None, decision, on_receipt=acknowledge)
                 if delivery is None:
                     return {"result": "unavailable", "reason": "展示连接已变化。"}
                 return {"result": "accepted", "status": "submitted",
@@ -6370,14 +6382,8 @@ def create_app(runtime: SessionRuntime, *, lifespan: Any = None,
                         await writer.send_json(sequencer.envelope(event("conversation.image", request_id=message["request_id"],
                             conversation_id=cid, attachment_id=aid, error="图片不属于当前会话或已失效")))
                     else:
-                        encoded = item["base64"]
-                        chunk_size = 64 * 1024
-                        total = (len(encoded) + chunk_size - 1) // chunk_size
-                        for index in range(total):
-                            await writer.send_json(sequencer.envelope(event("conversation.image", request_id=message["request_id"],
-                                conversation_id=cid, attachment_id=aid, index=index, total=total,
-                                mime_type=item["mime_type"], data=encoded[index * chunk_size:(index + 1) * chunk_size])))
-                            await asyncio.sleep(0)
+                        await _send_image_chunks(writer, sequencer, cid, aid, item["mime_type"], item["base64"],
+                                                 request_id=message["request_id"])
                 elif command in {VoiceSocketCommand.SESSION_START, VoiceSocketCommand.SESSION_STOP}:
                     if device is None:
                         if hasattr(runtime, "set_assistant_enabled"):
@@ -6501,11 +6507,12 @@ class _VoiceSocketWriter:
         self.websocket = websocket
         self.lock = asyncio.Lock()
 
-    async def send_json(self, payload: dict[str, Any], *, allowed=None) -> None:
+    async def send_json(self, payload: dict[str, Any], *, allowed=None) -> bool:
         async with self.lock, asyncio.timeout(3.0):
             if allowed is not None and not allowed():
-                return
+                return False
             await self.websocket.send_json(payload)
+            return True
 
     async def close(self, *, code: int) -> None:
         try:
@@ -6513,6 +6520,18 @@ class _VoiceSocketWriter:
                 await self.websocket.close(code=code)
         except Exception:
             pass
+
+
+async def _send_image_chunks(writer, sequencer, cid, aid, mime, encoded, *, request_id, allowed=None):
+    """同一图片分块协议。展示推送绑定原交互目标，普通会话取图沿用请求编号。"""
+    chunk_size = 64 * 1024
+    total = (len(encoded) + chunk_size - 1) // chunk_size
+    for index in range(total):
+        packet = event("conversation.image", request_id=request_id, conversation_id=cid, attachment_id=aid,
+                       index=index, total=total, mime_type=mime, data=encoded[index * chunk_size:(index + 1) * chunk_size])
+        if not await writer.send_json(sequencer.envelope(packet), allowed=allowed):
+            return
+        await asyncio.sleep(0)
 
 
 async def _forward_events(websocket: Any, subscription: Any, sequencer: ProtocolSequencer, connection_id: str | None = None, display=None) -> None:
@@ -6535,7 +6554,12 @@ async def _forward_events(websocket: Any, subscription: Any, sequencer: Protocol
             else:
                 logger.debug("websocket.event type=%s input_id=%s", value.type, value.payload.get("input_id") or value.turn_id)
             if allowed is not None:
-                await websocket.send_json(sequencer.envelope(value), allowed=allowed)
+                if not await websocket.send_json(sequencer.envelope(value), allowed=allowed):
+                    continue
+                if image := value.payload.get("image"):
+                    display.send_image(value.payload["delivery"], lambda encoded: _send_image_chunks(
+                        websocket, sequencer, image["conversation_id"], image["attachment_id"],
+                        image["mime_type"], encoded, request_id=image["attachment_id"], allowed=allowed))
             else:
                 await websocket.send_json(sequencer.envelope(value))
     except asyncio.CancelledError:

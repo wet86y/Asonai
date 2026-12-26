@@ -193,7 +193,9 @@ try {
     })()`)
     assert.ok(layout.fits && layout.chat>0 && Math.abs(layout.display-layout.chat)<=2 && Math.abs(layout.split-.6)<.02,JSON.stringify(layout))
     await screenshot(`display-${width}x${height}.png`)
-    checks.push(`统一展示 ${width}×${height}：预览、图文和聊天分区`)
+    const picture = await evaluate('window.__UI_LAYOUT__.showPicture()')
+    assert.deepEqual(picture, {status:'visible',reason:null,width:480,height:270})
+    checks.push(`统一展示 ${width}×${height}：预览、图文和聊天分区、本机图片解码与可见回执`)
   }
   for (const [width, height] of selectedScenes.includes('progress') ? viewports([[1200, 680], [960, 540]]) : []) {
     await viewport(width, height)

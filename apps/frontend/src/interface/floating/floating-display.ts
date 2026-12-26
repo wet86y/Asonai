@@ -1,4 +1,5 @@
 import type { ApprovalDecision, ApprovalPrompt } from '../approval'
+import type { ImageSource } from '../image-channel'
 
 export interface ProjectedCard {
   id: number // 投递编号
@@ -75,7 +76,7 @@ export const DISPLAY_BOUNDS = { width: 256, height: 160 }
 export const APPROVAL_HEIGHT = 192 // APPROVAL_HEIGHT（审批卡片高度）：预留操作详情、设备标识与独立按钮行。
 export const NOTICE_HEIGHT = 44
 
-/** resolveFloatingImage（解析展示图片）：只接受公开图片使用的加密地址。 */
+/** resolveFloatingImage（解析远程直链）。受管图片与本机文件由正式主窗在排版前解析。 */
 export function resolveFloatingImage(reference: string) {
   let source: URL
   try { source = new URL(reference) } catch { throw new Error('请使用有效的加密图片直链。') }
@@ -91,6 +92,16 @@ export interface FloatingDisplayMode {
   generation: number // generation（模式代次）。
 }
 
+export interface LocalDisplayImage {
+  path: string // 展示设备磁盘路径
+  device_id: string // 展示设备编号
+  core_session_id: string // 服务端运行身份
+  workspace_id: string // 登记工作区编号
+  scope_id: string // 目录物理身份
+  connection_generation: number // 连接代次
+  executor_generation: number // 执行器代次
+}
+
 /** FloatingDisplayDelivery（核心投递）：空正文和空时长代表取消。 */
 export interface FloatingDisplayDelivery {
   generation: number // generation（模式代次）。
@@ -98,6 +109,9 @@ export interface FloatingDisplayDelivery {
   content: string | null // content（已提交的图文正文）。
   duration_seconds: number | null // duration_seconds（展示时长）。
   remaining_ms?: number // remaining_ms（观察卡原到期时间的剩余毫秒）。
+  image?: Omit<ImageSource, 'preview_url'> // 服务端随投递推送的图片
+  local_image?: LocalDisplayImage // 仅在展示设备上读取的图片
+  image_error?: string // 图片准备失败的原因
 }
 
 /** FloatingDisplayReceipt（桌面回执）：只返回展示结果及失效原因。 */
@@ -128,13 +142,15 @@ export function parseFloatingDisplay(content: string, resolveImage: (reference: 
   for (const line of content.split(/\r?\n/)) {
     const source = line.trim()
     if (!source) continue
-    const image = /^!\[([^\]]*)\]\((\S+)\)$/.exec(source)
+    const image = /^!\[([^\]]*)\]\((.+)\)$/.exec(source)
     if (image) {
       if (picture || image[2]!.includes('![')) throw new Error('每条展示最多允许一张图片。')
       picture = true
       const description = image[1]!.trim()
       characters += Array.from(description).length
-      blocks.push({ kind: 'image', src: resolveImage(image[2]!), description })
+      const reference = image[2]!.trim()
+      blocks.push({ kind: 'image', src: resolveImage(reference.startsWith('<') && reference.endsWith('>')
+        ? reference.slice(1, -1) : reference), description })
       continue
     }
     if (source.includes('![')) throw new Error('请把图片放在单独一行。')

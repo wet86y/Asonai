@@ -6,6 +6,11 @@ import { GENERATED_ROOT_PREFIX, GENERATED_COMPUTER_GUIDANCE } from './generated-
 type Step = NonNullable<AssembleContext['toolStep']>
 type Role = 'root' | 'observer' | 'delegate'
 
+/** 根代理与观察代理共用图文来源语法。 */
+export const displayImageGuidance = '单张图片独占一行 ![图注](来源)。原图直接用 observation:周期号/拼图编号（观察归档的 cycle_id 和 asset_id）' +
+  '或 attachment:附件编号（会话图，截屏编号加 -local 局部或 -global 全局）。文件用展示设备的绝对路径或工作区相对路径，服务端文件加 server: 前缀。' +
+  '也支持已有 HTTPS（加密网络）图片直链。展示本地图片无需上传图床、重截或配置证书。'
+
 // 两个角色共用选择原则；矩形、面积与颜色取值只在工具参数中定义。
 const regionChoice = 'regions（观察区域列表）中，每区按目标选 detection（变化检测方式）。' +
   '看整体画面、转场或操作过程用 scene_changes（场景变化检测）；看固定位置的字幕、数值或图标用 element_changes（视觉元素变化检测）。' +

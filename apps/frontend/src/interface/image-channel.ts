@@ -1,11 +1,19 @@
-import type { ImageAttachment } from '../types'
+/** ImageSource（图片传输描述）：会话附件与主动推送的展示图片共用校验和内存引用。 */
+export interface ImageSource {
+  conversation_id: string // 所属会话
+  attachment_id: string // 图片编号
+  bytes: number // 图片原始字节数
+  mime_type: string // 图片媒体类型
+  sha256: string // 原件内容摘要
+  preview_url?: string // 演示图地址
+}
 
 /** 图片沿用当前会话连接；缓存仅保存正在显示的内存对象地址。 */
 let send: ((conversationId: string, attachmentId: string) => boolean) | undefined
-type Pending = { parts: Map<number, string>; total: number; descriptor: ImageAttachment; resolve: (url: string) => void; reject: (e: Error) => void; timer: ReturnType<typeof setTimeout> }
+type Pending = { parts: Map<number, string>; total: number; descriptor: ImageSource; resolve: (url: string) => void; reject: (e: Error) => void; timer: ReturnType<typeof setTimeout>; pushed: boolean }
 const pending = new Map<string, Pending>()
 const cache = new Map<string, { url: string; refs: number; promise?: Promise<string> }>()
-const keyOf = (a: ImageAttachment) => `${a.conversation_id}\u0000${a.attachment_id}`
+const keyOf = (a: ImageSource) => `${a.conversation_id}\u0000${a.attachment_id}`
 const reconnectListeners = new Set<() => void>()
 /** onImageReconnect（取图恢复通知）：成功图片保留，失败项重发。 */
 export function onImageReconnect(listener: () => void) { reconnectListeners.add(listener); return () => { reconnectListeners.delete(listener) } }
@@ -23,7 +31,7 @@ export function clearImageChannel() {
   cache.clear()
 }
 
-export function acquireImage(a: ImageAttachment): Promise<string> {
+export function acquireImage(a: ImageSource, pushed = false): Promise<string> {
   if (a.preview_url) return Promise.resolve(a.preview_url)
   const key = keyOf(a)
   const existing = cache.get(key)
@@ -33,15 +41,15 @@ export function acquireImage(a: ImageAttachment): Promise<string> {
   row.promise = new Promise<string>((resolve, reject) => {
     const fail = (message: string) => { pending.delete(key); cache.delete(key); reject(new Error(message)) }
     const timer = setTimeout(() => fail('图片加载超时，请重试'), 15000)
-    pending.set(key, { parts: new Map(), total: 0, descriptor: a, resolve, reject, timer })
-    if (!send?.(a.conversation_id, a.attachment_id)) { clearTimeout(timer); fail('图片连接尚未就绪') }
+    pending.set(key, { parts: new Map(), total: 0, descriptor: a, resolve, reject, timer, pushed })
+    if (!pushed && !send?.(a.conversation_id, a.attachment_id)) { clearTimeout(timer); fail('图片连接尚未就绪') }
   }).then(url => { row.url = url; return url })
   return row.promise
 }
 
 /** acquireImageLease（图片持有凭据）：释放只作用于本次缓存，断线前的引用不能误释放重连后的图片。 */
-export function acquireImageLease(a: ImageAttachment) {
-  const url = acquireImage(a) // url（本次图片加载结果）。
+export function acquireImageLease(a: ImageSource, pushed = false) {
+  const url = acquireImage(a, pushed) // url（本次图片加载结果）。
   const key = keyOf(a), owner = a.preview_url ? undefined : cache.get(key) // key（图片身份）；owner（本次实际持有的缓存条目）。
   let released = false // released（凭据是否已释放）：重复收尾不重复扣除引用。
   return {
@@ -54,7 +62,7 @@ export function acquireImageLease(a: ImageAttachment) {
   }
 }
 
-export function releaseImage(a: ImageAttachment) {
+export function releaseImage(a: ImageSource) {
   const key = keyOf(a), row = cache.get(key)
   if (!row || --row.refs > 0) return
   if (row.url) URL.revokeObjectURL(row.url)
@@ -69,7 +77,8 @@ export async function acceptImageChunk(p: Record<string, unknown>) {
   const owner = cache.get(key)
   const fail = (message: string) => { clearTimeout(job.timer); if (pending.get(key) === job) pending.delete(key); if (cache.get(key) === owner) cache.delete(key); job.reject(new Error(message)) }
   if (p.error) { fail(String(p.error)); return }
-  if (!Number.isInteger(p.index) || !Number.isInteger(p.total) || Number(p.total) < 1 || Number(p.total) > 1024
+  const maxParts = job.pushed ? Math.ceil(job.descriptor.bytes / 49152) : 1024 // 每个展示分块可还原 48 KiB（千二进制字节）。
+  if (!Number.isInteger(p.index) || !Number.isInteger(p.total) || Number(p.total) < 1 || Number(p.total) > maxParts
     || Number(p.index) < 0 || Number(p.index) >= Number(p.total) || typeof p.data !== 'string' || p.data.length > 65536
     || p.mime_type !== job.descriptor.mime_type || (job.total && job.total !== p.total)) { fail('图片分块格式无效'); return }
   job.total = Number(p.total); job.parts.set(Number(p.index), p.data)

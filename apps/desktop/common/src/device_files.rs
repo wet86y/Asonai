@@ -15,6 +15,31 @@ const MAX_LIST_ENTRIES: usize = 200; // MAX_LIST_ENTRIES（单次目录清单返
 pub struct DeviceFileManager;
 
 impl DeviceFileManager {
+    /// 客户端展示只把图片字节交给本机主窗，不把文件内容传回服务端。
+    pub fn display_image(path: &Path) -> Result<Vec<u8>, String> {
+        use std::io::Read;
+        // 本机图片不能让网络共享路径触发系统的远端文件访问。
+        #[cfg(windows)]
+        if !matches!(path.components().next(), Some(Component::Prefix(prefix))
+            if matches!(prefix.kind(), std::path::Prefix::Disk(_))) {
+            return Err("请使用本机磁盘上的图片路径。".into());
+        }
+        validate_transfer_source(path, u64::MAX)?;
+        let mut file = fs::File::open(path).map_err(|_| "无法打开本机展示图片。")?;
+        let mut header = [0; 12];
+        file.read_exact(&mut header).map_err(|_| "展示文件不是可读取的图片。")?;
+        if !(header.starts_with(b"\x89PNG\r\n\x1a\n") || header.starts_with(b"\xff\xd8\xff")
+            || header.starts_with(b"GIF87a") || header.starts_with(b"GIF89a")
+            || header.starts_with(b"BM") || header.starts_with(b"\0\0\x01\0")
+            || (header.starts_with(b"RIFF") && &header[8..] == b"WEBP")
+            || &header[4..] == b"ftypavif" || &header[4..] == b"ftypavis") {
+            return Err("本机展示文件不是可识别的图片。".into());
+        }
+        let mut bytes = header.to_vec();
+        file.read_to_end(&mut bytes).map_err(|_| "本机展示图片读取失败。")?;
+        Ok(bytes)
+    }
+
     /// execute（执行文件任务）：路径必须绝对且各级现存项不能是链接。
     pub fn execute(
         &self,
@@ -253,6 +278,23 @@ pub(crate) fn validate_transfer_target_parent(path: &Path) -> Result<(), String>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn display_image_reads_local_bytes_without_a_control_channel_roundtrip() {
+        let root = std::env::temp_dir().join(format!("asonai-display-{}-{}", std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        fs::create_dir(&root).unwrap();
+        let path = root.join("展示 (1).png");
+        let mut image = b"\x89PNG\r\n\x1a\n".to_vec();
+        image.resize(MAX_READ_BYTES + 1, 0);
+        fs::write(&path, &image).unwrap();
+        assert_eq!(DeviceFileManager::display_image(&path).unwrap(), image);
+        fs::write(&path, b"this is not an image").unwrap();
+        assert!(DeviceFileManager::display_image(&path).is_err());
+        assert!(DeviceFileManager::display_image(&root).is_err());
+        fs::remove_file(path).unwrap();
+        fs::remove_dir(root).unwrap();
+    }
 
     #[test]
     fn file_operations_require_absolute_paths_and_reject_large_reads() {

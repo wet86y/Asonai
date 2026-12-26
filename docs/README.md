@@ -25,7 +25,7 @@
 | 设备连接、配对及远程业务 | [设备层合同](architecture/devices.md)、[设备操作指南](guides/device-connection.md)、[分布式设备架构](architecture/distributed-device-runtime.md)、[远程代理网页](architecture/remote-dsh-console.md)、[局域网版本同步](architecture/lan-version-sync.md) |
 | 文档结构、代理指令及提示词维护 | [文档维护与代理指引](development/documentation.md) |
 | 答复根代理主动提出的动作 | [界面与语音答复](guides/dsh-console.md#答复动作询问)、[询问的生命周期](architecture/root-agent-runtime.md#一次动作询问)、[专项验收](testing/operations-and-quality.md#动作询问验收) |
-| 在工作台和悬浮窗查看图文与操作画面 | [展示位置与计时](guides/desktop-application.md#图文与窗口预览)、[跨设备预览](guides/device-window-control.md#查看正在操作的窗口)、[展示协议](architecture/websocket-protocol.md#桌面图文展示)、[专项验收](testing/operations-and-quality.md#统一图文与窗口预览) |
+| 在工作台和悬浮窗展示本机、服务端或观察归档图片 | [图片来源与展示位置](guides/desktop-application.md#图文与窗口预览)、[图片引用与传输](architecture/websocket-protocol.md#桌面图文展示)、[根代理展示回执](architecture/bridge-2.0-protocol.md#后台图文展示)、[跨设备窗口预览](guides/device-window-control.md#查看正在操作的窗口)、[专项验收](testing/operations-and-quality.md#统一图文与窗口预览) |
 | 双击发送文字或图片，按住说话或拖选截图 | [操作与示例](guides/screen-input.md#快捷文字输入)、[快捷键录制](guides/screen-input.md#录制框选快捷键)、[截图选区与发送](guides/screen-input.md#选区与发送) |
 | 主动输入的交付与验证 | [语音关联与代理交付](architecture/agent-dispatch.md#主动文字与同轮语音)、[文字及选图协议](architecture/websocket-protocol.md#主动文字输入)、[截图协议](architecture/websocket-protocol.md#本机主动框选)、[自动化回归](testing/operations-and-quality.md#主动框选与截屏验收)、[桌面验收](testing/desktop-acceptance.md#共用快捷键验收) |
 | 在工作台浏览、缩放及拖动会话图片 | [图片查看操作及历史范围](guides/screen-input.md#工作台图片查看)、[图片查看器验收](testing/operations-and-quality.md#工作台图片查看器验收) |

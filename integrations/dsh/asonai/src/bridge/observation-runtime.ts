@@ -285,7 +285,7 @@ export class VoiceObservationRuntime {
       this.snapshots!.set(sessionId + ':' + requestId + ':history:' + callId + ':' + randomUUID(), { sessionId, binding: batch.binding, cycle: batch.cycle,
         points: [], assets, images, held: true, historyCall: callId, audioAvailable,
         ...(audioAvailable ? {subtitles: Array.isArray(pinned.subtitles) ? pinned.subtitles : []} : {}), dispose })
-      return JSON.parse(JSON.stringify({ ...status, assets, images: [...images.values()], retention: persistent ? 'session' : 'batch', next_offset: result.next_offset ?? null })) as Record<string, Json>
+      return JSON.parse(JSON.stringify({ ...status, cycle_id:cycleId, assets, images: [...images.values()], retention: persistent ? 'session' : 'batch', next_offset: result.next_offset ?? null })) as Record<string, Json>
     } catch (error) { await dispose(); throw error }
   }
 

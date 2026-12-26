@@ -1,5 +1,5 @@
 import { observerTools } from '../shared/desktop-contract.js'
-import { rolePrompt } from '../shared/tool-guidance.js'
+import { displayImageGuidance, rolePrompt } from '../shared/tool-guidance.js'
 /** 根直属的屏幕观察代理。持久会话保留原始记录，正式历史连续追加，批内按步领取新增材料。 */
 import { inlineRoute, hasCycleImages, hasObserverHistoryImages, streamInline } from './inline-observation.js'
 import { MINIMAX_MODEL, MINIMAX_ROUTE } from './minimax.js'
@@ -497,7 +497,7 @@ export class ScreenWorker {
       agentCtx.tools.register(textAction(defineTool({ name:'show_floating_display',
         description:'直接更新本任务的普通观察卡片，无需先清除。实时字幕逐句提交后由程序更新卡片。正文和图注合计最多500字符，无图最多6行，有图最多3行文字，折行也算。最多一张图片，独占一行。临时被覆盖后仍有效的最新卡片会自动恢复。实际显示以设备回执为准。',
         parameters:{task_id:taskParameter,content_ref:contentRefParameter,
-          content:{type:'string',required:true,description:'正文可用开头的 # 标题、- 列表、**加粗**。图片仅用已有的 ![图注](HTTPS 加密图片直链)。含链接和标记的原始输入最多4096个 UTF-16（统一字符编码）单元，可见内容仍限500字符。'},
+          content:{type:'string',required:true,description:'正文可用开头的 # 标题、- 列表、**加粗**。' + displayImageGuidance + '含链接和标记的原始输入最多4096个 UTF-16（统一字符编码）单元，可见内容仍限500字符。'},
           duration_seconds:{type:'integer',description:'duration_seconds（展示时长），5至60秒。',required:true}},
         output:actionOutput, execute:(args,exec)=>act('show_floating_display',args,exec),
       })))
@@ -548,7 +548,7 @@ export class ScreenWorker {
             offset: { type: 'integer', description: '默认0，仅时间区间或最近秒数续页用 next_offset（下一页起点）。' },
             limit: { type: 'integer', description: 'limit（每页材料数），1至8，默认8。' } },
           output: { schema: { type: 'object', additionalProperties: true }, render: (_args, value: Record<string, Json>) => [
-            { type: 'text' as const, text: JSON.stringify(publicObservation({ assets: value.assets, next_offset: value.next_offset,
+            { type: 'text' as const, text: JSON.stringify(publicObservation({ cycle_id:value.cycle_id, assets: value.assets, next_offset: value.next_offset,
               material: value.material, items: value.items, retention: value.retention, query_status: value.query_status })) },
             ...(Array.isArray(value.images) ? value.images.map(raw => {
               const image = record(raw)

@@ -183,6 +183,23 @@ def test_running_root_reads_passive_exchange_and_confirms_only_written_batch():
     asyncio.run(scenario())
 
 
+def test_display_receipt_reaches_next_root_step_without_waking_idle_root():
+    async def scenario():
+        box, calls = mailbox()
+        frame = {"revision": 1, "kind": "display_receipt", "origin": "runtime",
+                 "content": {"root_cause": "card-1", "delivery": 8, "status": "visible"}}
+        box.session.latest_context = lambda since: {"frames": [frame] if since == 0 else []}
+        box.observe(1, ShadowContextFrame(**frame))
+        advance(box, 8)
+        await settled(box)
+        assert not calls and box.pending == 0
+        assert box.step_exchange(box.session, 1, "root")["frames"] == [frame]
+        confirm_write(box, 1)
+        assert not box.step_exchange(box.session, 1, "root")["frames"]
+
+    asyncio.run(scenario())
+
+
 def test_reenable_requires_new_eligible_input():
     async def scenario():
         box, calls = mailbox()

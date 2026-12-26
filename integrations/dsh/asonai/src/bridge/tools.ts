@@ -15,6 +15,7 @@ import { record as importRecord } from '../shared/json-record.js'
 import { installObservationTools } from './observation-tools.js'
 import { executionId } from '../shared/execution-identity.js'
 import { contextHeading } from '../shared/voice-context-rendering.js'
+import { displayImageGuidance } from '../shared/tool-guidance.js'
 import { publicSelectionParts } from '../shared/selection-context.js'
 
 function toolOutput(display=false) {
@@ -162,7 +163,7 @@ export function installRootTools(agentCtx: Context, binding: Binding): void {
   }))
   agentCtx.tools.register(defineTool({
     name: 'show_floating_display',
-    description: '同一批次只有一个展示槽，请合并成一次调用。向当前交互设备投递一屏图文，语音暂停时也可使用。投递不可用时，不重复调用，继续原任务并通过当前场景的语音回传工具报告结果。新内容通过排版校验后替换现有卡片，回合继续执行。正文支持开头一个 # 标题、段落、- 短列表、**强调**，最多一张独占一行的 ![图注](HTTPS 图片直链)。正文和图注最多 500 字符，无图最多六个排版行，有图最多三个文字排版行，折行也计入。submitted（已投递）回执表示请求已进入展示链路，实际显示由窗口回执确认。',
+    description: '同一批次只有一个展示槽，请合并成一次调用。向当前交互设备投递一屏图文，语音暂停时也可使用。投递不可用时，不重复调用，继续原任务并通过当前场景的语音回传工具报告结果。新内容通过排版校验后替换现有卡片，回合继续执行。正文支持开头一个 # 标题、段落、- 短列表、**强调**。' + displayImageGuidance + '正文和图注最多 500 字符，无图最多六个排版行，有图最多三个文字排版行，折行也计入。submitted（已投递）只表示已受理。实际显示以对应投递编号的 visible（已显示）窗口回执为准，失败原因随后续上下文送达。',
     parameters: {
       content: { type: 'string', description: '图文正文，需在固定紧凑卡片内完整摆放。图片地址计入传输额度，整体最多 4096 个 UTF-16（统一字符编码）单元，正文和图注共用 500 字符额度。', required: true },
       duration_seconds: { type: 'integer', description: '初始展示时间，5～60 秒；鼠标关注和移开续时由展示窗口处理。', required: true },

@@ -140,6 +140,16 @@ pub enum Action {
     PreviewVisibility {id:u64, visible:bool}, // 预览区域是否可见
     PreviewDrawn { id:u64, sequence:u64 }, // 已完成画布绘制并经过显示帧的回执
     PreviewFrame { id:u64, after:u64 }, // 接收端只可取当前预览的下一帧
+    #[cfg(feature = "ssh-device")]
+    DisplayImage {
+        path: String, // path（交互设备的图片绝对路径）
+        device_id: String, // device_id（展示设备编号）
+        core_session_id: String, // core_session_id（服务端运行身份）
+        workspace_id: String, // workspace_id（登记工作区编号）
+        scope_id: String, // scope_id（目录物理身份）
+        connection_generation: u64, // connection_generation（设备连接代次）
+        executor_generation: u64, // executor_generation（执行器代次）
+    },
     Projection { generation:u64, id:u64, state:String }, // 正式图文呈现回执
     SetNotifications {
         generation: u64,
@@ -1137,6 +1147,23 @@ pub async fn floating_window_command(
     action: Action,
 ) -> Result<tauri::ipc::Response, String> {
     product_trusted(&window, &desktop)?;
+    #[cfg(feature = "ssh-device")]
+    if let Action::DisplayImage {path, device_id, core_session_id, workspace_id, scope_id, connection_generation, executor_generation} = action {
+        if window.label() != "main" { return Err("仅正式主窗口可取得本机展示图片。".into()); }
+        // 设备重连或服务端更换后，数字代次有可能相同。复用原配对通道身份，不发起探测。
+        let current = desktop.remote_task_channel.lock().map_err(|_| "设备通道状态不可用。")?
+            .as_ref().is_some_and(|channel| channel.running.load(Ordering::Acquire)
+                && channel.device_id == device_id && channel.core_session_id == core_session_id);
+        if !current { return Err("本机图片所属配对连接已失效。".into()); }
+        let executor = desktop.device_execution.clone();
+        let bytes = tauri::async_runtime::spawn_blocking(move || {
+            if executor.scope_changed(&workspace_id, &scope_id, connection_generation, executor_generation)?.is_some() {
+                return Err("展示图片所属工作区已变化。".to_string());
+            }
+            asonai_desktop_common::device_files::DeviceFileManager::display_image(std::path::Path::new(&path))
+        }).await.map_err(|error| error.to_string())??;
+        return Ok(tauri::ipc::Response::new(bytes))
+    }
     #[cfg(feature="ssh-device")]
     if let Action::PreviewVisibility{id,visible}=action {
         if window.label()!="main" {return Err("仅主窗口可调整预览".into())}

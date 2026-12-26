@@ -1120,6 +1120,9 @@ export function useAsonai(options: UseAsonaiOptions = {}) {
       } else if (typeof content === 'string' && typeof duration_seconds === 'number' && Number.isInteger(duration_seconds)) {
         const remaining = payload.remaining_ms
         floatingDisplayDelivery.value = { generation, delivery, content, duration_seconds,
+          image: payload.image as FloatingDisplayDelivery['image'],
+          local_image: payload.local_image as FloatingDisplayDelivery['local_image'],
+          image_error: typeof payload.image_error === 'string' ? payload.image_error : undefined,
           ...(isNonNegativeInteger(remaining) ? { remaining_ms: remaining } : {}) }
       }
       return

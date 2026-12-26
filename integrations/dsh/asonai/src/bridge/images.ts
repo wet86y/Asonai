@@ -76,7 +76,7 @@ export function registerVoiceImageSummaryGuard(ctx: Context, bindings: Map<strin
 
 /** frameKey（消息身份）：修订号标识观察事件，摘要只用于校验及字节去重。 */
 export const frameKey = (binding: Binding, frame: Json) => contextFrameKey(binding.epoch, frame)
-export const exchangeKinds = new Set(['user_selection', 'user_text', 'user_input', 'asr_refinement', 'delivered_speech', 'delivery_interruption', 'root_action_reply', 'observation_notice'])
+export const exchangeKinds = new Set(['user_selection', 'user_text', 'user_input', 'asr_refinement', 'delivered_speech', 'delivery_interruption', 'root_action_reply', 'observation_notice', 'display_receipt'])
 
 /** 只有正式用户消息可以作为主语音交流的写入回执。 */
 export function knownUserFrames(binding: Binding, refresh = false): Map<string, string> {

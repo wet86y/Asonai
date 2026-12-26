@@ -188,6 +188,10 @@ export function renderContextFrame(frame: Json): string {
         任务编号: content.task_id, 任务实例: content.instance, 观察目标: content.focus,
         记录序号: content.event_seq, 采集范围: publicObservation(content.ranges), 发现: content.text,
       })
+    case 'display_receipt':
+      return '展示窗口回执（设备结果，非用户指令）：' + JSON.stringify({
+        窗口代次:content.generation, 投递编号:content.delivery, 状态:content.status, 原因:content.reason,
+      })
     case 'root_action_reply':
       return `用户对本次动作询问的决定：${JSON.stringify(value.content)}`
     case 'delivery_interruption':

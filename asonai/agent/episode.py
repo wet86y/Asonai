@@ -27,7 +27,7 @@ from .prompts import (
 from .options import AgentOptions
 from .listening import ListeningRequests
 from .context_audit import projection_metrics, queue_context_snapshot
-from .display_decision import DISPLAY_RULES
+from .display_decision import DISPLAY_IMAGE_RULES, DISPLAY_RULES
 from .decision_envelope import (
     Action, ActionContractError, DecisionEnvelope, EnvelopeError, SpeechDecision, SpeechDecisionEnvelopeStream,
     envelope_error_diagnostics, json_structure_fingerprint,
@@ -4038,7 +4038,8 @@ class AgentEpisodeRuntime(ScreenInputMixin, DeferredSpeechMixin, AgentContextMix
             feedback = display.feedback if display_target is not None else ""
             display_prompt = DISPLAY_RULES
             if self.interaction:
-                display_prompt = ("display（展示动作）可用，正文支持简短标题、列表、加粗和一张已有加密直链图片。最多500字，无图6行有图3行，5至60秒。")
+                display_prompt = ("display（展示动作）可用，正文支持简短标题、列表、加粗。最多500字，无图6行有图3行，5至60秒。"
+                                  + DISPLAY_IMAGE_RULES)
             if feedback:
                 display_prompt += " 上一条展示状态：" + feedback
             display_context["floating_display_prompt"] = display_prompt

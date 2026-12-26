@@ -3,7 +3,7 @@ from copy import deepcopy
 
 # 用户终稿、同轮精修、已播报、播报中断、动作询问答复。
 EXCHANGE_KINDS = frozenset({"user_selection", "user_text", "user_input", "asr_refinement", "delivered_speech",
-                            "delivery_interruption", "root_action_reply", "observation_notice"})
+                            "delivery_interruption", "root_action_reply", "observation_notice", "display_receipt"})
 
 
 def input_committed(emit, turn_id, text, metadata):

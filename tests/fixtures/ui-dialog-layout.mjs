@@ -2,6 +2,8 @@
 import { createApp, h, nextTick, ref } from 'vue'
 import AppUpdateCard from '../../apps/frontend/src/interface/AppUpdateCard.vue'
 import WorkbenchDisplay from '../../apps/frontend/src/product/WorkbenchDisplay.vue'
+import { useDisplaySession } from '../../apps/frontend/src/product/useDisplaySession'
+import FloatingDisplayDocument from '../../apps/frontend/src/interface/floating/FloatingDisplayDocument.vue'
 import Workbench from '../../apps/frontend/src/interface/Workbench.vue'
 import UiDialog from '../../apps/frontend/src/interface/UiDialog.vue'
 import FloatingDisplayWindow from '../../apps/frontend/src/interface/floating/FloatingDisplayWindow.vue'
@@ -125,7 +127,27 @@ createApp({
   setup() {
     provideProductContext(useHotwordSettings(() => {}))
     const components = useLocalComponentsDemo(ref('normal'), () => {})
+    // 本机图片采用夹具生成的像素，经过正式接图、解码、排版、回执和释放流程。
+    let onReceipt
+    const display = useDisplaySession(ref('home'), receipt => onReceipt?.(receipt), async () => {
+      const canvas = document.querySelector('.window-preview canvas')
+      const blob = await new Promise(resolve => canvas.toBlob(resolve))
+      return blob.arrayBuffer()
+    })
+    window.__UI_LAYOUT__.showPicture = async () => {
+      const done = new Promise(resolve => { onReceipt = resolve })
+      await display.receive({ generation:display.generation.value, delivery:2,
+        content:'![原图](./测试 图片.png)', duration_seconds:12, local_image:{path:'./测试 图片.png'} })
+      const {status, reason} = await done
+      const image = document.querySelector('.work-document img')
+      const result = {status, reason, width:image?.naturalWidth, height:image?.naturalHeight}
+      display.reset()
+      await nextTick()
+      return result
+    }
     return () => h('main', { class: 'layout-fixture' }, [
+      display.candidate.value && h('div', {ref:display.measure, style:{position:'fixed',visibility:'hidden',width:'256px'}},
+        [h(FloatingDisplayDocument, {document:display.candidate.value})]),
       ['progress', 'reply', 'display', 'permissions'].includes(scene.value) && h(Workbench, {
         style: { height: '100%', margin: '0 auto', width: '100%' },
         ...(scene.value === 'permissions' ? { ...permissions.value, consoleEnabled: true, onPermissions: fullAccess => {
@@ -149,7 +171,7 @@ createApp({
             ] },
         },
       }, {display: () => scene.value === 'display' && h(WorkbenchDisplay, {
-        preview:{id:1,device:'本地测试窗口'}, card:{id:1,font:16,focused:false,until:0,
+        preview:{id:1,device:'本地测试窗口'}, onState:display.event, card:display.card.value ?? {id:1,font:16,focused:false,until:0,
           document:{lineLimit:6,blocks:[{kind:'title',runs:[{text:'图文展示',bold:true}]},
             {kind:'paragraph',runs:[{text:'正在验证窗口预览与会话区的布局。',bold:false}]}]}}
       })}),

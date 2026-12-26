@@ -155,6 +155,7 @@ export interface DesktopPort {
   returnToWorkbench?(): Promise<void>
   /** floatingWindow（悬浮窗操作）：各正式窗口只能访问自身的布局、控制和回执。 */
   floatingWindow?<T>(action: DisplayEvent | ({ kind: 'submit' } & FloatingDisplayDelivery)
+    | ({ kind: 'display_image' } & NonNullable<FloatingDisplayDelivery['local_image']>)
     | FloatingApprovalAction | FloatingNotificationUpdate
     | { kind: 'selection_hotkey'; hotkey?: string }
     | { kind: 'selection_scope'; pictures?: boolean; generation: number; conversation: string | null; max_edge: number }

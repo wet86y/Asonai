@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { installRootTools } from '../../../../../.local/build/dsh/bundles/asonai-test/lib/bridge/tools.js'
+import { renderContextFrame } from '../../../../../.local/build/dsh/bundles/asonai-test/lib/shared/voice-context-rendering.js'
 
 function fixture() {
   const tools = new Map(), calls = []
@@ -32,6 +33,20 @@ test('后台图文工具发送同一绑定并保留取消信号，展示与清�
   assert.notEqual(f.calls[0].payload.request_id, f.calls[2].payload.request_id)
   assert.equal(f.binding.activationId, 'activation')
   assert.equal(f.concluded(), 0)
+})
+
+test('图文工具保留本机路径与原图编号，结果按投递编号区分已提交和实际显示', async () => {
+  const f = fixture(), show = f.tools.get('show_floating_display')
+  for (const source of ['D:/截图 1.png', 'server:结果.png', 'observation:cycle/1', 'attachment:cap-local']) {
+    const content = '![原图](' + source + ')'
+    const result = await show.execute({ content, duration_seconds: 12 }, { ...f.exec, callId: source })
+    assert.equal(f.calls.at(-1).payload.display[0].content, content)
+    assert.equal(result.status, 'submitted')
+  }
+  assert.match(show.description, /observation:.*attachment:.*server:.*visible/)
+  const receipt = renderContextFrame({kind:'display_receipt',origin:'runtime',
+    content:{generation:4, delivery:2, status:'rejected', reason:'图片加载超时。'}})
+  assert.match(receipt, /展示窗口回执.*投递编号.*2.*rejected.*图片加载超时/)
 })
 
 test('图文工具校验正文、时间、额外字段和根代理身份后才发送', async () => {
