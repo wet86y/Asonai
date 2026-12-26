@@ -75,9 +75,11 @@ export function useFloatingWindowProjection(voice: ReturnType<typeof useAsonai>,
   ], () => {
     const text = voice.current.partial_text || voice.current.final_text
     if (!voice.listening.value || !text.trim()) { user.value = null; return }
-    user.value = userCaption(`input:${voice.currentTurnId.value ?? 'current'}`, text,
+    const key = `input:${voice.currentTurnId.value ?? 'current'}`
+    const correction = user.value?.key === key && !user.value.active && !voice.current.partial_text
+    user.value = userCaption(key, text,
       Boolean(voice.current.partial_text), user.value)
-    lastRole.value = 'user'
+    if (!correction) lastRole.value = 'user'
   }, { immediate: true, flush: 'sync' })
   let previousKey = ''
   let lastProgress: unknown = null

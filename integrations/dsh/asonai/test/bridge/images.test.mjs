@@ -230,6 +230,42 @@ test('纯文本推送、图文混排和补读工具共用精简语义，保留�
   assert.equal(value.visual_frames[0].content.transcript_updates.length, 1)
 })
 
+test('同批只展示最新完整稿，跨批更正只在压缩副本归并，保留图片与声纹', async () => {
+  const { rootHistory } = await import('../../../../../.local/build/dsh/bundles/asonai-test/lib/shared/voice-context-rendering.js')
+  const f = fixture(), capture = f.frame(2, 'voice-mixed')
+  const user = { revision: 1, origin:'user', kind:'user_input', content:{turn_id:'abc',
+    transcript:'主稿', speaker_summary:{speaker:'说话人甲'}, transcript_updates:[
+      {kind:'refinement', text:'半句。', complete:false}, {kind:'refinement', text:'早到精修', complete:true}]}}
+  const correction = (revision, refined_text) => ({ revision, origin:'user', kind:'asr_refinement',
+    content:{turn_id:'abc', refined_text, refinement_complete:true} })
+  const frames = [user,capture,correction(3,'完整稿'),correction(4,'最后完整稿')]
+  const original = structuredClone(frames)
+  await prepareContextImages(f.binding,[capture])
+  enqueueAuthoritativeContext(f.binding,f.body(4,frames),'snapshot')
+  const first = f.queue.shift()
+  assert.equal(Object.keys(first.source.voice_context.frames).length,4)
+  assert.match(first.content[1].text,/最后完整稿.*\n.*说话人甲/)
+  assert.doesNotMatch(JSON.stringify(first.content),/半句|主稿|早到精修/)
+  assert.ok(first.content.some(part => part.type === 'image'))
+  assert.deepEqual(frames,original)
+  const next = fixture()
+  enqueueAuthoritativeContext(next.binding,next.body(5,[correction(5,'主稿')]),'snapshot')
+  const second = next.queue.shift()
+  const messages = [first,second], saved = structuredClone(messages)
+  assert.deepEqual(rootHistory(messages,'root'),saved)
+  const compressed = rootHistory(messages,'root',true)
+  assert.match(compressed[0].content[1].text,/主稿.*\n.*说话人甲/)
+  assert.doesNotMatch(JSON.stringify(compressed.map(message=>message.content)),/最后完整稿/)
+  assert.deepEqual(messages,saved)
+  const { imageContent, rememberUserFrames, knownUserFrames } = await import('../../../../../.local/build/dsh/bundles/asonai-test/lib/bridge/images.js')
+  rememberUserFrames(f.binding, frames)
+  assert.deepEqual(imageContent(f.binding,[correction(5,'变动'),correction(6,'最后完整稿')]),[])
+  f.binding.handle.agent.session.snapshotEvents = () => [{type:'user/message',data:first}]
+  knownUserFrames(f.binding,true)
+  assert.deepEqual(imageContent(f.binding,[correction(6,'最后完整稿')]),[])
+  assert.match(imageContent(f.binding,[correction(7,'主稿')])[0].text,/识别精修.*主稿/)
+})
+
 test('纯文本补读不暴露桥接包装，无更新和异常说明仍可读取', async () => {
   const f = fixture(), tools = new Map()
   const frame = { revision: 4, origin: 'user', kind: 'user_input', content: {

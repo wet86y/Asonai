@@ -2522,6 +2522,7 @@ def create_app(runtime: SessionRuntime, *, lifespan: Any = None,
                 "keyword_label": runtime.config.wake.keyword_label,
                 "keywords": list(runtime.config.wake.keywords),
                 "sensitivity": _threshold_to_sensitivity(runtime.config.wake.threshold),
+                "phonetic_sensitivity": runtime.config.wake.phonetic_sensitivity,
             },
             "silence": {
                 "seconds": int(getattr(runtime.config.agent, "final_silence_ms", 30000) / 1000),

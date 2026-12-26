@@ -27,6 +27,9 @@ class HistoryItem:
     cycle_id: str | None = None
     parts: tuple[dict, ...] = ()  # parts（多模态内容块）：冻结副本，不写入摘要检查点。
     turn_id: str = ""  # 仅用于后台建立本轮交流记录引用，不向模型暴露运行标识。
+    corrects: int | None = None  # 更正所指的原文序号
+    corrected_text: str = ""  # 压缩范围内替换用的完整正文
+    voice_origin: str = ""  # 原发言引用名
     capture_sort_at: float | None = None  # 显示可截为毫秒；内部排序保留实际采集精度。
     capture_sequence: int | None = None
     pending_transfer_id: str = ""

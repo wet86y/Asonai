@@ -152,10 +152,20 @@ export function useAsonai(options: UseAsonaiOptions = {}) {
   const latestConversationSeq = ref(0)
 
   /** Mirror the log into reactive state after every mutation. */
-  function syncConversation() {
+  function syncConversation(changed?: ConversationEntry) {
     conversationLog.pinActive(currentTurnId.value || '', activeSpeech.value?.speech_id || '')
     conversationEntries.value = conversationLog.entries()
     latestConversationSeq.value = conversationLog.latestSeq()
+    // 仅采用服务端已确认的原行正文。回填不启动计时，也不切换当前发言。
+    for (const entry of changed ? [changed] : conversationEntries.value) {
+      if (entry.kind !== 'user_turn' || !entry.turn_id || !entry.text) continue
+      if (currentTurnId.value === entry.turn_id && current.final_text && !current.partial_text) {
+        current.final_text = entry.text
+      }
+      const record = recentTurns.value.find(item => item.turn_id === entry.turn_id
+        && (!item.conversation_id || item.conversation_id === entry.conversation_id))
+      if (record && record.transcript !== entry.text) record.transcript = entry.text
+    }
   }
   const agentEpisode = ref<AgentEpisodeSnapshot | null>(null)
   const agentTrace = ref<AgentTrace[]>([])
@@ -999,7 +1009,9 @@ export function useAsonai(options: UseAsonaiOptions = {}) {
   function applyCompletedTurn(payload: TurnCompletedPayload, turnId: string | null) {
     if (!turnId) return
     cancelPerceptualLatency(turnId)
-    const transcript = typeof payload.transcript === 'string' ? payload.transcript : current.final_text
+    const recorded = conversationEntries.value.find(entry => entry.kind === 'user_turn'
+      && entry.turn_id === turnId && (!payload.conversation_id || payload.conversation_id === entry.conversation_id))
+    const transcript = recorded?.text || (typeof payload.transcript === 'string' ? payload.transcript : current.final_text)
     const response = typeof payload.response === 'string' ? payload.response : current.assistant_text
     const completedAt = typeof payload.completed_at === 'string' ? payload.completed_at : ''
     const delivery = readDelivery(payload.delivery)
@@ -1174,8 +1186,7 @@ export function useAsonai(options: UseAsonaiOptions = {}) {
     if (message.type === 'conversation.append') {
       const entry = readConversationEntry(payload, message.turn_id ?? null)
       if (entry) {
-        conversationLog.applyEntry(entry)
-        syncConversation()
+        if (conversationLog.applyEntry(entry)) syncConversation(entry)
       }
       return
     }

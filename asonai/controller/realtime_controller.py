@@ -20,7 +20,6 @@ from ..agent.shadow_registry import VoiceShadowRegistry
 from ..asr.protocol import AudioChunk
 from ..core.events import event, utc_now_iso
 from ..core.state import TerminalState
-from ..kws.keywords import strip_wake_prefix
 from ..kws.service import KwsAudioFrame
 from ..speaker.client import SpeakerWorkerClient
 from ..speaker.contracts import SpeakerDecision, SpeakerObservation, SpeakerMode, SpeakerState
@@ -388,6 +387,11 @@ class RealtimeController(AudioEnhancementsMixin, InputOwnershipMixin, SpeechPipe
         final_end = self._speech_end_sample
         try:
             for start, end in spans:
+                seed = getattr(ws, "wake_seed", None)
+                if seed and start is not None:
+                    if end <= seed[1] or end <= getattr(ws, "wake_end", 0):
+                        continue
+                    start = max(start, seed[1])
                 self._enhancement_start, self._speech_end_sample = start, end
                 self._close_acoustic_segment(ws)
         finally:
@@ -732,7 +736,9 @@ class RealtimeController(AudioEnhancementsMixin, InputOwnershipMixin, SpeechPipe
         self._last_frame = frame
         self._recent.append(frame)
         recent_ms = max(4000 if getattr(self, "owner_only_barge_in", False) else 1200, self.wake_preroll_ms)
-        if self.barge_in_gate.candidate_started_at is not None:
+        if (self.barge_in_gate.candidate_started_at is not None
+                or (getattr(self, "_wake_spans", None) and
+                    (self._speech_start_sample is not None or getattr(self, "_wake_seed", None)))):
             # Paused near-voice accumulation may last longer than the ordinary
             # pre-roll.  Retain that candidate's beginning within the existing
             # maximum-turn budget, rather than silently trimming its first words.
@@ -786,6 +792,8 @@ class RealtimeController(AudioEnhancementsMixin, InputOwnershipMixin, SpeechPipe
             speech = bool(activity.is_speech)
             if playing:
                 speech = speech and self._barge_in_protected_available() and self._near_voice_activity() is True
+            if quiet:
+                self._observe_quiet_audio(frame, closed_spans, playing and not speech)
             self._observe_transcript_frame(frame, playing, speech)
             if getattr(self, "speaker_sensor", None) is not None:
                 self.speaker_sensor.submit_frame(
@@ -836,8 +844,11 @@ class RealtimeController(AudioEnhancementsMixin, InputOwnershipMixin, SpeechPipe
                 # A detection is a hard boundary: no queued suffix from the
                 # wake phrase may trigger a second turn after this one ends.
                 self.kws.reset()
-            elif getattr(self, "_wake_seed", None) and self._wake_seed[2] and not activity.is_speech:
+            elif getattr(self, "_wake_seed", None) and (
+                    not activity.is_speech or getattr(self._wake_selected, "end", None) is not None):
                 await self._new_turn(frame)
+                if closed_spans and not hasattr(self.workspace, "wake_end"):
+                    self._close_vad_spans(self.workspace, closed_spans)
                 await self._freeze("vad_end", frame)
                 return
             elif not (activity.speech_started or activity.is_speech):
@@ -1006,7 +1017,7 @@ class RealtimeController(AudioEnhancementsMixin, InputOwnershipMixin, SpeechPipe
             ws.started_at = frame.captured_at - max(0, frame.end_sample - self._speech_start_sample) / 16000
         self.segmenter = TranscriptSegmenter(self.options.min_segment_chars, self.options.max_segment_chars)
         if getattr(self, "hotwords", None) is not None:
-            self.hotwords._turn(ws.token)  # 发言开始固定词表，不受中途保存影响。
+            ws.refinement_targets = self.hotwords.native_targets(ws.token)
             self.segmenter.store.boundary_adjuster = lambda text, limit: self.hotwords.protect_boundary(text, limit, ws.token, self.options.min_segment_chars)
         self._active_input = True
         if bool(getattr(self.tts, "vad_prewarm", False)):
@@ -1074,6 +1085,8 @@ class RealtimeController(AudioEnhancementsMixin, InputOwnershipMixin, SpeechPipe
             start = seed[1]
         claimed = self._claim_asr_stream(self._sub_id, start)
         self._register_enhancement_stream()
+        if seed:
+            self._adopt_wake_span(self.workspace, self._sub_id)
         if not claimed:
             self._queue_asr(AudioChunk(self._sub_id, pcm))
         self._refresh_vad_tts_prewarm(self.workspace, trigger="asr_start")
@@ -1130,6 +1143,7 @@ class RealtimeController(AudioEnhancementsMixin, InputOwnershipMixin, SpeechPipe
         ws.tools.clear()
         ws.paraformer_final = ""
         ws._refinement_input_finished = False
+        ws.__dict__.pop("wake_end", None)
         ws.analysis = {
             name: dict(details)
             for name, details in self.analysis_health.items()
@@ -1202,6 +1216,9 @@ class RealtimeController(AudioEnhancementsMixin, InputOwnershipMixin, SpeechPipe
             self._release_tts_hold(reason)
         self._active_input = False
         ws._refinement_input_finished = True
+        if not hasattr(ws, "wake_end") and (
+                self._speech_start_sample is not None or getattr(self, "_vad_speech_active", False)):
+            ws.refinement_gap = True
         self._schedule_segment_refinements(ws)
         token = ws.freeze()
         if ws.hard_closed and self._speech_start_sample is not None:
@@ -1229,11 +1246,8 @@ class RealtimeController(AudioEnhancementsMixin, InputOwnershipMixin, SpeechPipe
             if not self._valid(token):
                 return
             ws.paraformer_final = "".join(self._sub_parts.values()).strip()
-            # Paraformer is the first-class finalized input.  SenseVoice may
-            # still be running and must not delay the Agent decision.
+            # 流式定稿立即可用，完整精修按当前就绪状态选取。
             ws.final_text = ws.paraformer_final
-            if self.wake_enabled:
-                ws.final_text = strip_wake_prefix(ws.final_text, self.wake_keywords)
             if getattr(self, "hotwords", None) is not None and ws.speaker_mode != "filter":
                 ws.raw_final_text = ws.final_text
                 final_sentences = self.segmenter.store.feed(ws.paraformer_final, final=True)
@@ -1244,7 +1258,7 @@ class RealtimeController(AudioEnhancementsMixin, InputOwnershipMixin, SpeechPipe
                 ws.segments = self.hotwords.final_sentences(raw_rows, ws.paraformer_final, correction, ws.token)
                 ws.final_text = correction["text"]
                 ws.hotword_final = correction
-            # 已完成的片段精修保留在原工作区；最终确认只提交主识别原稿。
+            # 已完成的片段保留在原工作区，尚未覆盖整轮时继续使用流式稿。
             if not ws.refinement_available:
                 ws.refined_text = ""
             valid_samples = self._speech_samples + (max(0, self._last_frame.end_sample - self._speech_start_sample) if self._speech_start_sample is not None else 0)
@@ -1341,7 +1355,8 @@ class RealtimeController(AudioEnhancementsMixin, InputOwnershipMixin, SpeechPipe
         origin = self._sub_origins.get(sub_id, 0)
         seed = getattr(ws, "wake_seed", None)
         if seed and seed[0] == sub_id and seed[3]:
-            text = seed[3] + text
+            from ..asr.text import join_asr_segments
+            text = join_asr_segments([seed[3], text])
             if not getattr(ws, "wake_seed_ingested", False):
                 spans = [{"revision": 0, "text_delta": seed[3], "audio_start_sample": seed[1] - origin,
                           "audio_end_sample": 0}, *spans]

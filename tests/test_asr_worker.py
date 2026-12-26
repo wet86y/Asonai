@@ -12,6 +12,25 @@ import pytest
 from asonai.asr.worker import AsrWorkerEngine, handle_asr_connection
 
 
+def test_cross_window_word_pieces_preserve_prefix_and_checkpoint_ownership():
+    from asonai.asr.streaming_model import _join_word_pieces
+    from asonai.asr.text import window_spans, join_asr_segments
+    assert window_spans("ok你好",7680,15360,7680) == [(0,15360,"ok"),(7680,15360,"你好")]
+    assert join_asr_segments(["open","the","browser"]) == "open the browser"
+    assert join_asr_segments(["12","34"]) == "1234"
+    cache = {}
+    def window(tokens, target=cache, final=False):
+        return _join_word_pieces(target, tokens, final=final, stride=7680)
+    assert window(["请","o@@"]) == ["请"]
+    assert window(["pen","the","b@@"]) == ["open","the"]
+    assert window(["row@@","ser"], dict(cache), True) == ["browser"]
+    assert window(["row@@","ser"]) == ["browser"]
+    assert window(["o@@"]) == [] and window(["k","你","好"]) == ["ok","你","好"]
+    assert window(["he@@"]) == [] and window(["llo"]) == ["hello"]
+    assert window(["he@@"]) == [] and window([], final=True) == ["he"]
+    assert not cache
+
+
 class AsrWorkerTests(unittest.IsolatedAsyncioTestCase):
     async def test_inference_does_not_wait_for_the_default_executor(self) -> None:
         """默认线程池被占满时，识别仍在专用线程完成。"""

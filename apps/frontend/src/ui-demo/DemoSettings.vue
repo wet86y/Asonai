@@ -5,6 +5,7 @@ import { provideTtsVoiceState } from "../interface/useTtsVoiceState";
 provideTtsVoiceState();
 import { computed, reactive, ref, toRef, watch } from 'vue'
 import SilenceTimeoutControl from '../interface/SilenceTimeoutControl.vue'
+import WakeSensitivity from '../interface/WakeSensitivity.vue'
 import LocalComponents from '../interface/LocalComponents.vue'
 import SettingsPageHeader from '../interface/SettingsPageHeader.vue'
 import UiDialog from '../interface/UiDialog.vue'
@@ -198,7 +199,7 @@ function cancelTask(item: DemoWakeTask) {
       <div class="settings-stack">
         <label class="switch-row"><div><strong>启用关键词唤醒</strong><span>关闭后直接进入语音识别</span></div><input v-model="form.wakeEnabled" type="checkbox" role="switch"><i></i></label>
         <div class="form-field"><span>唤醒词</span><div v-for="(_, index) in form.keywords" :key="index" class="wake-keyword-row"><input v-model="form.keywords[index]" type="text" :aria-label="`唤醒词 ${index + 1}`"><button class="outline-button wake-keyword-remove" type="button" :aria-label="`移除第 ${index + 1} 个唤醒词`" :disabled="form.keywords.length < 2" @click="form.keywords.splice(index, 1)">移除</button></div><button class="ghost-action" type="button" :disabled="form.keywords.length >= 5" @click="form.keywords.push('')">添加唤醒短语</button><small>最多五个短语。</small></div>
-        <label class="form-field"><span>识别灵敏度 <b>{{ form.sensitivity }}%</b></span><input v-model.number="form.sensitivity" type="range" min="20" max="95"><div class="range-label"><small>更严格 · 少误触发</small><small>更容易唤醒</small></div></label>
+        <WakeSensitivity v-model="form.phonetic_sensitivity" :disabled="loading" />
       </div><footer><button class="save-button" type="button" :disabled="loading" @click="feedback('唤醒词设置已保存')">{{ loading ? '正在保存…' : '保存唤醒词设置' }}</button></footer>
       </section>
       <section class="preference-card silence-preference" aria-labelledby="silence-preference-title">

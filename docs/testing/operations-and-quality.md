@@ -573,16 +573,18 @@ npm run desktop:start
 
 使用[持续识别与业务轮次](../architecture/continuous-asr.md)描述的主识别流，分别验证普通模式和快速模式。设专用唤醒词为「小七」，自定义指令关键词为「打开浏览器」。
 
-1. 静默时只说「打开浏览器」，应有转写，无对话或执行。说「小七，打开浏览器」时首次命中即开放窗口，后半句完整进入正式对话一次。
+1. 静默时只说「打开浏览器」，应有转写，无对话或执行。分别说「小七，打开浏览器」和「打开浏览器，小七」，首次命中即开窗，含称呼的同段完整发言进入正式对话一次。交换主路和精修回包顺序，核对一次开窗、同段一次精修、无人声零次精修。
 2. 将「小」和「七」分布在相邻识别块，再让第一块补读晚于第二块。按采样顺序拼接，不能重复激活。另测静默边界前已有讲话与没有讲话两种情况。
 3. 单独喊名可触发 `kws_wake`（沿用的唤醒确认标识），不附加业务动作。单击球体只改变准入。静默期间普通发言不出现在模型请求中。
 4. 播报中分别送入纯回声、近端人声与混合窗口，包含采集帧晚到的情况。核对原始采集时间、有效转写及唤醒次数。不要把整段外放当成用户指令。
 5. 用同一批样本分别记录首次命中、重复命中、漏识和误唤醒。把发声到识别出词、文字到达至开窗、用户停口到回复首音三段时间分开。中文双字为主要样本，英文另列观察结果。
+6. 分别设中文近音灵敏度为 0、50、100。用同一批专用词、近音词、任务关键词和非呼叫语句，对照主路与带热词精修的实际文字。把精确文字误识和近音匹配误唤分开记录。模拟旧客户端只改唤醒词，确认灵敏度保留且旧结果不会重新开窗。
+7. 让主路先命中，再交换为精修先命中。核对识别发送接口收到的声学段编号和次数。继续检查[精修、历史与字幕交付](main-voice-interaction.md#增量交付验收)。
 
 定向回归可在仓库根目录运行以下命令。
 
 ```powershell
-.\.local\runtimes\python\python.exe -I -B -X utf8 scripts/test-backend.py -q tests/test_transcript_wake.py tests/test_transcript_store.py tests/test_assistant_dialogue.py tests/test_continuous_input.py tests/test_asr_continuous_worker.py
+.\.local\runtimes\python\python.exe -I -B -X utf8 scripts/test-backend.py -q tests/test_transcript_wake.py tests/test_transcript_store.py tests/test_assistant_dialogue.py tests/test_continuous_input.py tests/test_asr_continuous_worker.py tests/test_audio_enhancements.py tests/test_contextual_dual_pass.py tests/test_live_product_settings.py
 ```
 
 旧 KWS（独立关键词唤醒检测）的提示音、预热和交接用例仅用于兼容回归。离线比较可在有旧模型和依赖的隔离环境使用[唤醒对照脚本](../../scripts/compare_wake_paths.py)。当前工作台验收以实际转写、窗口与投递结果为准。

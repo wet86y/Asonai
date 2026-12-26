@@ -139,6 +139,41 @@ class Controller(AudioEnhancementsMixin):
 
 
 @async_test
+async def test_coverage_is_independent_of_punctuation_and_preserves_early_segments():
+    controller = Controller()
+    ws = controller.workspace = TurnWorkspace("multi")
+    ws.refinement_ranges = [(0, 320), (640, 960), (1120, 1600)]
+    segments = {i: {"start_sample":a, "end_sample":b, "text":None}
+                for i, (a,b) in enumerate(ws.refinement_ranges)}
+    controller._enhancement_streams["multi/asr/1"] = {
+        "workspace":ws, "epoch":0, "sequence":1, "segments":segments}
+    segments[0]["text"] = "打开"
+    await controller._publish_segment_refinements(ws)
+    segments[1]["text"] = "浏览器"
+    await controller._publish_segment_refinements(ws)
+    ws._refinement_input_finished = True
+    segments[1]["text"] += "。"
+    await controller._publish_segment_refinements(ws)
+    segments[2]["text"] = "但先不要播放"
+    await controller._publish_segment_refinements(ws)
+    updates = [call.args[1] for call in controller._refinement_completed.await_args_list]
+    assert [u["complete"] for u in updates] == [False,False,False,True]
+    assert updates[-1]["text"] == "打开浏览器。但先不要播放"
+    segments[1]["failed"] = True
+    assert not controller._dual_snapshot(ws)[2]
+    segments[1].pop("failed")
+    segments[0]["start_sample"] = 1
+    assert not controller._dual_snapshot(ws)[2]
+    segments[0]["start_sample"] = 0
+    ws._refinement_input_finished = False
+    ws.resume()
+    assert not controller._dual_snapshot(ws)[2] and not ws.refinement_complete
+    ws._refinement_input_finished = True
+    ws.refinement_gap = True
+    assert not controller._dual_snapshot(ws)[2]
+
+
+@async_test
 async def test_refinement_out_of_order_accumulates_only_offline_segments():
     controller = Controller()
     ws = TurnWorkspace("first")
@@ -154,7 +189,7 @@ async def test_refinement_out_of_order_accumulates_only_offline_segments():
         await asyncio.gather(*tuple(controller._refinement_tasks))
     await result("b", 16000, 32000, "二", 1, 2)
     assert controller._refinement_completed.await_args.args == (ws, {
-        "text": "二", "source": "paraformer_offline", "source_revision": 1})
+        "text": "二", "source": "paraformer_offline", "source_revision": 1, "complete": False})
     await result("a", 0, 16000, "一", 0, 1)
     assert controller._refinement_completed.await_args.args[1]["text"] == "一二"
     await result("a", 0, 16000, "重复", 0, 1)

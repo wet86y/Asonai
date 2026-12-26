@@ -118,6 +118,12 @@ class WakeConfig:
     device: str = "cpu"
     model_dir: Path | None = None
     keywords_file: Path | None = None
+    phonetic_sensitivity: int = 50  # 中文近音灵敏度，独立于旧关键词引擎。
+
+    @property
+    def phonetic_threshold(self) -> float:
+        """音素相似度门槛。中档沿用原来的 0.85，向右调节更容易命中。"""
+        return (1000 - self.phonetic_sensitivity * 3) / 1000
 
     @property
     def keyword_labels(self) -> tuple[str, ...]:
@@ -874,6 +880,7 @@ class AppConfig:
                 keyword_label=label,
                 keywords=keywords,
                 threshold=float(_number(wake.get("threshold"), 0.25)),
+                phonetic_sensitivity=max(0, min(100, int(_number(wake.get("phonetic_sensitivity"), 50)))),
                 keywords_score=float(_number(wake.get("keywords_score"), 1.0)),
                 num_trailing_blanks=int(_number(wake.get("num_trailing_blanks"), 1)),
                 max_active_paths=min(16, max(1, int(_number(wake.get("max_active_paths"), 4)))),

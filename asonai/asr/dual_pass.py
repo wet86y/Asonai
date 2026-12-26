@@ -36,8 +36,9 @@ class OfflineParaformer:
         if purpose not in {"conversation", "reference", "observation"}:
             raise ValueError("purpose（调用用途）无效")
         targets = hotwords or [] if purpose == "conversation" else []
-        if not isinstance(targets, list) or len(targets) > 5000 or any(
-                not isinstance(word, str) or not word.strip() or len(word) > 96
+        # 手工表已在设置入口限额；合并后的词表另含唤醒词及启用的任务词。
+        if not isinstance(targets, list) or any(
+                not isinstance(word, str) or not word.strip()
                 or any(char in word for char in "\r\n\x00") for word in targets):
             raise ValueError("hotwords（原生目标热词）无效")
         filename = None

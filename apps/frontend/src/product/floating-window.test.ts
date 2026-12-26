@@ -137,7 +137,11 @@ describe('悬浮窗动效扩展接口', () => {
     await wrapper.setProps({ caption: { ...caption, active: false } })
     await vi.advanceTimersByTimeAsync(2000)
     await wrapper.setProps({ caption: { ...caption, active: false }, frame: { x: 10, y: 20, scale: 1, width: 126, height: 32, origin_x: 126, origin_y: 16 } })
+    await wrapper.setProps({ caption: { ...caption, text:'精修后的文字', active:false } })
+    expect(wrapper.get('.floating-caption-track').text()).toBe('精修后的文字')
     await vi.advanceTimersByTimeAsync(501)
+    expect(wrapper.find('.floating-caption').exists()).toBe(false)
+    await wrapper.setProps({ caption: { ...caption, text:'迟到的更正', active:false } })
     expect(wrapper.find('.floating-caption').exists()).toBe(false)
   })
 

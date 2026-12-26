@@ -611,6 +611,12 @@ class InputOwnershipMixin(ContinuousInputMixin):
         try:
             self._asr_queue.put_nowait(item)
         except asyncio.QueueFull:
+            if hasattr(item, "segment_id"):
+                # 精修丢段不代表主音频中断。保持主路，按原片段记真实失败。
+                self._track(asyncio.create_task(self._enhancement_result({
+                    "type": "asr.refinement_failed", "turn_id": item.turn_id,
+                    "segment_id": item.segment_id, "revision": item.revision, "error": "识别队列已满"})))
+                return
             if not self._asr_queue_overflow:
                 self._asr_queue_last_dropped_range = None
             self._asr_queue_overflow = True
@@ -647,7 +653,10 @@ class InputOwnershipMixin(ContinuousInputMixin):
                 if isinstance(item, dict):
                     await self.asr.send_stream(item)
                 elif isinstance(item, AudioChunk) or hasattr(item, "segment_id"):
-                    if item.turn_id in self._sub_parts:
+                    if (item.turn_id in self._sub_parts or (hasattr(item, "segment_id") and (
+                            item.segment_id in getattr(self, "_enhancement_streams", {}).get(item.turn_id, {}).get("segments", {})
+                            or any(s.job == item.turn_id and s.epoch == self._dual_epoch
+                                   for s in getattr(self, "_wake_spans", {}).values())))):
                         await self.asr.send_audio(item)
                 else:
                     await self.asr.send_finish(item)

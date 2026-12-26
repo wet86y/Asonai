@@ -14,6 +14,7 @@ from asonai.agent.decision_envelope import (
 )
 from asonai.agent.episode import AgentDecisionScheduler, AgentEpisodeRuntime
 from asonai.agent.options import AgentOptions
+from asonai.controller.turn_workspace import TurnWorkspace
 from asonai.agent.region_input import RegionInput
 from asonai.agent.sentences import SentenceStore, map_refinement
 from asonai.config import AppConfig, load_config
@@ -447,16 +448,11 @@ def test_input_stop_keeps_the_active_request_until_a_lifecycle_boundary():
     asyncio.run(scenario())
 
 
-class RailWorkspace(SimpleNamespace):
+class RailWorkspace(TurnWorkspace):
     """Capture workspace fields the rail commit/settle paths read."""
 
     def __init__(self, turn_id, text, *, episode_id="conversation_a", raw_partial=""):
-        super().__init__(
-            turn_id=turn_id, final_text=text, raw_partial=raw_partial, episode_id=episode_id,
-            segments=[], audio_cues=[], analysis={}, refined_text="", refinement_available=False,
-            speaker_decision={}, speaker_mode="off", transcript_updates=[], paraformer_final="", timings={},
-            history_committed=False, settled=False,
-        )
+        super().__init__(turn_id=turn_id, final_text=text, raw_partial=raw_partial, episode_id=episode_id)
 
 
 def rail_controller(*, current_turn_id=None):

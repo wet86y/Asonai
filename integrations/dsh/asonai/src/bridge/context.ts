@@ -66,7 +66,8 @@ export function recordRootToolConclusion(binding: Binding, concluded: boolean): 
 
 function contextMessage(binding: Binding, pending: PendingContext): UserMessage {
   const declarations: Record<string, import('../context-reuse/types.js').BlockSource> = {}
-  const material = imageContent(binding, pending.frames, declarations)
+  const transcripts: Json[] = [] // transcripts（本批发言正文块与完整更正索引）
+  const material = imageContent(binding, pending.frames, declarations, transcripts)
   const message = createBridgeUserMessage([{
     type: 'text',
     text: contextHeading(pending.revision, pending.update),
@@ -74,10 +75,10 @@ function contextMessage(binding: Binding, pending: PendingContext): UserMessage 
   const keys = contextFrameHashes(binding.epoch, pending.frames) // 仅本批身份；持久投影负责恢复。
   const fresh = freshFrames(binding, pending.frames, true).map(record)
     .filter(frame => Number(frame.revision) > 0 && Number(frame.revision) <= (pending.admittedThrough ?? 0))
-  const steer = Boolean(binding.activationId) && fresh.some(frame => frame.origin === 'user'
+  const steer = Boolean(binding.activationId && material.length) && fresh.some(frame => frame.origin === 'user'
     && ['user_selection', 'user_text', 'user_input', 'asr_refinement'].includes(String(frame.kind)))
-  const resume = steer || Boolean(binding.activationId && fresh.length)
-  return { ...message, source: { kind: 'plugin:asonai-shadow-bridge', voice_reuse: Object.fromEntries(Object.entries(declarations).map(([index, source]) => [String(Number(index) + 1), source])), ...budgetSource(binding), voice_context: { ...(steer ? { steer } : {}), ...(resume ? { resume } : {}), epoch: binding.epoch, voice_session_id: binding.voiceSessionId, frames: keys } } }
+  const resume = steer || Boolean(binding.activationId && material.length && fresh.length)
+  return { ...message, source: { kind: 'plugin:asonai-shadow-bridge', voice_reuse: Object.fromEntries(Object.entries(declarations).map(([index, source]) => [String(Number(index) + 1), source])), ...budgetSource(binding), voice_context: { ...(steer ? { steer } : {}), ...(resume ? { resume } : {}), epoch: binding.epoch, voice_session_id: binding.voiceSessionId, frames: keys, ...(transcripts.length ? { transcripts } : {}) } } }
 }
 
 function exchangeRevisions(frames: Json[]): number[] {

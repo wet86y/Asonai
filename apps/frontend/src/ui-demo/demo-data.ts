@@ -273,7 +273,7 @@ export function previewRows<T extends { id: string }>(rows: readonly T[], scene:
 export const demoSettings = {
   /** wakeEnabled（启用唤醒）。 */ wakeEnabled: true,
   /** keywords（唤醒短语列表）。 */ keywords: ['嘿，小爪', '小爪同学'],
-  /** sensitivity（识别灵敏度百分比）。 */ sensitivity: 75,
+  /** phonetic_sensitivity（中文近音灵敏度）。 */ phonetic_sensitivity: 50,
   /** silenceSeconds（最终静默等待秒数）。 */ silenceSeconds: 90,
   /** quietEnabled（启用每日被动静默）。 */ quietEnabled: false,
   /** quietStart（静默开始时间）。 */ quietStart: '23:00',

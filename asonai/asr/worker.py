@@ -319,6 +319,9 @@ class AsrWorkerEngine:
         self.load()
         started = time.perf_counter_ns()
         text = self._model.infer_stream(turn_id, pcm, is_final)
+        self._timing.carry_samples = text["carry_samples"] if isinstance(text, dict) else 0
+        if isinstance(text, dict):
+            text = text["text"]
         self._timing.model_ms = (time.perf_counter_ns() - started) / 1_000_000
         # Do not strip each window before concatenating.  A leading space can
         # be meaningful at an English word boundary; trim only when the
@@ -346,6 +349,10 @@ class AsrWorkerEngine:
                     else:
                         raw = self._model.infer_stream(key, pcm, final)
                     punctuation_started = time.perf_counter_ns()
+                    carry = 0
+                    if isinstance(raw, dict):
+                        carry = raw["carry_samples"]  # 跨窗英文词头所占的前置采样数
+                        raw = raw["text"]
                     text = normalize_asr_text(raw)
                     snapshot = None
                     if self.punctuation is not None:
@@ -360,7 +367,7 @@ class AsrWorkerEngine:
                         "native_ms": (ended - started) / 1_000_000,
                         "model_ms": (punctuation_started - model_started) / 1_000_000,
                         "punctuation_ms": (ended - punctuation_started) / 1_000_000, "model_calls": 1,
-                    })
+                    }, carry)
                 finally:
                     if final and self.punctuation is not None:
                         self.punctuation.clear_turn(key)
@@ -410,7 +417,7 @@ class AsrWorkerEngine:
         self._model_call_count_by_turn[turn_id] = self._model_call_count_by_turn.get(turn_id, 0) + 1
         submitted = time.perf_counter_ns()
 
-        def run() -> tuple[str, float, float, float, float]:
+        def run() -> tuple[str, float, float, float, float, int]:
             started = time.perf_counter_ns()
             self._timing.model_ms = 0.0
             from .text import normalize_asr_text
@@ -422,19 +429,22 @@ class AsrWorkerEngine:
                 text = normalize_asr_text(self.punctuation.process(turn_id, text, final=is_final))
                 punctuation_ms = (time.perf_counter_ns() - punc_started) / 1_000_000
             return (text, (started - submitted) / 1_000_000,
-                    (time.perf_counter_ns() - started) / 1_000_000, model_ms, punctuation_ms)
+                    (time.perf_counter_ns() - started) / 1_000_000, model_ms, punctuation_ms,
+                    getattr(self._timing, "carry_samples", 0))
 
         future = asyncio.get_running_loop().run_in_executor(self._executor, run)
-        text, executor_wait_ms, native_ms, model_ms, punctuation_ms = await self._await_native(future)
+        text, executor_wait_ms, native_ms, model_ms, punctuation_ms, carry = await self._await_native(future)
         start_sample = self._span_positions.get(turn_id, 0)
         end_sample = start_sample + len(pcm) // 2
         self._span_positions[turn_id] = end_sample
         if text:
-            revision = self._span_revisions.get(turn_id, 0) + 1
-            self._span_revisions[turn_id] = revision
-            self._current_spans.append({"revision": revision, "text_delta": text,
-                "audio_start_sample": start_sample if end_sample > start_sample else max(0, end_sample-self.chunk_stride_samples),
-                "audio_end_sample": end_sample})
+            from .text import window_spans
+            start = start_sample if carry or end_sample > start_sample else end_sample - self.chunk_stride_samples
+            for left, right, delta in window_spans(text, start, end_sample, carry):
+                revision = self._span_revisions.get(turn_id, 0) + 1
+                self._span_revisions[turn_id] = revision
+                self._current_spans.append({"revision": revision, "text_delta": delta,
+                    "audio_start_sample": left, "audio_end_sample": right})
 
         for key, value in (("executor_wait_ms", executor_wait_ms), ("native_ms", native_ms),
                            ("model_ms", model_ms), ("punctuation_ms", punctuation_ms)):
@@ -590,7 +600,7 @@ async def handle_asr_connection(websocket: Any, engine: AsrWorkerEngine) -> None
     owned_turns: set[str] = set()
     send_lock = asyncio.Lock()
     refinements: set[asyncio.Task] = set()
-    completed_segments: set[tuple[str, str, int, int]] = set()
+    completed_segments: dict[str, set[tuple[str, str, int, int]]] = {}
     continuous = getattr(engine, "continuous", None)
 
     async def send(payload):
@@ -696,6 +706,10 @@ async def handle_asr_connection(websocket: Any, engine: AsrWorkerEngine) -> None
                     try:
                         control = decode_stream_message(message)
                         continuous.handle(control, websocket, send)
+                        if message_type == "stream.stop":
+                            completed_segments.pop("@quiet", None)
+                        elif message_type == "stream.release":
+                            completed_segments.pop(control.turn_id, None)
                     except ValueError as exc:
                         error = exc if isinstance(exc, StreamError) else StreamError("ASR_PROTOCOL_ERROR", str(exc))
                         if message_type in STREAM_SOURCE_TYPES and error.code != "ASR_STREAM_OWNER":
@@ -778,12 +792,17 @@ async def handle_asr_connection(websocket: Any, engine: AsrWorkerEngine) -> None
                             or len(chunk.pcm) > 16000*2*62):
                         raise ValueError("VAD（语音活动检测）句段范围无效")
                     key = (chunk.turn_id, segment_id, revision, getattr(engine.offline, "epoch", 0))
-                    if key in completed_segments:
+                    group = "@quiet" if chunk.turn_id.startswith("quiet-") else chunk.turn_id
+                    submitted = completed_segments.setdefault(group, set())
+                    if key in submitted:
                         continue
-                    completed_segments.add(key)
+                    submitted.add(key)
                     if engine.offline is not None and engine.offline.enabled:
                         engine.pending_user_refinements += 1
                         background(refine_segment(message, chunk.pcm)).add_done_callback(user_refinement_done)
+                    else:
+                        background(send({"type": "asr.refinement_failed", "turn_id": chunk.turn_id,
+                                         "segment_id": segment_id, "revision": revision, "error": "离线精修未启用"}))
                     continue
                 if message_type == "health":
                     request_id = message.get("request_id")
@@ -838,7 +857,7 @@ async def handle_asr_connection(websocket: Any, engine: AsrWorkerEngine) -> None
                     turn_id = message.get("turn_id")
                     if isinstance(turn_id, str) and not turn_id.startswith(("observation/", "@stream/")):
                         await engine.clear_turn(turn_id)
-                        completed_segments.difference_update(tuple(key for key in completed_segments if key[0] == turn_id))
+                        completed_segments.pop(turn_id, None)
                         owned_turns.discard(turn_id)
                         logger.info("asr.worker.turn_finish turn_id=%s", turn_id)
                     continue

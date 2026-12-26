@@ -11,13 +11,30 @@ from .event_time import event_time
 from ..providers.request_limits import image_usage
 
 
+def _effective_rows(items):
+    """仅整理选入本次摘要的副本。原文在旧摘要中时保留更正指向。"""
+    last = {row.corrects: row for row in items if row.corrects and row.corrected_text}
+    if not last:
+        return items
+    originals = {row.sequence for row in items if row.turn_id and row.sequence in last}
+    result = []
+    for row in items:
+        if row.sequence in originals:
+            prefix = f"【{row.voice_origin}】" if row.voice_origin else ""
+            row = replace(row, text=prefix + last[row.sequence].corrected_text)
+        elif row.corrects in last and (row.corrects in originals or last[row.corrects] is not row):
+            continue
+        result.append(row)
+    return result
+
+
 def summary_chunks(source: CompactionSnapshot, *, text_chars=160000, image_count=96,
                    image_bytes=32 * 1024 ** 2):
     """顺序分片闭合历史，限制每次摘要输入；同一原文序号与时间可跨片保留。"""
     if min(text_chars, image_count, image_bytes) <= 0:
         raise ValueError("摘要分片预算必须为正数")
     pending, characters, images, pixels = [], 0, 0, 0
-    for row in source.items:
+    for row in _effective_rows(source.items):
         # 切分文本由程序完成，原始台账及其偏移保持不变。
         units = [replace(row, text=row.text[offset:offset + text_chars], parts=())
                  for offset in range(0, len(row.text), text_chars)]

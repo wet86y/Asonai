@@ -18,6 +18,26 @@ def settings(word="Claude", alias="克劳得"):
             "entries": [{"word": word, "aliases": [alias], "blacklist": []}]}
 
 
+def test_frozen_native_targets_merge_sources_without_changing_manual_correction():
+    service = HotwordService()
+    try:
+        service.bank = service.prepare(settings())
+        service.set_wake(["小七", "Claude"])
+        service.set_tasks([{"enabled":True,"keywords":["小七","日报"]},{"enabled":False,"keywords":["停用"]}])
+        assert service.native_targets(("old",1)) == ("Claude","小七","日报")
+        service.set_wake([])
+        assert service.native_targets(("new",1)) == ("Claude","小七","日报")
+        service.set_tasks([])
+        assert service.native_targets(("old",1)) == ("Claude","小七","日报")
+        assert service.native_targets(("next",1)) == ("Claude",)
+        service.bank = service.prepare({**settings(),"enabled":False})
+        service.set_wake(["小七"])
+        assert service.native_targets(("off",1)) == ()
+        assert service.bank.settings["entries"] == settings()["entries"]
+    finally:
+        service.close()
+
+
 def test_import_export_and_validation():
     rows = parse_hotword_text("\ufeff# 注释\nClaude | 克劳德\nClaude | 克劳得 ~~~ 天气\n科大讯飞\n")
     assert rows[0] == {"word": "Claude", "aliases": ["克劳德", "克劳得"], "blacklist": ["天气"]}

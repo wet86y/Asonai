@@ -229,6 +229,7 @@ export interface ProductSettingsSnapshot {
     /** Every accepted spelling of the wake word (1–5 entries). */
     keywords: string[]
     sensitivity: number
+    phonetic_sensitivity?: number // 中文近音灵敏度，旧设备没有此项
   }
   silence: {
     seconds: number

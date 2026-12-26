@@ -250,11 +250,13 @@ describe('正式界面的真实控件交互', () => {
     value.customInstructions.value[0].instruction = '保留未提交的编辑'
     const latest = structuredClone(DEFAULT_SETTINGS)
     latest.custom_instructions = [{ ...first, enabled: false }, { ...second, enabled: false }]
-    latest.wake.sensitivity = 80; latest.quiet_hours!.start = '22:00'; latest.speaker.confirm_threshold = .7
+    latest.wake.sensitivity = 80; latest.wake.phonetic_sensitivity = 74
+    latest.quiet_hours!.start = '22:00'; latest.speaker.confirm_threshold = .7
     latest.persona.user = '服务端新资料'; latest.silence.seconds = 60
     vi.spyOn(productApi, 'saveSilence').mockResolvedValue({ settings_snapshot: latest })
     value.silenceSeconds.value = 60; await value.saveSilence()
     expect(value.wakeForm.sensitivity).toBe(80); expect(value.quietHoursForm.start).toBe('22:00')
+    expect(value.wakeForm.phonetic_sensitivity).toBe(74)
     expect(value.speakerForm.confirm_threshold).toBe(.7); expect(value.personaDocuments.user).toBe('服务端新资料')
     expect(value.customInstructions.value[0].instruction).toBe('保留未提交的编辑')
     expect(value.customInstructions.value.map(item => item.enabled)).toEqual([false, false])
@@ -2351,10 +2353,14 @@ describe('正式界面的真实控件交互', () => {
     const wrapper = render(ProductApp)
     await button(wrapper, '设置').trigger('click')
     await wrapper.find('.wake-keyword-row input').setValue('你好助手')
+    const range = wrapper.get('input[aria-label="中文近音灵敏度"]')
+    expect(range.attributes('type')).toBe('range')
+    expect((range.element as HTMLInputElement).value).toBe('50')
+    await range.setValue('82')
     await button(wrapper, '保存唤醒词设置').trigger('click'); await flushPromises()
     await button(wrapper, '保存最终静默设置').trigger('click'); await flushPromises()
     await button(wrapper, '保存被动静默设置').trigger('click'); await flushPromises()
-    expect(wake).toHaveBeenCalledWith(expect.objectContaining({ keywords: ['你好助手'] }))
+    expect(wake).toHaveBeenCalledWith(expect.objectContaining({ keywords: ['你好助手'], phonetic_sensitivity: 82 }))
     expect(silence).toHaveBeenCalledTimes(1); expect(quiet).toHaveBeenCalledTimes(1)
   })
   it('预览后改变草稿，确认仍提交已预览的同一组分配', async () => {

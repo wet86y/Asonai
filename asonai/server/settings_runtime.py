@@ -370,7 +370,8 @@ class ProductSettingsRuntimeMixin:
         try:
             if wake_changed:
                 from ..asr.wake_match import TranscriptWake
-                candidate = await self._load_native(TranscriptWake, next_config.wake.keywords)
+                candidate = await self._load_native(TranscriptWake, next_config.wake.keywords,
+                                                    threshold=next_config.wake.phonetic_threshold)
             if next_config.speaker != previous.speaker:
                 await self.set_speaker_settings(vars(next_config.speaker))
             self.history.screen_capture.configure(next_config.screen_capture)
@@ -416,6 +417,7 @@ class ProductSettingsRuntimeMixin:
         instructions = store.settings_only().get("custom_instructions", [])
         async with self._session_lock:
             self._instruction_snapshot = [dict(item) for item in instructions]
+            self.hotwords.set_tasks(self._instruction_snapshot)
             # 保留当前会话已冻结的用户资料；人格文档由新会话从磁盘读取。
             self.shadow_context.set_product_context(self._shadow_user_profile, self._instruction_snapshot)
             episode = getattr(self.controller, "episode", None)

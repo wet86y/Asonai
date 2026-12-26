@@ -115,6 +115,7 @@ def _default_settings(config: AppConfig) -> dict[str, Any]:
             "keyword_label": str(config.wake.keyword_label),
             "keywords": list(config.wake.keywords or (config.wake.keyword,)),
             "sensitivity": _threshold_to_sensitivity(config.wake.threshold),
+            "phonetic_sensitivity": config.wake.phonetic_sensitivity,
         },
         "silence": {
             "seconds": max(MIN_SILENCE_SECONDS, min(MAX_SILENCE_SECONDS, round(final_silence_ms / 1000))),
@@ -291,6 +292,9 @@ def _merge_settings(defaults: dict[str, Any], value: Any, *,
     except (TypeError, ValueError):
         sensitivity = int(defaults["wake"]["sensitivity"])
     wake["sensitivity"] = max(MIN_KWS_SENSITIVITY, min(MAX_KWS_SENSITIVITY, sensitivity))
+    level = wake.get("phonetic_sensitivity")
+    if type(level) is not int or not 0 <= level <= 100:
+        wake["phonetic_sensitivity"] = defaults["wake"].get("phonetic_sensitivity", 50)
     try:
         result["quiet_hours"] = QuietHoursConfig(**result["quiet_hours"]).snapshot()
     except ValueError:
@@ -366,7 +370,7 @@ def _settings_validation_warning(value: Mapping[str, Any]) -> str | None:
         invalid = True
     for section_name, fields in (
         ("inference", ("backend",)),
-        ("wake", ("enabled", "keyword", "keyword_label", "keywords", "sensitivity")),
+        ("wake", ("enabled", "keyword", "keyword_label", "keywords", "sensitivity", "phonetic_sensitivity")),
         ("silence", ("seconds",)),
         ("approvals", ("continuous_enabled", "passive_collection_enabled")),
         ("tts", ("backend", "local_model", "online_model", "online_voice_id", "local_optimization", "acoustic_continuation", "speech_control_enabled", "active_voice_by_model")),
@@ -400,6 +404,8 @@ def _settings_validation_warning(value: Mapping[str, Any]) -> str | None:
                 )
             elif section_name == "wake" and field == "sensitivity":
                 invalid = invalid or type(candidate) is not int or not MIN_KWS_SENSITIVITY <= candidate <= MAX_KWS_SENSITIVITY
+            elif section_name == "wake" and field == "phonetic_sensitivity":
+                invalid = invalid or type(candidate) is not int or not 0 <= candidate <= 100
             elif section_name == "tts" and field == "local_model":
                 invalid = invalid or (candidate not in {"voxcpm1", "voxcpm2"} and not valid_local_model(candidate))
             elif section_name == "tts" and field == "online_model":
@@ -543,6 +549,7 @@ def apply_settings_to_config(config: AppConfig, settings: Mapping[str, Any]) -> 
         keyword_label=labels[0],
         keywords=keywords,
         threshold=_sensitivity_to_threshold(sensitivity),
+        phonetic_sensitivity=wake.get("phonetic_sensitivity", config.wake.phonetic_sensitivity),
     )
     next_agent = replace(
         config.agent,
@@ -989,19 +996,23 @@ class ProductSettingsStore:
             raise ProductSettingsError(f"唤醒词无法生成有效标签：{str(exc)[:200]}") from exc
         if len(keywords) > MAX_WAKE_KEYWORDS:  # defensive: normalize already caps
             raise ProductSettingsError(f"最多支持 {MAX_WAKE_KEYWORDS} 个唤醒词。")
+        level = payload.get("phonetic_sensitivity")
+        if "phonetic_sensitivity" in payload and (type(level) is not int or not 0 <= level <= 100):
+            raise ProductSettingsError("中文近音灵敏度须为 0 至 100 的整数。")
         return self._save_wake_value({
             "enabled": payload["enabled"],
             "keyword": keywords[0],
             "keyword_label": labels[0],
             "keywords": list(keywords),
             "sensitivity": sensitivity,
+            **({"phonetic_sensitivity": level} if level is not None else {}),
         })
 
     @_settings_locked
     def _save_wake_value(self, value: Mapping[str, Any]) -> dict[str, Any]:
         """保存词表，兼容旧客户端的启用和灵敏度字段。"""
         previous = self._settings["wake"]
-        self._settings["wake"] = dict(value)
+        self._settings["wake"] = {**previous, **value}
         try:
             self._save_settings()
         except BaseException:

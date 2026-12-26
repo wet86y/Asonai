@@ -273,6 +273,14 @@ class ProductSidecarTests(unittest.TestCase):
         }), encoding="utf-8")
         self.assertFalse(self.store().snapshot()["speaker"]["owner_only_barge_in"])
 
+    def test_phonetic_sensitivity_survives_late_legacy_wake_save(self):
+        store = self.store()
+        self.assertEqual(store.settings_only()["wake"]["phonetic_sensitivity"], 50)
+        asyncio.run(store.save_wake({"enabled":True,"keyword":"小七","sensitivity":75,"phonetic_sensitivity":89}))
+        asyncio.run(store.save_wake({"enabled":True,"keyword":"小八","sensitivity":55}))
+        wake = self.store().settings_only()["wake"]
+        self.assertEqual((wake["sensitivity"],wake["phonetic_sensitivity"]), (55,89))
+
     def test_wake_settings_validate_atomically_and_preserve_legacy_files(self) -> None:
         kws_dir = self.config.kws_dir
         kws_dir.mkdir(parents=True)

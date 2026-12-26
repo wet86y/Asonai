@@ -3,6 +3,7 @@ import { useProductContext } from "../product-context";
 import SettingsPageHeader from '../../interface/SettingsPageHeader.vue';
 import TimePicker from '../../interface/TimePicker.vue';
 import SilenceTimeoutControl from '../../interface/SilenceTimeoutControl.vue';
+import WakeSensitivity from '../../interface/WakeSensitivity.vue';
 const {
   settings,
   saving,
@@ -70,6 +71,7 @@ const {
           </div>
           <small>静默期间持续转写，只有这里的专用词可以语音唤醒。中文短词可按近音匹配。</small>
         </div>
+        <WakeSensitivity v-model="wakeForm.phonetic_sensitivity" :disabled="saving" />
       </div>
       <footer>
         <button

@@ -12,6 +12,44 @@ from .protocol import STREAM_CHECKPOINT_WINDOWS
 logger = logging.getLogger(__name__)
 
 
+def _join_word_pieces(cache, tokens, *, final, stride):
+    """只在本条解码流内保存英文未完子词；检查点复制时同步保存音频归属。"""
+    prefix, samples = cache.pop("_pending_word", ("", 0))
+    completed = []
+    for token in tokens:
+        if token in {"<s>", "</s>", "<unk>", "<OOV>"}:
+            continue
+        if prefix and not token.isascii():
+            completed.append(prefix)
+            prefix, samples = "", 0
+        if token.endswith("@@"):
+            prefix += token[:-2]
+        else:
+            completed.append(prefix + token if prefix else token)
+            prefix, samples = "", 0
+    if prefix:
+        if final:
+            completed.append(prefix)  # 只交付模型已识别的字母，不补造词尾。
+        else:
+            cache["_pending_word"] = prefix, samples + stride
+    return completed
+
+
+def _bind_word_pieces(model):
+    """在当前模型实例的原始解码与框架文字后处理之间衔接词元。"""
+    decoder = getattr(model, "model", None)
+    generate = getattr(decoder, "generate_chunk", None)
+    if generate is None:
+        return
+
+    def decode(*args, **kwargs):
+        tokens = generate(*args, **kwargs)
+        return _join_word_pieces(kwargs["cache"], tokens, final=kwargs.get("is_final", False),
+                                 stride=kwargs["chunk_size"][1] * 960)
+
+    decoder.generate_chunk = decode
+
+
 class StreamingParaformer:
     """在可回收模型子进程中持有流式模型和各发言轮次缓存。"""
 
@@ -70,6 +108,7 @@ class StreamingParaformer:
                     disable_pbar=True, ncpu=model_thread_budget(),
                 )
                 actual = loaded_funasr_device(model, candidate)
+                _bind_word_pieces(model)
                 self.model = model
                 self.device = "cuda" if str(actual).startswith("cuda") else "cpu"
                 self._warmup()
@@ -111,12 +150,18 @@ class StreamingParaformer:
             encoder_chunk_look_back=self.encoder_chunk_look_back,
             decoder_chunk_look_back=self.decoder_chunk_look_back,
         )
+        text = result[0].get("text") if isinstance(result, list) and result and isinstance(result[0], dict) else ""
+        if not isinstance(text, str):
+            text = ""
+        if text:
+            previous = cache.get("_latin_tail")
+            if (previous and text[0].isascii() and text[0].isalnum()
+                    and not (previous.isdigit() and text[0].isdigit())):
+                text = " " + text
+            cache["_latin_tail"] = text[-1] if text[-1].isascii() and text[-1].isalnum() else ""
         if is_final:
             self._cache_by_turn.pop(turn_id, None)
-        if isinstance(result, list) and result and isinstance(result[0], dict):
-            text = result[0].get("text")
-            return text if isinstance(text, str) else ""
-        return ""
+        return text
 
     def _warmup(self) -> None:
         cache: dict[str, Any] = {}
@@ -136,8 +181,10 @@ class StreamingParaformer:
         # measured footprint scope. _load performs the required real inference.
         return None
 
-    def infer(self, turn_id: str, pcm: bytes, is_final: bool) -> str:
-        return self._infer(turn_id, pcm, is_final)
+    def infer(self, turn_id: str, pcm: bytes, is_final: bool) -> str | dict:
+        carry = self._cache_by_turn.get(turn_id, {}).get("_pending_word", ("", 0))[1]
+        text = self._infer(turn_id, pcm, is_final)
+        return {"text": text, "carry_samples": carry} if carry and text else text
 
     def configure_streaming(self, fast_mode: bool) -> None:
         """只在用户配置切换时清理旧分块缓存，复用已加载权重预热新窗口。"""
@@ -149,20 +196,20 @@ class StreamingParaformer:
         self.warmed = False
         self._warmup()
 
-    def infer_checkpoint(self, turn_id: str, pcm: bytes, end_sample: int) -> str:
+    def infer_checkpoint(self, turn_id: str, pcm: bytes, end_sample: int) -> str | dict:
         """Keep recent acoustic checkpoints local to the tensor process."""
-        text = self._infer(turn_id, pcm, False)
+        text = self.infer(turn_id, pcm, False)
         checkpoints = self._checkpoints.setdefault(turn_id, deque(maxlen=STREAM_CHECKPOINT_WINDOWS))
         checkpoints.append((end_sample, deepcopy(self._cache_by_turn[turn_id])))
         return text
 
-    def finalize_checkpoint(self, turn_id: str, pcm: bytes, source: str, end_sample: int) -> str:
+    def finalize_checkpoint(self, turn_id: str, pcm: bytes, source: str, end_sample: int) -> str | dict:
         """Flush a fork at an exact sample boundary without disturbing the live cache."""
         for position, cache in reversed(self._checkpoints.get(source, ())):
             if position == end_sample:
                 self._cache_by_turn[turn_id] = deepcopy(cache)
                 try:
-                    return self._infer(turn_id, pcm, True)
+                    return self.infer(turn_id, pcm, True)
                 finally:
                     self._cache_by_turn.pop(turn_id, None)
         raise ValueError("连续 ASR 声学检查点已失效")

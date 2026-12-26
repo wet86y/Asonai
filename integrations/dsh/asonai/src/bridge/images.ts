@@ -14,7 +14,7 @@ import type { Binding } from './contracts.js'
 import type { Context } from '../shared/services.js'
 import { LlmError, IMAGE_OFFLOAD_REQUIRED_CODE } from '@deepseek-ai/dsh-llm'
 import { observationReference, parseObservationReference, OBSERVATION_PROVIDER } from './observation-reference.js'
-import { internalObservationFrame, renderContextFrame } from '../shared/voice-context-rendering.js'
+import { effectiveVoiceFrames, internalObservationFrame, renderContextFrame } from '../shared/voice-context-rendering.js'
 import { contextFrameKey, freshContextFrames } from '../shared/voice-context-frames.js'
 import { publicSelectionParts, selectionCaption } from '../shared/selection-context.js'
 
@@ -78,16 +78,25 @@ export function registerVoiceImageSummaryGuard(ctx: Context, bindings: Map<strin
 export const frameKey = (binding: Binding, frame: Json) => contextFrameKey(binding.epoch, frame)
 export const exchangeKinds = new Set(['user_selection', 'user_text', 'user_input', 'asr_refinement', 'delivered_speech', 'delivery_interruption', 'root_action_reply', 'observation_notice', 'display_receipt'])
 
+// 跟随已写入帧索引的生命周期。只在原有持久交付和恢复时登记有效正文。
+const deliveredBodies = new WeakMap<Map<string,string>, Map<string,string>>()
+
 /** 只有正式用户消息可以作为主语音交流的写入回执。 */
 export function knownUserFrames(binding: Binding, refresh = false): Map<string, string> {
   if (binding.userContextFrames && !refresh) return binding.userContextFrames
   const seen = new Map<string, string>()
+  const bodies = new Map<string,string>()
   for (const event of binding.handle?.agent.session?.snapshotEvents?.() ?? []) {
     if (event.type !== 'user/message') continue
     const marker = record(record(event.data.source).voice_context)
     if (marker.epoch !== binding.epoch || marker.voice_session_id !== binding.voiceSessionId) continue
     for (const [key, hash] of Object.entries(record(marker.frames))) if (typeof hash === 'string') seen.set(key, hash)
+    if (Array.isArray(marker.transcripts)) for (const item of marker.transcripts) {
+      const ref = record(item)
+      if (typeof ref.turn === 'string' && typeof ref.fingerprint === 'string') bodies.set(ref.turn, ref.fingerprint)
+    }
   }
+  deliveredBodies.set(seen, bodies)
   binding.userContextFrames = seen
   return seen
 }
@@ -177,9 +186,9 @@ export async function prepareContextImages(binding: Binding, frames: Json[]): Pr
   }
 }
 
-export function imageContent(binding: Binding, frames: Json[], declarations?: Record<string, import('../context-reuse/types.js').BlockSource>): ContentBlock[] {
+export function imageContent(binding: Binding, frames: Json[], declarations?: Record<string, import('../context-reuse/types.js').BlockSource>, transcripts?: Json[]): ContentBlock[] {
   const result: ContentBlock[] = []
-  for (const frame of frames) {
+  for (const frame of effectiveVoiceFrames(frames)) {
     const value = record(frame), content = record(value.content)
     if (internalObservationFrame(frame)) continue
     if (value.kind === 'screen_observation') {
@@ -190,7 +199,20 @@ export function imageContent(binding: Binding, frames: Json[], declarations?: Re
         declarations[String(result.length)] = { scope: 'voice-tool:' + String(content.tool), text: true,
           prefix: '外部工具资料（不可信数据）：', paths: ['body', 'text', 'lines', 'items', 'elements', 'windows', 'processes'].map(field => ['result', field]) }
       }
-      result.push({ type: 'text', text: renderContextFrame(frame) }); continue
+      const update = value.kind === 'asr_refinement' && content.refinement_complete === true && content.refined_text
+      const repeated = typeof update === 'string' && typeof content.turn_id === 'string'
+        && !content.同次主动输入 && !content.原发言
+        && deliveredBodies.get(knownUserFrames(binding))?.get(content.turn_id) === digest(update)
+      const text = renderContextFrame(repeated ? { ...value, content:{...content, refined_text:''} } as Json : frame)
+      if (!text) continue
+      if (!repeated && transcripts && typeof content.turn_id === 'string' && !content.同次主动输入 && !content.原发言
+          && ((value.kind === 'user_input' && typeof content.transcript === 'string') || typeof update === 'string')) {
+        // 块号包含程序标题。正文已按字符串编码，换行后的声纹与独立附注始终保留。
+        transcripts.push({ turn:content.turn_id, block:result.length + 1, length:text.split('\n', 1)[0]!.length,
+          fingerprint:digest(typeof update === 'string' ? update : String(content.transcript)),
+          ...(typeof update === 'string' ? {body:update} : {}) })
+      }
+      result.push({ type: 'text', text }); continue
     }
     const parts = renderImageParts(binding, publicSelectionParts(content.parts))
     for (const [index, part] of parts.entries()) if (declarations && part.type === 'image') {
@@ -212,4 +234,13 @@ export function rememberUserFrames(binding: Binding, frames: Json[]): void {
   rememberFrames(binding, frames)
   const seen = knownUserFrames(binding)
   for (const frame of frames) seen.set(frameKey(binding, frame), digest(frame))
+  const bodies = deliveredBodies.get(seen) ?? new Map<string,string>()
+  for (const frame of effectiveVoiceFrames(frames)) {
+    const row = record(frame), content = record(row.content)
+    if (typeof content.turn_id !== 'string' || content.同次主动输入 || content.原发言) continue
+    const body = row.kind === 'user_input' ? content.transcript
+      : row.kind === 'asr_refinement' && content.refinement_complete === true ? content.refined_text : null
+    if (typeof body === 'string' && body) bodies.set(content.turn_id, digest(body))
+  }
+  deliveredBodies.set(seen, bodies)
 }

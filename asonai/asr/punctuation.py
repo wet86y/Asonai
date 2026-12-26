@@ -113,6 +113,8 @@ class StreamingPunctuation:
                     return "".join(c for c in text if not c.isspace() and c not in _PUNCTUATION)
                 if content(output) != content(delta):
                     raise ValueError("实时标点返回正文与本窗新增文字不一致")
+                if delta.startswith(" ") and output[0].isascii() and output[0].isalnum():
+                    output = " " + output
                 array = row.get("punc_array")  # punc_array（模型标点类别预测数组）。
                 state.terminal = ""
                 if array is not None and len(array):

@@ -29,8 +29,95 @@ export function internalObservationFrame(frame: unknown): boolean {
 
 export const observationStart = '本次评估由观察代理通知触发。'
 
+/** 首次交付仅合并同一批次、同一发言已确认完整的精修。保留原帧及其确认序号。 */
+export function effectiveVoiceFrames(frames: Json[]): Json[] {
+  const bodies = new Map<string, string>()
+  const first = new Map<string, Json>()
+  for (const frame of frames) {
+    const row = record(frame), content = record(row.content), turn = content.turn_id
+    if (typeof turn !== 'string' || !turn || content.同次主动输入 || content.原发言) continue
+    if (row.kind === 'user_input' && typeof content.transcript === 'string') {
+      first.set(turn, frame)
+      if (Array.isArray(content.transcript_updates)) for (const item of content.transcript_updates) {
+        const update = record(item)
+        if (update.kind === 'refinement' && update.complete === true && typeof update.text === 'string' && update.text.trim()) {
+          bodies.set(turn, update.text)
+        }
+      }
+    } else if (row.kind === 'asr_refinement' && content.refinement_complete === true
+        && typeof content.refined_text === 'string' && content.refined_text.trim()) {
+      if (!first.has(turn)) first.set(turn, frame)
+      bodies.set(turn, content.refined_text)
+    }
+  }
+  if (!bodies.size) return frames
+  return frames.flatMap<Json>(frame => {
+    const row = record(frame), content = record(row.content), turn = content.turn_id
+    if (typeof turn !== 'string' || !bodies.has(turn) || content.同次主动输入 || content.原发言) return [frame]
+    if (first.get(turn) !== frame) {
+      if (row.kind !== 'asr_refinement' || content.refinement_complete !== true) return [frame]
+      const extra = extraFields(content, ['turn_id', 'refined_text', 'refinement_complete'])
+      return extra.length ? [{ ...row, content: { ...content, refined_text: '' } } as Json] : []
+    }
+    if (row.kind === 'asr_refinement') return [{ ...row, content: { ...content, refined_text: bodies.get(turn) } } as Json]
+    const updates = Array.isArray(content.transcript_updates) ? content.transcript_updates.flatMap(item => {
+      const update = record(item)
+      if (!['asr_final','refinement'].includes(String(update.kind))) return [item]
+      const facts = Object.fromEntries(Object.entries(update).filter(([key]) =>
+        !['kind','source','text','raw_text','revision','complete'].includes(key)))
+      return Object.keys(facts).length ? [facts] : []
+    }) : []
+    return [{ ...row, content: { ...content, transcript: bodies.get(turn), transcript_updates: updates } } as Json]
+  })
+}
+
+/** 仅压缩副本使用块索引，普通请求不改写已送达消息。 */
+function compactVoiceTurns(messages: readonly RequestMessage[]): readonly RequestMessage[] {
+  type Position = { message: number, block: number, length: number, body?: string }
+  const turns = new Map<string, Position[]>()
+  messages.forEach((message, index) => {
+    if (message.role !== 'user' || message.source?.kind !== 'plugin:asonai-shadow-bridge') return
+    const source = record(message.source.voice_context)
+    if (!Array.isArray(source.transcripts)) return
+    for (const raw of source.transcripts) {
+      const ref = record(raw)
+      if (typeof ref.turn !== 'string' || typeof ref.block !== 'number' || typeof ref.length !== 'number') continue
+      const key = JSON.stringify([source.voice_session_id, source.epoch, ref.turn])
+      const positions = turns.get(key) ?? []
+      positions.push({message: index, block: ref.block, length: ref.length,
+        ...(typeof ref.body === 'string' ? {body:ref.body} : {})})
+      turns.set(key, positions)
+    }
+  })
+  const replacements = new Map<number, Map<number, string>>()
+  for (const [key, positions] of turns) {
+    const latest = positions.at(-1)?.body
+    if (positions.length < 2 || !latest) continue
+    const turn = JSON.parse(key)[2]
+    for (const [i, pos] of positions.entries()) {
+      const message = messages[pos.message]
+      if (message?.role !== 'user') continue
+      const part = message.content[pos.block]
+      if (part?.type !== 'text') continue
+      const edits = replacements.get(pos.message) ?? new Map<number,string>()
+      const heading = pos.body ? '识别精修' : '用户'
+      const body = i === 0 ? heading + '[' + turn + ']：' + JSON.stringify(latest) : ''
+      edits.set(pos.block, body + part.text.slice(pos.length))
+      replacements.set(pos.message, edits)
+    }
+  }
+  return messages.flatMap<RequestMessage>((message, i) => {
+    const edits = replacements.get(i)
+    if (message.role !== 'user' || !edits) return [message]
+    const content = message.content.map((part, j) => part.type === 'text' && edits.has(j)
+      ? {...part, text: edits.get(j)!} : part).filter(part => part.type !== 'text' || part.text.trim())
+    return content.length > 1 ? [{ ...message, content }] : []
+  })
+}
+
 /** 仅在根请求副本清理旧版程序帧。保留原始日志、用户原文和完整工具配对。 */
 export function rootHistory(messages: readonly RequestMessage[], rootId: string, compact = false): RequestMessage[] {
+  if (compact) messages = compactVoiceTurns(messages)
   const reads = new Set<string>()
   const findings = new Set<string>()
   // 已消费的旧指令仍在原始日志中。优先保留当前版本，单独压缩历史片段时保留其中最后一份。
@@ -159,8 +246,8 @@ export function renderContextFrame(frame: Json): string {
       break
     case 'asr_refinement':
       if (typeof content.refined_text === 'string') return [
-        `识别精修${turnReference(content)}：${JSON.stringify(content.refined_text)}`,
-        ...extraFields(content, ['turn_id', 'refined_text']),
+        ...(content.refined_text ? [`识别精修${turnReference(content)}：${JSON.stringify(content.refined_text)}`] : []),
+        ...extraFields(content, ['turn_id', 'refined_text', 'refinement_complete']),
       ].join('\n')
       break
     case 'delivered_speech':

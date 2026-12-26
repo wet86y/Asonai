@@ -10,6 +10,23 @@ from ..asr.protocol import AudioSegment
 logger = logging.getLogger(__name__)
 
 
+def _covers(required, intervals):
+    """按采样并集检查人声覆盖，停顿和重叠的采样不重复计长。"""
+    merged = []
+    for left, right in sorted(intervals):
+        if not merged or left > merged[-1][1]:
+            merged.append([left, right])
+        else:
+            merged[-1][1] = max(merged[-1][1], right)
+    index = 0
+    for start, end in sorted(required):
+        while index < len(merged) and merged[index][1] <= start:
+            index += 1
+        if index == len(merged) or merged[index][0] > start or merged[index][1] < end:
+            return False
+    return bool(required)
+
+
 class AudioEnhancementsMixin:
     def _init_enhancements(self, settings: AudioEnhancements) -> None:
         self.audio_enhancements = settings
@@ -55,7 +72,9 @@ class AudioEnhancementsMixin:
         start, self._enhancement_start = self._enhancement_start, None
         end = self._speech_end_sample
         if not self.audio_enhancements.dual_pass or start is None or end is None:
+            ws.refinement_gap = True
             return
+        ws.refinement_ranges.append((start, end))
         start = max(start, ws.audio.start_sample or 0)
         end = min(end, ws.audio.end_sample)
         if end <= start:
@@ -66,10 +85,17 @@ class AudioEnhancementsMixin:
         segment_id = f"{ws.turn_id}/vad/{self._enhancement_segment}"
         offset = start - (ws.audio.start_sample or 0)
         pcm = bytes(ws.audio.pcm[offset * 2:(offset + end - start) * 2])
+        if getattr(ws, "wake_echo", None):
+            clean = bytearray(pcm)
+            if not self._mask_wake_echo(clean, start, ws.wake_echo):
+                return
+            pcm = bytes(clean)
         self._enhancement_streams[self._sub_id]["segments"][segment_id] = {
             "start_sample": start, "end_sample": end, "revision": 1, "text": None,
         }
-        hotwords = self.hotwords.native_targets(ws.token) if getattr(self, "hotwords", None) is not None else ()
+        hotwords = getattr(ws, "refinement_targets", ())
+        if not hasattr(ws, "refinement_targets") and getattr(self, "hotwords", None) is not None:
+            hotwords = self.hotwords.native_targets(ws.token)
         self._queue_asr(AudioSegment(self._sub_id, pcm, segment_id, start, end, hotwords=hotwords))
 
     async def _enhancement_result(self, message: dict) -> bool:
@@ -77,11 +103,18 @@ class AudioEnhancementsMixin:
         if kind not in {"asr.refined", "asr.refinement_failed"}:
             return False
         stream = getattr(self, "_enhancement_streams", {}).get(message.get("turn_id"))
+        if stream is None and getattr(self, "_wake_spans", None):
+            self._quiet_result(message)
+            return True
         if (stream is None or stream["epoch"] != self._dual_epoch
                 or stream.get("session_scope", self.perception["scope"]) != self.perception["scope"]):
             return True
         segment = stream["segments"].get(message.get("segment_id"))
-        if segment is not None and message.get("revision", 1) != segment.get("revision", 1):
+        if segment is not None and (message.get("revision", 1) != segment.get("revision", 1)
+                                    or segment.get("failed") or segment.get("text") is not None):
+            return True
+        parent = stream.get("parent", stream["workspace"].turn_id)
+        if message.get("parent_turn_id", parent) != parent:
             return True
         if segment is None or kind == "asr.refinement_failed":
             if kind == "asr.refinement_failed":
@@ -99,10 +132,6 @@ class AudioEnhancementsMixin:
             segment["failed"] = True
             if getattr(self, "workspace", None) is not stream["workspace"]:
                 self._retire_enhancement_streams(stream["workspace"])
-            return True
-        if segment["text"] is not None:
-            return True
-        if message.get("parent_turn_id", stream["workspace"].turn_id) != stream["workspace"].turn_id:
             return True
         segment["text"] = text
         stream["workspace"].timings["paraformer_refine_ms"] = message.get("elapsed_ms")
@@ -130,23 +159,29 @@ class AudioEnhancementsMixin:
         self._refinement_tasks.add(task)
         task.add_done_callback(self._refinement_tasks.discard)
 
+    def _dual_snapshot(self, ws):
+        """文字与人声覆盖独立变化，句号不能证明整轮完成。"""
+        from ..asr.text import join_asr_segments
+        segments = sorted((row for stream in self._enhancement_streams.values()
+                           if stream["workspace"] is ws and stream["epoch"] == self._dual_epoch
+                           for row in stream["segments"].values()), key=lambda row: row["start_sample"])
+        rows = [row for row in segments if row["text"] and not row.get("failed")]
+        excluded = []
+        if ws.speaker_mode == "filter":
+            rows, excluded = self._admitted_segments(ws, rows)
+        text = join_asr_segments([row["text"] for row in rows])
+        final = bool(getattr(ws, "_refinement_input_finished", False))
+        required = ws.refinement_ranges or [(row["start_sample"], row["end_sample"]) for row in segments]
+        covered = [(row["start_sample"], row["end_sample"]) for row in rows]
+        complete = final and bool(text) and not ws.refinement_gap and _covers(required, covered + excluded)
+        return text, final, complete, self._dual_epoch
+
     async def _publish_segment_refinements(self, ws) -> None:
         if getattr(ws, "_enhancement_invalidated", False):
             return
-        streams = sorted((value for value in getattr(self, "_enhancement_streams", {}).values()
-                          if value["workspace"] is ws and value["epoch"] == self._dual_epoch),
-                         key=lambda value: value["sequence"])
-        from ..asr.text import join_asr_segments
-        rows = sorted((segment for stream in streams for segment in stream["segments"].values()
-                       if segment["text"] is not None), key=lambda row: row["start_sample"])
-        text = join_asr_segments([row["text"] for row in rows])
-        available = bool(rows)
-        if ws.speaker_mode == "filter":
-            text, available = self._admitted_segment_text(ws, streams)
-        final = bool(getattr(ws, "_refinement_input_finished", False))
-        request_key = (text, final, self._dual_epoch)
-        if available and text and request_key != getattr(ws, "_last_dual_request", None):
-            epoch = self._dual_epoch
+        request_key = self._dual_snapshot(ws)
+        text, final, complete, epoch = request_key
+        if text and request_key != getattr(ws, "_last_dual_request", None):
             result = {"text": text, "punctuation_status": "DEGRADED", "punctuation_error": "整段标点服务不可用"}
             punctuate = getattr(getattr(self, "asr", None), "punctuate_text", None)
             if callable(punctuate):
@@ -159,40 +194,27 @@ class AudioEnhancementsMixin:
                     logger.exception("精修标点失败，保留正文")
             if epoch != self._dual_epoch or getattr(ws, "_enhancement_invalidated", False):
                 return
-            if final != bool(getattr(ws, "_refinement_input_finished", False)):
+            if self._dual_snapshot(ws) != request_key:
                 self._schedule_segment_refinements(ws)
-                return  # 续说已撤销结束状态；旧标点快照不能以结束稿发布。
-            streams = [value for value in self._enhancement_streams.values()
-                       if value["workspace"] is ws and value["epoch"] == self._dual_epoch]
-            current_rows = sorted((segment for stream in streams for segment in stream["segments"].values()
-                                   if segment["text"] is not None), key=lambda row: row["start_sample"])
-            current_text = join_asr_segments([row["text"] for row in current_rows])
-            if ws.speaker_mode == "filter":
-                current_text, _ = self._admitted_segment_text(ws, streams)
-            if current_text != text:
-                self._schedule_segment_refinements(ws)
-                return  # 等标点期间新增片段或准入改变，重算最新快照。
+                return  # 标点期间出现续说、新片段或准入变化。
             ws._last_dual_request = request_key
             ws._last_dual_text = result["text"]
             ws.analysis["refinement_punctuation"] = {"status": result["punctuation_status"], "error": result.get("punctuation_error")}
             ws._dual_revision = getattr(ws, "_dual_revision", 0) + 1
             await self._refinement_completed(ws, {"text": result["text"], "source": "paraformer_offline",
-                "source_revision": ws._dual_revision, **({"admission_checked": True} if ws.speaker_mode == "filter" else {})})
-        if getattr(self, "workspace", None) is not ws and streams:
+                "complete": complete, "source_revision": ws._dual_revision, **({"admission_checked": True} if ws.speaker_mode == "filter" else {})})
+        if getattr(self, "workspace", None) is not ws:
             self._retire_enhancement_streams(ws)
 
-    def _admitted_segment_text(self, ws, streams):
-        """准入归属于输入音频片段，续说的输出代次不能撤销已批准片段。"""
-        from ..asr.text import join_asr_segments
+    def _admitted_segments(self, ws, segments):
+        """续说的输出代次不能撤销已批准的音频片段。"""
         self._capture_refinement_admission(ws)
         pieces = getattr(ws, "_refinement_speaker_pieces", [])
-        segments = sorted((row for stream in streams for row in stream["segments"].values()
-                           if row["text"] is not None), key=lambda row: row["start_sample"])
         turn = getattr(self.speaker_policy, "turns", {}).get(ws.turn_id)
         if turn is not None:
-            return (join_asr_segments([row["text"] for row in segments]), bool(segments)) if turn.admitted else ("", False)
+            return (segments if turn.admitted else []), []
         if ws.speaker_summary:
-            return (join_asr_segments([row["text"] for row in segments]), bool(segments)) if ws.speaker_summary.get("admitted") else ("", False)
+            return (segments if ws.speaker_summary.get("admitted") else []), []
         admitted = []
         for segment in segments:
             overlapping = [piece for piece in pieces
@@ -206,7 +228,10 @@ class AudioEnhancementsMixin:
                 cursor = max(cursor, piece.end)
             if cursor >= segment["end_sample"]:
                 admitted.append(segment)
-        return join_asr_segments([row["text"] for row in admitted]), bool(admitted)
+        excluded = [(piece.start, piece.end) for piece in pieces if piece.status == "rejected"
+                    and not any(other.status != "rejected" and other.start < piece.end and other.end > piece.start
+                                for other in pieces)]
+        return admitted, excluded
 
     def _capture_refinement_admission(self, ws) -> None:
         if ws.speaker_mode != "filter":

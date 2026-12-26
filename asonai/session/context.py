@@ -302,7 +302,7 @@ class LLMContextProjector:
             payload["runtime"]["input_status"] = "speaking"
         available = []
         for update in current.transcript_updates:
-            if not isinstance(update, dict) or not str(update.get("text") or "").strip():
+            if not isinstance(update, dict):
                 continue
             item = {
                 key: update[key]
@@ -313,7 +313,7 @@ class LLMContextProjector:
                 cues = LLMContextProjector._refinement_cues(update.get("audio_cues"))
                 if cues:
                     item["audio_cues"] = cues
-            if update.get("kind") == "refinement":
+            if update.get("kind") == "refinement" and (str(item.get("text") or "").strip() or item.get("audio_cues")):
                 available.append(item)
         triggered_by: list[str] = []
         if "USER_INPUT_FINALIZED" in current.recent_events:

@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from .protocol import STREAM_CHECKPOINT_WINDOWS, STREAM_SOURCE_TYPES, StreamMessage, asr_result
+from .text import window_spans
 
 if TYPE_CHECKING:
     from .worker import AsrWorkerEngine
@@ -59,6 +60,7 @@ class ContinuousWindow:
     text: str
     punctuation: Any
     latency: dict[str, float | int]
+    carry_samples: int = 0  # 跨窗词头所属的前置音频长度
 
 
 @dataclass(frozen=True)
@@ -375,9 +377,10 @@ class ContinuousRecognition:
         result = await self.engine.infer_continuous(lane.key, pcm, checkpoint_sample=end)
         lane.cursor = end
         if result.text:
-            lane.spans.append((start, end, result.text))
+            lane.spans.extend(window_spans(result.text, start, end, result.carry_samples, lane.start))
             if stream.observing and lane is stream.base and not stream.retired:
-                self._observe(stream, lane.spans[-1])
+                # 来源按窗尾去重。横跨静默或人声边界时交给原有切片入口按音频隔离。
+                self._observe(stream, (max(lane.start, start - result.carry_samples), end, result.text))
         lane.checkpoints.append(Checkpoint(end, result.punctuation, len(lane.spans)))
         return result
 
@@ -421,7 +424,8 @@ class ContinuousRecognition:
                                                         final=True, fork=(lane.key, checkpoint) if checkpoint else None)
             latency.update(result.latency)
             if result.text:
-                spans.append((cursor if cursor < end else max(claim.start, end - self.stride), end, result.text))
+                left = cursor if result.carry_samples or cursor < end else end - self.stride
+                spans.extend(window_spans(result.text, left, end, result.carry_samples, claim.start))
         if final.replay is not None:
             await self._clear(final.replay)
             stream.other_lanes.pop(final.replay.key, None)

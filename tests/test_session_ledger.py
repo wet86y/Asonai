@@ -27,6 +27,35 @@ def test_ledger_injects_only_heard_speech_and_structured_tool_source():
     assert messages[-1]["context_lane"] == ContextLane.HISTORY
 
 
+def test_complete_refinement_freezes_once_and_compaction_only_collapses_its_copy():
+    from asonai.session.context_compaction import _effective_rows
+    from asonai.session.conversation_log import USER_TURN
+    ledger = SessionLedger()
+    full = {"refinement_complete": True}
+    ledger.commit_input("a", "早到主稿", details={**full, "refined_text":"早到精修"})
+    ledger.commit_input("b", "打开日报")
+    record = ledger.append_record({"turn_id":"b", "conversation_id":"e", "transcript":"打开日报"})
+    line = ledger.conversation.append(USER_TURN, turn_id="b", conversation_id="e", text="打开日报",
+                                      status="completed", attachments=[{"attachment_id":"file"}])
+    prefix = ledger.model_context_messages()
+    assert "早到精修" in str(prefix) and "早到主稿" not in str(prefix)
+    assert ledger.entries[0].metadata["primary_text"] == "早到主稿"
+    for _ in range(2):
+        ledger.update_input_refinement("b", "打开月报", details=full)
+    after = ledger.model_context_messages()
+    assert after[:len(prefix)] == prefix and str(after).count("打开月报") == 1
+    assert ledger._model_generation.input_sequences["b"] == 2
+    assert record.transcript == "打开月报"
+    assert ledger.conversation.entries[0] == {**line, "text":"打开月报"}
+    assert [i.text for i in _effective_rows(ledger._model_generation.items)] == ["早到精修","打开月报"]
+    ledger.update_input_refinement("b", "打开日报", details=full)
+    assert ledger.model_context_messages()[:len(after)] == after
+    assert [i.text for i in _effective_rows(ledger._model_generation.items)] == ["早到精修","打开日报"]
+    assert _effective_rows(ledger._model_generation.items[2:])[0].corrects == 2
+    assert [row.kind for row in ledger.shadow_context_snapshot().frames] == [
+        "user_input","user_input","asr_refinement","asr_refinement"]
+
+
 def test_reset_removes_all_session_memory():
     ledger = SessionLedger()
     ledger.commit_input("input_a", "内容")

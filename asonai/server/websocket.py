@@ -2006,6 +2006,7 @@ class SessionRuntime(AssistantRuntimeMixin, InferenceRuntimeMixin, ProductSettin
             raise ValueError("session runtime requires 16 kHz mono int16 capture")
         if self.product_settings is not None:
             await self.hotwords.configure(lambda: self.product_settings.settings_only().get("hotwords", self.hotwords.bank.settings))
+        self.hotwords.set_tasks(self._instruction_snapshot)
         await self.instruction_matcher.configure(self._instruction_snapshot)
         from ..devices.materials import DeviceMaterials
         from ..session.reference_materials import ReferenceMaterials
@@ -3060,6 +3061,7 @@ class SessionRuntime(AssistantRuntimeMixin, InferenceRuntimeMixin, ProductSettin
             if product_settings is not None:
                 shadow_user_profile = product_settings.read_persona().get("user", "")
                 self._instruction_snapshot = product_settings.settings_only().get("custom_instructions", [])
+                self.hotwords.set_tasks(self._instruction_snapshot)
                 await self.instruction_matcher.configure(self._instruction_snapshot)
             else:
                 config = getattr(self, "config", None)

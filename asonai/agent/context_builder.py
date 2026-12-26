@@ -327,11 +327,16 @@ class AgentContextMixin:
         for source, row in batch.items():
             original = str(row.get("text") or "")
             seq = manager.input_sequences.get(source) if manager else None
-            if original and (not self.ledger.has_input(source) or (seq and seq <= manager.through_seq)):
+            if original and (not self.ledger.has_input(source)
+                             or (seq and seq <= manager.through_seq and not row.get("refinement_complete"))):
                 messages.append(ContextFrame.make(ContextLane.REQUEST_TAIL, "user", original,
                                                   context_kind=CURRENT_USER_INPUT_TYPE))
             for update in row.get("transcript_updates", ()):
                 if update.get("kind") != "refinement":
+                    continue
+                if row.get("refinement_complete"):
+                    if update.get("audio_cues"):
+                        updates.append({"kind": "refinement", "record": seq, "audio_cues": update["audio_cues"]})
                     continue
                 if update.get("text") == original and not update.get("audio_cues"):
                     continue
@@ -339,7 +344,7 @@ class AgentContextMixin:
         semantic = CurrentInput(
             text=str(current.get("text") or ""), finalized=bool(current.get("final")),
             user_speaking=self.user_speaking, recent_events=tuple(sorted(kinds)),
-            refined_transcript=str(current.get("refined_text") or ""),
+            refined_transcript="" if current.get("refinement_complete") else str(current.get("refined_text") or ""),
             refinement_available=bool(updates), transcript_updates=tuple(updates),
             turn_id=model_turn_id, speaker_summary=dict(current.get("speaker_summary") or {}))
         # 主动图片的说明、来源和同次语音已在同一用户消息内，仅旧式补图需指回原发言。

@@ -142,6 +142,8 @@ async def test_vad_segments_do_not_flush_or_finalize_primary():
                 offline.infer.assert_awaited_once_with(b"\0" * size, hotwords=["魔搭"], purpose="conversation")
             else:
                 offline.infer.assert_not_called()
+                assert any(row["type"] == "asr.refinement_failed" and row["segment_id"] == "segment"
+                           for row in socket.sent)
         finally:
             engine.close()
     assert traces[0] == traces[1] and texts[0] == texts[1]
@@ -194,6 +196,9 @@ def test_native_hotwords_use_phrase_file_and_reference_explicitly_clears(tmp_pat
     model(b"\0\0", hotwords=["不应注入"], purpose="reference")
     model(b"\0\0", hotwords=[])
     assert seen == ["open source\n魔搭", None, None]
+    merged = ["词" + str(i) for i in range(5000)] + ["唤" * 120, "自定义任务"]
+    model(b"\0\0", hotwords=merged)
+    assert seen[-1].splitlines() == merged
     assert all(not path.exists() for path in paths)
 
 

@@ -81,6 +81,12 @@ watch([
   () => props.generation, () => props.caption?.key, () => props.caption?.role, () => props.caption?.text,
   () => props.caption?.focusStart, () => props.caption?.focusEnd, () => props.caption?.active,
 ], ([generation], previous) => {
+  if (generation != null && generation === previous[0] && props.caption?.role === 'user'
+      && props.caption.key === previous[1] && !props.caption.active && previous[6] === false) {
+    // 同一次已结束发言的更正沿用原停留时间，收起后只更新会话。
+    if (caption.value?.key === props.caption.key) caption.value = props.caption
+    return
+  }
   clearTimeout(captionTimer)
   if (generation == null || generation !== previous[0]) caption.value = null
   if (generation == null) return

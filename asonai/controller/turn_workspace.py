@@ -90,10 +90,12 @@ class TurnWorkspace:
     hard_closed: bool = False
     raw_partial: str = ""
     paraformer_final: str = ""
-    # The fast Paraformer final is the first-class commit.  SenseVoice may
-    # arrive later and is retained separately as supplemental evidence.
+    # 保留两份识别依据，按发言实际覆盖范围选择有效正文。
     refined_text: str = ""
     refinement_available: bool = False
+    refinement_complete: bool = False  # 已覆盖本次发言所有获准人声
+    refinement_ranges: list[tuple[int, int]] = field(default_factory=list)  # 裁剪前的人声采样区间
+    refinement_gap: bool = False  # 未交付的语音或未闭合尾部
     transcript_updates: list[dict] = field(default_factory=list)
     final_text: str = ""
     raw_final_text: str = ""  # raw_final_text（最终稿热词替换前原文）。
@@ -135,6 +137,12 @@ class TurnWorkspace:
     filler_commit_deferred: bool = False  # 窗外独立语气词暂不入账，同轮有效精修到达后正常提交。
 
     @property
+    def effective_text(self) -> str:
+        """只替换已经获准的原发言。"""
+        return (self.refined_text if self.final_text and self.refinement_complete and self.refined_text
+                else self.final_text)
+
+    @property
     def token(self) -> tuple[str, int]:
         return self.turn_id, self.generation
 
@@ -156,6 +164,11 @@ class TurnWorkspace:
         self.staged_response = ""
         self.final_text = ""
         self.raw_final_text = ""
+        self.refinement_available = self.refinement_complete = False
+        self.refined_text = self.raw_refined_text = ""
+        self.transcript_updates.clear()
+        self.__dict__.pop("_published_refinement", None)
+        self._last_dual_request = None
         self.hotword_final.clear()
         self.paraformer_final = ""
         self.audio_cues.clear()
@@ -193,6 +206,7 @@ class TurnWorkspace:
             "refined_text": self.refined_text if visible else "",
             "admission_phase": self.admission_phase, "speaker_summary": dict(self.speaker_summary),
             "refinement_available": self.refinement_available if visible else False,
+            "refinement_complete": self.refinement_complete if visible else False,
             "transcript_updates": [dict(item) for item in self.transcript_updates] if visible else [],
             "tts_prewarm_started": self.tts_prewarm_started,
             "tts_prewarm_status": self.tts_prewarm_status,

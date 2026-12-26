@@ -990,7 +990,9 @@ class SessionLedger(DiaryReader):
 
         updates = metadata.get("transcript_updates")
         transcript: dict[str, str] = {}
-        if isinstance(updates, list):
+        if metadata.get("refinement_complete") and metadata.get("refined_text"):
+            transcript["asr_final"] = metadata["refined_text"]
+        elif isinstance(updates, list):
             for update in updates:
                 if not isinstance(update, dict):
                     continue
@@ -1108,6 +1110,8 @@ class SessionLedger(DiaryReader):
         alias = self.session_state.get("voice_actions", {}).get("pending_turns", {}).pop(turn_id, None)
         if alias:
             metadata["voice_origin"] = f"发言{alias}"
+        if metadata.get("refinement_complete") and isinstance(refined, str) and refined.strip():
+            value = refined.strip()
         entry = SessionLedgerEntry("input", value, metadata)
         # This is the only point at which a newly committed user turn is
         # projected into main-model HISTORY.  Refinements that arrive later
@@ -1150,21 +1154,20 @@ class SessionLedger(DiaryReader):
         return value.strip() if isinstance(value, str) else ""
 
     def update_input_refinement(self, turn_id: str, refined_text: str, *, details: dict[str, Any] | None = None) -> None:
-        """Attach late ASR refinement to an existing input without duplicating it.
-
-        The initial Paraformer transcript remains the durable user message.  A
-        refinement is supplemental evidence for later context projections and
-        for the active Agent turn, not a second user message.
-        """
+        """已冻结的原话只增补关联更正。原始识别和修订明细继续保存在同一轮。"""
 
         value = str(refined_text or "").strip()
         if not value:
             return
-        previous = self.input_refinement(turn_id)
-        if previous == value:
+        complete = bool(details and details.get("refinement_complete"))
+        original = self._find_entry("input", turn_id)
+        previous = original.metadata.get("refined_text") if original else None
+        if previous == value and (not complete or original.metadata.get("refinement_complete")):
             return
+        last_body = (previous if original and original.metadata.get("refinement_complete")
+                     else original.content if original else "")
         stored_updates: list[dict[str, Any]] | None = None
-        for entry in [self._find_entry("input", turn_id)]:
+        for entry in [original]:
             if entry is None:
                 continue
             if entry.kind != "input" or entry.metadata.get("turn_id") != turn_id:
@@ -1193,12 +1196,21 @@ class SessionLedger(DiaryReader):
                 self.entries[index] = entry
             break
         if (stored_updates is not None and entry.metadata.get("input_stage", "final") == "final"
-                and value != (previous or entry.content)):
-            root_exchange.refinement_committed(self._commit_shadow_input, turn_id, value)
+                and value != (last_body if complete else previous or entry.content)):
+            if complete:
+                sequence = entry.metadata.get("history_sequence")
+                # 只写主语音历史，根信箱由下方原有入口投递一次。
+                self._append_entry(SessionLedgerEntry("event", {
+                    "kind": "同一发言的完整识别更正", "原文序号": sequence, "有效正文": value,
+                }, {"occurred_at": utc_now_iso(), "corrects": sequence, "corrected_text": value}))
+            root_exchange.refinement_committed(self._commit_shadow_input, turn_id, value, complete=complete)
         for record in self.records:
             if record.turn_id != turn_id:
                 continue
             record.details["refined_text"] = value
+            if complete:
+                record.transcript = value
+                self.conversation.refine_user_turn(str(record.conversation_id or ""), turn_id, value)
             if details:
                 record.details.update(details)
             if stored_updates is not None:
@@ -1552,6 +1564,9 @@ class SessionLedger(DiaryReader):
                                            entry.kind == "screen_observation",
                                            cycle_id=entry.metadata.get("cycle_id", entry.metadata.get("source_cycle_id")), parts=parts,
                                            turn_id=entry.metadata.get('turn_id', '') if entry.kind == 'input' else '',
+                                           corrects=entry.metadata.get("corrects"),
+                                           corrected_text=entry.metadata.get("corrected_text", ""),
+                                           voice_origin=entry.metadata.get("voice_origin", ""),
                                            capture_sort_at=entry.metadata.get('capture_sort_at'),
                                            capture_sequence=entry.metadata.get('capture_sequence'),
                                            pending_transfer_id=entry.metadata.get('transfer_id', ''),

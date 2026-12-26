@@ -66,13 +66,35 @@ class ContinuousInputMixin:
         floor = getattr(self, "_wake_floor", 0) if waiting else 0
         split = set()
 
+        def overlaps(start, end):
+            return [(max(s.start, start), min(s.end or end, end)) for s in self._wake_spans.values()
+                    if s.start < end and (s.end is None or s.end > start)]
+
         def isolate(row, start, end, store):
+            generation = self._activation_generation
+            if not waiting:
+                source.slices.append((row, start, end, store, generation))
+                return
+            left = max(floor, start)
+            ranges = overlaps(left, end) if end > left else []
+            if store and (start < floor or len(ranges) > 1):
+                # 整个近端片段供回查，跨静默或跨人声的文字不能直接触发。
+                source.slices.append((row, start, end, True, None))
+                store = False
             if not store:
                 split.add(row)
-            source.slices.append((row, start, end, store, self._activation_generation))
+            if left < end:
+                for a, b in ranges if len(ranges) > 1 else [(left, end)]:
+                    source.slices.append((row, a, b, store, generation))
 
         rows = source.drain(floor=floor, isolate=isolate)
         if waiting:
+            if len(self._wake_spans) > 1:
+                for row in rows:
+                    if row in split:
+                        continue
+                    if len(overlaps(row.start_sample, row.end_sample)) > 1:
+                        isolate(row, row.start_sample, row.end_sample, False)
             self.observe_wake_rows(row for row in rows if row not in split)
         self._write_transcripts(source, rows)
         self._next_transcript_slice(source)
@@ -82,7 +104,8 @@ class ContinuousInputMixin:
         if source.reading or not source.slices or not self._asr_stream:
             return
         row, start, end, store, generation = source.slices.popleft()
-        claim = {**self._asr_stream, "turn_id": "slice-" + uuid4().hex, "generation": generation}
+        claim = {**self._asr_stream, "turn_id": "slice-" + uuid4().hex,
+                 "generation": generation if generation is not None else 0}
         source.reading = (claim, row, start, end, store)
         self._queue_asr({"type": "stream.claim", **claim, "start_sample": start})
         self._queue_asr({"type": "stream.finalize", **claim, "end_sample": end, "padding_samples": 3200})
@@ -217,6 +240,8 @@ class ContinuousInputMixin:
                 return None
             frame = self._last_frame
             end = frame.end_sample if frame is not None else claim["start_sample"]
+            if getattr(self.workspace, "wake_end", None) and self.workspace.wake_seed[0] == sub_id:
+                end = max(claim["start_sample"], self.workspace.wake_end)
             boundary = getattr(self, "_shortcut_end", None)
             if boundary and boundary[0] == sub_id:
                 end = boundary[1]

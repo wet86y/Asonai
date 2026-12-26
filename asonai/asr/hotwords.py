@@ -140,12 +140,37 @@ class HotwordService:
     """HotwordService（热词服务）：每轮固定词表，原始文本不回写。"""
     def __init__(self):
         self.update_lock = asyncio.Lock()  # update_lock（索引配置及持久化互斥）。
+        self._wake = self._tasks = ()
         self.bank = HotwordBank(deepcopy(DEFAULT_HOTWORDS))  # bank（当前词表）。
         self.turns = OrderedDict()  # turns（最近轮次及固定词表、结果缓存）。
         self.executors = {lane: ThreadPoolExecutor(max_workers=1, thread_name_prefix=f"hotword-{lane}") for lane in ("stream", "final")}
         self.pending = {}  # pending（仍在执行的任务；超时后也禁止堆积）。
         self.last_status = "empty"  # last_status（最近一次处理状态）。
         self.resource_footprint = None  # resource_footprint（索引首次加载增量，含音素词典）。
+
+    @property
+    def bank(self):
+        return self._bank
+
+    @bank.setter
+    def bank(self, value):
+        self._bank = value
+        self._refresh_targets()
+
+    def set_tasks(self, instructions):
+        self._tasks = tuple(word for item in instructions if item.get("enabled")
+                            for word in item.get("keywords", ()))
+        self._refresh_targets()
+
+    def set_wake(self, keywords):
+        self._wake = tuple(keywords)
+        self._refresh_targets()
+
+    def _refresh_targets(self):
+        """设置变更时合并三类原生词条，不改变流式替换表或已经开始的发言。"""
+        settings = self.bank.settings
+        words = (row["word"] for row in settings["entries"])
+        self.targets = tuple(dict.fromkeys((*words, *self._wake, *self._tasks))) if settings["enabled"] else ()
 
     @staticmethod
     def prepare(value: object) -> HotwordBank:
@@ -178,7 +203,7 @@ class HotwordService:
     def _turn(self, key):
         key = key[0] if isinstance(key, tuple) else key  # 同一发言续段变更代次，词表仍固定。
         if key not in self.turns:
-            self.turns[key] = {"bank": self.bank, "cache": {}, "sealed": []}
+            self.turns[key] = {"bank": self.bank, "targets": self.targets, "cache": {}, "sealed": []}
             while len(self.turns) > 64:
                 self.turns.popitem(last=False)
         self.turns.move_to_end(key)
@@ -186,8 +211,7 @@ class HotwordService:
 
     def native_targets(self, key) -> tuple[str, ...]:
         """native_targets（原生目标词）：复用同轮快照，不包含别名和排除词。"""
-        settings = self._turn(key)["bank"].settings
-        return tuple(row["word"] for row in settings["entries"]) if settings["enabled"] else ()
+        return self._turn(key)["targets"]
 
     @staticmethod
     def run(matcher, text: str) -> dict:

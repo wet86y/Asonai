@@ -1974,10 +1974,11 @@ class AgentEpisodeRuntime(ScreenInputMixin, DeferredSpeechMixin, AgentContextMix
                 dict(item) for item in previous.get("transcript_updates", [])
                 if isinstance(item, dict) and item.get("kind") != "refinement"
             ]
+            if payload.get("refinement_complete"):
+                updates = []
             updates.append(transcript_update)
-            # Refined ASR is evidence, not an automatic replacement of the
-            # Paraformer final that anchors the user input.
-            self.inputs[turn_id] = {**previous, **payload, "text": primary,
+            effective = text if payload.get("refinement_complete") else primary
+            self.inputs[turn_id] = {**previous, **payload, "text": effective,
                                     "refined_text": text or "", "refinement_available": bool(text),
                                     "refinement_mapping": mapping,
                                     "transcript_updates": updates,
@@ -1987,6 +1988,10 @@ class AgentEpisodeRuntime(ScreenInputMixin, DeferredSpeechMixin, AgentContextMix
                            turn_id=turn_id, sentence_ids=mapping["sentence_ids"], confidence=mapping["confidence"])
         elif text is not None and turn_id:
             previous = self.inputs.get(turn_id, {})
+            if (previous.get("refinement_complete") and payload.get("output_generation") is not None
+                    and payload["output_generation"] != previous.get("output_generation")):
+                previous = {**previous, "refinement_complete": False, "refinement_available": False,
+                            "refined_text": "", "transcript_updates": []}
             changed = (
                 True if kind == "USER_INPUT_FINALIZED"
                 else semantic_text(previous.get("text", "")) != semantic_text(text)

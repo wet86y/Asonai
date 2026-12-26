@@ -937,7 +937,7 @@ class EpisodeController(DialogueMixin, RealtimeController):
                 # 待确认文本仅存于声纹账本，最终稿也不能绕过准入。
                 return
             text = "".join(s["text"] for s in ws.segments)
-            if _filter_filler(text, ws.timings):
+            if self._only_wake_call(ws, text) or _filter_filler(text, ws.timings):
                 return
             await self.episode.observe("USER_SEGMENT_UPDATED", turn_id=ws.turn_id,
                                        text=text,
@@ -1429,7 +1429,7 @@ class EpisodeController(DialogueMixin, RealtimeController):
                              turn.text_revision, generation=ws.generation,
                              settings_revision=self.speaker_policy.settings_revision,
                              speaker_summary=turn.summary(), raw_text=turn.text)
-        filtered = _filter_filler(ws.final_text, ws.timings)
+        filtered = _filter_filler(ws.effective_text, ws.timings)
         if gesture := getattr(ws, "active_gesture", None):
             if turn is not None:
                 self.speaker_policy.close_turn(ws.turn_id, completed=True)
@@ -1447,6 +1447,15 @@ class EpisodeController(DialogueMixin, RealtimeController):
             elif self.workspace is None and self.state.listening:
                 await self._state_event(TerminalState.IDLE, listening=True)
             return True
+        if ws.final_text and self._only_wake_call(ws, ws.effective_text):
+            # 主路在段中只听到称呼，收尾确认没有后续命令才走一次喊名应答。
+            if turn is not None:
+                self.speaker_policy.close_turn(ws.turn_id, completed=True)
+            ws._enhancement_invalidated = True
+            await self._retire_committed_input(ws)
+            self._track(asyncio.create_task(self._on_kws_activated(
+                f"wake-{ws.turn_id}", self._activation_generation)))
+            return True
         if ws.final_text and not filtered:
             if not any(item.get("kind") == "asr_final" for item in ws.transcript_updates):
                 ws.transcript_updates.append({
@@ -1454,7 +1463,7 @@ class EpisodeController(DialogueMixin, RealtimeController):
                     "text": ws.final_text, "raw_text": ws.raw_final_text or ws.paraformer_final or ws.final_text, "revision": 1,
                 })
             await self.episode.observe("USER_INPUT_FINALIZED", turn_id=ws.turn_id,
-                                       text=ws.final_text,
+                                       text=ws.effective_text, refinement_complete=ws.refinement_complete,
                                        source="paraformer", source_revision=ws.generation,
                                        provisional_transcript=ws.paraformer_final, audio_cues=list(ws.audio_cues),
                                        analysis=dict(ws.analysis), speaker_decision=dict(ws.speaker_decision),
@@ -1495,6 +1504,7 @@ class EpisodeController(DialogueMixin, RealtimeController):
 
     def _commit_model_input(self, ws):
         self.history.commit_input(ws.turn_id, ws.final_text, details={
+            "refinement_complete": ws.refinement_complete,
             "raw_text": getattr(ws, "raw_final_text", "") or ws.final_text, "hotwords": dict(getattr(ws, "hotword_final", {})),
             "segments": list(ws.segments), "audio_cues": list(ws.audio_cues),
             "analysis": dict(ws.analysis), "refined_text": ws.refined_text,
@@ -1521,10 +1531,11 @@ class EpisodeController(DialogueMixin, RealtimeController):
         if commit_to_model:
             self._commit_model_input(ws)
         record = self.history.append_record({
-            "turn_id": ws.turn_id, "transcript": ws.final_text,
+            "turn_id": ws.turn_id, "transcript": ws.effective_text,
             "delivery": {"status": "pending", "termination": "pending"},
             "conversation_id": ws.episode_id,
             "details": {"segments": list(ws.segments), "provisional_transcript": provisional,
+                        "refinement_complete": ws.refinement_complete,
                         "raw_text": getattr(ws, "raw_final_text", "") or ws.final_text, "hotwords": dict(getattr(ws, "hotword_final", {})),
                         "audio_cues": list(ws.audio_cues), "analysis": dict(ws.analysis),
                         "refined_text": ws.refined_text,
@@ -1547,6 +1558,8 @@ class EpisodeController(DialogueMixin, RealtimeController):
         # refreshes this same line in place — the log keys a line by
         # ``turn_id``, so the true outcome never moves it.
         if ws.final_text:
+            if ws.refinement_complete and self.workspace is ws:
+                self.state.current.update(final_text=ws.effective_text)
             self._record_user_turn(ws, text=ws.final_text, status="completed")
         return record
 
@@ -1563,7 +1576,7 @@ class EpisodeController(DialogueMixin, RealtimeController):
             USER_TURN,
             conversation_id=str(ws.episode_id or ""),
             turn_id=ws.turn_id,
-            text=text,
+            text=ws.effective_text if ws.refinement_complete else text,
             status=status,
             delivery=dict(delivery or {"status": "pending", "termination": "pending"}),
             termination=termination,
@@ -1720,7 +1733,7 @@ class EpisodeController(DialogueMixin, RealtimeController):
         )
         await self._publish(VoiceEvent("turn.completed", turn_id, {
             "turn_id": turn_id, "input_id": turn_id, "speech_id": speech_id,
-            "transcript": ws.final_text, "status": input_status, "output_status": outcome,
+            "transcript": ws.effective_text, "status": input_status, "output_status": outcome,
             "conversation_id": ws.episode_id, "completed_at": utc_now_iso(),
             "details": record.details if record else {},
         }))
@@ -1745,21 +1758,30 @@ class EpisodeController(DialogueMixin, RealtimeController):
         if (ws.speaker_mode == "filter" and not result.get("admission_checked")
                 and not ws.speaker_summary.get("admitted") and not self.speaker_policy.fully_admitted(ws.turn_id)):
             return
-        raw_text = str(result.get("text") or "").strip()
-        if self.wake_enabled:
-            from ..kws.keywords import strip_wake_prefix
-            raw_text = strip_wake_prefix(raw_text, self.wake_keywords)
+        raw_text = incoming
         if not raw_text:
+            return
+        if result.get("complete") is False:
+            # 部分累计稿只供诊断，不触发调度、存档或界面替换。
+            ws.analysis["refinement_pending"] = True
             return
         source = str(result.get("source") or "paraformer_offline")
         revision = int(result.get("source_revision") or max(1, ws.generation + 1))
         key = (source, revision, raw_text)
-        if key == getattr(ws, "_published_refinement", None):
+        previous = getattr(ws, "_published_refinement", None)
+        complete = result.get("complete") is True
+        if previous and previous[0] == source and (revision <= previous[1] or (
+                previous[2] == raw_text and complete == ws.refinement_complete)):
             return
+        ws.analysis.pop("refinement_pending", None)
         text = raw_text
+        if complete and _filter_filler(text, ws.timings):
+            return
         ws._published_refinement = key
+        ws.refinement_complete = complete
         ws.raw_refined_text, ws.refined_text = raw_text, text
         ws.refinement_available = True
+        ws.transcript_updates = [item for item in ws.transcript_updates if item.get("kind") != "refinement"]
         ws.transcript_updates.append({"kind": "refinement", "source": source, "text": text,
                                       "raw_text": raw_text, "revision": revision})
         ws.timings.setdefault("refinement_completed", time.monotonic())
@@ -1768,16 +1790,30 @@ class EpisodeController(DialogueMixin, RealtimeController):
         else:
             await self._publish(event("transcript.refined", ws.turn_id, output_generation=ws.generation,
                                       text=text, source=source, revision=revision, workspace=ws.snapshot()))
-        if ws.speaker_blocked or _filter_filler(text, ws.timings):
+        if (ws.speaker_blocked or _filter_filler(text, ws.timings)
+                or getattr(ws, "_published_refinement", None) != key):
             return
         gesture = getattr(ws, "active_gesture", None)
         if gesture:
             gesture.refine(ws, text)
             return
+        if complete and not ws.history_committed and not ws.final_text:
+            return  # 主稿确认时一次提交已就绪的完整正文。
         updater = getattr(self.history, "update_input_refinement", None)
         if callable(updater):
             updater(ws.turn_id, text, details={"analysis": dict(ws.analysis), "raw_refined_text": raw_text,
+                                              "refinement_available": True,
+                                              "refinement_complete": complete,
                                               "refinement_source": source})
+        if complete and not ws.filler_commit_deferred:
+            if (self.conversation.current_turn_id == ws.turn_id and ws.history_committed
+                    and self.state.current.get("final_text") and not self.state.current.get("partial_text")):
+                self.state.current.update(final_text=ws.effective_text)
+            current = self.episode.inputs.get(ws.turn_id)
+            if not current and not ws.history_committed:
+                return
+            if (current or {}).get("text", ws.final_text) == text:
+                return
         if self.episode.closed:
             return
         if ws.episode_id is None:
@@ -1785,6 +1821,8 @@ class EpisodeController(DialogueMixin, RealtimeController):
         if ws.episode_id is not None and ws.episode_id != self.episode.episode_id:
             return
         await self.episode.observe("USER_INPUT_REFINED", turn_id=ws.turn_id, text=text,
+                                   refinement_complete=complete,
+                                   audio_cues=list(ws.audio_cues),
                                    source=source, source_revision=revision,
                                    analysis=dict(ws.analysis), output_generation=ws.generation,
                                    filtered_primary_finished=ws.filler_commit_deferred,
@@ -1827,14 +1865,16 @@ class EpisodeController(DialogueMixin, RealtimeController):
                     "uncertain_text": "", "unheard_text": "", "precision": "complete"}
         if not ws.history_committed:
             self.history.commit_input(ws.turn_id, ws.final_text, details={"segments": list(ws.segments),
+                                      "refinement_complete": ws.refinement_complete,
                                       "audio_cues": list(ws.audio_cues), "analysis": dict(ws.analysis),
                                       "refined_text": ws.refined_text,
                                       "refinement_source": getattr(ws, "_published_refinement", ("paraformer_offline",))[0],
                                       "transcript_updates": list(ws.transcript_updates),
                                       "refinement_available": ws.refinement_available})
-            record = self.history.append_record({"turn_id": ws.turn_id, "transcript": ws.final_text,
+            record = self.history.append_record({"turn_id": ws.turn_id, "transcript": ws.effective_text,
                                                  "delivery": delivery, "conversation_id": ws.episode_id,
                                                  "details": {"segments": list(ws.segments), "provisional_transcript": ws.paraformer_final,
+                                                             "refinement_complete": ws.refinement_complete,
                                                              "audio_cues": list(ws.audio_cues), "analysis": dict(ws.analysis),
                                                              "refined_text": ws.refined_text,
                                       "refinement_source": getattr(ws, "_published_refinement", ("paraformer_offline",))[0],

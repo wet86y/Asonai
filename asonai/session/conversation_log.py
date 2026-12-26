@@ -146,6 +146,12 @@ class ConversationLog:
             sink(published)
         return published
 
+    def refine_user_turn(self, conversation_id: str, turn_id: str, text: str) -> None:
+        """只更新原行，已滚出会话窗口的发言不重新插入。"""
+        entry = self._index.get(self.key_of(USER_TURN, conversation_id, turn_id, ""))
+        if entry and entry["text"] != text:
+            self.append(USER_TURN, conversation_id=conversation_id, turn_id=turn_id, text=text)
+
     def snapshot(self) -> dict[str, Any]:
         """Return the client-facing view: bounded entries plus the head ``seq``."""
 

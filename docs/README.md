@@ -6,6 +6,8 @@
 
 使用工作台时，先看[常驻语音助手使用指南](guides/resident-assistant.md)。核对静默与总开关、唤醒对话、后台续办和转写留存时，查[常驻助手验收](testing/main-voice-interaction.md#常驻助手验收)。
 
+排查漏唤、误唤或识别缺字时，先核对[中文近音灵敏度](guides/resident-assistant.md#选择对话方式)、[热词来源](guides/asr-hotwords.md)和[流式分块与首字延迟](guides/asr-latency-and-cuda.md#快速模式)。精修只返回半句、同一发言出现多稿时，查[双路识别](guides/audio-enhancements.md#双路识别)和[增量交付验收](testing/main-voice-interaction.md#增量交付验收)。
+
 排查根代理空闲后工具失效、重复推理或后台结果丢失时，先核对[根代理生命周期与交错验收](testing/root-agent-lifecycle.md)，再按[运行与结算](architecture/root-agent-runtime.md#运行与结算)追踪具体消息。
 
 排查代理为何启动、看到了什么、哪些内容留在历史中，先查[各代理与会话的上下文](architecture/agent-context-delivery.md)。复核普通交流开关、待答续接和空闲调用时，按[主语音交互验证](testing/main-voice-interaction.md#事件唤醒与待答验收)逐项对照模型请求与工作台状态。

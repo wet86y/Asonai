@@ -1050,6 +1050,25 @@ describe('V0.6 session protocol', () => {
     expect(terminal.current.capture_diagnostics?.dropped_chunks).toBe(2)
   })
 
+  it('用会话原行更新当前稿和历史，过期结算与旧轮精修不抢当前字幕', () => {
+    const { socket, terminal } = openTerminal()
+    socket.push('input.started', 1, {}, { turn_id: 'a' })
+    socket.push('input.finalized', 2, { text: '主稿' }, { turn_id: 'a' })
+    const row = { seq: 1, kind: 'user_turn', conversation_id: 'c', turn_id: 'a', text: '主稿' }
+    socket.push('conversation.append', 3, row)
+    socket.push('conversation.append', 4, { ...row, text: '完整精修' })
+    expect(terminal.current.final_text).toBe('完整精修')
+    socket.push('input.completed', 5, { transcript: '主稿' }, {turn_id: 'a'})
+    expect(terminal.current.final_text).toBe('完整精修')
+    socket.push('input.started', 6, {}, { turn_id: 'b' })
+    socket.push('input.finalized', 7, { text: '新发言' }, { turn_id: 'b' })
+    socket.push('conversation.append', 8, { ...row, text: '再次更正' })
+    expect(terminal.current.final_text).toBe('新发言')
+    expect(terminal.conversationEntries.value.map(item => item.text)).toEqual(['再次更正'])
+    expect(terminal.recentTurns.value[0]?.transcript).toBe('再次更正')
+    terminal.dispose()
+  })
+
   it('ignores every refinement source for UI text and applies turn latency payloads', () => {
     const { socket, terminal } = openTerminal()
     socket.push('input.started', 1, {}, { turn_id: 'input_a' })

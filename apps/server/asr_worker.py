@@ -73,7 +73,8 @@ async def run(config_path: Path | None = None) -> None:
     try:
         with startup_stage("加载并预热语音识别及实时标点模型"):
             await engine.prepare()
-        async with websockets.serve(handler, sock=listener):
+        # 闭段消息含最长 62 秒音频和合并词表，为字符转义留出空间，扩大原有 1 兆字节接收范围。
+        async with websockets.serve(handler, sock=listener, max_size=16 * 1024 * 1024):
             logging.getLogger(__name__).info(
                 "ASR Worker listening on ws://%s:%s/asr (device=%s)",
                 "127.0.0.1",

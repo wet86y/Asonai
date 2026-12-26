@@ -176,7 +176,8 @@ def test_wake_save_replaces_matcher_while_listening_without_a_new_session(runtim
         runtime.state.input_owner = "asr"
         controller = live_controller(runtime)
         session_id = runtime.conversation.conversation_id
-        response = await request(runtime, "wake", {"enabled": True, "keywords": ["你好助手"], "sensitivity": 90})
+        response = await request(runtime, "wake", {"enabled": True, "keywords": ["你好助手"], "sensitivity": 90,
+                                                   "phonetic_sensitivity": 80})
         assert response.status_code == 200
         assert response.json()["effective_from"] == "immediate"
         assert response.json()["pending"] is False
@@ -186,6 +187,7 @@ def test_wake_save_replaces_matcher_while_listening_without_a_new_session(runtim
         assert controller.episode.episode_id == "same-episode"
         assert runtime.conversation.conversation_id == session_id and runtime.state.listening
         assert controller.text_wake.words == ("你好助手",)
+        assert controller.text_wake.matcher.threshold == .76
         assert controller.text_wake.accept("你好助手，打开浏览器")
         assert not runtime.config.kws_keywords_file.exists()
     asyncio.run(run())

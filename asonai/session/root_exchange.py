@@ -12,6 +12,13 @@ def input_committed(emit, turn_id, text, metadata):
     for item in metadata.get("transcript_updates", []):
         if not isinstance(item, dict) or item.get("kind") not in {"asr_final", "refinement"}:
             continue
+        if metadata.get("refinement_complete"):
+            # 完整正文已选定，独立声学附注继续保留。
+            facts = {k: deepcopy(v) for k, v in item.items()
+                     if k not in {"kind", "source", "text", "raw_text", "revision", "complete"}}
+            if facts:
+                updates.append(facts)
+            continue
         update = deepcopy(item)
         value = str(update.get("text") or "").strip()
         if not value or value == text:
@@ -27,9 +34,10 @@ def input_committed(emit, turn_id, text, metadata):
     })
 
 
-def refinement_committed(emit, turn_id, text):
+def refinement_committed(emit, turn_id, text, *, complete=False):
     """迟到精修引用原发言编号，不重发用户原文。"""
-    emit("user", "asr_refinement", {"turn_id": turn_id, "refined_text": text})
+    emit("user", "asr_refinement", {"turn_id": turn_id, "refined_text": text,
+                                    **({"refinement_complete": True} if complete else {})})
 
 
 def playback(emit, speech_id, heard, delivery, *, root_cause=False):

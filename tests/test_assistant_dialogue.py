@@ -24,6 +24,208 @@ def listening():
     return c, capture, events
 
 
+def activity(onset=None, end=None, speaking=False):
+    return SimpleNamespace(is_speech=speaking, speech_started=onset is not None, speech_ended=end is not None,
+                           speech_start_sample=onset, speech_end_sample=end)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("offline_first", [True, False])
+async def test_quiet_closed_span_sent_once_and_promoted_with_same_identity(offline_first):
+    from asonai.audio_enhancements import AudioEnhancements
+    from asonai.asr.hotwords import HotwordService
+    c, _, _ = listening()
+    c.audio_enhancements = AudioEnhancements(True, False, False)
+    c.hotwords = HotwordService()
+    c.hotwords.set_wake(["小七"])
+    c.hotwords.set_tasks([{"enabled": True, "keywords": ["打开浏览器"]}])
+    c._asr_sender = asyncio.create_task(c._send_asr_loop())
+    try:
+        await c.set_silenced(True)
+        c.vad.feed = Mock(return_value=activity())
+        await c.handle_frame(frame(0))
+        await c._asr_queue.join()
+        c.asr.send_audio.assert_not_awaited()
+        c.vad.feed.return_value = activity(320, speaking=True)
+        await c.handle_frame(frame(1))
+        c.hotwords.set_tasks([])
+        c.vad.feed.return_value = activity(speaking=True)
+        for i in range(2, 70):
+            await c.handle_frame(frame(i))
+        c.vad.feed.return_value = activity(end=70*320)
+        await c.handle_frame(frame(70))
+        await c._asr_queue.join()
+        c.asr.send_audio.assert_awaited_once()
+        job = c.asr.send_audio.await_args.args[0]
+        assert job.hotwords == ("小七", "打开浏览器") and len(job.pcm) == 69*640
+        assert c.workspace is None and c.state.silenced
+        primary = "打开浏览器，小七"
+        refined = "打开浏览器，小七，但先不要播放"
+        msg = {**job.to_dict(), "type":"asr.refined", "text":refined}
+        if offline_first:
+            await c._on_asr_result({**msg, "revision":2})
+            assert c.state.silenced
+            await c._on_asr_result(msg)
+        await c._on_asr_result({"type":"asr.transcript", "stream_id":c._source_text.source,
+            "segments":[{"audio_start_sample":320, "audio_end_sample":70*320, "text_delta":primary}]})
+        assert not c.state.silenced
+        assert c._wake_seed == (320, 70*320, refined if offline_first else primary)
+        c.vad.feed.return_value = activity()
+        await c.handle_frame(frame(71))
+        ws = c.workspace
+        assert c._enhancement_streams[job.turn_id]["workspace"] is ws
+        await c._on_asr_result(msg)
+        await c._on_asr_result(msg)
+        await asyncio.gather(*tuple(c._refinement_tasks))
+        assert ws.refinement_complete and ws.refined_text == refined
+        await c._on_asr_result(result(c, "", 70*320, kind="final"))
+        await flush_results(c)
+        await c._completion_task
+        await c._asr_queue.join()
+        assert c.history.records[0].transcript == refined
+        assert c.history.conversation.entries[0]["text"] == refined
+        assert len(c.history.shadow_context_snapshot().frames) == 1
+        c.asr.send_audio.assert_awaited_once()
+        c.episode.arm_silence_window.assert_awaited_once()
+        c.episode.schedule_system_check.assert_not_awaited()
+    finally:
+        await c.close()
+        c.hotwords.close()
+
+
+@pytest.mark.asyncio
+async def test_quiet_spans_are_separate_and_manual_reset_retires_old_result():
+    from asonai.audio_enhancements import AudioEnhancements
+    c, _, _ = listening()
+    try:
+        c.audio_enhancements = AudioEnhancements(True, False, False)
+        await c.set_silenced(True)
+        for i in range(14):
+            c.vad.feed = Mock(return_value=activity(i*320 if i in (0,7) else None,
+                i*320 if i in (6,13) else None, i not in (6,13)))
+            await c.handle_frame(frame(i))
+        first, second = c._wake_spans.values()
+        assert first.job != second.job
+        def emit(span, text):
+            return c._on_asr_result({"type":"asr.refined", "turn_id":span.job, "segment_id":span.job,
+                "start_sample":span.start, "end_sample":span.end, "text":text})
+        await emit(first, "上一句环境话")
+        assert c.state.silenced
+        c.observe_wake_rows([Transcript(c._source_text.source, 0, 1920, 1, "上一句环境话"),
+                             Transcript(c._source_text.source, 2240, 4160, 2, "打开浏览器小七")])
+        assert c._wake_seed == (2240, 4160, "打开浏览器小七")
+        await c.set_silenced(True)
+        await emit(second, "小七打开浏览器")
+        assert c.state.silenced and c._wake_seed is None
+    finally:
+        await c.close()
+
+
+@pytest.mark.asyncio
+async def test_late_complete_revision_enters_real_request_once_and_does_not_repeat_action():
+    c, _, _ = listening()
+    try:
+        await c.handle_frame(frame(0))
+        ws = c.workspace
+        ws.final_text = ws.paraformer_final = "小七，打开流浪器，但先不要播放"
+        await c._refinement_completed(ws, {"source_revision": 1, "text": "小七，打开浏览器。", "complete":False})
+        await c._input_committed(ws, ws.token)
+        assert c.history.conversation.entries[0]["text"] == ws.final_text
+        assert not ws.refinement_available
+        before = c.episode.messages({"USER_INPUT_FINALIZED"}, current_turn_id=ws.turn_id)
+        assert str(before).count(ws.final_text) == 1
+        final = "小七，打开浏览器，但先不要播放"
+        for n in (2, 2, 3):
+            await c._refinement_completed(ws, {"source_revision": n, "text":final, "complete":True})
+        after = c.episode.messages({"USER_INPUT_REFINED"}, current_turn_id=ws.turn_id)
+        assert str(after).count(final) == 1
+        assert str(after).count(ws.final_text) == 1
+        assert c.episode.inputs[ws.turn_id]["text"] == final
+        assert len(c.history.conversation.entries) == 1 and c.history.conversation.entries[0]["text"] == final
+        assert len(c.history.shadow_context_snapshot().frames) == 2
+        assert c.history.records[0].transcript == final
+        assert c.history.records[0].details["primary_text"] == ws.final_text
+    finally:
+        await c.close()
+
+
+@pytest.mark.asyncio
+async def test_quiet_near_sound_and_task_only_results_share_only_dedicated_wake_words():
+    from asonai.audio_enhancements import AudioEnhancements
+    c, _, _ = listening()
+    try:
+        c.audio_enhancements = AudioEnhancements(True, False, False)
+        c.configure_text_wake(WakeConfig(keyword="七三", keywords=("七三",)))
+        await c.set_silenced(True)
+        c.vad.feed = Mock(return_value=activity(speaking=True))
+        for i in range(21):
+            c.vad.feed.return_value = activity(i*320 if i%7 == 0 else None, i*320 if i%7 == 6 else None, i%7 != 6)
+            await c.handle_frame(frame(i))
+        for span, text in zip(c._wake_spans.copy().values(), ["退一下", "字幕", "打开浏览器，其三"]):
+            assert c.state.silenced
+            await c._on_asr_result({"type":"asr.refined", "turn_id":span.job, "segment_id":span.job,
+                "start_sample":span.start, "end_sample":span.end, "text":text})
+        assert not c.state.silenced and c._wake_seed[2] == "打开浏览器，其三"
+    finally:
+        await c.close()
+
+
+@pytest.mark.asyncio
+async def test_silent_echo_is_not_submitted_and_partial_name_can_have_a_command_tail():
+    from asonai.audio_enhancements import AudioEnhancements
+    c, _, _ = listening()
+    try:
+        c.audio_enhancements = AudioEnhancements(True, False, False)
+        await c.set_silenced(True)
+        c._queue_asr = Mock()
+        for i in range(8):
+            f = frame(i)
+            c._recent.append(f)
+            c._observe_quiet_audio(f, [(0,f.end_sample)] if i == 7 else [], True)
+        c._queue_asr.assert_not_called()
+        assert c.state.silenced
+        for i in range(8, 16):
+            f = frame(i)
+            c._recent.append(f)
+            c._observe_quiet_audio(f, [(8*320,f.end_sample)] if i == 15 else [], False)
+        c._queue_asr.assert_called_once()
+        c.observe_wake_rows([Transcript(c._source_text.source, 8*320, 11*320, 2, "小七")])
+        assert not c.state.silenced and c._wake_seed[2] == "小七"
+        await asyncio.sleep(0)
+        c.episode.schedule_system_check.assert_not_awaited()
+    finally:
+        await c.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("tail", ["", "打开浏览器"])
+async def test_stream_wakes_before_end_but_only_an_isolated_call_gets_acknowledged(tail):
+    c, _, _ = listening()
+    try:
+        c._on_kws_activated = AsyncMock()
+        await c.set_silenced(True)
+        for i in range(7):
+            c.vad.feed = Mock(return_value=activity(0 if i == 0 else None, speaking=True))
+            await c.handle_frame(frame(i))
+        c.observe_wake_rows([Transcript(c._source_text.source, 0, 2240, 1, "小七")])
+        assert not c.state.silenced and c._wake_seed == (0, 2240, "小七")
+        await c.handle_frame(frame(7))
+        ws = c.workspace
+        await c._on_asr_result(result(c, tail, 2560, kind="final"))
+        await flush_results(c)
+        ws.final_text = ws.paraformer_final = c._sub_parts[c._sub_id]
+        await c._input_committed(ws, ws.token)
+        await asyncio.sleep(0)
+        if tail:
+            c._on_kws_activated.assert_not_awaited()
+            assert c.history.records[0].transcript == "小七" + tail
+        else:
+            c._on_kws_activated.assert_awaited_once()
+            assert not c.history.has_input(ws.turn_id)
+    finally:
+        await c.close()
+
+
 @pytest.mark.asyncio
 async def test_manual_quiet_preserves_reply_and_input_stream():
     c, capture, _ = listening()
@@ -47,7 +249,7 @@ async def test_manual_quiet_preserves_reply_and_input_stream():
 
 
 @pytest.mark.asyncio
-async def test_first_hit_keeps_same_chunk_command_without_ambient_prefix():
+async def test_first_hit_keeps_entire_current_speech_including_name():
     c, capture, _ = listening()
     try:
         await c.set_silenced(True)
@@ -62,8 +264,8 @@ async def test_first_hit_keeps_same_chunk_command_without_ambient_prefix():
         assert c._asr_claims[c._sub_id]["start_sample"] == 960
         await c._on_asr_result(result(c, "浏览器", 1280))
         await flush_results(c)
-        assert c._sub_parts[c._sub_id] == "打开浏览器"
-        assert "说完了" not in c.workspace.raw_partial
+        assert c._sub_parts[c._sub_id] == "打开浏览器说完了，小七，打开浏览器"
+        assert c.workspace.raw_partial == c._sub_parts[c._sub_id]
         c.episode.schedule_system_check.assert_not_awaited()
         assert capture.owners[-1][0] == stream
     finally:
@@ -406,7 +608,7 @@ async def test_first_mixed_block_keeps_post_silence_command_and_rejects_echo():
         claim, _, start, end, store = source.reading
         assert (start, end, store) == (320,5760,False)
         await c._on_asr_result({**claim, "type":"asr.final", "text":"小七打开浏览器"})
-        assert not c.state.silenced and c._wake_seed == (320,5760,"打开浏览器")
+        assert not c.state.silenced and c._wake_seed == (320,5760,"小七打开浏览器")
         await c.set_silenced(True)
         source.observe(5760, 11200, 1360, playback=True, near=False)
         source.observe(11200, 11520, 1700, playback=True, near=True)
@@ -436,7 +638,7 @@ async def test_silence_boundary_with_no_earlier_speech_opens_immediately():
         source.pending.append(dict(audio_start_sample=0,audio_end_sample=5760,text_delta="小七打开浏览器"))
         c._flush_source_text(source)
         assert not source.reading
-        assert not c.state.silenced and c._wake_seed == (320,5760,"打开浏览器")
+        assert not c.state.silenced and c._wake_seed == (320,5760,"小七打开浏览器")
     finally:
         await c.close()
 
@@ -514,7 +716,7 @@ async def test_delayed_post_boundary_text_joins_next_wake_syllable_in_sample_ord
         claim = source.reading[0]
         await c._on_asr_result({**claim, "type":"asr.final", "text":"小"})
         assert not c.state.silenced
-        assert c._wake_seed == (5760,11520,"打开浏览器")
+        assert c._wake_seed == (320,11520,"小七，打开浏览器")
         assert not c._wake_rows
         await c._on_asr_result({**claim, "type":"asr.final", "text":"小"})
         assert not c._wake_rows

@@ -197,7 +197,7 @@ export function useProductAdapter(options: { webSocketUrl?: string } = {}) {
   const restartState = ref<'idle' | 'restarting' | 'complete' | 'error'>('idle')
   const applyImpact = ref<string[]>([])
 
-  const wakeForm = reactive({ enabled: false, keywords: ['呼应'] as string[], sensitivity: 75 })
+  const wakeForm = reactive({ enabled: false, keywords: ['呼应'] as string[], sensitivity: 75, phonetic_sensitivity: 50 })
   const personaDocuments = reactive<Record<keyof ProductSettingsSnapshot['persona'], string>>({
     personality: '', user: '',
   })
@@ -367,7 +367,9 @@ export function useProductAdapter(options: { webSocketUrl?: string } = {}) {
       if (retiredSettingsInstances.size > 16) retiredSettingsInstances.delete(retiredSettingsInstances.values().next().value!)
     }
     const wake = mergeSettingsDraft(wakeForm, { enabled: settings.wake.enabled, keywords: settings.wake.keywords,
-      sensitivity: settings.wake.sensitivity }, { enabled: next.wake.enabled, keywords: next.wake.keywords, sensitivity: next.wake.sensitivity })
+      sensitivity: settings.wake.sensitivity, phonetic_sensitivity: settings.wake.phonetic_sensitivity ?? 50 },
+      { enabled: next.wake.enabled, keywords: next.wake.keywords, sensitivity: next.wake.sensitivity,
+        phonetic_sensitivity: next.wake.phonetic_sensitivity ?? 50 })
     const silence = mergeSettingsDraft(silenceSeconds.value, settings.silence.seconds, next.silence.seconds)
     const quiet = mergeSettingsDraft(quietHoursForm, settings.quiet_hours, next.quiet_hours!)
     const speaker = mergeSettingsDraft(speakerForm, Object.fromEntries(Object.keys(speakerForm)
@@ -1479,6 +1481,7 @@ export function useProductAdapter(options: { webSocketUrl?: string } = {}) {
           enabled: draft.enabled,
           keywords,
           sensitivity: draft.sensitivity,
+          phonetic_sensitivity: draft.phonetic_sensitivity,
         })
         if (!mutationCurrent()) return
         applySettingsResult(result, mutationCurrent)

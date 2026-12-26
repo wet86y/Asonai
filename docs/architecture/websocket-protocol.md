@@ -146,10 +146,10 @@ HTTP API 和 WebSocket 事件都应尽量保留结构化错误码：
 - `runtime.snapshot`：重连或订阅后的全量运行快照；
 - `session.state`：`IDLE`、`LISTENING`、`FINALIZING`、`ERROR` 等会话状态；
 - `session.operation`（会话操作完成回执）：携带 `request_id`（请求标识）、`operation`（`reset` 重置整理或 `clear` 清除归档）和 `status=completed`（操作完成）；失败通过同一请求标识的 `error`（错误事件）返回；
-- `input.updated` / `input.finalized` 为累计识别显示正文与最终用户输入。累计正文复用已准入、已修订的连续前缀并保留当前尾部，事件与运行快照保持一致，正式业务分段仍使用既有句编号与修订号；
+- `input.updated`（累计识别更新）展示已获准的连续前缀及当前尾部。`input.finalized`（流式定稿）提供无需等待精修的正文。业务分段沿用原句编号与修订号。
 - `metrics.snapshot`：后端诊断指标，不覆盖前端本地感知延迟计时；
-- `conversation.append`：服务端会话顺序流；
-- `conversation.snapshot`：当前 conversation 的权威全量列表；
+- `conversation.append`（会话行更新）用于新增或更新原记录。`input.completed`（输入结算）关联同一发言，优先保留会话行已确认的有效正文。
+- `conversation.snapshot`（会话快照）提供当前会话的权威列表。
 - `error`：当前命令或运行链路的结构化错误。
 
 运行快照的 `assistant_enabled`（用户总开关）独立于 `listening`（实际收音状态）。维护或设备切换不改变用户选择。`dialogue_mode`（对话模式）和 `silenced`（静默状态）同时驱动工作台和悬浮球。点击语音球只调整对话准入，关闭总开关期间无法唤醒。
@@ -202,12 +202,14 @@ HTTP API 和 WebSocket 事件都应尽量保留结构化错误码：
 
 - 输入提交或识别定稿后取得 `seq`（历史排序号）。已依据片段发出的播报可能先于定稿入账，入账顺序不能证明用户重新发问。
 - assistant speech 在 `speech.completed` 时进入顺序流；
-- 同一个 `turn_id` 或 `speech_id` 的后续事件只更新状态和文本，不改变 `seq`；
+- 同一 `turn_id`（发言编号）或 `speech_id`（播报编号）的更新保留原 `seq`（排序号）。完整精修仅更新原用户行的 `text`（正文），保留时间、送达状态、主动文字和附件。
 - `conversation.snapshot` 的 `entries` 是权威列表；刷新或重连时整体替换本地列表；
 - 客户端按 `conversation_id`（会话编号）分区，分别按 `turn_id`（输入来源编号）和 `speech_id`（播报事务编号）去重。当前输入为空只清理输入显示。主动播报、后台状态及迟到的播放回执各自按原身份更新。
 - `kind=user_turn`（用户消息类型）、`status=empty_input`（空输入状态）且 `text`（文本）为空或仅含空白字符的记录仍可存在于权威列表；产品对话区在展示层隐藏它，客户端存储保留记录与 `seq`（服务端顺序号）。增量消息与快照应用相同展示规则，非空短回答及其他消息类型不受影响。占位文案只是界面回退，空输入记录本身不触发 LLM（大语言模型）请求。
 
 用户提问排在对应回复之前。语音唤醒应答和最终静默检查按实际发生顺序显示。
+
+工作台和悬浮字幕先展示流式稿。当前发言仍在显示时，完整精修原位替换正文，沿用原收起时间。下一轮已经开始、助手正在播报或字幕已收起时，迟到的更正只更新原发言记录。会话行更新不会重新启动首音延迟计时。
 
 ## 感知延迟
 
