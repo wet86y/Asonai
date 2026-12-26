@@ -1,12 +1,16 @@
 """强制兼容处理：无效配置默认回退，故障资料归档，重试幂等。"""
 import json
 from pathlib import Path
+import time
+from types import SimpleNamespace
 
 import pytest
 
 from asonai.compatibility import repair
 from asonai.config import load_config
 from asonai.server.product import _settings_validation_warning, apply_settings_to_config
+from asonai.server.handoff_runtime import HandoffRuntimeMixin
+from asonai.session.transcripts import Transcript, TranscriptStore
 
 
 def workspace(tmp_path):
@@ -65,6 +69,124 @@ def test_fresh_dsh_04_maintenance_leaves_subsequent_sessions_active(tmp_path):
     session.write_bytes(b"new")
     assert repair(program, data)["ready"]
     assert session.read_bytes() == b"new"
+
+
+def _write_json(path, value):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(value), encoding="utf-8")
+
+
+def _transcript_runtime(data, voice):
+    runtime = HandoffRuntimeMixin()
+    runtime._session_root = data / "history/session-v3"
+    runtime._session_root.mkdir(parents=True, exist_ok=True)
+    runtime._transcript_cleanup = runtime._session_root / "transcript-clear.json"
+    runtime.controller = SimpleNamespace()
+    runtime.conversation = SimpleNamespace(conversation_id=voice)
+    return runtime
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("upgrade", ["first", "offline", "interrupted", "already_updated", "legacy_start"])
+async def test_dsh_04_transcript_handoff_and_replay(tmp_path, upgrade):
+    program, data = workspace(tmp_path)
+    _write_json(program / "config/dsh/runtime.lock.json", {"version": "0.4.0-alpha.1"})
+    current, old = "conversation-new", "conversation-before"
+    runtime = _transcript_runtime(data, current)
+    group = data / "archives/compatibility/dsh-04"
+    marker = data / "state/dsh-04-cutover.json"
+    db = runtime._session_root / "transcripts.sqlite"
+    offline = upgrade in {"offline", "interrupted"}
+    owner = "conversation-earlier" if offline else old
+    source = TranscriptStore(db, owner)
+    stamp = int(time.time() * 1000)
+    assert source.append(owner, [Transcript("stream", 0, 320, stamp, "仅在旧转写库内")]) == 1
+    if upgrade == "interrupted":
+        # 语音身份已落盘，旧版完整交接尚未来得及写出下一份转写清理记录。
+        _write_json(runtime._session_root / "continuity-handoff.json",
+                    {"target_voice_session_id": old, "voice_session_id": "conversation-middle"})
+        _write_json(runtime._transcript_cleanup, {"target": "conversation-middle", "previous": owner})
+    elif offline:
+        _write_json(runtime._transcript_cleanup, {"target": old, "previous": "conversation-middle",
+                                                  "predecessors": [owner]})
+    legacy = upgrade in {"already_updated", "legacy_start"}
+    if legacy:
+        _write_json(marker, {"archive": "archives/compatibility/dsh-04"})
+        _write_json(data / "history/active-voice-session-v3.json", {"voice_session_id": current})
+        _write_json(runtime._transcript_cleanup, {"target": current, "previous": "conversation-intermediate",
+                                                  "predecessors": []})
+    _write_json((group if legacy else data) / "history/active-voice-session-v3.json", {"voice_session_id": old})
+    if upgrade != "legacy_start":
+        assert repair(program, data)["ready"]
+        assert json.loads(marker.read_text(encoding="utf-8"))["retired_transcripts"] == (
+            [old, "conversation-middle", owner] if offline else [old])
+    assert not (group / "history/session-v3/transcripts.sqlite").exists()
+    await runtime._open_transcripts()
+    store = runtime.transcript_store
+    assert store is runtime.controller.transcript_store and store is not None
+    assert not runtime._transcript_cleanup.exists()
+    assert not store.read(current, 0, 10**14, limit=5)
+    assert not store.append(owner, [Transcript("late", 0, 320, stamp, "迟到")])
+    fresh = Transcript("stream", 0, 320, stamp, "新会话")
+    assert store.append(current, [fresh]) == 1
+    # 模拟数据库事务已提交、删除本次清理记录前中断。重复安装与启动不得清除新正文。
+    _write_json(runtime._transcript_cleanup, {"previous": old, "target": current})
+    assert repair(program, data)["ready"]
+    await runtime._open_transcripts()
+    assert [r for _, r in runtime.transcript_store.read(current, 0, 10**14, limit=5)] == [fresh]
+    assert not runtime._transcript_cleanup.exists()
+
+
+@pytest.mark.asyncio
+async def test_dsh_04_unknown_transcript_owner_preserved(tmp_path, caplog, monkeypatch):
+    import asyncio
+    from unittest.mock import AsyncMock
+    program, data = workspace(tmp_path)
+    _write_json(program / "config/dsh/runtime.lock.json", {"version": "0.4.0-alpha.1"})
+    _write_json(data / "history/active-voice-session-v3.json", {"voice_session_id": "conversation-retired"})
+    runtime = _transcript_runtime(data, "conversation-current")
+    original = TranscriptStore(runtime._session_root / "transcripts.sqlite", "unrelated")
+    sample = Transcript("stream", 0, 160, int(time.time() * 1000), "不可误清")
+    original.append("unrelated", [sample])
+    _write_json(runtime._transcript_cleanup, {"target": "another", "previous": "unrelated"})
+    assert repair(program, data)["ready"]
+    await runtime._open_transcripts()
+    assert runtime.transcript_store is runtime.controller.transcript_store is None
+    assert runtime._transcript_conflict and "未找到对应交接记录" in caplog.text
+    assert runtime._transcript_cleanup.exists()
+    assert original.read("unrelated", 0, 10**14, limit=1)[0][1] == sample
+    # 后台仍执行原有过期修剪，不再重复持有会话锁尝试同一份冲突凭据。
+    runtime._open_transcripts = AsyncMock()
+    runtime._refresh_quiet_policy = AsyncMock()
+    runtime._flush_deferred_storage = lambda: None
+    runtime._session_lock = asyncio.Lock()
+    runtime._handoff_marker = runtime._session_root / "continuity-handoff.json"
+    runtime._transcript_conflict.clock = lambda: time.time() + 25 * 3600
+    monkeypatch.setattr(asyncio, "sleep", AsyncMock(side_effect=asyncio.CancelledError))
+    with pytest.raises(asyncio.CancelledError):
+        await runtime._quiet_clock()
+    runtime._open_transcripts.assert_not_awaited()
+    assert not original.read("unrelated", 0, 10**14, limit=1)
+
+
+@pytest.mark.parametrize("existing", [False, True])
+def test_dsh_04_preserves_archive_consumption_and_new_pending(tmp_path, existing):
+    program, data = workspace(tmp_path)
+    _write_json(program / "config/dsh/runtime.lock.json", {"version": "0.4.0-alpha.1"})
+    group = data / "archives/compatibility/dsh-04"
+    key = "history/session-v3/archive-backlog.json"
+    old = {"consumed": ["finished"], "pending": ["retired"]}
+    _write_json((group if existing else data) / key, old)
+    if existing:
+        _write_json(data / "state/dsh-04-cutover.json", {"archive": "archives/compatibility/dsh-04"})
+        _write_json(data / key, {"consumed": ["recent"], "pending": ["finished", "new"]})
+    assert repair(program, data)["ready"]
+    expected = {"consumed": (["recent"] if existing else []) + ["finished", "retired"],
+                "pending": ["new"] if existing else []}
+    assert json.loads((data / key).read_text(encoding="utf-8")) == expected
+    assert json.loads((group / key).read_text(encoding="utf-8")) == old
+    assert repair(program, data)["ready"]
+    assert json.loads((data / key).read_text(encoding="utf-8")) == expected
 
 
 def test_missing_default_reference_is_valid_and_does_not_archive_imported_audio(tmp_path):

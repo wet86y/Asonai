@@ -80,6 +80,30 @@ async def flush_results(value):
 
 
 @pytest.mark.asyncio
+async def test_transcript_mismatch_distinguishes_current_source_and_late_writes(tmp_path):
+    from asonai.session.transcripts import Transcript, TranscriptStore
+
+    value, _, _ = controller()
+    session = value.conversation.conversation_id
+    store = value.transcript_store = TranscriptStore(tmp_path / "transcript.db", session, clock=lambda: 1)
+    async def write(voice):
+        value._write_transcripts(SimpleNamespace(session=voice), [Transcript("s", 0, 320, 500, "测试")])
+        await asyncio.gather(*(t for t in value._background if t.get_name() == "transcript-write"))
+    try:
+        await write("previous")
+        await write(session)
+        await write(session)  # 同一范围重复到达也可能实写零行。
+        assert not store.conflict and value.transcript_store is store
+        assert len(store.read(session, 0, 1000, limit=3)) == 1
+        store.clear(session, "another")
+        await write(session)
+        assert store.conflict and value.transcript_store is None
+        assert not store.read("another", 0, 1000, limit=3)
+    finally:
+        await value.episode.stop()
+
+
+@pytest.mark.asyncio
 async def test_transcript_store_receives_only_observed_current_source_without_conversation(tmp_path):
     import time
     from asonai.session.transcripts import TranscriptStore

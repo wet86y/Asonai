@@ -155,6 +155,32 @@ async def test_total_power_interrupts_all_and_persists_choice(tmp_path):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("voice", ["current", "retired"])
+async def test_repeated_stop_keeps_only_current_paused_work(tmp_path, voice):
+    runtime = AssistantRuntimeMixin()
+    runtime._session_root = tmp_path
+    runtime.state = RuntimeState()
+    runtime._load_assistant()
+    runtime.state.assistant_enabled = False
+    runtime.state.dialogue_mode = "wake"
+    runtime._paused_work = {"voice": voice, "turns": {"t": "原事项"}, "root": "old-root"}
+    runtime._save_assistant()
+    runtime._load_assistant()
+    runtime.conversation = SimpleNamespace(conversation_id="current")
+    runtime.controller = runtime.shadow_session = None
+    runtime.bus, runtime.stop_listening = AsyncMock(), AsyncMock()
+    runtime.snapshot, runtime._listen_stop_revision = Mock(), 0
+    await runtime.set_assistant_enabled(False)
+    runtime._load_assistant()
+    assert not runtime.state.assistant_enabled and runtime.state.dialogue_mode == "wake"
+    assert runtime._paused_work["voice"] == "current"
+    if voice == "current":
+        assert runtime._paused_work["turns"] == {"t": "原事项"} and runtime._paused_work["root"] == "old-root"
+    else:
+        assert set(runtime._paused_work) == {"ticket", "voice"}
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("old,new,turn", [(False, True, "t"), (True, False, "t"), (False, False, "t2")])
 async def test_settle_uses_last_accepted_revision(old, new, turn):
     c, _, _ = listening()
@@ -314,6 +340,33 @@ async def test_reopen_after_clear_resumes_binding_without_old_work(tmp_path):
     resume = r.shadow_session.continue_work.await_args.args[0]
     assert resume["voice"] == "new" and resume["root"] == "root" and "activation" not in resume
     assert not r._paused_work
+
+
+@pytest.mark.asyncio
+async def test_unreadable_cleanup_preserves_unknown_owner_on_next_handoff(tmp_path):
+    import json
+    from asonai.server.handoff_runtime import HandoffRuntimeMixin
+
+    r = HandoffRuntimeMixin()
+    r._session_root = tmp_path / "data/history/session-v3"
+    r._session_root.mkdir(parents=True)
+    r._transcript_cleanup = r._session_root / "transcript-clear.json"
+    r.controller, r.bus = SimpleNamespace(), AsyncMock()
+    r.conversation = SimpleNamespace(conversation_id="current")
+    original = TranscriptStore(r._session_root / "transcripts.sqlite", "unknown")
+    r._transcript_cleanup.write_bytes(b'{"previous":"unknown",')
+    await r._open_transcripts()
+    assert r.transcript_store is None and r._transcript_conflict
+    r.conversation.conversation_id = "next"
+    await r._clear_transcripts("current", "next")
+    assert json.loads(r._transcript_cleanup.read_text(encoding="utf-8")) == {
+        "previous": "current", "target": "next", "predecessors": []}
+    preserved, = r._session_root.glob("transcript-clear-unmatched-*.json")
+    assert preserved.read_bytes() == b'{"previous":"unknown",'
+    await r._open_transcripts()
+    assert r.transcript_store is None and r._transcript_cleanup.exists()
+    with original._transaction() as db:
+        assert original._owner(db) == "unknown"
 
 
 @pytest.mark.asyncio

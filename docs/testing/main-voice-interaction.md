@@ -29,6 +29,8 @@
 | 回复辅助标记缺失或格式异常 | 能理解的真假值归一化，未知值沿用原有追问判断。有效语音、动作和回执仍保留。新发言不沿用上一位说话人的情绪 | [结构兼容和请求组装](../../tests/test_assistant_dialogue.py) |
 | 中断多项任务，重开或清除后重开 | 普通重开保留片段、定稿、图文引用和原委派编号。清除后不续办旧任务，新会话仍能工作。暂停前的迟到唤醒不能越过新开关 | [语音续办](../../tests/test_assistant_dialogue.py)、[宿主暂停与重开](../../integrations/dsh/asonai/test/bridge/persistent-session.test.mjs) |
 | 在旁人发言后回查、压缩、过期与清除 | 未查时模型不接收原文。压缩保留有效记录，满 24 小时或清除后不可查。存储故障恢复后补清旧记录，新会话可正常写入 | [转写存储](../../tests/test_transcript_store.py)、[工具投影](../../integrations/dsh/asonai/test/bridge/observation-tools.test.mjs)、[故障补清](../../tests/test_assistant_dialogue.py) |
+| 首次升级、已升级设备补救及交接中断后重启 | 确认旧归属后新会话可写入和回查。重跑维护保留新转写和新待办，已处理归档不再进入待办。重复关闭助手不把旧会话的暂停事项带入新会话 | [安装器维护入口](../../tests/test_device_client_package.py)、[升级与中断恢复](../../tests/test_compatibility_repair.py)、[暂停事项归属](../../tests/test_assistant_dialogue.py) |
+| 转写归属缺失或与当前会话冲突 | 不认领来历不明的正文，不反复重试同一归属冲突，仍清理满 24 小时的记录。旧采集流迟到和重复片段不影响当前写入 | [归属保护](../../tests/test_transcript_store.py)、[冲突与过期清理](../../tests/test_compatibility_repair.py)、[连续输入](../../tests/test_continuous_input.py) |
 
 真人与异机验证另见[桌面现场验收清单](desktop-acceptance.md)。中断后若设备尚未返回释放结果，分别记录暂停受理和实际释放，不据前者推断后者。
 

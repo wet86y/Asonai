@@ -54,6 +54,9 @@ def test_client_compatibility_worker_reads_packaged_lock_after_update(tmp_path, 
     device = config / "device-runtime.json"
     marker = b'{"schema_version":4,"device_id":"fixture","mode":"remote"}'
     device.write_bytes(marker)
+    identity = data / "history/active-voice-session-v3.json"
+    identity.parent.mkdir()
+    identity.write_text('{"voice_session_id":"conversation-retired"}', encoding="utf-8")
     for name in ("pyproject.toml", "config/default.yaml", "config/runtime-resources.json",
                  "config/dsh/runtime.lock.json", "scripts/voice-environment-worker.py"):
         if package["keep_member"]("app/" + name):
@@ -68,6 +71,8 @@ def test_client_compatibility_worker_reads_packaged_lock_after_update(tmp_path, 
     result = subprocess.run(cmd, cwd=app, env=env, capture_output=True, timeout=60)
     assert result.returncode == 0, (result.stdout, result.stderr)
     assert json.loads(result.stdout)["result"]["ready"] is True
+    cutover = json.loads((data / "state/dsh-04-cutover.json").read_text(encoding="utf-8"))
+    assert cutover["retired_transcripts"] == ["conversation-retired"]
     assert device.read_bytes() == marker
     assert not (root / "runtimes/dsh").exists()
     assert not (app / "config/dsh/profile").exists()

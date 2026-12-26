@@ -193,26 +193,55 @@ class HandoffRuntimeMixin:
                     await output.cancel_all_confirmed("passive_quiet")
             await self.bus.publish(self.snapshot())
 
-    async def _open_transcripts(self):
-        """恢复原语音身份后调用。只允许已提交清除事务列出的旧身份。"""
+    def _restore_transcripts(self, current):
+        """在打开库的后台线程中处理已有凭据，数据库提交后才解除清理标记。"""
+        from ..compatibility import retired_transcript_sessions, transcript_predecessors
         from ..session.transcripts import TranscriptStore
-        current = self.conversation.conversation_id
-        store = await asyncio.to_thread(TranscriptStore, self._session_root / "transcripts.sqlite", current)
         marker = self._transcript_cleanup
-        if marker.exists():
+        try:
             pending = json.loads(marker.read_text(encoding="utf-8"))
-            if pending["target"] == current:
-                await asyncio.to_thread(store.clear, pending["previous"], current,
-                                        predecessors=pending.get("predecessors", ()))
-                marker.unlink(missing_ok=True)
+            predecessors = transcript_predecessors(pending, current)
+        except FileNotFoundError:
+            pending, predecessors = None, ()
+        except (ValueError, AttributeError, TypeError):
+            logger.error("转写清理凭据无效，保留原件，不用它认领旧库")
+            pending, predecessors = None, ()
+
+        retired = None
+
+        def previous_owners():
+            nonlocal retired
+            if retired is None:
+                try:
+                    retired = retired_transcript_sessions(self._session_root.parent.parent, pending)
+                except (ValueError, AttributeError, TypeError):
+                    logger.error("换代记录无效，不用它认领旧转写库")
+                    retired = ()
+            return retired
+
+        store = TranscriptStore(self._session_root / "transcripts.sqlite", current,
+                                predecessors=predecessors, retired=previous_owners)
+        if not store.conflict and pending and (predecessors or pending.get("target") in previous_owners()):
+            marker.unlink(missing_ok=True)
+        return store
+
+    def _bind_transcripts(self, store):
+        # 不明归属保留到期修剪，不重复打开。新的清除交接或重启才重新核对归属。
+        self._transcript_conflict = store if store is not None and store.conflict else None
+        if self._transcript_conflict is not None:
+            logger.error("现场转写库归属与当前会话不符，未找到对应交接记录，已保留原库")
+            store = None
         self.transcript_store = store
         if self.controller is not None:
             self.controller.transcript_store = store
 
+    async def _open_transcripts(self):
+        self._bind_transcripts(await asyncio.to_thread(self._restore_transcripts, self.conversation.conversation_id))
+
     async def _clear_transcripts(self, previous, current):
         store = getattr(self, "transcript_store", None)
         marker = getattr(self, "_transcript_cleanup", None)
-        if store is not None and not (marker and marker.exists()):
+        if store is not None and not store.conflict:
             try:
                 await asyncio.to_thread(store.clear, previous, current)
                 return
@@ -222,15 +251,20 @@ class HandoffRuntimeMixin:
             return
         predecessors = []
         if marker.exists():
-            pending = json.loads(marker.read_text(encoding="utf-8"))
-            if pending["target"] in {previous, current}:
-                predecessors = [*pending.get("predecessors", []), pending["previous"]]
+            from ..compatibility import transcript_predecessors
+            try:
+                pending = json.loads(marker.read_text(encoding="utf-8"))
+                if pending["target"] not in {previous, current}:
+                    raise ValueError("旧清理记录与本次交接不相连")
+                predecessors = transcript_predecessors(pending, pending["target"])
+            except (KeyError, TypeError, ValueError):
+                # 不把断链的编号授权给新会话，也不以新凭据覆盖原件。
+                marker.rename(marker.with_name(f"transcript-clear-unmatched-{uuid4().hex}.json"))
+                logger.warning("转写清理记录无法与当前交接衔接，原件已独立保留")
         # 清除凭据只保存会话编号，不携带任何转写。原交接标记在此记录持久化后才能移除。
         atomic_json(marker, {"previous": previous, "target": current,
                              "predecessors": list(dict.fromkeys(predecessors))})
-        self.transcript_store = None
-        if self.controller is not None:
-            self.controller.transcript_store = None
+        self._bind_transcripts(None)
         await self.bus.publish(event("error", code="TRANSCRIPT_CLEAR_PENDING", recoverable=True,
                                      message="会话已切换，旧转写将在本地存储恢复后自动清除。"))
 
@@ -244,8 +278,12 @@ class HandoffRuntimeMixin:
                 logger.warning("handoff.storage_retry_pending captures=%d entries=%d",
                                len(self._capture_retries), len(self._append_retries))
             store = getattr(self, "transcript_store", None)
+            if store is not None and store.conflict:
+                self._bind_transcripts(store)
+                store = None
+            prune_store = store or getattr(self, "_transcript_conflict", None)
             now = asyncio.get_running_loop().time()
-            if (store is None and now >= next_restore and hasattr(self, "_transcript_cleanup")
+            if (prune_store is None and now >= next_restore and hasattr(self, "_transcript_cleanup")
                     and not self._session_lock.locked() and not self._handoff_marker.exists()):
                 next_restore = now + 5
                 try:
@@ -253,10 +291,10 @@ class HandoffRuntimeMixin:
                         await self._open_transcripts()
                 except Exception:
                     logger.warning("本地转写库仍待恢复", exc_info=True)
-            if store is not None and now >= next_prune:
+            if prune_store is not None and now >= next_prune:
                 next_prune = now + 60
                 try:
-                    await asyncio.to_thread(store.prune)
+                    await asyncio.to_thread(prune_store.prune)
                 except Exception:
                     logger.exception("现场转写过期清理失败")
             await asyncio.sleep(.25)

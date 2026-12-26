@@ -50,3 +50,16 @@ def test_cursor_clear_and_late_device_result(tmp_path):
     with pytest.raises(ValueError):
         db.clear("first", "third")
     assert db.read("second", 0, 2000, limit=10)[0][1] == entries[0]
+
+
+def test_missing_owner_does_not_relabel_transcripts(tmp_path):
+    path = tmp_path / "transcripts.sqlite"
+    old = TranscriptStore(path, "first", clock=lambda: 10)
+    assert old.append("first", [Transcript("source", 0, 100, 1000, "原文")]) == 1
+    with old._transaction() as db:
+        db.execute("DELETE FROM owner")
+    new = TranscriptStore(path, "second", clock=lambda: 20)
+    assert new.conflict and not new.read("second", 0, 10**6, limit=5)
+    with new._transaction() as db:
+        assert db.execute("SELECT text FROM transcript").fetchall() == [("原文",)]
+        assert db.execute("SELECT session FROM owner").fetchone() is None

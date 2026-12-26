@@ -64,8 +64,10 @@ class AssistantRuntimeMixin:
         episode = getattr(controller, "episode", None)
         session = self.shadow_session
         # 新暂停不能复用上一次已确认的暂停回执，保留尚未交付的原始事项。
-        work = self._paused_work = {**self._paused_work, "voice": self.conversation.conversation_id,
-                                    "ticket": uuid4().hex}
+        voice = self.conversation.conversation_id
+        # 换代后可能先收到重复关闭。只续存同一语音会话的事项，保留独立开关与模式。
+        previous = self._paused_work if self._paused_work.get("voice") == voice else {}
+        work = self._paused_work = {**previous, "voice": voice, "ticket": uuid4().hex}
         if session and getattr(session, "root_running", False):
             work.update(root=session.dsh_session_id, activation=session.activation_id)
         if episode and isinstance(getattr(episode, "inputs", None), dict):

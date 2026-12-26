@@ -116,8 +116,13 @@ class ContinuousInputMixin:
             return
 
         async def write():
+            from ..session.transcripts import TranscriptOwnershipError
             try:
-                await asyncio.to_thread(store.append, source.session, rows)
+                await asyncio.to_thread(store.append, source.session, rows, report_mismatch=True)
+            except TranscriptOwnershipError:
+                if self.transcript_store is store and source.session == self.conversation.conversation_id:
+                    store.conflict = True
+                    self.transcript_store = None
             except Exception:
                 logging.getLogger(__name__).exception("现场转写写入失败")
 

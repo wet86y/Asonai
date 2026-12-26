@@ -4,6 +4,7 @@ from __future__ import annotations
 import sqlite3
 import time
 from collections import deque
+from collections.abc import Callable, Collection
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -78,22 +79,39 @@ class SourceTranscript:
         return result
 
 
+class TranscriptOwnershipError(ValueError):
+    """现存库与当前会话之间缺少可验证的交接关系。"""
+
+
 class TranscriptStore:
     """每个运行目录使用独立数据库。调用方在后台线程调用，不持有音频回调锁。"""
 
-    def __init__(self, path: Path, session: str, *, clock=time.time):
+    def __init__(self, path: Path, session: str, *, clock=time.time, predecessors: Collection[str] = (),
+                 retired: Callable[[], Collection[str]] | None = None):
         if not session:
             raise ValueError("缺少语音会话编号")
         self.path, self.clock = path, clock
+        self.conflict = False  # conflict（归属冲突）：仅沿用过期清理，不交给当前会话读写。
         with self._transaction() as db:
             db.execute("CREATE TABLE IF NOT EXISTS owner (id INTEGER PRIMARY KEY CHECK(id=1), session TEXT NOT NULL)")
-            db.execute("INSERT OR IGNORE INTO owner VALUES (1, ?)", (session,))
+            owner = self._owner(db)
             db.execute("""CREATE TABLE IF NOT EXISTS transcript (
                 seq INTEGER PRIMARY KEY AUTOINCREMENT, source TEXT NOT NULL,
                 start_sample INTEGER NOT NULL, end_sample INTEGER NOT NULL,
                 captured_ms INTEGER NOT NULL, text TEXT NOT NULL,
                 UNIQUE (source, start_sample, end_sample))""")
             db.execute("CREATE INDEX IF NOT EXISTS by_time ON transcript(captured_ms, seq)")
+            if owner is None:
+                if db.execute("SELECT 1 FROM transcript LIMIT 1").fetchone():
+                    self.conflict = True
+                else:
+                    db.execute("INSERT INTO owner VALUES (1, ?)", (session,))
+            elif owner != session:
+                # 正常打开不读兼容归档。换代和普通清除均在原事务内确认旧归属并清空。
+                if owner in predecessors or (retired is not None and owner in retired()):
+                    self._switch(db, session)
+                else:
+                    self.conflict = True
             self._expire(db)
 
     @contextmanager
@@ -114,12 +132,15 @@ class TranscriptStore:
 
     @staticmethod
     def _owner(db):
-        return db.execute("SELECT session FROM owner WHERE id=1").fetchone()[0]
+        row = db.execute("SELECT session FROM owner WHERE id=1").fetchone()
+        return row[0] if row else None
 
-    def append(self, session: str, items: list[Transcript]) -> int:
+    def append(self, session: str, items: list[Transcript], *, report_mismatch: bool = False) -> int:
         with self._transaction() as db:
             cutoff = self._expire(db)
             if self._owner(db) != session:
+                if report_mismatch:
+                    raise TranscriptOwnershipError("活动转写库归属已变化")
                 return 0
             before = db.total_changes
             for row in items:
@@ -199,6 +220,10 @@ class TranscriptStore:
             if owner == current:
                 return
             if owner != previous and owner not in predecessors:
-                raise ValueError("转写会话已经切换")
-            db.execute("DELETE FROM transcript")
-            db.execute("UPDATE owner SET session=? WHERE id=1", (current,))
+                raise TranscriptOwnershipError("转写会话已经切换")
+            self._switch(db, current)
+
+    @staticmethod
+    def _switch(db, current: str) -> None:
+        db.execute("DELETE FROM transcript")
+        db.execute("UPDATE owner SET session=? WHERE id=1", (current,))

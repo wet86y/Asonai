@@ -9,6 +9,7 @@ from copy import deepcopy
 from dataclasses import asdict
 import hashlib
 import json
+import logging
 import os
 from pathlib import Path
 import threading
@@ -18,6 +19,9 @@ from uuid import uuid4
 
 from .local_files import reparse
 from .paths import atomic_json
+
+logger = logging.getLogger(__name__)
+_DSH_04_GROUP = "archives/compatibility/dsh-04"
 
 
 def record_settings_validation(path: Path, schema: int) -> None:
@@ -346,7 +350,7 @@ def _archive_dsh_04(program: Path, data: Path) -> None:
         return
     if not json.loads(lock.read_text(encoding="utf-8-sig"))["version"].startswith("0.4."):
         return
-    group = "archives/compatibility/dsh-04"
+    group = _DSH_04_GROUP
     archive = Archive(data)
     archive.relative = group
     manifest = _safe(data, group + "/manifest.json")
@@ -381,10 +385,99 @@ def _archive_dsh_04(program: Path, data: Path) -> None:
                          "fields": {"archive": "旧会话归档目录，空值表示没有旧会话"}})
 
 
+def _session_json(data: Path, relative: str):
+    path = _safe(data, relative)
+    try:
+        return json.loads(path.read_text(encoding="utf-8-sig"))
+    except FileNotFoundError:
+        return None
+
+
+def transcript_predecessors(pending: dict | None, target: str) -> tuple[str, ...]:
+    """只承接指向指定目标的清理凭据，不跨越无关会话。"""
+    if not pending or pending.get("target") != target:
+        return ()
+    previous = pending.get("previous")
+    earlier = pending.get("predecessors", [])
+    if (not isinstance(earlier, list) or not isinstance(previous, str) or not previous
+            or not all(isinstance(item, str) and item for item in earlier)):
+        raise ValueError("转写清理记录的前任会话无效")
+    return (previous, *earlier)
+
+
+def _retired_voices(data: Path, pending: dict | None) -> tuple[str, ...]:
+    # 旧安装器只记录了归档位置。按固定位置找回身份，不能把库中任意归属当成前任。
+    root = f"{_DSH_04_GROUP}/history"
+    old = _session_json(data, f"{root}/active-voice-session-v3.json")
+    voice = old.get("voice_session_id") if isinstance(old, dict) else None
+    if not isinstance(voice, str) or not voice.startswith(("conversation-", "conversation_")):
+        return ()
+    retired = [voice]
+    # 旧程序可能刚提交新语音身份，还未切换转写库就退出。只沿相连的交接恢复。
+    handoff = _session_json(data, f"{root}/session-v3/continuity-handoff.json")
+    if isinstance(handoff, dict) and handoff.get("target_voice_session_id") == voice:
+        previous = handoff.get("voice_session_id")
+        if isinstance(previous, str) and previous:
+            retired.append(previous)
+    if pending and pending.get("target") in retired:
+        retired.extend(transcript_predecessors(pending, pending["target"]))
+    return tuple(dict.fromkeys(retired))
+
+
+def retired_transcript_sessions(data: Path, pending: dict | None) -> tuple[str, ...]:
+    """仅在转写归属冲突时使用已完成的换代记录，兼容旧分发器未补登记的现场。"""
+    marker = _session_json(data, "state/dsh-04-cutover.json")
+    if not marker or marker.get("archive") != _DSH_04_GROUP:
+        return ()
+    saved = marker.get("retired_transcripts")
+    if isinstance(saved, list) and saved and all(isinstance(item, str) and item for item in saved):
+        return tuple(saved)
+    return _retired_voices(data, pending)
+
+
+def _restore_archive_index(data: Path) -> None:
+    """老归档目录保留在原位，已处理或随换代封存的旧编号不能被扫描成新待办。"""
+    name = "history/session-v3/archive-backlog.json"
+    old = _session_json(data, f"{_DSH_04_GROUP}/{name}")
+    if not old:
+        return
+    retired = old if isinstance(old, list) else [*old["consumed"], *old["pending"]]
+    active = _session_json(data, name)
+    if active is None or isinstance(active, list):
+        active = {"pending": active or [], "consumed": []}
+    consumed = list(dict.fromkeys([*active["consumed"], *retired]))
+    done = set(consumed)
+    pending = [item for item in active["pending"] if item not in done]
+    if pending != active["pending"] or consumed != active["consumed"]:
+        atomic_json(_safe(data, name), {**active, "pending": pending, "consumed": consumed})
+
+
+def _finish_dsh_04_sessions(data: Path) -> None:
+    """在换代标记提交后补齐关联状态。旧安装器已完成的工作区也走同一入口。"""
+    name = "state/dsh-04-cutover.json"
+    marker = _session_json(data, name)
+    if not marker or marker.get("archive") != _DSH_04_GROUP or marker.get("session_links_restored"):
+        return
+    # 此时可能尚无新语音身份。仅交接可证明的编号，转写原文永不进入长期归档。
+    _restore_archive_index(data)
+    pending = _session_json(data, "history/session-v3/transcript-clear.json")
+    retired = _retired_voices(data, pending)
+    if retired:
+        marker["retired_transcripts"] = list(retired)
+        marker.setdefault("fields", {})["retired_transcripts"] = "允许转写库接续的已退役会话编号"
+    marker["session_links_restored"] = True
+    marker.setdefault("fields", {})["session_links_restored"] = "换代关联资料已交接"
+    atomic_json(_safe(data, name), marker)
+
+
 def repair(program: Path, data: Path, *, reset_devices: bool = False) -> dict:
     """repair（强制修复）：执行后只返回已验证配置，不返回无法确认。"""
     _safe(data, "")
     _archive_dsh_04(program, data)
+    try:
+        _finish_dsh_04_sessions(data)
+    except (OSError, ValueError, TypeError, KeyError, AttributeError):
+        logger.warning("旧会话关联资料尚未完成交接，保留原件供下次维护恢复", exc_info=True)
     archive = Archive(data)
     _archive_session(data, archive)
     environment = _safe(data, ".env.local")
