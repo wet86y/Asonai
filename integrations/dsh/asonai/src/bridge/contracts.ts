@@ -113,6 +113,7 @@ export interface Binding {
   archiveStart?: number | undefined
   activationId?: string | undefined
   closingEvaluation?: string | undefined // 已自然结束、正式确认仍在途的评估。
+  waitingForTool?: boolean // 因作业在途暂停续步，直到真实步骤开始。持续输入仍归原执行范围。
   predecessor?: string | undefined // 新步骤开始前已完成的上一评估，仅用于交接。
   /** activationOrigin（评估来源）：正式调度或宿主自主续步，兼容旧定时回调。 */
   activationOrigin?: 'voice' | 'schedule' | 'host' | undefined

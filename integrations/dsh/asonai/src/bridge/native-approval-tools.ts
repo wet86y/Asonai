@@ -1,6 +1,6 @@
 import { conditionalTool, installVoiceRegistry } from '../shared/voice-tools.js'
 import { bindJobs } from './job-controls/voice.js'
-import { VoiceToolExecutor, VoiceToolJobs } from './tool-jobs.js'
+import { isSystemCommand, VoiceToolExecutor, VoiceToolJobs } from './tool-jobs.js'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { type ContentBlock } from '@deepseek-ai/dsh-llm'
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
@@ -83,6 +83,7 @@ export class NativeApprovalTools {
       const approvalDescription = ' 使用当前会话的命令及文件沙箱。超出范围时请用户手动开启完全权限，不申请单次扩权。'
       const replacement: ToolDefinition = {
         ...implementation,
+        ...(agent.id === binding.dshSessionId && isSystemCommand(name) && { isConcurrencySafe: () => true }),
         parameters: ROUTED_TOOLS.includes(name) ? { ...implementation.parameters,
           properties: { ...Object.fromEntries(Object.entries(record(implementation.parameters.properties)).filter(([k])=>!['sandbox_permissions','justification'].includes(k))),
             ...(routed.contexts.hostsEnabled && { host_id: { type: 'string' as const, description: '已就绪独立执行主机编号，与设备编号互斥。' } }),

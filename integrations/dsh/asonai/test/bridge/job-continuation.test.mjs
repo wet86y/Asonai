@@ -7,8 +7,9 @@ import { pathToFileURL, fileURLToPath } from 'node:url'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { setTimeout as delay } from 'node:timers/promises'
 import { VoiceToolExecutor, VoiceToolJobs } from '../../../../../.local/build/dsh/bundles/asonai-test/lib/bridge/tool-jobs.js'
+import { NativeApprovalTools } from '../../../../../.local/build/dsh/bundles/asonai-test/lib/bridge/native-approval-tools.js'
 import { ApprovalJobs } from '../fixtures/legacy-approval-jobs.ts'
-import { enqueueAuthoritativeContext, installStepExchange } from '../../../../../.local/build/dsh/bundles/asonai-test/lib/bridge/context.js'
+import { enqueueAuthoritativeContext, installStepExchange, promoteAuthoritativeContext } from '../../../../../.local/build/dsh/bundles/asonai-test/lib/bridge/context.js'
 import { registerVoiceScope } from '../../../../../.local/build/dsh/bundles/asonai-test/lib/shared/voice-scope.js'
 import { installDelegationReports } from '../../../../../.local/build/dsh/bundles/asonai-test/lib/subagents/delegation.js'
 import { registerRequestTrace, traceExtensions } from '../../../../../.local/build/dsh/bundles/asonai-test/lib/bridge/request-trace.js'
@@ -37,7 +38,7 @@ const waitUntil = async predicate => {
   assert.fail('未等到预期运行时事实')
 }
 
-async function fixture(t, script, depth) {
+async function fixture(t, script, depth, nativeCommands = false) {
   const ctx = new Context()
   const cwd = await mkdtemp(fileURLToPath(new URL('../../../../../.local/tmp/job-runtime-',import.meta.url)))
   const requests = [], events = []
@@ -71,6 +72,14 @@ async function fixture(t, script, depth) {
   await ctx.plugin(Jobs)
   await ctx.plugin(controls)
   await ctx.plugin(Control)
+  if(nativeCommands){
+    await ctx.plugin((await load('dsh-sandbox-policy')).default,{mode:'workspace-write',workspaceRoot:cwd})
+    // 原始定义没有并行声明。安装正式根工具和设备路由，在设备回调处接入隔离测试。
+    for(const name of ['pwsh','bash']) ctx.tools.register(defineTool({name,description:name,
+      parameters:{command:{type:'string'},run_in_background:{type:'boolean'}},
+      output:{schema:{type:'string'},render:(_,text)=>[{type:'text',text}]},
+      execute:async()=>{throw Error('测试命令不能误投到主机')}}))
+  }
   agent = await driver.create(SessionId('root'), {provider:'mock',model:'mock'}, {cwd})
   const binding = {state:'active',handle:{agent},dshSessionId:'root',voiceSessionId:'voice',epoch:1,activationId:'a',revision:0,
     actionSeq:0, records:[],traceRevision:0,queuedMessages:new Map(),callbacks:{signal:new AbortController().signal,send:async()=>({result:'accepted'})}}
@@ -78,6 +87,7 @@ async function fixture(t, script, depth) {
   const approval = binding.approvalJobs = new ApprovalJobs(ctx,binding)
   approval.installResultTool(agent.ctx)
   await agent.ctx.plugin({name:'test-executor', inject:['tools','jobs'], apply(scoped) {
+    if(nativeCommands) return new NativeApprovalTools(scoped).install(agent,binding)
     const executor = new VoiceToolExecutor(scoped,binding,jobs)
     installVoiceRegistry(agent, () => true, false, input => executor.execute(input))
   }})
@@ -114,7 +124,7 @@ async function fixture(t, script, depth) {
       yield {type:'finish',reason:{kind:'tool-calls'}}
     }
   }())
-  return {ctx,binding,agent,register,requests,events,approval, run(){
+  return {ctx,binding,agent,register,requests,events,approval,cwd, run(){
     agent.followup(message('启动'))
     return agent.whenIdle()
   }, async settled(){
@@ -126,6 +136,11 @@ async function fixture(t, script, depth) {
 
 const promoted = f => f.events.some(event=>event.type==='tool/result'&&event.data.meta?.voice_job?.phase==='promoted')
 const settledInput = input => input.messages.some(message=>message.source?.voice_job)
+
+function continuousRoot(f) {
+  Object.assign(f.binding, {continuous: true, executionId: 'stable-execution'})
+  registerVoiceScope(f.agent, f.binding)
+}
 
 test('根提问后可休眠，实际发言随步到达，待答提示独立于结果交付并在关闭后退出', {timeout:8000}, async t => {
   const f = await fixture(t, (_, step) => {
@@ -294,27 +309,26 @@ test('慢图文跨评估单次交付，空闲由原结果直接续接',{timeout:
   const f=await fixture(t,(_,n)=> n===1 ? [['slow']] : null)
   let executions=0
   f.register('slow',async()=>{executions++;await gate.promise;return '图文原件'},true)
-  f.binding.executionId='stable-execution'
-  registerVoiceScope(f.agent,f.binding)
+  continuousRoot(f)
   const notifications=[]
   f.ctx.voiceAgentTasks.deliveries.queueCallback=async(_,path,payload)=>{notifications.push({path,payload})}
   await f.run()
-  assert.equal(f.requests.length,2)
+  assert.equal(f.requests.length,1,'等待期间无确认推理')
   assert.equal(f.agent.status,'idle')
   f.binding.activationId='next-evaluation'
   gate.resolve()
-  await waitUntil(()=>f.requests.length===3)
+  await waitUntil(()=>f.requests.length===2)
   await f.agent.whenIdle()
-  assert.equal(f.requests.length,3)
+  assert.equal(f.requests.length,2)
   assert.equal(executions,1)
-  const notes=f.requests[2].messages.filter(m=>m.source?.voice_job)
+  const notes=f.requests[1].messages.filter(m=>m.source?.voice_job)
   assert.equal(notes.length,1)
   assert.deepEqual(notes[0].content.map(b=>b.type),['text','text','image'])
   assert.match(JSON.stringify(notes),/图文原件/u)
   await waitUntil(()=>notifications.some(item=>item.payload.consumed))
   assert.equal(notifications.find(item=>!item.payload.consumed).payload.request_id,notifications.find(item=>item.payload.consumed).payload.request_id)
   assert.ok(notifications.every(item=>item.payload.host_driven===true))
-  assert.equal(f.requests[2].messages.filter(m=>m.role==='user' && m.source?.kind==='user').length,1,'不额外发送启动消息')
+  assert.equal(f.requests[1].messages.filter(m=>m.role==='user' && m.source?.kind==='user').length,1,'不额外发送启动消息')
   assert.equal(notes[0].source.voice_job.execution_id,'stable-execution')
 })
 
@@ -393,6 +407,7 @@ test('前台快速工具直接结算，混合批次及独立业务可自然继�
   const gate=Promise.withResolvers()
   t.after(()=>gate.resolve())
   const f=await fixture(t,(_,n)=>n===1?[['fast'],['slow']]:n===2?[['slow'],independent]:null)
+  continuousRoot(f)
   f.register('slow',async()=>{await gate.promise;return '慢结果'})
   f.register('fast',async()=>{await delay(30);return '前台结果'})
   await f.run()
@@ -927,9 +942,194 @@ test('同一调用编号仅在同一个真实模型步骤去重，后续步骤�
   assert.equal(count,2)
 })
 
+for(const background of [false,true]) test(`根命令${background?'主动后台':'自动转后台'}允许同批与跨批重叠，先返回的命令驱动下一批`,{timeout:8000},async t=>{
+  const gate=Promise.withResolvers(), calls=[]
+  t.after(()=>gate.resolve())
+  const command=(name,asyncRun=false)=>['pwsh',{command:name,device_id:'client',workspace_id:'workspace',run_in_background:asyncRun}]
+  const f=await fixture(t,(_,n)=>n===1?[command('甲',background),command('乙')]:n===2?[command('丙')]:null,undefined,true)
+  continuousRoot(f)
+  f.ctx.voiceAgentTasks.deliveries.queueCallback=async()=>{}
+  f.binding.execution.update({core_session_id:'core',server_device_id:'server',interaction_device_id:'client',sequence:1,
+    devices:[{device_id:'client',connected:true,connection_generation:1,executor_generation:1,capabilities:['execution_v1'],
+      workspaces:[{workspace_id:'workspace',scope_id:'scope',path:f.cwd,temporary_path:f.cwd,default:true}]}]})
+  for(const name of ['pwsh','bash']) assert.equal(f.agent.ctx.tools.get(name,f.agent).isConcurrencySafe(),true)
+  f.binding.callbacks.stream=async(_path,body)=>{
+    calls.push({body,receipts:f.receipts().length})
+    if(body.arguments.command==='甲') await gate.promise
+    return {task:{status:'succeeded',result:{output:body.arguments.command+'已完成',exitCode:0}}}
+  }
+  await f.run()
+  assert.deepEqual(calls.map(c=>c.body.arguments.command),['甲','乙','丙'])
+  assert.equal(calls[1].receipts,0,'同批的乙不能等甲交出受理回执')
+  assert.equal(new Set(calls.map(c=>c.body.request_id)).size,3)
+  assert.ok(calls.every(c=>c.body.device_id==='client'&&c.body.workspace_scope_id==='scope'))
+  assert.match(JSON.stringify(f.requests[1].messages),/乙已完成/u)
+  assert.match(JSON.stringify(f.requests[2].messages),/丙已完成/u)
+  assert.doesNotMatch(JSON.stringify(f.requests[2].messages),/甲已完成/u)
+  assert.equal(promoted(f),!background)
+  f.agent.steer(message('插话改口'))
+  await f.agent.whenIdle()
+  assert.equal(f.requests.length,4)
+  assert.match(JSON.stringify(f.requests[3].messages),/插话改口/u)
+  gate.resolve()
+  await f.settled()
+  assert.equal(f.requests.length,5)
+  assert.match(JSON.stringify(f.requests[4].messages),/甲已完成/u)
+  assert.equal(f.events.filter(e=>e.type==='user/message'&&e.data.source.voice_job).length,1)
+  assert.equal(calls.length,3)
+})
+
+for(const source of ['作业原件','同版本正式提升','全量重同步']) test(`被动材料领取后由${source}续接且只写一次`,{timeout:8000},async t=>{
+  const gate=Promise.withResolvers(),started=Promise.withResolvers()
+  t.after(()=>gate.resolve())
+  const f=await fixture(t,(_,n)=>n===1?[['slow']]:null)
+  continuousRoot(f)
+  f.ctx.voiceAgentTasks.deliveries.queueCallback=async()=>{}
+  installStepExchange(f.agent,f.binding)
+  const promote=source!=='作业原件'
+  const frames=[{origin:'user',kind:'user_input',revision:1,content:{transcript:'迟到的材料'}}]
+  let claimed=0
+  f.agent.ctx.on('agent/inbox/claimed',({message})=>{
+    if(!message.source.voice_context||claimed++||!promote)return
+    const formal={context_revision:1,resume_activation_id:'a'}
+    if(source==='全量重同步')enqueueAuthoritativeContext(f.binding,{...formal,frames},'snapshot')
+    else promoteAuthoritativeContext(f.binding,formal)
+  })
+  f.register('slow',async()=>{started.resolve();await gate.promise;return '原件到达'})
+  const run=f.run()
+  await started.promise
+  f.binding.revision=1
+  enqueueAuthoritativeContext(f.binding,{context_revision:1,resume_activation_id:null,frames},'snapshot')
+  await run
+  assert.ok(claimed)
+  assert.equal(f.requests.length,promote?2:1)
+  gate.resolve()
+  await f.settled()
+  assert.equal(f.requests.length,promote?3:2)
+  assert.match(JSON.stringify(f.requests[1].messages),/迟到的材料/u)
+  assert.equal(f.events.filter(e=>e.type==='user/message'&&e.data.source.voice_context).length,1)
+  assert.equal(f.events.filter(e=>e.type==='user/message'&&e.data.source.voice_job).length,1)
+})
+
+test('进入等待前只收到被动快照，正式提升后处理插话，原作业失败仍能续接一次',{timeout:8000},async t=>{
+  const gate=Promise.withResolvers(),started=Promise.withResolvers()
+  t.after(()=>gate.resolve())
+  const f=await fixture(t,(_,n)=>n===1?[['slow']]:null)
+  continuousRoot(f)
+  installStepExchange(f.agent,f.binding)
+  f.ctx.voiceAgentTasks.deliveries.queueCallback=async()=>{}
+  f.register('slow',async()=>{started.resolve();await gate.promise;throw Error('合成失败')})
+  const run=f.run()
+  await started.promise
+  const envelope={context_revision:1,resume_activation_id:null,frames:[{origin:'user',kind:'user_input',revision:1,content:{transcript:'提升的插话'}}]}
+  enqueueAuthoritativeContext(f.binding,envelope,'snapshot')
+  await run
+  assert.equal(f.requests.length,1)
+  enqueueAuthoritativeContext(f.binding,{...envelope,resume_activation_id:'a'},'snapshot')
+  await f.agent.whenIdle()
+  assert.equal(f.requests.length,2)
+  assert.match(JSON.stringify(f.requests[1].messages),/提升的插话/u)
+  gate.resolve()
+  await f.settled()
+  assert.equal(f.requests.length,3)
+  assert.match(JSON.stringify(f.requests[2].messages),/合成失败/u)
+  assert.equal(f.events.filter(e=>e.type==='user/message'&&e.data.source.voice_context?.steer).length,1)
+  assert.equal(f.events.filter(e=>e.type==='user/message'&&e.data.source.voice_job).length,1)
+})
+
+for(const timing of ['派发期间','收尾时插话先到','收尾时结果先到','空闲边界']) test(`等待作业时${timing}，插话与结果各送达一次`,{timeout:8000},async t=>{
+  const gate=Promise.withResolvers(),started=Promise.withResolvers()
+  t.after(()=>gate.resolve())
+  const f=await fixture(t,(_,n)=>n===1?[['slow']]:null)
+  continuousRoot(f)
+  installStepExchange(f.agent,f.binding)
+  f.ctx.voiceAgentTasks.deliveries.queueCallback=async()=>{}
+  f.register('slow',async()=>{started.resolve();await gate.promise;return '原作业结算'})
+  const user=message('插话修改任务')
+  const speak=()=>f.agent.steer(user)
+  const together=timing.startsWith('收尾')
+  if(together) f.agent.ctx.on('agent/turn-stopping',async()=>{
+    if(f.requests.length!==1)return
+    if(timing==='收尾时插话先到')speak()
+    gate.resolve()
+    await waitUntil(()=>f.agent.inbox.nextStep.some(m=>m.source.voice_job))
+    if(timing==='收尾时结果先到')speak()
+  })
+  if(timing==='空闲边界') f.ctx.on('session/event',(session,e)=>{
+    if(session===f.agent.session&&e.type==='turn/end'&&e.data.turn===1)queueMicrotask(speak)
+  })
+  const run=f.run()
+  await started.promise
+  if(timing==='派发期间')speak()
+  await run
+  await waitUntil(()=>f.requests.length>=2)
+  await f.agent.whenIdle()
+  assert.equal(f.requests.length,2)
+  assert.match(JSON.stringify(f.requests[1].messages),/插话修改任务/u)
+  assert.equal(settledInput(f.requests[1]),together)
+  gate.resolve()
+  await f.settled()
+  assert.equal(f.requests.length,together?2:3)
+  assert.equal(f.events.filter(e=>e.type==='user/message'&&e.data.id===user.id).length,1)
+  assert.equal(f.events.filter(e=>e.type==='user/message'&&e.data.source.voice_job).length,1)
+})
+
+for (const source of ['用户正式快照','定时任务','空闲时提升']) test(`作业等待边界的${source}独立唤醒一次，无额外启动消息`,{timeout:8000},async t=>{
+  const gate=Promise.withResolvers()
+  t.after(()=>gate.resolve())
+  const f=await fixture(t,(_,n)=>n===1?[['slow']]:null)
+  continuousRoot(f)
+  installStepExchange(f.agent,f.binding)
+  f.ctx.voiceAgentTasks.deliveries.queueCallback=async()=>{}
+  f.register('slow',async()=>{await gate.promise;return '后台已完成'})
+  const frames=[{origin:'user',kind:'user_input',revision:1,content:{transcript:'边界新输入'}}]
+  const envelope={context_revision:1,frames}
+  f.ctx.on('session/event',(session,e)=>{
+    if(session!==f.agent.session||e.type!=='turn/end'||e.data.turn!==1)return
+    queueMicrotask(()=>{
+      if(source==='定时任务')f.agent.followup(message('边界新输入','schedule'))
+      else enqueueAuthoritativeContext(f.binding,{...envelope,resume_activation_id:source==='空闲时提升'?null:'a'},'snapshot')
+    })
+  })
+  await f.run()
+  if(source==='空闲时提升'){
+    assert.equal(f.requests.length,1)
+    promoteAuthoritativeContext(f.binding,{context_revision:1,resume_activation_id:'a'})
+  }
+  await waitUntil(()=>f.requests.length===2)
+  await f.agent.whenIdle()
+  // 宿主首步写入工作目录的运行上下文，独立于业务消息。
+  assert.deepEqual(f.events.filter(e=>e.type==='user/message').map(e=>e.data.source.kind),
+    ['user','runtime-context',source==='定时任务'?'schedule':'plugin:asonai-shadow-bridge'])
+  assert.match(JSON.stringify(f.requests[1].messages),/边界新输入/u)
+  assert.equal(f.binding.pendingContext,undefined)
+  gate.resolve()
+  await f.settled()
+  assert.equal(f.requests.length,3)
+  assert.equal(f.events.filter(e=>e.type==='user/message'&&e.data.source.voice_job).length,1)
+})
+
+test('同批错误不被运行回执掩盖，独立慢作业仍可完成',{timeout:8000},async t=>{
+  const gate=Promise.withResolvers()
+  t.after(()=>gate.resolve())
+  const f=await fixture(t,(_,n)=>n===1?[['slow'],['fail']]:null)
+  continuousRoot(f)
+  f.register('slow',async()=>{await gate.promise;return '慢作业仍完成'},false,true)
+  f.register('fail',async()=>{throw Error('快作业失败')},false,true)
+  await f.run()
+  assert.equal(f.requests.length,2)
+  assert.match(JSON.stringify(f.requests[1].messages),/快作业失败/u)
+  gate.resolve()
+  await f.settled()
+  assert.equal(f.requests.length,3)
+  assert.match(JSON.stringify(f.requests[2].messages),/慢作业仍完成/u)
+})
+
 test('同批串行慢工具各自使用完整预算，在同次事件回收两个实际结果且不空转',{timeout:8000},async t=>{
   const gate=Promise.withResolvers(),starts=[]
+  t.after(()=>gate.resolve())
   const f=await fixture(t,(_,n)=>n===1?[['first'],['second']]:null)
+  continuousRoot(f)
   installRootMaterials(f.agent.ctx,f.binding)
   for(const name of ['first','second'])f.register(name,async()=>{starts.push(name);await gate.promise;return name})
   await f.run()
@@ -937,14 +1137,14 @@ test('同批串行慢工具各自使用完整预算，在同次事件回收两�
   const receipts=f.events.filter(e=>e.type==='tool/result')
   assert.deepEqual(receipts.map(e=>e.data.meta.voice_job.phase),['promoted','promoted'])
   assert.deepEqual(receipts.map(e=>e.data.meta.voice_job.budget_ms),[400,400])
-  assert.equal(f.requests.length,2)
+  assert.equal(f.requests.length,1,'首个有效事件之前不能调用模型')
   gate.resolve()
   await f.settled()
   const received=f.events.filter(e=>e.type==='user/message'&&e.data.source.voice_job).map(e=>e.data)
-  assert.equal(f.requests[1].messages.some(m=>m.source?.voice_job),false)
+  assert.equal(f.requests[0].messages.some(m=>m.source?.voice_job),false)
   assert.deepEqual(f.requests.at(-1).messages.filter(m=>m.source?.voice_job).map(m=>m.content[1].text).sort(),['first','second'])
   assert.deepEqual(received.map(x=>x.content[1].text).sort(),['first','second'])
-  assert.equal(f.requests.length,3)
+  assert.equal(f.requests.length,2)
   assert.equal(starts.length,2)
 })
 

@@ -215,20 +215,24 @@ export class VoiceNotices {
     this.notices.set(job.id, { message, held })
     this.trace(job.id, 'queued')
     for (const extra of source?.extra ?? []) owner.inject(extra)
-    // 原结果就是宿主的下一条输入：空闲立即续接，忙时进入下一正常步骤。
-    if (owned.binding.executionId) { this.insert(job.id, owner, message, toolResultWakeEnabled(owner)); return }
-    // 旧版测试夹具没有服务端根信箱，仍沿用宿主完成通知。
-    if (owner.status !== 'idle') { this.insert(job.id, owner, message, false); return }
+    // 忙时直接交给下一正常步骤。空闲根同一轮已就绪的结果一起入箱，最后一条启动宿主。
+    const managed = !!owned.binding.executionId
+    if (owner.status !== 'idle' || (managed && !owned.binding.continuous)) {
+      this.insert(job.id, owner, message, managed)
+      return
+    }
     let batch = this.inflight.get(owner)
     if (batch) { batch.set(job.id, message); return }
     batch = new Map([[job.id, message]])
     this.inflight.set(owner, batch)
-    setImmediate(() => {
+    const flush = () => {
       this.inflight.delete(owner)
       const ready = [...batch].filter(([id]) => this.get(id, owner) && this.notices.has(id))
       for (const [i, [id, item]] of ready.entries()) {
-        this.insert(id, owner, item, i === ready.length - 1 && owner.status === 'idle')
+        this.insert(id, owner, item, i === ready.length - 1 && (managed || owner.status === 'idle'))
       }
-    })
+    }
+    if (managed) queueMicrotask(flush)
+    else setImmediate(flush)
   }
 }

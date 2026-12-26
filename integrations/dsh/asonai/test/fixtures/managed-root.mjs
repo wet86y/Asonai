@@ -115,8 +115,8 @@ export function managedRootProbe(llm) {
         await releaseKill.promise
         return '取消后迟到的结果'
       })
-      const wake = async () => {
-        assert.equal((await api(prefix + 'wake', request({ activation_id: randomUUID(), context_revision: 0 }))).result, 'accepted')
+      const wake = async (continuous = false) => {
+        assert.equal((await api(prefix + 'wake', request({ activation_id: randomUUID(), context_revision: 0, continuous }))).result, 'accepted')
         await agent.whenIdle()
         await settleTerminalDeliveries(ctx, agent)
       }
@@ -154,7 +154,11 @@ export function managedRootProbe(llm) {
         assert.equal(slowCalls, 1)
 
         phase = 'start-kill'
-        const killing = wake()
+        await wake(true)
+        assert.equal(phase,'request-kill','只有运行回执时根模型不再发起确认请求')
+        assert.equal(agent.status,'idle')
+        inject('请停止刚才的作业')
+        const killing = wake(true)
         await reached(killStarted.promise, '模型请求取消后未通知原工具')
         const target = ctx.jobs.list(agent.id).find(job => job.label === 'voice_kill_probe')
         assert.equal(target.status, 'stopping')

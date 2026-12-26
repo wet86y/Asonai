@@ -37,6 +37,7 @@ test('独立主机命令在同一作用域只登记一次，审批前零派发�
   native.install(agent,binding)
   native.install(agent,binding)
   const tool=tools.get('host_command')
+  assert.equal(tool.isConcurrencySafe(),true)
   assert.ok(tool)
   async function invoke(callId,args){
     const exec={agent,name:tool.name,arguments:args,signal,callId}

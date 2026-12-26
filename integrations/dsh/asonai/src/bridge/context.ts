@@ -22,6 +22,7 @@ import { exchangeKinds, frameKey, freshFrames, imageContent, knownUserFrames, re
 import { contextHeading, internalObservationFrame } from '../shared/voice-context-rendering.js'
 import { contextFrameHashes } from '../shared/voice-context-frames.js'
 import { executionId } from '../shared/execution-identity.js'
+import { toolResultWakeEnabled } from '../shared/voice-scope.js'
 import { environmentGroups, EnvironmentProjection, type EnvironmentGroup } from '../context-reuse/environment.js'
 
 /** 仅替换语音根代理本步新生成的时钟说明，沿用官方注入节奏和持久来源，不改写历史。 */
@@ -135,6 +136,30 @@ function settleQueueOverlap(binding: Binding, frames: Json[]): void {
   }
 }
 
+function formalInput({ source }: UserMessage): boolean {
+  return source.kind === 'user' || source.kind === 'schedule'
+    || source.kind === 'plugin:asonai-shadow-bridge' && source.voice_context?.resume === true
+}
+
+// 宿主最后查箱后到空闲之间到达的正式输入已入箱，但当时的唤醒不会启动下一轮。
+// 只在此边界复用原消息和编号。作业与委派由各自的交付入口恢复。
+function resumeWaitingInput(agent: Agent, binding: Binding): void {
+  if (!binding.waitingForTool || binding.handle?.agent !== agent || binding.state !== 'active'
+      || binding.assistantPaused || agent.status !== 'idle' || !toolResultWakeEnabled(agent)) return
+  const step = agent.inbox.nextStep.findLast(formalInput)
+  const message = step ?? agent.inbox.nextTurn.findLast(formalInput)
+  if (!message) return
+  const pending = binding.pendingContext
+  if (!agent.inbox.remove(message.id)) return
+  // 移出原队列会触发撤回通知，重新投递时仍沿用原批次的正式确认。
+  if (pending?.messageId === String(message.id)) {
+    binding.discardedContexts?.delete(pending.messageId)
+    binding.pendingContext = pending
+    binding.queuedMessages?.set(pending.messageId, pending.revision)
+  }
+  agent.send(message, step ? 'next-step' : 'next-turn', true)
+}
+
 /** 根的自然推理步骤旁读交流。不入宿主队列，不产生新的运行或打断等待。 */
 export function installStepExchange(agent: Agent, binding: Binding): void {
   const path = '/api/internal/dsh-bridge/shadow.exchange'
@@ -156,6 +181,10 @@ export function installStepExchange(agent: Agent, binding: Binding): void {
     return config
   })
   let prepared: { id: string; commit: () => void } | undefined
+  agent.ctx.on('agent/status', ({ agent: owner, status }) => {
+    if (owner === agent && status === 'idle' && binding.waitingForTool)
+      queueMicrotask(() => resumeWaitingInput(agent, binding))
+  })
   agent.ctx.on('agent/inbox/claimed', ({ agent: owner, message }) => {
     if (owner !== agent || binding.handle?.agent !== agent) return
     const pending = binding.pendingContext
@@ -206,12 +235,49 @@ export function installStepExchange(agent: Agent, binding: Binding): void {
     if (owner === agent && binding.handle?.agent === agent) toolContinuation.set(binding, false)
   })
   agent.ctx.on('agent/pre-step', async (step, next) => {
-    const decision = await next()
+    let decision = await next()
     if (step.agent !== agent || decision.kind === 'reject') return decision
     prepared = undefined
     environmentStep = undefined
+    // 领取与准入之间宿主会异步组装提示。使用最新准入水位，尚未提升的被动材料随下一真实输入补交。
+    if (binding.waitingForTool && step.messages.length && binding.claimedContexts?.size) {
+      const claimed = binding.claimedContexts
+      const passive = step.messages.every(message => {
+        const context = message.source.kind === 'plugin:asonai-shadow-bridge' && message.source.voice_context
+        return context && !context.resume && !context.steer && claimed.has(String(message.id))
+      })
+      if (passive) {
+        const messages = decision.messages.map(message => {
+          const batch = claimed.get(String(message.id))
+          return batch?.admittedThrough ? contextMessage(binding, batch) : message
+        })
+        if (!messages.some(message => formalInput(message) || message.source.kind === 'plugin:voice-agent-delivery'
+            || message.source.kind === 'plugin:asonai-shadow-bridge' && message.source.voice_job)) {
+          for (const message of step.messages) {
+            const id = String(message.id)
+            discardContext(binding, claimed.get(id)!)
+            claimed.delete(id)
+          }
+          return { ...decision, messages: [] }
+        }
+        decision = { ...decision, messages }
+      }
+    }
     // 无输入的首步或已被移除的唤醒不能复活。工具续步可没有新消息。
     if (!decision.messages.length && (step.step === 1 || step.messages.length || toolContinuation.get(binding) === false)) return decision
+    // 作业原件可直接启动宿主，不经过服务端显式唤醒。补回收尾时尚未写入的快照，随本步一同确认。
+    if (binding.waitingForTool && binding.discardedContexts?.size && decision.messages.length) {
+      const restored: UserMessage[] = []
+      for (const [id, batch] of binding.discardedContexts) {
+        const frames = freshFrames(binding, batch.frames)
+        if (!frames.length) continue
+        const pending = { ...batch, frames }
+        ;(binding.claimedContexts ??= new Map()).set(id, pending)
+        restored.push(contextMessage(binding, pending))
+      }
+      binding.discardedContexts.clear()
+      decision = { ...decision, messages: [...restored, ...decision.messages] }
+    }
     const { epoch, voiceSessionId, controlGeneration } = binding
     const execution = executionId(binding)
     const current = () => binding.state === 'active' && binding.handle?.agent === agent
@@ -311,6 +377,9 @@ export function enqueueAuthoritativeContext(
   const admittedThrough = binding.activationId && body.resume_activation_id === binding.activationId
     ? revision : binding.activationId && body.resume_activation_id === undefined && frames.some(frame => record(frame).origin === 'user')
       ? revision : prior?.admittedThrough ?? 0
+  // 正式提升和全量重同步都可能只命中刚刚领取的帧，此时去重后没有新正文入箱。
+  if (binding.waitingForTool && binding.activationId && body.resume_activation_id === binding.activationId)
+    for (const batch of binding.claimedContexts?.values() ?? []) batch.admittedThrough = Math.min(batch.revision, revision)
   if (prior) {
     const merged: PendingContext = update === 'snapshot'
       ? { messageId: prior.messageId, update, fromRevision: 0, revision, frames }
@@ -327,6 +396,7 @@ export function enqueueAuthoritativeContext(
       binding.pendingContext = merged
       binding.queuedMessages?.set(merged.messageId, revision)
       binding.discardedContexts?.clear()
+      if (binding.waitingForTool && admittedThrough === revision) resumeWaitingInput(binding.handle!.agent, binding)
       console.info('[voice-shadow-bridge] context merge', {
         action: 'replaced', from_revision: merged.fromRevision,
         context_revision: revision, frame_count: merged.frames.length,
@@ -370,7 +440,7 @@ export function promoteAuthoritativeContext(binding: Binding, body: Envelope): v
   if (!binding.activationId || body.resume_activation_id !== binding.activationId) return
   const prior = binding.pendingContext
   const discarded = [...(binding.discardedContexts?.values() ?? [])].flatMap(batch => batch.frames)
-  if (!prior && !discarded.length) return
+  if (!prior && !discarded.length && !(binding.waitingForTool && binding.claimedContexts?.size)) return
   enqueueAuthoritativeContext(binding, { ...body, from_revision: binding.revision, frames: discarded }, 'delta')
 }
 

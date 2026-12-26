@@ -15,6 +15,7 @@ test('根代理按本步工具快照组装，撤下工具、重装及同名降�
   const [{text,complete}]=sections
   assert.equal(complete,true)
   const first=text(ready)
+  assert.match(first,/相互独立的工具调用尽量在同一步并行发出.*真实回执/u)
   assert.match(first,/工作区编号.*设备编号/u)
   assert.doesNotMatch(first,/独立主机|host_id|host_command/u)
   assert.match(first,/跨设备传原件/u)
@@ -54,6 +55,15 @@ test('观察和核查只接收本角色的已声明能力，程序音字幕不�
   assert.match(delegate,/文本检索/u)
   assert.match(delegate,/对应页面链接/u)
   assert.doesNotMatch(delegate,/自动送达|电脑控制操作指南/u)
+})
+
+test('同设备命令并行指引只随根代理当步的命令工具提供',()=>{
+  const root=rolePrompt('root','根')
+  for(const name of ['pwsh','bash','host_command']) {
+    assert.match(root(step(name)),/同批或跨批并行.*判断依赖.*按顺序执行/u)
+    assert.doesNotMatch(rolePrompt('delegate','委派')(step(name)),/同批或跨批并行/u)
+  }
+  assert.doesNotMatch(root(step('computer_run','read')),/同批或跨批并行/u)
 })
 
 test('持续展示按本步能力分工，普通核查和撤下展示工具后的观察步骤不接管卡片',()=>{

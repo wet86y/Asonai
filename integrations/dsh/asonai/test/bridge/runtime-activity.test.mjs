@@ -257,7 +257,9 @@ test('取消清理旧过滤状态，后续激活从新的普通正文开始', as
   const f = fixture(t)
   f.start()
   f.delta('<sig')
+  f.binding.waitingForTool=true
   stopRuntimeActivity(f.binding)
+  assert.equal(f.binding.waitingForTool,false)
   f.binding.activationId = 'activation-b'
   f.start('attempt-b')
   f.delta('新激活正文', 0, 'attempt-b')
@@ -421,6 +423,24 @@ test('自然终态确认在途时开始独立工作，迟到回执不能清除�
   await new Promise(resolve=>setImmediate(resolve))
   assert.equal(f.binding.activationId,next)
   assert.equal(f.binding.executionId,'same-session')
+})
+
+test('只为等待受管作业收尾时保留持续输入，恢复后的正常结束才释放一次', async t => {
+  const f=fixture(t)
+  let releases=0
+  Object.assign(f.binding,{continuous:true,executionId:'same-session',releaseHeldInputs:async()=>{releases++}})
+  f.event('step/start',{turn:1,step:1})
+  f.binding.waitingForTool=true
+  f.event('turn/end',{turn:1,reason:{kind:'completed'}})
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.equal(releases,0)
+  assert.equal(f.binding.activationId,undefined)
+  f.event('step/start',{turn:2,step:1})
+  f.binding.waitingForTool=true
+  f.event('step/start',{turn:2,step:2})
+  f.event('turn/end',{turn:2,reason:{kind:'completed'}})
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.equal(releases,1)
 })
 
 test('自然评估结束即释放原设备持续输入，下一评估不等待终态网络回执', async t => {

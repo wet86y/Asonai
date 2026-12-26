@@ -40,6 +40,8 @@ function toolGuidance(role: Role, names: ReadonlySet<string>, computer = false, 
     if (has('agent_control')) lines.push('中断、停止、继续用 agent_control（控制代理）。调研卡片编号和观察槽位不能代替短编号。')
     if (has('wake_task_list')) lines.push(
       '语音提醒列表及周期提醒修改、取消默认附 history_summary（历史摘要）。retained_count（留存条数）不是总次数，last_delivered_at（最近留存投递时间）为空不代表未触发。查历史用 wake_task_list（提醒列表）设 detail（完整详情）为真，可附 task_id（任务编号）。')
+    if (has('pwsh') || has('bash') || has('host_command')) lines.push(
+      '同一设备上的独立系统命令可以同批或跨批并行。由你判断依赖，同一文件、端口等可能冲突的操作按顺序执行。')
     if (has('job_output')) lines.push('用 job_output（读取作业）按原作业编号补查所需内容，已有有效结果无需重读。')
     if (has('wait_agent')) lines.push('wait_agent（等待新输入）遇消息可提前返回，不能用作定时器。')
     if (has('agent_checklists')) lines.push('需要完整分项时用 agent_checklists（代理清单）。用 list（列目录）取得来源会话编号，再用 read（读取）和 id（来源会话编号）查指定清单。')

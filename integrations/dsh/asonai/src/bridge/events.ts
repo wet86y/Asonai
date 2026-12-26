@@ -109,6 +109,7 @@ export function resetProgram(binding: Binding): void {
 
 export function stopRuntimeActivity(binding: Binding): void {
   binding.closingEvaluation = binding.predecessor = undefined
+  binding.waitingForTool = false
   resetProgram(binding)
   binding.pendingResults?.clear()
   binding.paused = false
@@ -183,6 +184,7 @@ export function registerSessionEvents(ctx: Context, bindings: Map<string, Bindin
     const message = record(data.message)
     const first = record(Array.isArray(message.content) ? message.content[0] : undefined)
     if (type === 'step/start') {
+      binding.waitingForTool = false
       // 只有宿主真正开始的步骤才记评估；定时、作业、普通消息共用一条路径。
       // executionId（执行作用域）独立于评估追踪号，不随唤醒改变。
       if (binding.executionId && (!binding.activationId || binding.closingEvaluation === binding.activationId)) {
@@ -254,7 +256,8 @@ export function registerSessionEvents(ctx: Context, bindings: Map<string, Bindin
       if (binding.continuous && record(data.reason).kind === 'completed') {
         const activationId = binding.activationId
         binding.closingEvaluation = activationId
-        releaseEvaluationInputs(binding)
+        // 工具等待只让模型休息，持续输入仍归原执行范围。真正完成、取消及重置沿用原清理。
+        if (!binding.waitingForTool) releaseEvaluationInputs(binding)
         void durableBindingCallback.bind(null, ctx, binding)('/api/internal/dsh-bridge/shadow.event', {
           request_id: digest(['root-settled', binding.dshSessionId, activationId]),
           event_id: digest(['root-settled-event', binding.dshSessionId, activationId]),

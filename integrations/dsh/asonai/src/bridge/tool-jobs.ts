@@ -13,6 +13,7 @@ import type { Binding } from './contracts.js'
 import type { ExecutionTarget } from '../shared/execution.js'
 import { executionPath } from './device-execution.js'
 import { recordRootToolConclusion } from './context.js'
+import { toolResultWakeEnabled } from '../shared/voice-scope.js'
 
 declare module '@deepseek-ai/dsh-jobs' {
   interface JobKindMap { 'voice-tool': 'voice-tool' }
@@ -26,6 +27,8 @@ const terminals = new Set(['return_shadow_result', 'finish_shadow_no_action'])
 const maxWait = 2_147_483_647
 const FOREGROUND_MS = 400 // FOREGROUND_MS（单次普通调用的前台等待毫秒数）。
 const PROGRAM_FOREGROUND_MS = 1_000 // PROGRAM_FOREGROUND_MS（单次程序调用的前台等待毫秒数）。
+export const isSystemCommand = (name: string) => name === 'pwsh' || name === 'bash' || name === 'host_command'
+
 export function nativeResource(ctx: Context, exec: ToolRunContext, target?: ExecutionTarget): string | undefined {
   if (!exec.agent) return
   if (exec.name === 'plugin_manager') return 'profile'
@@ -34,7 +37,7 @@ export function nativeResource(ctx: Context, exec: ToolRunContext, target?: Exec
     const path = target ? executionPath(target, args.file_path) : resolve(ctx.get('workingDirectory')?.get(exec.agent.session) ?? '.', args.file_path)
     return 'file:' + (target?.device_id ?? 'server') + ':' + (process.platform === 'win32' ? path.toLowerCase() : path)
   }
-  if (['pwsh', 'bash', 'host_command'].includes(exec.name)) return 'shell:' + (target?.device_id ?? 'server') + ':' + exec.agent.id
+  if (isSystemCommand(exec.name)) return 'shell:' + (target?.device_id ?? 'server') + ':' + exec.agent.id
 }
 
 function failure(message: string): ToolExecutionResult {
@@ -206,7 +209,7 @@ class SuspendedPipeline extends ToolExecutionPipeline {
   private readonly controllers = new WeakMap<ToolRunContext, AbortController>()
   private readonly delivered = new WeakSet<ToolRunContext>()
   constructor(private readonly host: Context, private readonly jobs: VoiceToolJobs, batch: ToolBatchInput,
-    private readonly lanes: ExecutionLanes) {
+    private readonly lanes: ExecutionLanes, private readonly root: boolean) {
     // 准入同时绑定模型步骤、代理和实际定义，队列等待期间始终复查当前注册对象。
     const owner = batch.agent
     const admitted = new Map((batch.toolStep?.declarations ?? host.tools.getAll(owner)).map(tool => [tool.name, tool]))
@@ -225,6 +228,8 @@ class SuspendedPipeline extends ToolExecutionPipeline {
   }
 
   private async invoke(exec: ToolRunContext): Promise<ToolExecutionResult> {
+    // 根直接派发的命令各自持有进程和工作目录。父程序、子代理及文件操作沿用原通道。
+    if (this.root && !exec.parent && isSystemCommand(exec.name)) return this.executePrepared(exec, false)
     const resource = nativeResource(this.host, exec, this.jobs.target(exec))
     const execute = (queued: boolean) => this.executePrepared(exec, queued)
     return this.lanes && resource ? this.lanes.executeInOrder(resource, execute) : execute(false)
@@ -239,7 +244,8 @@ class SuspendedPipeline extends ToolExecutionPipeline {
       dispatch = prepared.kind === 'dispatch' ? await super.dispatch(exec) : prepared
     } else dispatch = await super.dispatch(exec)
     const result = await super.complete(exec, dispatch)
-    if (!result.isError && (exec.name === 'pwsh' || exec.name === 'bash')) this.lanes?.holdCommand(exec.agent!, result.value)
+    if (!result.isError && (!this.root || exec.parent) && (exec.name === 'pwsh' || exec.name === 'bash'))
+      this.lanes?.holdCommand(exec.agent!, result.value)
     return result
   }
 
@@ -272,9 +278,19 @@ export class VoiceToolExecutor {
     // Internal native redispatch (including a granted call) already belongs to its original job.
     if (!input.log || !input.agent || this.binding.state !== 'active') throw new Error('语音工具批次的任务绑定已失效。')
     bindJobs(input.agent, this.binding)
-    const pipeline = new SuspendedPipeline(this.host, this.jobs, input, this.jobs.lanes)
+    const root = input.agent === this.binding.handle?.agent
+    const execution = this.binding.executionId
+    const pipeline = new SuspendedPipeline(this.host, this.jobs, input, this.jobs.lanes, root)
     const result = await executeToolBatch(input, pipeline)
-    if (input.agent === this.binding.handle?.agent) recordRootToolConclusion(this.binding, result.concluded)
-    return result
+    if (!root || input.agent !== this.binding.handle?.agent || execution !== this.binding.executionId) return result
+    // 只认本次受管作业的自动转后台回执。显式后台、混合结果及错误仍交给模型。
+    // 宿主在自然收尾前会领取已经入箱的有效消息，空闲后由原作业终态直接续接。
+    const waiting = Boolean(execution && this.binding.continuous && !result.concluded && !input.signal.aborted
+        && !result.additionalContexts.length && result.results.length > 0
+        && result.results.every(({ result: item }) => !item.isError && record(record(item.meta).voice_job).phase === 'promoted')
+        && toolResultWakeEnabled(input.agent))
+    this.binding.waitingForTool = waiting
+    recordRootToolConclusion(this.binding, waiting || result.concluded)
+    return waiting ? { ...result, concluded: true } : result
   }
 }
